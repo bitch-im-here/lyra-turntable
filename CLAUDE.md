@@ -45,6 +45,21 @@ When Hoai asks for the cause or root cause of a problem:
    PortAudio, JUCE, WASAPI samples) solve it. Cite sources.
 4. Propose options with trade-offs. Solutions that are **better than foobar2000** are welcome.
 
+### When something fails: diagnose, research, fix (do not stop at the error)
+If a build, test, measurement or tool fails during a run (especially unattended runs), do not just
+report the error. Diagnose it, look for solutions with the research skills / web search (official
+docs, issue trackers, how other projects solved it), apply the fix, and re-run. Stop only when
+the fix needs Hoai (UAC/admin prompt, hardware, a product decision) or would break a limit in
+section 3; then record exactly what is needed from her. Every fix is still tested before commit.
+
+### Log every error in `docs/FIX-LOG.md` (so Hoai can track and learn)
+Every bug, failed test, tooling error or wrong assumption found and fixed gets an entry in
+`docs/FIX-LOG.md` (newest first), using the template at the top of that file:
+symptom, root cause (and how it was found), the fix, alternatives considered, **strengths and
+weaknesses of the chosen solution**, lessons learned, and links to commits / evidence. Write it in
+plain words so it reads as a learning note, not a commit message. Small tooling slips (a quoting
+error fixed in a minute) can be one short entry. Commit the entry with the fix.
+
 ### UI work: design first, approve, then implement
 Before any UI change reaches code:
 1. Make a **design artifact** (Claude Design / HTML artifact, or Figma via its MCP when

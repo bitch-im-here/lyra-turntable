@@ -107,7 +107,7 @@ untrusted input, no licence problem. These nits were parked:
 Honest list of what is still weak or unverified. Owners in brackets.
 
 ### Audio engine
-- [ ] **DSD->PCM underruns**: 3 per 60 s on the onboard codec, 1 per 20 s on the Sony NW-A55 -> audible ticks. Cause is in Lyra's DSD->PCM path (per-period converter cost spikes and/or a thin buffer), not the device. Average CPU is only 1.4 %, so suspect spikes, not total cost. Must be 0 before 1.0 / the soak. [lyra-dsd, lyra-output]
+- [x] **DSD->PCM underruns** (fixed 2026-12-12, ADR-017): root cause was a startup race, not steady converter cost — the device started on silence and its ~11-buffer post-`Start` burst drained the ring before the slow first FIR pass could fill it. Fix: prime a full 250 ms real-audio cushion and pre-roll the device buffer before `Start()`; raise the decode worker to MMCSS "Audio"; cache device caps (2 probes -> 1). Measured on the onboard codec: DSD DFF/DSF start **0** counted and **0** raw, idle and under 15 CPU hogs (was 3-4; DSD skip was 10-25 under load -> 0). See `docs/benchmarks/2026-12-12-underrun-fix.md`. [lyra-dsd, lyra-output, lyra-engine]
 - [ ] **DSD track length shows 0:00**: total duration missing for DFF, so the seek bar and needle-drop are disabled for DSD. [lyra-dsd, lyra-engine]
 - [ ] **Truncated files end silently** with no error event. [lyra-decode, lyra-engine]
 - [ ] **DoP never chosen automatically**: Windows cannot detect DoP support, so Lyra only uses DoP when told; no forced-DoP option in lyra-play/Settings has been tested on hardware. [lyra-output, lyra-app]
@@ -130,8 +130,8 @@ Honest list of what is still weak or unverified. Owners in brackets.
 ### Process
 - [ ] **Agent scripts can be wrong silently**: p8_perf.ps1 first crashed, then "measured" an idle process because PowerShell 5.1 split a path with spaces. QA scripts need a self-check (errors counter, non-zero frames) before numbers are trusted. [lyra-qa]
 - [ ] **Stopping a run mid-wave leaves orphans** (chain-*.sh bash processes survive taskkill /T; an orphan started the soak and left the headphones muted). Orchestrator should register background chains in STATUS so a stop can kill them. [orchestrator]
-## Known issue shipped in 1.0 (ADR-015) - fix in 1.0.2
-- [ ] **DSD->PCM start-up underrun**: on a device without DSD support (e.g. the laptop's Senary codec), the first ~0.5 s of a DSD track can underrun 4-6 times (a short tick at the very start). Steady-state playback is clean; FLAC/WAV are unaffected. Three fix rounds did not remove it. Ideas for 1.0.2: pre-convert the first DSD block before starting the stream; start the device only once the cushion is full; faster first FIR pass (table-driven DSD->PCM). [lyra-dsd, lyra-engine, lyra-output]
+## Known issue shipped in 1.0 (ADR-015) - FIXED in 1.0.2 (ADR-017)
+- [x] **DSD->PCM start-up underrun** (fixed 2026-12-12, ADR-017): "start the device only once the cushion is full" was the right lead. `lyra_output::open` now waits until the ring holds max(250 ms, 16 device buffers) of real audio (or the producer signals end of data / a 1.5 s timeout) and pre-rolls the device buffer with real audio **before** `Start()`. Measured DSD DFF/DSF start: **0** counted, **0** raw, idle and under 15 CPU hogs. Start latency grows by the prime time (DSD idle ~130 ms, under the ~300 ms target; ~400 ms under a 15-hog torture load, still glitch-free). [lyra-dsd, lyra-engine, lyra-output]
 
 ## P8.7 reviewer nits (1.0.0)
 
@@ -150,5 +150,8 @@ stale — the shipped binary links **no FFmpeg / LGPL** (confirmed via
 Those ADRs are lyra-architect's files and were not edited here; see `THIRD-PARTY-NOTICES.md`
 for the same observation so the orchestrator can relay it.
 
-## Known issue shipped in 1.0 (ADR-016) - fix in 1.0.2
-- [ ] **Underruns on track change / seek / queue reload**: 30-min real-device soak = 460 underruns (1922 events) over 823 transitions after two fix rounds (from ~3,000). Ring is re-primed on open/seek/reload (cdef11a), navigation coalesced (4425dc4), post-flush grace window (a1b44a4) - still not zero. Hoai is researching a root-cause fix. Leads: keep the device running with the old tail while the new stream fills (crossfade-free double buffer), prime BEFORE flushing, larger cushion on transitions, measure fill time per transition, verify gapless natural transitions on the real device separately from user seeks, and report raw vs suppressed counts. [lyra-engine, lyra-output, lyra-qa]
+## Known issue shipped in 1.0 (ADR-016) - FIXED in 1.0.2 (ADR-017)
+- [x] **Underruns on track change / seek / queue reload** (fixed 2026-12-12, ADR-017): the "460 underruns over 823 transitions" was almost entirely a **counting artifact** — the idle exclusive stream clocking silence while *stopped between tracks* (14× end-of-queue Next + 1× Stop in the soak), not the transitions, which underran 0. Fix: the feeder counts an underrun only while the engine is *active* (an `active` flag the worker sets false on pause/stop/end-of-queue). Honest raw/counted/suppressed are reported separately. Measured: same-spec seek/next/prev/playat **0** counted (±15 CPU hogs); gapless **0**; pause/stop idle **0** counted (raw idle silence still shown — ~237 paused / ~271 stopped per 2.5 s — until the device is released on Stop, below). [lyra-engine, lyra-output, lyra-qa]
+
+## Open: release the audio device on Stop (ADR-017 §next, UX decision)
+- [ ] **Release the WASAPI exclusive device on Stop / end-of-queue** (like foobar2000), so other apps regain the endpoint and the idle stream stops clocking silence entirely (raw idle underruns -> 0, not just suppressed). Deferred from the 1.0.2 underrun fix because it needs a UX call on the re-open cost (~70-130 ms open + possible DAC relock click on the next play); mask with a short silence pre-roll (Roon uses ~500 ms). Keep the device open on **pause** (seamless resume), which the active-flag fix already stops counting. [lyra-engine, lyra-output, lyra-app]

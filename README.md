@@ -225,8 +225,22 @@ it matches, file by file — which it now does for FLAC and WAV against libFLAC.
 - **Native DSD over ASIO** and **DoP over WASAPI** are implemented and unit-tested, but their end-to-end hardware verification is **pending a DSD-capable DAC** — the dev laptop cannot output raw DSD. See the release notes for the full pending list.
 
 ### Known issues
-- **DSD→PCM start-up underrun (fix planned for 1.0.2):** on a device without DSD support (e.g. the laptop's built-in Senary codec), the first ~0.5 s of a DSD track can underrun 4–6 times as playback starts. This is start-up only — steady-state DSD→PCM is clean.
-- **Underruns on track change / seek (fix planned for 1.0.2, ADR-016):** when playback jumps — next/previous track, seek, a new queue — the output ring is flushed and refilled, and on the real device the refill can lag the device for a moment. The 30-minute real-device soak still counted **460 underruns over 823 transitions** (down from ~3,000 before the 1.0 fixes). Steady playback within a track is clean and the output stays bit-perfect; what you may hear is a short tick right at a jump.
+- **DSD→PCM start-up tick — fixed in 1.0.2 (ADR-017).** The first fraction of a second of a
+  DSD track on a device without DSD support used to tick 3–6 times. The output now primes a
+  full real-audio cushion and pre-rolls the device buffer before starting the stream, so the
+  measured count is **0** (DSD DFF/DSF start, with and without a heavy CPU load). Start
+  latency grows slightly (DSD ~130 ms) but stays well under the old target.
+- **"Underruns on track change / seek" was mostly a counting artifact — fixed in 1.0.2
+  (ADR-017).** The large soak number (460 "underruns") was the idle exclusive stream clocking
+  silence while *stopped between tracks*, not the transitions themselves (those underran 0).
+  Lyra now counts an underrun only while it is actively feeding the device, so the count
+  reflects real glitches. Steady playback, same-spec seek/next/previous and gapless joins are
+  **0 underruns** and bit-perfect.
+
+  Still open: in exclusive mode the device is held (and clocks silence) while paused or
+  stopped. That silence is no longer counted, but releasing the device on Stop — so other
+  apps regain it — is a separate change pending a UX decision (the brief re-open delay on the
+  next play); tracked in `docs/BACKLOG-polish.md`.
 
 ### Status as of 2026-11-27
 

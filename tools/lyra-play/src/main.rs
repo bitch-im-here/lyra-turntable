@@ -224,12 +224,22 @@ struct Session {
     stopped: bool,
     last_pos_second: i64,
     underruns: u64,
+    underruns_raw: u64,
+    underruns_suppressed: u64,
     errors: u64,
 }
 
 impl Session {
     fn new() -> Self {
-        Self { saw_playing: false, stopped: false, last_pos_second: -1, underruns: 0, errors: 0 }
+        Self {
+            saw_playing: false,
+            stopped: false,
+            last_pos_second: -1,
+            underruns: 0,
+            underruns_raw: 0,
+            underruns_suppressed: 0,
+            errors: 0,
+        }
     }
 
     /// Play until the queue ends (Stopped after Playing) or the deadline.
@@ -334,9 +344,11 @@ impl Session {
                     println!("Position: {frame} frames");
                 }
             }
-            EngineEvent::Underrun { count } => {
-                self.underruns = count;
-                println!("Underrun: {count}");
+            EngineEvent::Underrun { counted, raw, suppressed } => {
+                self.underruns = counted;
+                self.underruns_raw = raw;
+                self.underruns_suppressed = suppressed;
+                println!("Underrun: counted {counted} (raw {raw}, suppressed {suppressed})");
             }
             EngineEvent::Error(e) => {
                 self.errors += 1;
@@ -346,7 +358,12 @@ impl Session {
     }
 
     fn print_summary(&self) {
-        println!("Done. underruns: {}, errors: {}", self.underruns, self.errors);
+        // "underruns" stays the counted (audible) total so existing scripts that grep
+        // `Done. underruns: N` keep working; raw/suppressed are reported alongside.
+        println!(
+            "Done. underruns: {} (raw {}, suppressed {}), errors: {}",
+            self.underruns, self.underruns_raw, self.underruns_suppressed, self.errors
+        );
     }
 }
 

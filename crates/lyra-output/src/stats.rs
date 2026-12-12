@@ -13,9 +13,27 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub struct SharedStats {
     /// Frames handed to the device since the stream started.
     pub frames_played: AtomicU64,
-    /// Number of underrun events (a buffer filled partly or wholly with silence
-    /// because the producer could not keep up).
+    /// Number of **counted** underrun events: a buffer filled partly or wholly with
+    /// silence while the engine *intended to play* (see [`SharedStats::active`]) and
+    /// outside a deliberate post-flush gap. This is the honest, audible-glitch count.
     pub underruns: AtomicU64,
+    /// Every ring-empty event, regardless of intent or grace — the raw count. Always
+    /// `underruns_raw == underruns + underruns_suppressed`.
+    pub underruns_raw: AtomicU64,
+    /// Raw underruns that were **not** counted: silence clocked while paused/stopped
+    /// (not `active`), or the deliberate gap right after a flush/at device open.
+    pub underruns_suppressed: AtomicU64,
+    /// `true` while the engine is actively feeding the device and expects data
+    /// (playing with a decoder loaded). The feeder still renders silence when this is
+    /// `false`, but does **not** count the resulting ring-empty as an underrun, so an
+    /// idle exclusive stream (paused / stopped / end-of-queue) stops inflating the
+    /// count (ADR-017 Part 1). The worker owns this flag.
+    pub active: AtomicBool,
+    /// Set by the producer (worker) once it has synchronously primed the ring for a
+    /// fresh device open (filled the cushion, or reached end of data). The feeder's
+    /// pre-`Start` wait releases on this, so a track shorter than the prime cushion
+    /// does not stall start-up for the whole timeout (ADR-017 Part 2).
+    pub prime_done: AtomicBool,
     /// Set once if the device was invalidated / removed mid-stream.
     pub device_lost: AtomicBool,
     /// Flush generation **requested** by the owner side ([`crate::OutputHandle::flush`]).
@@ -35,6 +53,8 @@ impl SharedStats {
         OutputStats {
             frames_played: self.frames_played.load(Ordering::Relaxed),
             underruns: self.underruns.load(Ordering::Relaxed),
+            underruns_raw: self.underruns_raw.load(Ordering::Relaxed),
+            underruns_suppressed: self.underruns_suppressed.load(Ordering::Relaxed),
             device_lost: self.device_lost.load(Ordering::Relaxed),
             bit_perfect,
         }
@@ -46,8 +66,12 @@ impl SharedStats {
 pub struct OutputStats {
     /// Frames handed to the device since the stream started.
     pub frames_played: u64,
-    /// Underrun events so far.
+    /// Counted underrun events so far (while actively playing, outside flush grace).
     pub underruns: u64,
+    /// Raw ring-empty events so far (including suppressed idle/flush silence).
+    pub underruns_raw: u64,
+    /// Raw underruns that were suppressed (idle silence or a deliberate flush gap).
+    pub underruns_suppressed: u64,
     /// `true` if the device was invalidated / unplugged mid-stream.
     pub device_lost: bool,
     /// `true` when the negotiated path does not modify samples (exclusive mode);

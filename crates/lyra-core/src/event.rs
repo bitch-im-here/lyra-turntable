@@ -41,10 +41,22 @@ pub enum EngineEvent {
         /// (ADR-004); `false` once any processing is applied.
         bit_perfect: bool,
     },
-    /// The output ring buffer ran dry; `count` is the running total.
+    /// The output ring buffer ran dry while the engine intended to play; the counts
+    /// are cumulative over the whole engine session (they are **not** reset when the
+    /// device is re-opened for a spec change). This event fires only when `counted`
+    /// rises, so sitting paused or stopped (where the idle exclusive stream clocks
+    /// silence) never spams it — see ADR-017.
     Underrun {
-        /// Cumulative underrun count since playback started.
-        count: u64,
+        /// Cumulative underruns that happened while the engine was actively feeding
+        /// the device (the honest "audible glitch" count). This is what the UI shows.
+        counted: u64,
+        /// Cumulative raw ring-empty events, including the ones suppressed because the
+        /// engine was paused/stopped or inside a deliberate post-flush gap.
+        /// `raw == counted + suppressed`.
+        raw: u64,
+        /// Cumulative raw underruns that were **not** counted (idle silence or a
+        /// deliberate flush/prime gap).
+        suppressed: u64,
     },
     /// A recoverable or fatal error occurred.
     Error(LyraError),

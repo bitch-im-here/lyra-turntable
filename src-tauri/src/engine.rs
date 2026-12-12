@@ -267,7 +267,9 @@ fn to_payload(ev: EngineEvent, shared: &Shared) -> EnginePayload {
             };
             EnginePayload::Format { source_desc, device_desc, bit_perfect, badge }
         }
-        EngineEvent::Underrun { count } => EnginePayload::Underrun { count },
+        // The UI shows the honest, audible-glitch count (idle pause/stop silence does
+        // not reach here — the engine fires this only when `counted` rises, ADR-017).
+        EngineEvent::Underrun { counted, .. } => EnginePayload::Underrun { count: counted },
         EngineEvent::Error(e) => EnginePayload::Error { message: e.to_string() },
     }
 }

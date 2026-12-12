@@ -1,0 +1,92 @@
+# Lyra Turntable – working rules (read first)
+
+These are Hoai's standing rules for all work on Lyra (set 2026-12-12). They apply to every
+Claude Code session in this repo, including headless runs started by the controller.
+
+## 1. Roles: controller and executor
+
+| Role | Who | Does |
+|---|---|---|
+| **Controller** | Claude in Hoai's main chat (claude.ai / desktop app) | Plans, writes a task file, starts the run, checks the report and the evidence, decides the next step, reports to Hoai, pushes to GitHub. |
+| **Executor** | **Claude Code (this CLI) on the laptop** | **All execution**: code changes, builds, tests, measurements, audio benchmarks, screenshots, design artifacts, docs edits, local commits. Uses the subagents in `.claude/agents/`. |
+
+How a run works:
+
+1. The controller writes `target/cc-runs/<id>/task.md` (goal, scope, done criteria).
+2. The controller starts it: `powershell -File tools\cc\run.ps1 -Task <task.md> -Id <id>`.
+3. The executor does the work and writes **`target/cc-runs/<id>/report.md`** (contract below).
+4. The controller reads the report and the evidence files, re-checks key numbers, then either
+   accepts (docs + push) or writes the next task.
+
+Hoai does not need to write task files. She talks to the controller; the controller writes them.
+
+### Report contract (`report.md`)
+
+- **Status:** `done` / `partial` / `blocked` (one line), and the reason if not done.
+- **What changed:** files and commits (hash + subject).
+- **Evidence:** test commands with pass/fail counts, measurement tables, paths to raw logs,
+  screenshots and artifacts. Every number must point to a file that contains it.
+- **Not verified:** anything that could not be tested and why.
+- **Next:** at most three suggested next steps.
+
+Never report a number you did not measure in this run. If a script fails or measures nothing
+(zero frames, idle process), say so; do not paper over it.
+
+## 2. Standing rules from Hoai
+
+### Root-cause questions: compare with foobar2000, then research
+When Hoai asks for the cause or root cause of a problem:
+1. Reproduce it and collect data (logs, counters, timings). Separate facts you proved from hypotheses.
+2. **Compare with foobar2000**: what does foobar2000 do in the same situation, and why does it
+   work there? Measure foobar2000's behaviour where possible (Beefweb, WASAPI exclusive
+   output component, its buffer settings) and use its public docs, SDK and forum knowledge.
+3. **Research solutions** using the research skills (`deep-research`, `research`, web search):
+   how other players and audio engines (foobar2000, JRiver, Roon, Audirvana, Qobuz, MPD,
+   PortAudio, JUCE, WASAPI samples) solve it. Cite sources.
+4. Propose options with trade-offs. Solutions that are **better than foobar2000** are welcome.
+
+### UI work: design first, approve, then implement
+Before any UI change reaches code:
+1. Make a **design artifact** (Claude Design / HTML artifact, or Figma via its MCP when
+   authenticated) showing the change.
+2. The controller shows it to Hoai. **No UI code until she approves.**
+3. Implement, then run `lyra-ui-qa` (component tests + smoke + real-window when available)
+   and attach before/after screenshots.
+
+### Audio quality testing: per-format benchmark with evidence
+Every audio test or re-measurement produces a **benchmark table per format** plus screenshots:
+
+- Formats: FLAC 16/44.1, 24/96, 24/192; WAV; AIFF; ALAC; MP3; AAC/M4A; Ogg Vorbis; DSD64 DFF and
+  DSF (DSD->PCM, and DoP / native when the device supports it).
+- Columns: bit-perfect (device tap or offline capture vs golden decode), underruns
+  (raw and suppressed, split by playing / transition / idle), CPU avg and p99, RAM max,
+  start latency, seek latency, and the foobar2000 value for the same file where measurable.
+- Save raw data in `target/cc-runs/<id>/` and the table in `docs/benchmarks/<date>-<topic>.md`
+  with screenshots in `docs/benchmarks/img/`.
+
+### Docs and GitHub after every tested update
+Once an update has passed its tests: update the docs (README, CHANGELOG, `docs/BACKLOG-polish.md`,
+the plan folder `learning_code/lyra-engine` LOG/STATUS/DECISIONS as relevant) and commit.
+The controller verifies and **pushes to GitHub** (`git push` is denied to the executor on purpose,
+so a human-facing check happens before anything leaves the laptop).
+
+## 3. Permissions and limits
+
+Hoai allows everything on this laptop that is needed to finish Lyra: building, running tests,
+installing dev tools (winget / npm / cargo / pip), opening the audio device in exclusive mode
+for muted tests, starting and stopping Lyra and foobar2000, creating branches and commits.
+
+Still never:
+- Write to the music corpus `C:\SoulSeek_Music\complete` (read only) or to the foobar2000 profile
+  `%APPDATA%\foobar2000-v2`.
+- Install over Hoai's installed app in `%LOCALAPPDATA%\Lyra Turntable`; Hoai installs builds herself.
+- Commit secrets or large binaries; `git reset --hard` / `git clean` on her work.
+- Leave an endpoint muted or a background process running after a test: mute with
+  `lyra-probe mute on`, restore the previous state in a `finally`, and kill only processes you
+  started (by PID).
+
+## 4. Project facts
+
+- Plan, ADRs, phases, log: `C:\Users\LENOVO\OneDrive\Desktop\learning_code\lyra-engine`.
+- Known weaknesses and parked items: `docs/BACKLOG-polish.md`.
+- Use UTF-8 safe edits (Edit tool, or node scripts); never PowerShell `Set-Content` on source files.

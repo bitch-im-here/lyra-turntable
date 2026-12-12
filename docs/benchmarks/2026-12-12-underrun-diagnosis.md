@@ -143,3 +143,37 @@ soak log (`soak_play.out`) **3,227 of 3,227 underrun increments occurred while
 `State = Stopped`, 0 while playing** (14× end-of-queue `Next`, 1× `Stop`). "460" is just the
 last device-open's counter value (it resets on re-open). The real audio path — steady
 playback and transitions — underruns **only** on the DSD→PCM startup race.
+
+
+## Controller verification (2026-12-12, after the run)
+
+The controller re-read the raw start CSVs (`target/cc-runs/diag-underrun-001/raw/start_*.csv`,
+script `burst.cjs`) and found the precise Part 2 mechanism, which sharpens fix 4-A:
+
+**On this driver (Senary codec, WASAPI exclusive event mode) the first device event comes
+~9 ms after `Start()` and is followed by a burst of 11-13 events less than 2 ms apart.** Each
+event pulls one full device buffer, so the driver takes about **11 device buffers (~110 ms of
+audio) within ~1 ms**, then settles to one buffer per ~10 ms. This happens in all 35 start runs,
+for every format.
+
+| Start runs (5 each) | Device buffer (frames) | Burst events | Ring at first event | Counted underruns |
+|---|---|---|---|---|
+| FLAC 16/44.1 | 416 | 12 | 55,296 B (~33 buffers) | 0 |
+| FLAC 24/96 | 960 | 11 | 147,456 B (~25 buffers) | 0 |
+| FLAC 24/192 | 1,920 | 11 | 294,912 B (~25 buffers) | 0 |
+| WAV 16/44.1 | 416 | 12 | 46,080 B (~27 buffers) | 0 |
+| MP3 | 384 | 12-13 | 69,120 B (~45 buffers) | 0 |
+| DSD64 DFF -> PCM 176.4k | 1,728 | 11 | 24,576 B (~2.4 buffers) | 3-4 |
+| DSD64 DSF -> PCM 176.4k | 1,728 | 11 | 24,576-36,864 B (~2.4-3.6 buffers) | 0-4 |
+
+**Why DSD and not FLAC:** PCM decoders hand over a large first block (many device buffers), so
+the ring already covers the burst. The DSD path pushes one DFF/DSF read at a time (2,048 output
+frames, ~2.4 buffers) and cannot convert ~9 more buffers within the ~1 ms burst, so the ring runs
+dry and the remaining burst buffers are zero-filled. Those buffers sit in the driver queue and play
+~100 ms later as short gaps (the audible tick). Converter speed (11-12x real time) is not the
+problem; the burst depth is.
+
+**Consequence for the fix:** priming "one full device buffer" before `Start()` (the MS sample
+default) is **not enough on this driver**. Prime at least the burst depth plus margin
+(>= ~150 ms of audio, or simply the full 250 ms cushion) before `Start()`, and prefill the device
+buffer with real audio instead of silence.

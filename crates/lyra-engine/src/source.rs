@@ -102,6 +102,11 @@ pub(crate) trait Source: Send {
     fn resolve(&mut self, track: &TrackRef) -> Result<Resolved>;
     /// Open the decoder for a resolved track, seeked to its virtual start.
     fn open(&mut self, track: &TrackRef, resolved: &Resolved) -> Result<Opened>;
+    /// Drop any cached device capabilities so the next DSD routing decision probes
+    /// the device afresh (ADR-017 fix 3). The worker calls this on device-lost;
+    /// settings / device changes rebuild the whole engine, so the cache is per-engine.
+    /// Default no-op for sources that do not probe (the test fakes).
+    fn invalidate_caps(&mut self) {}
 }
 
 /// Boxed [`Source`] handed to the worker.
@@ -112,7 +117,7 @@ pub(crate) type SourceBox = Box<dyn Source>;
 /// `device`/`mode` decide DSD routing (device caps are probed lazily, only when a
 /// DSD file is opened, so PCM playback never touches the device twice).
 pub(crate) fn real_source(device: DeviceId, mode: OutputMode) -> SourceBox {
-    Box::new(RealSource { device, mode })
+    Box::new(RealSource { device, mode, caps: None })
 }
 
 /// The real [`Source`]: `lyra_decode` for PCM, `lyra_dsd` for DSD, `lyra_library`
@@ -120,6 +125,9 @@ pub(crate) fn real_source(device: DeviceId, mode: OutputMode) -> SourceBox {
 struct RealSource {
     device: DeviceId,
     mode: OutputMode,
+    /// Cached device capabilities for DSD routing, probed at most once per engine
+    /// (ADR-017 fix 3). `None` until the first DSD load, and cleared on device-lost.
+    caps: Option<lyra_core::DeviceCaps>,
 }
 
 impl Source for RealSource {
@@ -137,6 +145,10 @@ impl Source for RealSource {
         } else {
             open_pcm_decoder(image, resolved.virtual_start)
         }
+    }
+
+    fn invalidate_caps(&mut self) {
+        self.caps = None;
     }
 }
 
@@ -246,7 +258,8 @@ impl RealSource {
         let StreamSpec::Dsd(dsd) = decoder.spec() else {
             return Err(LyraError::Decode("DSD reader returned a non-DSD spec".into()));
         };
-        let delivery = match choose_dsd_delivery(&self.caps(), self.mode) {
+        let caps = self.caps();
+        let delivery = match choose_dsd_delivery(&caps, self.mode) {
             DsdDelivery::ToPcm => Delivery::DsdToPcm(DsdToPcm::new(dsd, TargetRate::Pcm176_4)?),
             DsdDelivery::Dop => Delivery::Dop { packer: DopPacker::new(dsd), word_spec: dop_word_spec(dsd) },
             DsdDelivery::Native => {
@@ -260,8 +273,9 @@ impl RealSource {
     }
 
     /// The device spec and processed flag a DSD source would take, without opening.
-    fn dsd_target(&self, dsd: DsdSpec) -> Result<(StreamSpec, bool)> {
-        match choose_dsd_delivery(&self.caps(), self.mode) {
+    fn dsd_target(&mut self, dsd: DsdSpec) -> Result<(StreamSpec, bool)> {
+        let caps = self.caps();
+        match choose_dsd_delivery(&caps, self.mode) {
             DsdDelivery::ToPcm => {
                 let conv = DsdToPcm::new(dsd, TargetRate::Pcm176_4)?;
                 Ok((StreamSpec::Pcm(conv.out_spec()), true))
@@ -273,9 +287,28 @@ impl RealSource {
         }
     }
 
-    /// Best-effort device capabilities for DSD routing.
-    fn caps(&self) -> lyra_core::DeviceCaps {
-        probe_caps(&self.device)
+    /// Best-effort device capabilities for DSD routing, **cached per engine**
+    /// (ADR-017 fix 3).
+    ///
+    /// A DSD load asks for caps twice — once in `resolve_plain`/`dsd_target` and again
+    /// in `open_dsd` — and before the fix each call ran a full synchronous
+    /// `lyra_output::probe` (a COM device open + `IsFormatSupported` sweep), costing
+    /// 25 ms idle and up to 213 ms under CPU load. Caching means the first DSD load
+    /// probes **once** and every later load reuses the result (0 probes), until
+    /// [`RealSource::invalidate_caps`] clears it on device-lost. The opt-in diagnostics
+    /// still bracket each real probe so the (now at most one) probe cost is measurable.
+    fn caps(&mut self) -> lyra_core::DeviceCaps {
+        if let Some(caps) = &self.caps {
+            return caps.clone();
+        }
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static PROBE_ORD: AtomicU64 = AtomicU64::new(0);
+        let ord = PROBE_ORD.fetch_add(1, Ordering::Relaxed) + 1;
+        lyra_output::diag::mark(lyra_output::diag::PROBE_START, ord, 0);
+        let caps = probe_caps(&self.device);
+        lyra_output::diag::mark(lyra_output::diag::PROBE_END, ord, 0);
+        self.caps = Some(caps.clone());
+        caps
     }
 }
 

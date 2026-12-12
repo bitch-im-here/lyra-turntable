@@ -148,7 +148,9 @@ impl Control {
             }
             WorkerEvt::Position(frame) => self.emit(EngineEvent::Position { frame }),
             WorkerEvt::TrackEnded => self.on_track_ended(),
-            WorkerEvt::Underrun(count) => self.emit(EngineEvent::Underrun { count }),
+            WorkerEvt::Underrun { counted, raw, suppressed } => {
+                self.emit(EngineEvent::Underrun { counted, raw, suppressed });
+            }
             WorkerEvt::DeviceLost => {
                 self.emit(EngineEvent::Error(LyraError::Device("device lost".into())));
                 self.pending_play = false;

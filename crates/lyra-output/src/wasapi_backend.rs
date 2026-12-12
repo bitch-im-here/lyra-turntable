@@ -36,9 +36,9 @@ use wasapi::{
 use windows::Win32::Media::Audio::AUDCLNT_E_DEVICE_INVALIDATED;
 
 use crate::handle::OutputHandle;
-use crate::mmcss::ProAudioGuard;
+use crate::mmcss::MmcssGuard;
 use crate::negotiate::{negotiate_exclusive, ExclusiveFormat, PROBE_CANDIDATES};
-use crate::ring::{pull_into, service_flush, silence, FlushGrace};
+use crate::ring::{pull_into, service_flush, FlushGrace};
 use crate::stats::SharedStats;
 use crate::tap::{make_tap, TapDrain, TapWriter};
 use crate::types::{DeviceId, DeviceInfo, DeviceProbe, OutputOptions, PROBE_RATES};
@@ -333,6 +333,8 @@ struct RunState {
     bytes_per_frame: usize,
     tap: Option<TapWriter>,
     period_ms: u32,
+    /// Negotiated device sample rate (frames/sec), for sizing the pre-`Start` prime.
+    device_rate: u32,
 }
 
 fn feeder_main(
@@ -446,6 +448,15 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
         }
     };
 
+    // Force diag init on this non-RT setup thread (if LYRA_DIAG is set) so the ring
+    // allocation / writer-thread spawn never lands on the feeder loop below.
+    crate::diag::init();
+    crate::diag::mark(
+        crate::diag::OPEN,
+        u64::from(period_to_ms(period)),
+        buffer_frames as u64,
+    );
+
     let run = RunState {
         client,
         render,
@@ -456,6 +467,7 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
         bytes_per_frame,
         tap,
         period_ms: period_to_ms(period),
+        device_rate: device_spec.rate,
     };
     let ready = Ready { negotiated: negotiated_spec, producer, bit_perfect, tap: tap_pair };
     Ok((run, ready))
@@ -464,11 +476,22 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
 /// The render loop. Runs under MMCSS "Pro Audio"; see the module docs for the
 /// real-time rules it obeys.
 fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::AtomicBool) {
-    let _mmcss = ProAudioGuard::enter();
+    // Prime before Start (ADR-017 Part 2). This driver fires a burst of ~11 device
+    // buffers within ~1 ms of `Start()`; the old "pre-fill one period of silence then
+    // Start" let a slow first fill (DSD→PCM needs ~45 ms) empty the ring during that
+    // burst, so zero-filled buffers played later as a tick. Wait — off the real-time
+    // path, before joining MMCSS — until the producer has primed a real-audio cushion
+    // (or signalled end of data, or a bounded timeout elapses), then pre-roll the
+    // device buffer with *real* audio and only then Start.
+    wait_for_prime(run, stats, stop);
 
-    // Pre-fill the whole device buffer with silence so the first event does not
-    // underrun (zeros for PCM; a DoP idle pattern will replace this in P5).
-    if prefill_silence(run).is_err() {
+    let _mmcss = MmcssGuard::pro_audio();
+
+    // Pre-roll the device buffer with real audio pulled from the (now primed) ring,
+    // so the very first device buffer the driver plays is music, not silence. If the
+    // ring is still short (producer never primed, e.g. a failed decoder) the tail is
+    // zero-filled exactly as a normal underrun would be — bounded, never a hang.
+    if prefill_from_ring(run).is_err() {
         stats.device_lost.store(true, Ordering::Relaxed);
         return;
     }
@@ -476,6 +499,10 @@ fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::A
         stats.device_lost.store(true, Ordering::Relaxed);
         return;
     }
+    crate::diag::mark(crate::diag::START, 0, 0);
+    // One-shot latch so FIRST_PUSH is recorded for the first iteration that pulls
+    // real bytes from the ring (time-to-first-audio after Start).
+    let mut first_push_seen = false;
 
     // Post-flush reprime grace (ADR-013 extension; see `FlushGrace`). A flush is a
     // deliberate discontinuity, and the engine reprimes the ring to its cushion
@@ -540,12 +567,45 @@ fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::A
         match run.render.write_to_device(frames, data, None) {
             Ok(()) => {
                 stats.frames_played.fetch_add(frames as u64, Ordering::Relaxed);
-                // Count an underrun only when it is genuine starvation. A flush this
-                // iteration is an intentional discard, and the bounded post-flush
-                // grace covers the reprime window that follows it; steady playback
-                // (no flush) still counts every underrun. See `FlushGrace`.
-                if grace.count_underrun(flushed, ring_level, pull.underrun) {
+                // Underrun accounting (ADR-017). `raw` is every ring-empty event.
+                // `genuine` applies the post-flush grace: a flush this iteration is an
+                // intentional discard, and the bounded grace covers the reprime window
+                // after it. `counted` further requires the engine to be *active*
+                // (playing, expecting data): while paused/stopped the exclusive stream
+                // keeps clocking silence, and that idle ring-empty must not inflate the
+                // count (Part 1). `raw == counted + suppressed` always.
+                let genuine = grace.count_underrun(flushed, ring_level, pull.underrun);
+                let active = stats.active.load(Ordering::Acquire);
+                let counted = genuine && active;
+                if pull.underrun {
+                    stats.underruns_raw.fetch_add(1, Ordering::Relaxed);
+                }
+                if counted {
                     stats.underruns.fetch_add(1, Ordering::Relaxed);
+                } else if pull.underrun {
+                    stats.underruns_suppressed.fetch_add(1, Ordering::Relaxed);
+                }
+                // Opt-in diagnostics (LYRA_DIAG): record this iteration. The whole
+                // block is skipped — a single relaxed load — when diag is off.
+                if crate::diag::enabled() {
+                    let ack = stats.flush_ack.load(Ordering::Acquire);
+                    if flushed {
+                        crate::diag::mark(crate::diag::FLUSH_ACK, ack, 0);
+                    }
+                    if !first_push_seen && pull.bytes_from_ring > 0 {
+                        first_push_seen = true;
+                        crate::diag::mark(crate::diag::FIRST_PUSH, pull.bytes_from_ring as u64, 0);
+                    }
+                    crate::diag::iter(
+                        ring_level as u64,
+                        avail as u32,
+                        frames as u32,
+                        pull.bytes_from_ring as u32,
+                        pull.underrun,
+                        pull.underrun && !counted,
+                        grace.remaining(),
+                        ack,
+                    );
                 }
             }
             Err(e) => {
@@ -560,12 +620,55 @@ fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::A
     let _ = run.client.stop_stream();
 }
 
-/// Fill the device buffer once with silence before `Start`.
-fn prefill_silence(run: &mut RunState) -> std::result::Result<(), Box<dyn std::error::Error>> {
+/// Bytes of real audio the ring should hold before `Start` (ADR-017 Part 2): the
+/// larger of a 250 ms cushion and 16 device buffers, so the driver's post-`Start`
+/// burst (~11 buffers within ~1 ms on this codec) drains from queued music, not an
+/// empty ring. Priming "one buffer" (the MS sample default) is not enough here.
+fn prime_target_bytes(run: &RunState) -> usize {
+    let cushion = (run.device_rate as usize / 4) * run.bytes_per_frame; // 250 ms
+    let buffers = run.buffer_frames * run.bytes_per_frame * 16;
+    cushion.max(buffers)
+}
+
+/// Wait, off the real-time path, for the producer to prime the ring before `Start`.
+///
+/// Releases as soon as any of these holds, so a slow first fill never plays into the
+/// driver's start-up burst and a short or stalled producer never hangs playback:
+/// * the ring holds [`prime_target_bytes`] of real audio (the normal case), **or**
+/// * the producer marked the prime done (it reached end of data / primed a short
+///   track below the cushion — [`crate::OutputHandle::mark_primed`]), **or**
+/// * the producer was dropped (stream torn down before it fed anything), **or**
+/// * a 1.5 s safety timeout elapses (a failing decoder must not stall the device).
+fn wait_for_prime(run: &RunState, stats: &SharedStats, stop: &std::sync::atomic::AtomicBool) {
+    let target = prime_target_bytes(run);
+    let deadline = std::time::Instant::now() + Duration::from_millis(1500);
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        if run.consumer.slots() >= target {
+            return;
+        }
+        if stats.prime_done.load(Ordering::Acquire) || run.consumer.is_abandoned() {
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            return;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Pre-roll the device buffer once before `Start`, with **real audio** from the ring
+/// (ADR-017 Part 2). Any tail the ring cannot fill is zeroed, exactly as a normal
+/// underrun — bounded and safe even if the prime wait timed out on a stalled producer.
+fn prefill_from_ring(run: &mut RunState) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let avail = run.client.get_available_space_in_frames()? as usize;
     let frames = avail.min(run.buffer_frames);
     let bytes = frames * run.bytes_per_frame;
-    silence(&mut run.scratch[..bytes]);
+    // `pull_into` copies what the ring holds and zero-fills the remainder; the
+    // pre-roll is not counted as an underrun (the stream has not started).
+    let _ = pull_into(&mut run.consumer, &mut run.scratch[..bytes]);
     let data = &run.scratch[..bytes];
     if let Some(tap) = run.tap.as_mut() {
         tap.push(data);

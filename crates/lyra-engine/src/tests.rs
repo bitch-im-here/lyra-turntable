@@ -1713,3 +1713,202 @@ fn seek_past_eof_advances_to_next_track_in_one_reprime() {
          not a near-empty stub ({after}) that would re-prime repeatedly"
     );
 }
+
+// --- ADR-017: active-gated underrun counting + session accounting ----------
+
+/// Shared, test-controlled underrun/active state for [`StatSink`]. The test stores
+/// the counters a real feeder would publish and reads back the `active` flag the
+/// worker drives, so the engine-side accounting (count-rise gating, cumulative
+/// session totals, play/pause active tracking) can be proven without hardware.
+#[derive(Default)]
+struct StatCtl {
+    active: AtomicBool,
+    primed: AtomicBool,
+    counted: AtomicU64,
+    raw: AtomicU64,
+    suppressed: AtomicU64,
+}
+
+/// An [`AudioSink`] whose counters are driven by the test and which records the
+/// `set_active`/`mark_primed` calls the worker makes.
+struct StatSink {
+    spec: StreamSpec,
+    bpf: usize,
+    pushed: Arc<AtomicU64>,
+    ctl: Arc<StatCtl>,
+}
+
+impl AudioSink for StatSink {
+    fn negotiated(&self) -> StreamSpec {
+        self.spec
+    }
+    fn is_bit_perfect(&self) -> bool {
+        true
+    }
+    fn push(&mut self, bytes: &[u8]) -> usize {
+        let frames = (bytes.len() / self.bpf) as u64;
+        self.pushed.fetch_add(frames, Ordering::Relaxed);
+        frames as usize * self.bpf
+    }
+    fn flush(&mut self) {}
+    fn frames_played(&self) -> u64 {
+        // Consume instantly (offline-style), so the prime/pump stay bounded.
+        self.pushed.load(Ordering::Relaxed)
+    }
+    fn underruns(&self) -> u64 {
+        self.ctl.counted.load(Ordering::Relaxed)
+    }
+    fn underruns_raw(&self) -> u64 {
+        self.ctl.raw.load(Ordering::Relaxed)
+    }
+    fn underruns_suppressed(&self) -> u64 {
+        self.ctl.suppressed.load(Ordering::Relaxed)
+    }
+    fn device_lost(&self) -> bool {
+        false
+    }
+    fn set_active(&self, active: bool) {
+        self.ctl.active.store(active, Ordering::Relaxed);
+    }
+    fn mark_primed(&self) {
+        self.ctl.primed.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Spawn a bare worker over an endless [`MockSource`] and a [`StatSink`], returning
+/// the command sender, the worker-event receiver, the join handle and the shared
+/// control state.
+fn stat_worker() -> (
+    crossbeam_channel::Sender<crate::worker::WorkerCmd>,
+    Receiver<crate::worker::WorkerEvt>,
+    std::thread::JoinHandle<()>,
+    Arc<StatCtl>,
+) {
+    use crate::worker::{self, WorkerEvt};
+
+    let ctl = Arc::new(StatCtl::default());
+    let ctl_c = ctl.clone();
+    let sink: crate::sink::SinkFactory = Box::new(move |spec: &StreamSpec| {
+        let bpf = match spec {
+            StreamSpec::Pcm(p) => p.bytes_per_frame(),
+            StreamSpec::Dsd(_) => return Err(LyraError::Device("DSD sink unsupported".into())),
+        };
+        Ok(Box::new(StatSink {
+            spec: *spec,
+            bpf,
+            pushed: Arc::new(AtomicU64::new(0)),
+            ctl: ctl_c.clone(),
+        }) as Box<dyn AudioSink>)
+    });
+    let source: Box<dyn Source> = Box::new(MockSource {
+        table: HashMap::new(),
+        default_total: None,
+        opens: Arc::new(AtomicUsize::new(0)),
+    });
+
+    let (wevt_tx, wevt_rx) = crossbeam_channel::unbounded::<WorkerEvt>();
+    let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
+    let join = std::thread::Builder::new()
+        .name("stat-worker".into())
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL))
+        .unwrap();
+    (wcmd_tx, wevt_rx, join, ctl)
+}
+
+/// The worker fires `Underrun` only when the **counted** total rises (Part 1): idle
+/// silence that bumps only `raw`/`suppressed` must not reach the UI, and the event
+/// carries the cumulative counted / raw / suppressed totals.
+#[test]
+fn underrun_event_fires_only_on_counted_rise() {
+    use crate::worker::WorkerCmd;
+
+    let (wcmd_tx, wevt_rx, join, ctl) = stat_worker();
+    wcmd_tx.send(WorkerCmd::Load(tref("t1", None))).unwrap();
+    wcmd_tx.send(WorkerCmd::Resume).unwrap();
+    // Let the load settle (counters baselined at 0) before driving them, so the delta
+    // the worker sees is exactly what this test stores.
+    assert!(wait_until(Duration::from_secs(1), || ctl.active.load(Ordering::Relaxed)));
+
+    // Counted rises (raw = counted + suppressed): one Underrun event with the totals.
+    ctl.suppressed.store(3, Ordering::Relaxed);
+    ctl.raw.store(5, Ordering::Relaxed);
+    ctl.counted.store(2, Ordering::Relaxed);
+
+    let ev = wait_for_underrun(&wevt_rx, Duration::from_secs(2));
+    assert_eq!(ev, Some((2, 5, 3)), "the event carries cumulative counted/raw/suppressed");
+
+    // Now only raw/suppressed climb (idle silence while the counted total is flat):
+    // no further Underrun event.
+    ctl.suppressed.store(40, Ordering::Relaxed);
+    ctl.raw.store(42, Ordering::Relaxed);
+    let none = wait_for_underrun(&wevt_rx, Duration::from_millis(200));
+    assert_eq!(none, None, "idle silence (raw only) must not emit an Underrun event");
+
+    wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
+    join.join().unwrap();
+}
+
+/// The worker publishes "active" true only while playing with a decoder loaded, and
+/// false on pause and stop (Part 1), so the feeder stops counting the idle exclusive
+/// stream.
+#[test]
+fn active_flag_follows_play_pause_stop() {
+    use crate::worker::WorkerCmd;
+
+    let (wcmd_tx, _wevt_rx, join, ctl) = stat_worker();
+
+    wcmd_tx.send(WorkerCmd::Load(tref("t1", None))).unwrap();
+    wcmd_tx.send(WorkerCmd::Resume).unwrap();
+    assert!(
+        wait_until(Duration::from_secs(1), || ctl.active.load(Ordering::Relaxed)),
+        "playing with a decoder loaded -> active"
+    );
+
+    wcmd_tx.send(WorkerCmd::Pause).unwrap();
+    assert!(
+        wait_until(Duration::from_secs(1), || !ctl.active.load(Ordering::Relaxed)),
+        "paused -> inactive (idle silence is not counted)"
+    );
+
+    wcmd_tx.send(WorkerCmd::Resume).unwrap();
+    assert!(
+        wait_until(Duration::from_secs(1), || ctl.active.load(Ordering::Relaxed)),
+        "resumed -> active again"
+    );
+
+    wcmd_tx.send(WorkerCmd::Stop).unwrap();
+    assert!(
+        wait_until(Duration::from_secs(1), || !ctl.active.load(Ordering::Relaxed)),
+        "stopped (decoder dropped) -> inactive"
+    );
+
+    // The worker also released the pre-Start prime gate for the fresh open.
+    assert!(ctl.primed.load(Ordering::Relaxed), "the worker marks the ring primed after load");
+
+    wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
+    join.join().unwrap();
+}
+
+/// Drain worker events for `timeout`, returning the first `Underrun` payload seen
+/// (cumulative counted/raw/suppressed), or `None` if none arrived.
+fn wait_for_underrun(
+    rx: &Receiver<crate::worker::WorkerEvt>,
+    timeout: Duration,
+) -> Option<(u64, u64, u64)> {
+    use crate::worker::WorkerEvt;
+    let deadline = Instant::now() + timeout;
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return None;
+        }
+        match rx.recv_timeout((deadline - now).min(Duration::from_millis(50))) {
+            Ok(WorkerEvt::Underrun { counted, raw, suppressed }) => {
+                return Some((counted, raw, suppressed));
+            }
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return None,
+        }
+    }
+}

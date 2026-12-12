@@ -50,11 +50,35 @@ pub(crate) trait AudioSink: Send {
     /// Frames the device has actually consumed since the stream opened.
     fn frames_played(&self) -> u64;
 
-    /// Cumulative underrun events.
+    /// Cumulative **counted** underrun events (while actively playing, outside a
+    /// deliberate flush/open gap).
     fn underruns(&self) -> u64;
+
+    /// Cumulative **raw** ring-empty events, including those suppressed while idle or
+    /// in a deliberate gap. Defaults to [`AudioSink::underruns`] for sinks that do not
+    /// distinguish (the offline/mocks).
+    fn underruns_raw(&self) -> u64 {
+        self.underruns()
+    }
+
+    /// Cumulative raw underruns that were suppressed (idle silence or a flush/open
+    /// gap). Defaults to 0.
+    fn underruns_suppressed(&self) -> u64 {
+        0
+    }
 
     /// `true` once the device was invalidated / unplugged mid-stream.
     fn device_lost(&self) -> bool;
+
+    /// Tell the sink whether the engine is actively feeding it (playing, decoder
+    /// loaded). While `false` the feeder still renders silence but does not count the
+    /// ring-empty as an underrun (ADR-017 Part 1). Default no-op (offline/mocks).
+    fn set_active(&self, _active: bool) {}
+
+    /// Signal that the worker has primed the ring for this open, so the feeder's
+    /// pre-`Start` wait can release even for a track shorter than the prime cushion
+    /// (ADR-017 Part 2). Default no-op (offline/mocks).
+    fn mark_primed(&self) {}
 }
 
 /// Opens an [`AudioSink`] for a requested device [`StreamSpec`]. Boxed so tests can
@@ -192,8 +216,24 @@ mod real {
             self.handle.stats().underruns
         }
 
+        fn underruns_raw(&self) -> u64 {
+            self.handle.stats().underruns_raw
+        }
+
+        fn underruns_suppressed(&self) -> u64 {
+            self.handle.stats().underruns_suppressed
+        }
+
         fn device_lost(&self) -> bool {
             self.handle.stats().device_lost
+        }
+
+        fn set_active(&self, active: bool) {
+            self.handle.set_active(active);
+        }
+
+        fn mark_primed(&self) {
+            self.handle.mark_primed();
         }
     }
 

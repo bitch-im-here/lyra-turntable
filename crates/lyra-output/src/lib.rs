@@ -32,6 +32,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 pub mod asio_mock;
+pub mod diag;
 pub mod mock;
 pub mod negotiate;
 pub mod pad;
@@ -62,6 +63,26 @@ mod wasapi_backend;
 pub use handle::OutputHandle;
 #[cfg(windows)]
 pub use wasapi_backend::{capture_exclusive, devices, open, probe, CaptureConfig};
+
+/// Raise the calling thread to the MMCSS "Audio" class (the decode worker's
+/// priority, ADR-017 fix 4) and keep it there until the returned guard drops.
+///
+/// The decode worker calls this once at start-up so a CPU-stress load cannot starve
+/// the expensive DSD→PCM first fill, while still sitting *below* the feeder's
+/// "Pro Audio". Returns an opaque guard (`None` if the OS declined, or off-Windows
+/// where it is always a no-op); bind it for the thread's lifetime.
+#[cfg(windows)]
+#[must_use]
+pub fn decode_thread_priority() -> Option<mmcss::MmcssGuard> {
+    mmcss::MmcssGuard::audio()
+}
+
+/// See the Windows implementation. No-op off-Windows (always `None`).
+#[cfg(not(windows))]
+#[must_use]
+pub fn decode_thread_priority() -> Option<()> {
+    None
+}
 
 // --- Non-Windows stubs -----------------------------------------------------
 // The output layer is Windows-only by design (ADR-002: WASAPI exclusive / ASIO).
@@ -97,6 +118,12 @@ mod not_windows {
 
         /// Alias for [`OutputHandle::flush`]; no-op off-Windows.
         pub fn reset(&self) {}
+
+        /// See the Windows implementation. No-op off-Windows.
+        pub fn set_active(&self, _active: bool) {}
+
+        /// See the Windows implementation. No-op off-Windows.
+        pub fn mark_primed(&self) {}
     }
 
     /// See the Windows implementation. Returns an error off-Windows.

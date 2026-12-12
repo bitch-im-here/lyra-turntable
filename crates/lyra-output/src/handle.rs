@@ -56,6 +56,24 @@ impl OutputHandle {
         self.stats.snapshot(self.bit_perfect)
     }
 
+    /// Set the "engine is actively feeding" flag the feeder reads before counting an
+    /// underrun (ADR-017 Part 1). The worker sets `true` while playing with a decoder
+    /// loaded, and `false` on pause / stop / end-of-queue / no decoder. While `false`
+    /// the feeder still renders silence but does not count the ring-empty, so an idle
+    /// exclusive stream stops inflating the underrun count. Cheap relaxed store; call
+    /// from the worker thread, never the render thread.
+    pub fn set_active(&self, active: bool) {
+        self.stats.active.store(active, Ordering::Release);
+    }
+
+    /// Signal that the producer has finished the synchronous ring prime for this
+    /// device open (ADR-017 Part 2). The feeder's pre-`Start` wait releases on this
+    /// (or on the ring reaching the prime cushion, or a timeout), so a track shorter
+    /// than the cushion does not stall start-up. Idempotent; set once per open.
+    pub fn mark_primed(&self) {
+        self.stats.prime_done.store(true, Ordering::Release);
+    }
+
     /// Bytes the tap had to drop (ring overflow). `None` if no tap was attached;
     /// `Some(0)` proves the tap captured the whole stream.
     #[must_use]
@@ -88,6 +106,7 @@ impl OutputHandle {
     pub fn flush(&self) {
         // Request a new flush generation; the feeder services >= this value.
         let target = self.stats.flush_req.fetch_add(1, Ordering::AcqRel) + 1;
+        crate::diag::mark(crate::diag::FLUSH_REQ, target, 0);
         let deadline = Instant::now() + Duration::from_millis(500);
         loop {
             if self.stats.flush_ack.load(Ordering::Acquire) >= target {

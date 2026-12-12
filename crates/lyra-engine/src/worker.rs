@@ -109,8 +109,10 @@ pub(crate) enum WorkerEvt {
     /// The current track reached its end and the device drained it, with no next
     /// track pre-loaded.
     TrackEnded,
-    /// The cumulative underrun count rose to this value.
-    Underrun(u64),
+    /// The cumulative **counted** underrun total rose. Carries the engine-session
+    /// cumulative counted / raw / suppressed totals (not reset on device re-open).
+    /// Emitted only when `counted` rises, so idle pause/stop silence never spams it.
+    Underrun { counted: u64, raw: u64, suppressed: u64 },
     /// The device was lost mid-stream.
     DeviceLost,
     /// A recoverable error occurred during playback.
@@ -181,6 +183,16 @@ struct Worker {
     length: Option<u64>,
 
     clock: PositionClock,
+    /// Engine-session cumulative underrun totals (counted / raw / suppressed), summed
+    /// across device re-opens so a spec change does not reset them (ADR-017). The
+    /// `last_*` baselines hold the current sink's last-seen values; each poll adds the
+    /// delta, and a fresh sink rebaselines to its (zero) counters.
+    session_counted: u64,
+    session_raw: u64,
+    session_suppressed: u64,
+    last_counted: u64,
+    last_raw: u64,
+    last_suppressed: u64,
     /// Device frames-played value at which the current segment's frame 0 plays.
     seg_base_dev: u64,
     /// Device frames the ring has been filled to since the device opened (the
@@ -202,7 +214,6 @@ struct Worker {
     dev_buf: Vec<u8>,
 
     last_position_at: Instant,
-    last_underruns: u64,
     device_lost_reported: bool,
 }
 
@@ -214,6 +225,13 @@ pub(crate) fn run(
     source: SourceBox,
     preroll: Duration,
 ) {
+    // Raise the decode worker above normal priority (MMCSS "Audio", ADR-017 fix 4) so
+    // a CPU-stress load cannot starve the expensive DSD→PCM first fill. Kept below the
+    // feeder's "Pro Audio". Held for the whole worker lifetime; a no-op off Windows or
+    // if the OS declines. (The offline QA sink opens no device but the modest priority
+    // bump is harmless there.)
+    let _audio_priority = lyra_output::decode_thread_priority();
+
     let mut worker = Worker {
         evt_tx,
         cmd_rx,
@@ -233,6 +251,12 @@ pub(crate) fn run(
         src_pos: 0,
         length: None,
         clock: PositionClock::new(1, 1),
+        session_counted: 0,
+        session_raw: 0,
+        session_suppressed: 0,
+        last_counted: 0,
+        last_raw: 0,
+        last_suppressed: 0,
         seg_base_dev: 0,
         ring_end_dev: 0,
         preload: Preload::None,
@@ -246,7 +270,6 @@ pub(crate) fn run(
         conv_buf: Vec::new(),
         dev_buf: Vec::new(),
         last_position_at: Instant::now(),
-        last_underruns: 0,
         device_lost_reported: false,
     };
     worker.main_loop();
@@ -286,6 +309,7 @@ impl Worker {
             self.poll_stats();
             self.emit_position(false);
             self.check_track_end();
+            self.update_active();
         }
     }
 
@@ -303,13 +327,35 @@ impl Worker {
 
     /// Handle one command; returns `false` to stop the loop.
     fn handle(&mut self, cmd: WorkerCmd) -> bool {
+        use lyra_output::diag;
         match cmd {
-            WorkerCmd::Load(track) => self.load(&track),
+            WorkerCmd::Load(track) => {
+                diag::set_intent(diag::INTENT_OPENING);
+                self.load(&track);
+                if self.playing {
+                    diag::set_intent(diag::INTENT_PLAYING);
+                }
+            }
             WorkerCmd::PreloadNext(next) => self.arm_preload(next),
-            WorkerCmd::Resume => self.playing = true,
-            WorkerCmd::Pause => self.playing = false,
-            WorkerCmd::Stop => self.stop(),
-            WorkerCmd::Seek(frame) => self.seek(frame),
+            WorkerCmd::Resume => {
+                self.playing = true;
+                diag::set_intent(diag::INTENT_PLAYING);
+            }
+            WorkerCmd::Pause => {
+                self.playing = false;
+                diag::set_intent(diag::INTENT_PAUSED);
+            }
+            WorkerCmd::Stop => {
+                self.stop();
+                diag::set_intent(diag::INTENT_STOPPED);
+            }
+            WorkerCmd::Seek(frame) => {
+                diag::set_intent(diag::INTENT_TRANSITION);
+                self.seek(frame);
+                if self.playing {
+                    diag::set_intent(diag::INTENT_PLAYING);
+                }
+            }
             WorkerCmd::Shutdown => return false,
         }
         true
@@ -318,6 +364,7 @@ impl Worker {
     // --- Loading -----------------------------------------------------------
 
     fn load(&mut self, track: &TrackRef) {
+        lyra_output::diag::mark(lyra_output::diag::LOAD_START, 0, 0);
         // An explicit load abandons any pre-roll or spec change in flight.
         self.preload = Preload::None;
         self.respec = None;
@@ -396,6 +443,12 @@ impl Worker {
         // Fill the ring to the cushion now, synchronously, before the device drains
         // its startup silence out from under the (expensive) first DSD→PCM fill.
         self.prime_ring();
+        // Release the feeder's pre-`Start` wait: the ring now holds the cushion (or the
+        // whole short track). On a reused device this is a no-op — already started.
+        if let Some(sink) = self.sink.as_ref() {
+            sink.mark_primed();
+        }
+        lyra_output::diag::mark(lyra_output::diag::LOAD_END, 0, 0);
     }
 
     /// Install `opened`/`resolved` as the current segment, rebasing the clock to
@@ -418,7 +471,14 @@ impl Worker {
         self.clock = PositionClock::new(src_hz, dev_hz);
         self.clock.rebase(0, self.ring_end_dev);
         self.eos = false;
-        self.last_underruns = self.sink.as_ref().map_or(0, |s| s.underruns());
+        // Re-baseline the per-sink underrun counters to whatever this sink currently
+        // reads (0 for a fresh device, the running value for a reused one), so
+        // `poll_stats` adds only new deltas into the session totals (ADR-017).
+        if let Some(s) = self.sink.as_ref() {
+            self.last_counted = s.underruns();
+            self.last_raw = s.underruns_raw();
+            self.last_suppressed = s.underruns_suppressed();
+        }
         self.device_lost_reported = false;
         self.last_position_at = Instant::now();
     }
@@ -617,7 +677,10 @@ impl Worker {
     /// no prime. A seek re-primes too (while playing), after its flush, so the device
     /// does not drain into the empty ring the flush left (P8).
     fn prime_ring(&mut self) {
+        let target = self.fill_target_frames();
+        lyra_output::diag::mark(lyra_output::diag::PRIME_START, target, self.buffered_ahead());
         self.fill(Fill::Prime);
+        lyra_output::diag::mark(lyra_output::diag::PRIME_END, self.buffered_ahead(), 0);
     }
 
     /// Top the ring up to the [`FILL_TARGET`] cushion ahead of the device, crossing
@@ -919,8 +982,12 @@ impl Worker {
         self.emit_advanced(&respec.resolved, true);
         self.emit_position(true);
         // Re-opening for a new spec is the same startup race as a fresh load: prime
-        // the ring to the cushion before the re-opened device drains its silence.
+        // the ring to the cushion before the re-opened device drains its silence, then
+        // release the fresh feeder's pre-`Start` wait.
         self.prime_ring();
+        if let Some(sink) = self.sink.as_ref() {
+            sink.mark_primed();
+        }
     }
 
     /// Push as much of `pending` as the ring accepts. Returns `true` when `pending`
@@ -945,14 +1012,45 @@ impl Worker {
 
     fn poll_stats(&mut self) {
         let Some(sink) = self.sink.as_ref() else { return };
-        let underruns = sink.underruns();
-        if underruns > self.last_underruns {
-            self.last_underruns = underruns;
-            self.evt(WorkerEvt::Underrun(underruns));
+        // Accumulate the current sink's deltas into the engine-session totals, so a
+        // spec-change re-open (fresh sink, counters back at 0) keeps adding rather than
+        // resetting the reported totals (ADR-017). `last_*` are re-baselined to a fresh
+        // sink in `install_segment`.
+        let counted = sink.underruns();
+        let raw = sink.underruns_raw();
+        let suppressed = sink.underruns_suppressed();
+        self.session_counted += counted.saturating_sub(self.last_counted);
+        self.session_raw += raw.saturating_sub(self.last_raw);
+        self.session_suppressed += suppressed.saturating_sub(self.last_suppressed);
+        let counted_rose = counted > self.last_counted;
+        self.last_counted = counted;
+        self.last_raw = raw;
+        self.last_suppressed = suppressed;
+        // Fire only when the counted (audible) total rose: idle pause/stop silence
+        // bumps `raw`/`suppressed` but never `counted`, so it does not spam the UI.
+        if counted_rose {
+            self.evt(WorkerEvt::Underrun {
+                counted: self.session_counted,
+                raw: self.session_raw,
+                suppressed: self.session_suppressed,
+            });
         }
         if sink.device_lost() && !self.device_lost_reported {
             self.device_lost_reported = true;
+            // A lost device may be the system default switching; the next open probes
+            // fresh caps rather than trusting the cached ones (ADR-017 fix 3).
+            self.source.invalidate_caps();
             self.evt(WorkerEvt::DeviceLost);
+        }
+    }
+
+    /// Publish whether the engine is actively feeding the device, so the feeder counts
+    /// underruns only while playing with a decoder loaded (ADR-017 Part 1). Called each
+    /// wake; a cheap relaxed store. Pause / stop / end-of-queue all drop `playing` or
+    /// the decoder, so the idle exclusive stream stops inflating the count.
+    fn update_active(&self) {
+        if let Some(sink) = self.sink.as_ref() {
+            sink.set_active(self.playing && self.decoder.is_some());
         }
     }
 

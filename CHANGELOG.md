@@ -3,6 +3,34 @@
 All notable changes to Lyra Turntable are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.0.2 — unreleased
+
+### Fixed
+- **The underrun counter no longer counts silence while paused or stopped.** In WASAPI
+  exclusive mode the device keeps running even when playback is paused or stopped, and Lyra
+  was scoring every empty buffer as an underrun — a single 5-second pause-then-stop booked
+  ~390 "underruns" on a track that never actually glitched. Lyra now counts an underrun only
+  while it is actively feeding the device, so the number reflects real, audible glitches.
+  Honest raw/suppressed counts are still tracked internally. (ADR-017 Part 1.)
+- **DSD→PCM tracks no longer tick at the very start.** On a device without DSD support (e.g.
+  the laptop's built-in codec) the first fraction of a second of a DSD track used to click a
+  few times. The output now fills a full 250 ms cushion of real audio and pre-rolls the
+  device buffer with music **before** starting the stream, so the driver's start-up burst
+  draws from queued audio instead of an empty buffer. Measured: DSD DFF/DSF start went from
+  3–4 ticks to **0**, with and without a heavy CPU load; start latency grows by the prime
+  time but stays ~130 ms (well under the old target). (ADR-017 Part 2.)
+- **Skipping to/from a DSD track is clean, even under load.** Lyra now caches the device's
+  capabilities instead of probing the audio device twice on every DSD load (probes went from
+  2 to 1, and are much faster), and the decode worker runs at a higher scheduling priority
+  (MMCSS "Audio"), so a busy CPU can no longer starve the DSD conversion. A PCM→DSD→PCM skip
+  went from 4–6 glitches (10–25 under heavy load) to **0**.
+- Steady playback, same-spec seek/next/previous and natural gapless joins remain **0
+  underruns** and bit-perfect, as before.
+
+Not in this release: releasing the audio device on Stop (so other apps regain it and the
+idle stream stops clocking silence entirely). It needs a UX decision on the brief re-open
+delay when you press play again, and is tracked for a later version.
+
 ## 1.0.1 — 2026-11-27
 
 ### Fixed

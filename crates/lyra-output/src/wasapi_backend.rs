@@ -446,6 +446,15 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
         }
     };
 
+    // Force diag init on this non-RT setup thread (if LYRA_DIAG is set) so the ring
+    // allocation / writer-thread spawn never lands on the feeder loop below.
+    crate::diag::init();
+    crate::diag::mark(
+        crate::diag::OPEN,
+        u64::from(period_to_ms(period)),
+        buffer_frames as u64,
+    );
+
     let run = RunState {
         client,
         render,
@@ -476,6 +485,10 @@ fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::A
         stats.device_lost.store(true, Ordering::Relaxed);
         return;
     }
+    crate::diag::mark(crate::diag::START, 0, 0);
+    // One-shot latch so FIRST_PUSH is recorded for the first iteration that pulls
+    // real bytes from the ring (time-to-first-audio after Start).
+    let mut first_push_seen = false;
 
     // Post-flush reprime grace (ADR-013 extension; see `FlushGrace`). A flush is a
     // deliberate discontinuity, and the engine reprimes the ring to its cushion
@@ -544,8 +557,31 @@ fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::A
                 // iteration is an intentional discard, and the bounded post-flush
                 // grace covers the reprime window that follows it; steady playback
                 // (no flush) still counts every underrun. See `FlushGrace`.
-                if grace.count_underrun(flushed, ring_level, pull.underrun) {
+                let counted = grace.count_underrun(flushed, ring_level, pull.underrun);
+                if counted {
                     stats.underruns.fetch_add(1, Ordering::Relaxed);
+                }
+                // Opt-in diagnostics (LYRA_DIAG): record this iteration. The whole
+                // block is skipped — a single relaxed load — when diag is off.
+                if crate::diag::enabled() {
+                    let ack = stats.flush_ack.load(Ordering::Acquire);
+                    if flushed {
+                        crate::diag::mark(crate::diag::FLUSH_ACK, ack, 0);
+                    }
+                    if !first_push_seen && pull.bytes_from_ring > 0 {
+                        first_push_seen = true;
+                        crate::diag::mark(crate::diag::FIRST_PUSH, pull.bytes_from_ring as u64, 0);
+                    }
+                    crate::diag::iter(
+                        ring_level as u64,
+                        avail as u32,
+                        frames as u32,
+                        pull.bytes_from_ring as u32,
+                        pull.underrun,
+                        pull.underrun && !counted,
+                        grace.remaining(),
+                        ack,
+                    );
                 }
             }
             Err(e) => {

@@ -274,8 +274,19 @@ impl RealSource {
     }
 
     /// Best-effort device capabilities for DSD routing.
+    ///
+    /// NB: a DSD load calls this **twice** — once in `resolve_plain`/`dsd_target`
+    /// and again in `open_dsd` — and each call runs a full synchronous
+    /// `lyra_output::probe` (a COM device open + `IsFormatSupported` sweep). The
+    /// opt-in diagnostics time each so the per-probe cost is measurable (task H4).
     fn caps(&self) -> lyra_core::DeviceCaps {
-        probe_caps(&self.device)
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static PROBE_ORD: AtomicU64 = AtomicU64::new(0);
+        let ord = PROBE_ORD.fetch_add(1, Ordering::Relaxed) + 1;
+        lyra_output::diag::mark(lyra_output::diag::PROBE_START, ord, 0);
+        let caps = probe_caps(&self.device);
+        lyra_output::diag::mark(lyra_output::diag::PROBE_END, ord, 0);
+        caps
     }
 }
 

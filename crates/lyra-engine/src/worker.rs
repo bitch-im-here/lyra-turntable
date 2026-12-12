@@ -303,13 +303,35 @@ impl Worker {
 
     /// Handle one command; returns `false` to stop the loop.
     fn handle(&mut self, cmd: WorkerCmd) -> bool {
+        use lyra_output::diag;
         match cmd {
-            WorkerCmd::Load(track) => self.load(&track),
+            WorkerCmd::Load(track) => {
+                diag::set_intent(diag::INTENT_OPENING);
+                self.load(&track);
+                if self.playing {
+                    diag::set_intent(diag::INTENT_PLAYING);
+                }
+            }
             WorkerCmd::PreloadNext(next) => self.arm_preload(next),
-            WorkerCmd::Resume => self.playing = true,
-            WorkerCmd::Pause => self.playing = false,
-            WorkerCmd::Stop => self.stop(),
-            WorkerCmd::Seek(frame) => self.seek(frame),
+            WorkerCmd::Resume => {
+                self.playing = true;
+                diag::set_intent(diag::INTENT_PLAYING);
+            }
+            WorkerCmd::Pause => {
+                self.playing = false;
+                diag::set_intent(diag::INTENT_PAUSED);
+            }
+            WorkerCmd::Stop => {
+                self.stop();
+                diag::set_intent(diag::INTENT_STOPPED);
+            }
+            WorkerCmd::Seek(frame) => {
+                diag::set_intent(diag::INTENT_TRANSITION);
+                self.seek(frame);
+                if self.playing {
+                    diag::set_intent(diag::INTENT_PLAYING);
+                }
+            }
             WorkerCmd::Shutdown => return false,
         }
         true
@@ -318,6 +340,7 @@ impl Worker {
     // --- Loading -----------------------------------------------------------
 
     fn load(&mut self, track: &TrackRef) {
+        lyra_output::diag::mark(lyra_output::diag::LOAD_START, 0, 0);
         // An explicit load abandons any pre-roll or spec change in flight.
         self.preload = Preload::None;
         self.respec = None;
@@ -396,6 +419,7 @@ impl Worker {
         // Fill the ring to the cushion now, synchronously, before the device drains
         // its startup silence out from under the (expensive) first DSD→PCM fill.
         self.prime_ring();
+        lyra_output::diag::mark(lyra_output::diag::LOAD_END, 0, 0);
     }
 
     /// Install `opened`/`resolved` as the current segment, rebasing the clock to
@@ -617,7 +641,10 @@ impl Worker {
     /// no prime. A seek re-primes too (while playing), after its flush, so the device
     /// does not drain into the empty ring the flush left (P8).
     fn prime_ring(&mut self) {
+        let target = self.fill_target_frames();
+        lyra_output::diag::mark(lyra_output::diag::PRIME_START, target, self.buffered_ahead());
         self.fill(Fill::Prime);
+        lyra_output::diag::mark(lyra_output::diag::PRIME_END, self.buffered_ahead(), 0);
     }
 
     /// Top the ring up to the [`FILL_TARGET`] cushion ahead of the device, crossing

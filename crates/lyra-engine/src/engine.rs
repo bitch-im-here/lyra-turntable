@@ -36,6 +36,11 @@ impl Engine {
     // The `(handle, receiver)` return is the S05 contract, not `Self`.
     #[allow(clippy::new_ret_no_self)]
     pub fn new(config: EngineConfig) -> Result<(EngineHandle, Receiver<EngineEvent>)> {
+        // Initialise opt-in diagnostics (LYRA_DIAG) up front so ENABLED is latched
+        // before the worker processes any command — otherwise the first engine-side
+        // `mark` calls (DSD probes during the first load, before the device opens)
+        // would short-circuit on a still-false `enabled()` and be lost.
+        lyra_output::diag::init();
         let opts = OutputOptions {
             tap_path: config.tap_path.clone(),
             allow_poll_fallback: config.allow_poll_fallback,

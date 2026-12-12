@@ -32,6 +32,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 pub mod asio_mock;
+pub mod diag;
 pub mod mock;
 pub mod negotiate;
 pub mod pad;

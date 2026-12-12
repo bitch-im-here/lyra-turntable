@@ -147,6 +147,13 @@ impl FlushGrace {
         self.remaining > 0
     }
 
+    /// Feeder iterations of grace still remaining (`0` = not in grace). Read by the
+    /// opt-in diagnostics (`diag/underrun`) to label each feeder iteration.
+    #[must_use]
+    pub fn remaining(&self) -> u32 {
+        self.remaining
+    }
+
     /// Per-iteration underrun accounting for the feeder. Call once per device-buffer
     /// iteration, after [`service_flush`] and [`pull_into`].
     ///

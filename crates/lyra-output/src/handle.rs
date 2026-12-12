@@ -88,6 +88,7 @@ impl OutputHandle {
     pub fn flush(&self) {
         // Request a new flush generation; the feeder services >= this value.
         let target = self.stats.flush_req.fetch_add(1, Ordering::AcqRel) + 1;
+        crate::diag::mark(crate::diag::FLUSH_REQ, target, 0);
         let deadline = Instant::now() + Duration::from_millis(500);
         loop {
             if self.stats.flush_ack.load(Ordering::Acquire) >= target {

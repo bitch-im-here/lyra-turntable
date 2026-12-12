@@ -11,6 +11,7 @@ members = [
     "crates/lyra-plugin",
     "tools/lyra-probe",
     "tools/lyra-play",
+    "tools/lyra-fuzz",
 ]
 
 # Shared metadata for the Lyra crates. `src-tauri` keeps its own package

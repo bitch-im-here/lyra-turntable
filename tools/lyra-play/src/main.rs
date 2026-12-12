@@ -82,6 +82,15 @@ struct Cli {
     #[arg(long)]
     poll: bool,
 
+    /// Advanced (default off): force DoP (DSD-over-PCM) delivery for DSD sources
+    /// even when the device does not advertise DoP. The DSD is packed into 24-bit
+    /// PCM words (0x05/0xFA markers) instead of being decimated to PCM. Only use
+    /// with a DAC known to accept DoP — a non-DoP DAC plays the marked words as
+    /// loud noise. Combine with `--offline out.raw` to capture the DoP stream for
+    /// offline verification without a device.
+    #[arg(long)]
+    force_dop: bool,
+
     // --- Raw-PCM (legacy P2) mode: selected when --rate is given ---
     /// Source sample rate in Hz. Its presence selects raw-PCM mode.
     #[arg(long)]
@@ -175,6 +184,7 @@ fn run_engine(cli: &Cli) -> Result<(), String> {
         tap_path: cli.tap.clone(),
         allow_poll_fallback: cli.poll,
         offline: cli.offline.clone(),
+        force_dop: cli.force_dop,
         ..EngineConfig::default()
     };
 

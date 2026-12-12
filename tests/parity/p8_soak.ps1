@@ -112,8 +112,13 @@ $transitions = ($lines | Where-Object { $_ -match '^(seek|next|prev|playat)' }).
 $nproc = [int]$env:NUMBER_OF_PROCESSORS; if ($nproc -lt 2) { $nproc = 4 }
 $loaders = @()
 $loadCount = [math]::Max(2, $nproc - 1)
+# Loader via a script FILE (space-free path + numeric arg). An unquoted
+# `node -e "<script>"` with spaces was split into broken args by Windows PowerShell 5.1
+# Start-Process, so the loaders exited immediately (0 real CPU load). See cpu_loader.js.
+$loaderJs = Join-Path $RepoRoot 'tools\cc\cpu_loader.js'
+$loadSecs = ($Minutes * 60) + 120
 for ($i = 0; $i -lt $loadCount; $i++) {
-    $loaders += Start-Process -FilePath 'node' -ArgumentList @('-e', "const e=Date.now()+$((($Minutes*60)+120))*1000;while(Date.now()<e){Math.sqrt(Math.random()*1e9);}") -PassThru -WindowStyle Hidden
+    $loaders += Start-Process -FilePath 'node' -ArgumentList @($loaderJs, "$loadSecs") -PassThru -WindowStyle Hidden
 }
 
 # --- Run the soak -----------------------------------------------------------
@@ -206,10 +211,14 @@ finally {
 # --- Analyse ----------------------------------------------------------------
 $stdout = (Get-Content -LiteralPath $playOut -Raw -ErrorAction SilentlyContinue)
 $stderr = (Get-Content -LiteralPath $playErr -Raw -ErrorAction SilentlyContinue)
-$doneM = [regex]::Match($stdout, 'underruns:\s*(\d+),\s*errors:\s*(\d+)')
+# ADR-017 summary: "Done. underruns: N (raw R, suppressed S), errors: E".
+$doneM = [regex]::Match($stdout, 'underruns:\s*(\d+)\s*\(raw\s*(\d+),\s*suppressed\s*(\d+)\),\s*errors:\s*(\d+)')
 $underruns = if ($doneM.Success) { [int]$doneM.Groups[1].Value } else { $null }
-$errors = if ($doneM.Success) { [int]$doneM.Groups[2].Value } else { $null }
-$underrunEvents = ([regex]::Matches($stdout, 'Underrun:\s*(\d+)')).Count
+$underrunsRaw = if ($doneM.Success) { [int]$doneM.Groups[2].Value } else { $null }
+$underrunsSuppressed = if ($doneM.Success) { [int]$doneM.Groups[3].Value } else { $null }
+$errors = if ($doneM.Success) { [int]$doneM.Groups[4].Value } else { $null }
+# ADR-017 event: "Underrun: counted N (raw R, suppressed S)" — count audible (counted) rises.
+$underrunEvents = ([regex]::Matches($stdout, 'Underrun:\s*counted\s*(\d+)')).Count
 $panicked = ($stderr -match 'panicked at') -or ($stderr -match 'RUST_BACKTRACE')
 
 # linear fit slope (MB per minute) over the samples
@@ -253,6 +262,8 @@ $result = [ordered]@{
     slopeMbPerMin  = $slopeMbPerMin
     memTrendOk     = $memTrendOk
     underruns      = $underruns
+    underrunsRaw   = $underrunsRaw
+    underrunsSuppressed = $underrunsSuppressed
     underrunEvents = $underrunEvents
     errors         = $errors
     underrunOk     = $underrunOk

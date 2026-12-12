@@ -116,8 +116,8 @@ pub(crate) type SourceBox = Box<dyn Source>;
 ///
 /// `device`/`mode` decide DSD routing (device caps are probed lazily, only when a
 /// DSD file is opened, so PCM playback never touches the device twice).
-pub(crate) fn real_source(device: DeviceId, mode: OutputMode) -> SourceBox {
-    Box::new(RealSource { device, mode, caps: None })
+pub(crate) fn real_source(device: DeviceId, mode: OutputMode, force_dop: bool) -> SourceBox {
+    Box::new(RealSource { device, mode, force_dop, caps: None })
 }
 
 /// The real [`Source`]: `lyra_decode` for PCM, `lyra_dsd` for DSD, `lyra_library`
@@ -125,6 +125,9 @@ pub(crate) fn real_source(device: DeviceId, mode: OutputMode) -> SourceBox {
 struct RealSource {
     device: DeviceId,
     mode: OutputMode,
+    /// Force DoP delivery for DSD even when the device does not advertise it
+    /// (EngineConfig::force_dop, H-DoP). Default false.
+    force_dop: bool,
     /// Cached device capabilities for DSD routing, probed at most once per engine
     /// (ADR-017 fix 3). `None` until the first DSD load, and cleared on device-lost.
     caps: Option<lyra_core::DeviceCaps>,
@@ -259,7 +262,7 @@ impl RealSource {
             return Err(LyraError::Decode("DSD reader returned a non-DSD spec".into()));
         };
         let caps = self.caps();
-        let delivery = match choose_dsd_delivery(&caps, self.mode) {
+        let delivery = match choose_dsd_delivery(&caps, self.mode, self.force_dop) {
             DsdDelivery::ToPcm => Delivery::DsdToPcm(DsdToPcm::new(dsd, TargetRate::Pcm176_4)?),
             DsdDelivery::Dop => Delivery::Dop { packer: DopPacker::new(dsd), word_spec: dop_word_spec(dsd) },
             DsdDelivery::Native => {
@@ -275,7 +278,7 @@ impl RealSource {
     /// The device spec and processed flag a DSD source would take, without opening.
     fn dsd_target(&mut self, dsd: DsdSpec) -> Result<(StreamSpec, bool)> {
         let caps = self.caps();
-        match choose_dsd_delivery(&caps, self.mode) {
+        match choose_dsd_delivery(&caps, self.mode, self.force_dop) {
             DsdDelivery::ToPcm => {
                 let conv = DsdToPcm::new(dsd, TargetRate::Pcm176_4)?;
                 Ok((StreamSpec::Pcm(conv.out_spec()), true))

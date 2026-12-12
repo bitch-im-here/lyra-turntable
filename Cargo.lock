@@ -2603,6 +2603,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lyra-fuzz"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "lyra-core",
+ "lyra-dsd",
+ "lyra-library",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "lyra-library"
 version = "0.1.0"
 dependencies = [
@@ -2652,6 +2663,7 @@ dependencies = [
  "lyra-decode",
  "lyra-dsd",
  "lyra-library",
+ "lyra-output",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -59,6 +59,36 @@ from it (see CLAUDE.md, "Log every error").
   `eq_on_flat_differs_only_at_dither_level`, `set_eq_live_emits_format_changed` (lyra-engine),
   `lyra-eq` 22 unit tests, `eq-dsp`/`equalizer` UI tests; `target/cc-runs/feat-eq-quality-001/`.
 
+## 2026-12-13 - Walkman benchmark saw 9 "file not found" errors — Start-Process quoting bug, again
+- **Symptom:** the first Walkman WASAPI run (hw-001) reported a **9-entry queue**, **9
+  i/o errors** and no `Format:` line for a single FLAC file; start latency and the
+  bit-perfect flag came back null/unknown.
+- **Root cause:** same class of bug as the CPU-loader entry below. `walkman_bench.ps1`
+  called `Start-Process -FilePath lyra-play -ArgumentList @('--device',$id,...,$path)`.
+  PowerShell 5.1 `Start-Process` does **not** quote array elements that contain spaces,
+  so the path `...\2008-01-25 - The Legend Original Soundtrack Vol.2\...` was split on
+  every space into nine bogus "files", each of which failed to open. The device was
+  fine; the harness mis-invoked it. Found by reading the raw log `wm_flac16.log`
+  (`Queue (9 entries): [0] C:\...\2008-01-25  [1] -  [2] The ...`).
+- **Fix:** build one **quoted command-line string** instead of an array
+  (`"--device `"$Device`" --max-seconds N `"$path`""`) for both the per-format run and
+  the seek/next run; also wrapped the live log read in try/catch. File:
+  `tools/cc/walkman_bench.ps1`. Re-verified: single-entry queue, `Format: ... [bit-perfect]`,
+  0 errors; full 4-format run then produced clean numbers (see
+  `docs/benchmarks/2026-12-13-hardware.md`).
+- **Alternatives considered:** space-free temp copies of the sources (wasteful, and the
+  corpus is read-only); a `.NET` `ProcessStartInfo.ArgumentList` (not available in the
+  PS 5.1 / .NET Framework 4.x used here).
+- **Strengths:** one quoted string is explicit and matches how the shell would see it.
+- **Weaknesses / trade-offs:** still manual quoting; a path containing a literal `"`
+  would need escaping (none in this corpus).
+- **Lessons:** this is now the **third** time this exact `Start-Process` quoting bug has
+  bitten a harness script (CPU loaders, and the earlier `p8_perf`/`p8_soak` path sites).
+  New PowerShell harness code must never pass space-bearing args via the array form —
+  prefer a single quoted command line, or space-free paths. Worth a lint/grep check.
+- **Evidence:** `target/cc-runs/hw-001/logs/wm_flac16.log` (before), `walkman.json` (after),
+  `docs/benchmarks/2026-12-13-hardware.md`.
+
 ## 2026-12-13 - CPU loaders never started (Start-Process didn't quote `node -e`) — the stress wasn't stressing
 - **Symptom:** during the overnight `long-tests-001` CPU-stress run, a check showed **0**
   `node` busy-loop processes even though the script logged "15 loaders" — so the "under CPU

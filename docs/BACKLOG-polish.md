@@ -167,3 +167,11 @@ The Equalizer (Phase A, ADR-018) is implemented, tested and documented. Parked i
 | E4 | Target-curve overlay (Harman) in parametric | The design floated drawing the Harman target behind the response; not implemented. |
 | E5 | Mid-track DSD EQ toggle | Enabling/disabling EQ while a **DSD** track plays reloads the track to re-route DoP↔PCM (a brief gap, playing only). PCM tracks swap the filter bank live with no gap. Acceptable; revisit if DSD+EQ becomes common. |
 | E6 | Bundled AutoEQ index | Deliberately not bundled (licence — ADR-018). If a redistributable measurement set is ever cleared, a compact model→filters index + search could be added behind "Import". |
+
+## Decision 2026-12-13: ASIO deferred (Hoai)
+- [ ] **Real ASIO backend** - deferred. hw-001 proved that forced **DoP over WASAPI exclusive** gives native
+  DSD64 on the Sony NW-A55 (Sony driver 8.0.5.3526; screen showed "USB DAC - DSD 2.8 MHz"), so ASIO is not
+  needed for native DSD on that DAC. ASIO would add raw native DSD and higher DSD rates; effort ~2-4 days,
+  needs LLVM/libclang and the Steinberg ASIO SDK (licence). Plan: `docs/benchmarks/2026-12-13-hardware.md` Part 4.
+- [ ] **Per-device DSD delivery setting** (Convert to PCM / DoP / ASIO later) with a safe "Test DoP" flow -
+  design `design-003` waiting for approval; needed because Windows cannot detect DoP support.

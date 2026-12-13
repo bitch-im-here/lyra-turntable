@@ -8,10 +8,11 @@ design + stress tests (CLAUDE.md "Definition of done").
 
 | Feature | State |
 |---|---|
-| Equalizer (graphic + parametric, AutoEQ import) | Phase A implemented on `feat/eq-quality`; catching up to the latest design (VU meters + Now playing card) and the strict UI test gate before merge |
-| Real audio quality detection (track + library scan) | Design approved; implementation next on `feat/eq-quality` |
-| Per-device DSD delivery (PCM / DoP + safe "Test DoP") | Design approved 2026-12-13 with the controller's defaults; implementing |
-| VU meters + "Now playing" card on the deck side | Design approved; implementing (live meters, can be turned off) |
+| Equalizer (graphic + parametric, AutoEQ import) | **Done** — merged to main 2026-12-13 (UI gate passed after 2 review rounds) |
+| VU meters + "Now playing" card on the deck side | **Done** — merged 2026-12-13; live needles on real music still to be checked on hardware (BACKLOG U2) |
+| Per-device DSD delivery (PCM / DoP + safe "Test DoP") | **Done** — merged 2026-12-13; real Test DoP on the Walkman still to be checked (BACKLOG U1). Settings stays a modal until the feature menu is chosen (U4) |
+| Real audio quality detection (track + library scan) | Next: analysis engine first; UI waits for Hoai to pick the chart (design-005) |
+| Feature menu (header / bottom dock / side rail) + better quality charts | Designing (design-005) |
 
 ## Next (design first, then build) — chosen by Hoai 2026-12-13
 1. **ReplayGain** (track / album), preferably applied as device volume so samples stay untouched.
@@ -21,7 +22,7 @@ design + stress tests (CLAUDE.md "Definition of done").
 4. **Album library** (cover grid, filters by format/resolution, "Hi-Res" group, artist/composer views),
    building on the Library mode of the quality scan.
 
-Designs: `target/cc-runs/design-004` (canvas rows "Next features" / "Library"), awaiting approval.
+Designs: `target/cc-runs/design-004` (canvas rows "Next features" / "Library") — **approved by Hoai 2026-12-13**.
 Decisions by Hoai (2026-12-13):
 - **ReplayGain = option C:** gain/peak stored in Lyra's library; "Write tags to files…" is a
   separate action with confirmation. Default never touches the audio files (CLAUDE.md rule).

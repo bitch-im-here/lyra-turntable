@@ -2603,6 +2603,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lyra-eq"
+version = "0.1.0"
+dependencies = [
+ "lyra-core",
+]
+
+[[package]]
 name = "lyra-fuzz"
 version = "0.1.0"
 dependencies = [

@@ -91,10 +91,37 @@ test.describe("feat-ui-002 screens", () => {
     await page.getByLabel(/enable eq/i).check({ force: true });
     await page.getByRole("tab", { name: "Parametric" }).dispatchEvent("click");
     await expect(page.getByRole("heading", { name: "Parametric EQ" })).toBeVisible();
+    // Seed 5 filters like the design so the curve is shaped, not flat.
+    const specs = [
+      { type: "Low shelf", freq: 80, gain: 4.5, q: 0.7 },
+      { type: "Peak", freq: 220, gain: -3, q: 1.4 },
+      { type: "Peak", freq: 1200, gain: 2, q: 1 },
+      { type: "Peak", freq: 3500, gain: -2.5, q: 2 },
+      { type: "High shelf", freq: 9000, gain: 3.5, q: 0.7 },
+    ];
     const add = page.locator(".eq-filters > button.eq-btn");
-    await add.dispatchEvent("click");
-    await add.dispatchEvent("click");
-    await expect(page.locator(".eq-filters tbody tr")).toHaveCount(2);
+    for (let i = 0; i < specs.length; i++) await add.dispatchEvent("click");
+    const rows = page.locator(".eq-filters tbody tr");
+    await expect(rows).toHaveCount(5);
+    for (let i = 0; i < specs.length; i++) {
+      const s = specs[i];
+      const row = rows.nth(i);
+      await row.locator(".dd-btn").dispatchEvent("click");
+      await page.getByRole("option", { name: s.type, exact: true }).click();
+      await row.getByLabel(`Freq ${i + 1}`, { exact: true }).fill(String(s.freq));
+      await row.getByLabel(`Gain ${i + 1}`, { exact: true }).fill(String(s.gain));
+      await row.getByLabel(`Q ${i + 1}`, { exact: true }).fill(String(s.q));
+    }
+    // curve nodes present (5 coloured nodes)
+    await expect(page.locator(".eq-curve circle")).toHaveCount(5);
+    // geometry guard: no filters-table column clipped (every header cell's right
+    // edge is within the table's right edge).
+    const clip = await page.evaluate(() => {
+      const table = document.querySelector(".eq-filters table")!.getBoundingClientRect();
+      const ths = [...document.querySelectorAll(".eq-filters thead th")];
+      return ths.filter((th) => th.getBoundingClientRect().right > table.right + 1).length;
+    });
+    expect(clip, "no filters-table column may be clipped").toBe(0);
     await page.screenshot({ path: `${SHOTS}/eq-parametric-impl.png` });
   });
 

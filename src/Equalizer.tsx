@@ -46,6 +46,14 @@ const dbOfY = (y: number) => ((CURVE_H / 2 - y) / (CURVE_H / 2 - 10)) * DB_RANGE
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const NODE_COLORS = ["#9c2f22", "#2f6b3a", "#9c6a1e", "#3a6ea5", "#7a4fa0", "#b5661f", "#4a7a7a"];
 
+// A new filter lands on the next free spread band (not all on 1000 Hz), so adding
+// several filters fans them across the spectrum like the design.
+const SPREAD_FREQS = [80, 220, 500, 1200, 3500, 9000, 150];
+function nextFilterFreq(filters: { freq: number }[]): number {
+  const used = new Set(filters.map((f) => Math.round(f.freq)));
+  return SPREAD_FREQS.find((f) => !used.has(f)) ?? 1000;
+}
+
 const FILTER_TYPES: { value: FilterType; label: string }[] = [
   { value: "peak", label: "Peak" },
   { value: "lowShelf", label: "Low shelf" },
@@ -312,6 +320,9 @@ export function Equalizer({
           <div className="eq-param">
             <div className="eq-filters">
               <table>
+                <colgroup>
+                  <col className="c-num" /><col className="c-type" /><col className="c-n" /><col className="c-n" /><col className="c-n" /><col className="c-on" /><col className="c-del" />
+                </colgroup>
                 <thead><tr><th>#</th><th>{S.eqType}</th><th>{S.eqFreq}</th><th>{S.eqGain}</th><th>Q</th><th>{S.eqOnCol}</th><th /></tr></thead>
                 <tbody>
                   {config.filters.map((flt, i) => (
@@ -323,14 +334,17 @@ export function Equalizer({
                       <td><input className="eq-num" type="number" value={Math.round(flt.freq)} min={20} max={20000} onChange={(e) => setFilter(i, { freq: +e.target.value })} aria-label={`${S.eqFreq} ${i + 1}`} /></td>
                       <td><input className="eq-num" type="number" step="0.5" value={flt.gainDb} onChange={(e) => setFilter(i, { gainDb: +e.target.value })} aria-label={`${S.eqGain} ${i + 1}`} /></td>
                       <td><input className="eq-num" type="number" step="0.1" value={flt.q} min={0.1} max={12} onChange={(e) => setFilter(i, { q: +e.target.value })} aria-label={`Q ${i + 1}`} /></td>
-                      <td><input type="checkbox" checked={flt.enabled} onChange={(e) => setFilter(i, { enabled: e.target.checked })} aria-label={`${S.eqOnCol} ${i + 1}`} /></td>
+                      <td><button type="button" className={"eq-on-dot" + (flt.enabled ? " on" : "")}
+                        style={{ borderColor: NODE_COLORS[i % NODE_COLORS.length], background: flt.enabled ? NODE_COLORS[i % NODE_COLORS.length] : "transparent" }}
+                        aria-label={`${S.eqOnCol} ${i + 1}`} aria-pressed={flt.enabled}
+                        onClick={(e) => { e.stopPropagation(); setFilter(i, { enabled: !flt.enabled }); }} /></td>
                       <td><button className="eq-del" aria-label={`${S.eqRemoveFilter} ${i + 1}`} onClick={(e) => { e.stopPropagation(); set({ filters: config.filters.filter((_, k) => k !== i), preset: "custom" }); }}>×</button></td>
                     </tr>
                   ))}
                   {config.filters.length === 0 && <tr><td colSpan={7} className="eq-empty">{S.eqNoFilters}</td></tr>}
                 </tbody>
               </table>
-              <button className="eq-btn" onClick={() => { set({ filters: [...config.filters, { kind: "peak", freq: 1000, gainDb: 0, q: 1, enabled: true }], preset: "custom" }); setSelFilter(config.filters.length); }}>＋ {S.eqAddFilter}</button>
+              <button className="eq-btn" onClick={() => { set({ filters: [...config.filters, { kind: "peak", freq: nextFilterFreq(config.filters), gainDb: 0, q: 1, enabled: true }], preset: "custom" }); setSelFilter(config.filters.length); }}>＋ {S.eqAddFilter}</button>
             </div>
             <div className="eq-autoeq">
               <h3>{S.eqAutoEqTitle}</h3>

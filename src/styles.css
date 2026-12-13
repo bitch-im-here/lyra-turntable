@@ -230,9 +230,13 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-knob { position: absolute; left: 50%; transform: translate(-50%, -50%); width: 26px; height: 16px; border-radius: 4px; background: linear-gradient(180deg, #3a3632, #211e1b); box-shadow: 0 2px 3px rgba(0,0,0,.4); border-top: 1px solid #6b655d; pointer-events: none; }
 .eq-knob::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 2px; background: #f2a33a; border-radius: 1px; }
 .eq-fl { font: 9.5px "DM Mono", monospace; color: #6b6258; }
-.eq-param { display: grid; grid-template-columns: 1fr 300px; gap: 16px; }
+/* Stack the filters table (full panel width) above the AutoEQ card so no column
+   is clipped in the docked panel. */
+.eq-param { display: flex; flex-direction: column; gap: 12px; }
 .eq-filters, .eq-autoeq { background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 12px 14px; }
-.eq-filters table { width: 100%; border-collapse: collapse; font: 12px "DM Mono", monospace; }
+.eq-filters table { width: 100%; border-collapse: collapse; font: 12px "DM Mono", monospace; table-layout: fixed; }
+.eq-filters col.c-num { width: 30px; } .eq-filters col.c-type { width: auto; } .eq-filters col.c-n { width: 62px; } .eq-filters col.c-on { width: 28px; } .eq-filters col.c-del { width: 26px; }
+.eq-on-dot { width: 15px; height: 15px; border-radius: 50%; border: 2px solid; padding: 0; cursor: pointer; display: inline-block; }
 .eq-filters th { text-align: left; font-weight: 400; color: #8a7f72; border-bottom: 1px solid #d8ccb6; padding: 5px 4px; font-size: 10.5px; text-transform: uppercase; }
 .eq-filters td { padding: 5px 4px; border-bottom: 1px solid #e2d7c3; }
 .eq-filters tr.sel { background: rgba(156,47,34,.08); }
@@ -255,12 +259,14 @@ body.moving, body.moving * { cursor: move !important; }
 
 /* ---- Per-device DSD delivery + Test DoP flow (feat-ui-002, design-003) ---- */
 .dsd-radios { display: flex; flex-direction: column; gap: 9px; }
-.dsd-opt { display: flex; align-items: flex-start; gap: 9px; margin: 0; font: 14px "Newsreader", serif; color: #2a2622; cursor: pointer; }
+/* `.dialog label` forces DM Mono globally; raise specificity so the delivery
+   labels use the serif (design) with only the sub-line / tags in mono. */
+.dialog .dsd-opt, .dsd-opt { display: flex; align-items: flex-start; gap: 9px; margin: 0; font: 15px "Newsreader", serif; color: #2a2622; cursor: pointer; }
 /* Override the global `.dialog input { width:100%; height:38px }` — radios/checkboxes
    must stay their natural small size, not stretch to a full-width 38px box. */
 .dsd-opt input, .dsd-field input[type="checkbox"] { width: auto; height: auto; max-width: 18px; margin-top: 3px; accent-color: #9c2f22; }
 .dsd-opt input:disabled { cursor: not-allowed; }
-.dsd-sub { font-size: 12px; color: #7a6f62; }
+.dsd-sub { font: 12px "DM Mono", monospace; color: #7a6f62; }
 .dsd-tag { font: 11px "DM Mono", monospace; color: #6b6258; margin-left: 2px; }
 .dsd-tag.ok { color: #2f6b3a; }
 .dsd-tag.warn { font-size: 9.5px; color: #855715; background: #f3e2c2; border: 1px solid #d8b878; border-radius: 9px; padding: 1px 7px; }

@@ -1,0 +1,16 @@
+[package]
+name = "lyra-analysis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "S09 — Lyra audio-quality analyzer: STFT spectrogram, cutoff/upsampling, effective bit depth, lossy fingerprints, DR, EBU R128 loudness, true peak, verdict (ADR-019)."
+
+[dependencies]
+lyra-core = { path = "../lyra-core" }
+lyra-decode = { path = "../lyra-decode" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+
+[dev-dependencies]

@@ -12,7 +12,7 @@ design + stress tests (CLAUDE.md "Definition of done").
 | VU meters + "Now playing" card on the deck side | **Done** — merged 2026-12-13; live needles on real music still to be checked on hardware (BACKLOG U2) |
 | Per-device DSD delivery (PCM / DoP + safe "Test DoP") | **Done** — merged 2026-12-13; real Test DoP on the Walkman still to be checked (BACKLOG U1). Settings stays a modal until the feature menu is chosen (U4) |
 | Real audio quality detection (track + library scan) | Next: analysis engine first; UI waits for Hoai to pick the chart (design-005) |
-| Feature menu (header / bottom dock / side rail) + better quality charts | Designing (design-005) |
+| Feature menu (header / bottom dock / side rail) + better quality charts | Design-005 done. **Decision (Hoai 2026-12-13): let the user choose** — implement all options as a setting, default = controller recommendation: per-track chart A1 spectrogram / A2 average spectrum / A3 ruler (default **A2 + A3 summary**), library chart B1 donut / B2 scatter / B3 worst-first list (default **B1 + B3**), menu M1 header bar / M2 bottom dock / M3 side rail (default **M1**). Next after fix-ux-001 merges |
 
 ## Next (design first, then build) — chosen by Hoai 2026-12-13
 1. **ReplayGain** (track / album), preferably applied as device volume so samples stay untouched.

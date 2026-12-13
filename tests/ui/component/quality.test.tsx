@@ -128,11 +128,11 @@ describe("QualityLibrary — scan + progress + donut", () => {
     ];
     await act(async () => { ticks.forEach((t) => h.emit("quality://progress", t)); });
 
-    // donut shows the 2 scanned tracks; legend counts the verdicts
+    // donut + legend from the 2 scanned tracks (center shows the verified-lossless %)
     expect(await screen.findByText(/Scanned 2 files/)).toBeTruthy();
     const donut = document.querySelector("svg.q-donut");
     expect(donut).toBeTruthy();
-    expect(within(donut as unknown as HTMLElement).getByText("2")).toBeTruthy();
+    expect(within(donut as unknown as HTMLElement).getByText("50%")).toBeTruthy(); // 1 of 2 genuine
     // worst-first list has the album (flagged 1/2)
     expect(screen.getByText("Album A")).toBeTruthy();
   });

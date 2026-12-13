@@ -462,6 +462,18 @@ body.moving, body.moving * { cursor: move !important; }
 .featmenu-m1 { display: flex; min-width: 0; overflow: hidden; }
 .featmenu-m1 .featmenu-inner { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
 @media (max-width: 1060px) { .featmenu-m1 .featmenu-label { display: none; } }
+/* Very narrow: tighten the 8 icons so File + menu + window controls all fit the
+   title bar (R19 — the close button must stay inside the window). */
+@media (max-width: 820px) {
+  .titlebar .featmenu-m1 .featmenu-btn { padding: 0 3px; }
+  .titlebar .featmenu-m1 .featmenu-icon { width: 17px; height: 17px; }
+  .titlebar { gap: 5px; padding: 0 4px 0 8px; }
+}
+@media (max-width: 560px) {
+  .titlebar .featmenu-m1 .featmenu-btn { padding: 0 2px; }
+  .titlebar .featmenu-m1 .featmenu-icon { width: 15px; height: 15px; }
+  .titlebar .status { display: none; }   /* make room; status is also in the deck column */
+}
 
 /* M2 — bottom dock (engraved hardware buttons) */
 .featmenu-m2 { position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 50;
@@ -483,13 +495,23 @@ body.moving, body.moving * { cursor: move !important; }
 .featmenu-m3 .featmenu-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* ---- right-column feature panels ---- */
-.rightpanel { grid-column: 3; min-width: 0; height: 100%; display: flex; align-self: stretch; }
-.shell.feature { grid-template-columns: minmax(0, 1fr) 24px clamp(340px, 40vw, 480px); }
-@media (min-width: 1400px) {
-  .shell.feature { grid-template-columns: minmax(0, 640px) 24px clamp(380px, 32vw, 520px); justify-content: center; }
+.rightpanel { grid-column: 3; min-width: 0; min-height: 0; height: 100%; display: flex; align-self: stretch; }
+/* Bound the single grid row to the frame height so the LEFT column never grows with
+   the right panel's content (R11): the panel scrolls inside itself; the deck column
+   is exactly the frame height and never crops the VU at the top or scrolls. */
+.shell.feature { grid-template-columns: minmax(0, 1fr) 24px clamp(340px, 40vw, 460px); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+.shell.feature > .deck { min-height: 0; }
+/* Cap the deck column and centre the deck+panel group from mid widths up, so the gap
+   between the deck and the panel stays ~24 px (no empty band in the middle, R8); the
+   spare width becomes side breathing room around the focal group. */
+@media (min-width: 1180px) {
+  .shell.feature { grid-template-columns: minmax(0, 560px) 24px clamp(380px, 34vw, 500px); justify-content: center; }
+}
+@media (min-width: 1700px) {
+  .shell.feature { grid-template-columns: minmax(0, 620px) 24px clamp(440px, 30vw, 560px); }
 }
 @media (max-width: 720px) {
-  .shell.feature { grid-template-columns: 1fr; grid-auto-rows: min-content; align-content: start; overflow-y: auto; }
+  .shell.feature { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: min-content; align-content: start; overflow-y: auto; }
   .shell.feature > .rightpanel { grid-column: 1 / -1; align-self: start; }
   .shell.feature > .deck { max-height: 36vh; }
 }
@@ -564,6 +586,27 @@ body.moving, body.moving * { cursor: move !important; }
 .q-bar-empty { position: absolute; top: 0; bottom: 0; background-image: repeating-linear-gradient(45deg, #d8c9ad 0 4px, #e9ddc5 4px 8px); }
 .q-bar-tick { position: absolute; top: -1px; bottom: -1px; width: 2px; background: #9c2f22; }
 
+/* per-track header with the verdict pill (design-005) */
+.q-track-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.q-track-head-main { min-width: 0; }
+.q-verdict-pill { flex: none; align-self: flex-start; color: #fff; font: 600 12px "DM Mono", monospace; padding: 5px 11px; border-radius: 14px; white-space: nowrap; box-shadow: 0 2px 5px rgba(0,0,0,.18); }
+
+/* declared (tags) vs detected (signal) */
+.q-decldet { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.q-decldet-card { display: flex; flex-direction: column; gap: 2px; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 9px 11px; min-width: 0; }
+.q-decldet-card.det.ok { border-color: #bcd6bb; background: #eef4ec; }
+.q-decldet-card.det.warn { border-color: #e0b06a; background: #fbeede; }
+.q-decldet-k { font: 9.5px "DM Mono", monospace; text-transform: uppercase; color: #8a7f72; }
+.q-decldet-v { font: 600 15px "Newsreader", serif; color: #2a2622; }
+.q-decldet-card.det.warn .q-decldet-v { color: #9c6a1e; }
+.q-decldet-sub { font: 11px "DM Mono", monospace; color: #7a6f62; }
+@media (max-width: 420px) { .q-decldet { grid-template-columns: 1fr; } }
+
+/* colored rulers */
+.q-bar-fill.bw { background: linear-gradient(90deg, #9c2f22, #c2502f); }
+.q-bar-fill.bd { background: linear-gradient(90deg, #2f5e8a, #4f82b0); }
+.q-ruler-scale { display: flex; justify-content: space-between; font: 9px "DM Mono", monospace; color: #8a7f72; margin: -3px 0 2px 82px; }
+
 .q-hero { background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 8px; }
 .q-hero-note { margin: 4px 2px; }
 .q-spectrum, .q-spectrogram, .q-scatter, .q-donut { width: 100%; height: auto; display: block; }
@@ -597,8 +640,8 @@ body.moving, body.moving * { cursor: move !important; }
 .q-progress-txt { display: block; margin-top: 4px; font: 11px "DM Mono", monospace; color: #6b6258; }
 .q-headline { display: flex; align-items: center; gap: 14px; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 10px 12px; flex-wrap: wrap; }
 .q-donut { width: 140px; height: 140px; flex: none; }
-.q-donut-n { font: 700 22px "DM Mono", monospace; fill: #2a2622; }
-.q-donut-l { font: 10px "DM Mono", monospace; fill: #8a7f72; }
+.q-donut-n { font: 700 21px "DM Mono", monospace; fill: #2a2622; }
+.q-donut-l { font: 8px "DM Mono", monospace; fill: #8a7f72; }
 .q-legend { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 4px; }
 .q-legend li { display: flex; align-items: center; gap: 7px; font: 12px "DM Mono", monospace; color: #5a5147; }
 .q-legend-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
@@ -626,6 +669,29 @@ body.moving, body.moving * { cursor: move !important; }
 /* floating toast when a feature panel (not the playlist card) is up */
 .toast-float { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 70; }
 .dlg-body { margin: 0; font: 13px "Newsreader", serif; color: #5a5147; }
+
+/* ---- rich empty states (R8: fill the space with something useful) ---- */
+/* Quality panel, nothing playing */
+.q-empty-rich { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 22px 18px; background: #faf3e4; border: 1px solid #e6dcc5; border-radius: 10px; }
+.q-empty-ico { color: #9c6a1e; }
+.q-empty-h { margin: 0; font: 600 18px "Newsreader", serif; color: #2a2622; }
+.q-empty-rich p { margin: 0; font: 13.5px "Newsreader", serif; color: #5a5147; max-width: 34ch; }
+.q-empty-list { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 32ch; }
+.q-empty-list li { font: 12px "DM Mono", monospace; color: #6b6258; background: #fffaf0; border: 1px solid #e2d7c3; border-radius: 6px; padding: 7px 10px; text-align: left; }
+.q-empty-list li b { color: #2a2622; }
+.q-empty-rich .q-scan-btn { margin-top: 4px; }
+
+/* Playlist panel, empty: a real drop zone + actions */
+.empty-rich { display: flex; flex-direction: column; gap: 14px; padding: 8px 2px; }
+.empty-drop { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 26px 14px; color: #9c6a1e;
+  border: 2px dashed #d8b878; border-radius: 12px; background: #fbf4e4; }
+.empty-drop p { margin: 0; font: 13.5px "Newsreader", serif; color: #6b6258; }
+.empty-actions { display: flex; flex-direction: column; gap: 8px; }
+.empty-btn { height: 38px; border-radius: 7px; font: 13px "DM Mono", monospace; background: #9c2f22; color: #fff; border: 0; cursor: pointer; }
+.empty-btn:hover { background: #7f251b; }
+.empty-btn.ghost { background: #fffaf0; color: #2a2622; border: 1px solid #c9bda7; }
+.empty-btn.ghost:hover { background: #2a2622; color: #f3ead9; }
+.empty-hint { margin: 2px 0 0; font: 12px "DM Mono", monospace; font-style: normal; color: #8a7f72; text-align: center; }
 
 /* Short windows: with R19's 40px title bar eating into the height, shrink the deck
    art a touch more so the left column (VU + deck + now-playing card) scales to fit

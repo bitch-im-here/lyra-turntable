@@ -597,7 +597,7 @@ export default function App() {
         onAppearanceChange={changeAppearance}
       />
     ) : activePanel === "quality" ? (
-      <QualityTrack trackPath={trackPath} trackLabel={trackLabel} chart={appearance.trackChart} />
+      <QualityTrack trackPath={trackPath} trackLabel={trackLabel} chart={appearance.trackChart} onOpenLibrary={() => setActivePanel("library")} />
     ) : activePanel === "library" ? (
       <QualityLibrary chart={appearance.libChart} />
     ) : csFeat && csFeat.comingSoon ? (
@@ -765,9 +765,17 @@ export default function App() {
             ))}
           </ol>
         ) : (
-          <div className="empty">
-            <p>Playlist is empty.</p>
-            <p>Drop music files or folders onto the window, or use <b>File → Add files…</b></p>
+          <div className="empty empty-rich">
+            <div className="empty-drop" aria-hidden>
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12M7 11l5 5 5-5M5 20h14" /></svg>
+              <p>Drop music files or folders here</p>
+            </div>
+            <div className="empty-actions">
+              <button type="button" className="empty-btn" onClick={actions.addFiles}>Add files…</button>
+              <button type="button" className="empty-btn" onClick={actions.addFolder}>Add folder…</button>
+              <button type="button" className="empty-btn ghost" onClick={actions.loadPlaylist}>Open playlist…</button>
+            </div>
+            <p className="empty-hint">Tip: use the <b>Quality</b> and <b>Library</b> features to check what's inside your files.</p>
           </div>
         )}
         </>)}

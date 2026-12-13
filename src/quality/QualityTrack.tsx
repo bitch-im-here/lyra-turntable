@@ -6,18 +6,21 @@
 
 import { useEffect } from "react";
 import { useTrackAnalysis } from "./useQuality";
-import { RulerSummary, SpectrumCurve, SpectrogramChart } from "./charts";
+import { RulerSummary, SpectrumCurve, SpectrogramChart, DeclaredVsDetected } from "./charts";
 import { khz, verdictMeta } from "./types";
+import { MenuIcon } from "../menu/icons";
 import type { TrackChart } from "../appearance";
 
 export function QualityTrack({
   trackPath,
   trackLabel,
   chart,
+  onOpenLibrary,
 }: {
   trackPath: string | null;
   trackLabel: string | null;
   chart: TrackChart;
+  onOpenLibrary?: () => void;
 }) {
   const { analysis, loading, error, analyze, clear } = useTrackAnalysis();
 
@@ -32,17 +35,34 @@ export function QualityTrack({
 
   return (
     <section className="featpanel q-track" aria-label="Audio quality">
-      <header className="featpanel-head">
-        <p className="kicker">Audio quality</p>
-        <h1 className="featpanel-title" title={trackLabel ?? undefined}>
-          {trackLabel || (trackPath ? "Analyzing…" : "Nothing playing")}
-        </h1>
+      <header className="featpanel-head q-track-head">
+        <div className="q-track-head-main">
+          <p className="kicker">Audio quality · this track</p>
+          <h1 className="featpanel-title" title={trackLabel ?? undefined}>
+            {trackLabel || (trackPath ? "Analyzing…" : "Nothing playing")}
+          </h1>
+        </div>
+        {a && meta && (
+          <span className="q-verdict-pill" style={{ background: meta.color }} title={`${Math.round(a.verdictConfidence * 100)}% confidence`}>
+            {meta.label}
+          </span>
+        )}
       </header>
 
       {!trackPath && (
-        <div className="q-empty">
-          <p>Play a track to see its quality analysis.</p>
-          <p className="hint">Analysis is read-only — your audio files are never changed.</p>
+        <div className="q-empty q-empty-rich">
+          <span className="q-empty-ico"><MenuIcon name="quality" size={40} /></span>
+          <h2 className="q-empty-h">See the real quality of your music</h2>
+          <p>Play a track to analyze it — or scan your whole library to find what's really inside the files.</p>
+          <ul className="q-empty-list">
+            <li><b>Upsampling</b> — "hi-res" that is really CD-quality inside</li>
+            <li><b>Lossy transcode</b> — MP3/AAC re-wrapped as FLAC</li>
+            <li><b>Bit-padding</b> — 16-bit content in a 24-bit file</li>
+          </ul>
+          {onOpenLibrary && (
+            <button type="button" className="q-scan-btn" onClick={onOpenLibrary}>Scan library…</button>
+          )}
+          <p className="hint">Read-only — your audio files are never changed.</p>
         </div>
       )}
 
@@ -53,6 +73,9 @@ export function QualityTrack({
           {loading && !a && <div className="q-loading">Analyzing the first 30 seconds…</div>}
           {a && (
             <>
+              {/* Declared (tags) vs Detected (signal) — the hero insight */}
+              <DeclaredVsDetected a={a} />
+
               {/* A3 ruler summary — always visible */}
               <RulerSummary a={a} />
 
@@ -68,21 +91,14 @@ export function QualityTrack({
                 )}
               </div>
 
-              {/* Verdict + confidence */}
-              <div className="q-verdict" style={{ borderColor: meta?.color }}>
-                <span className="q-verdict-dot" style={{ background: meta?.color }} />
-                <span className="q-verdict-label">{meta?.label}</span>
-                <span className="q-verdict-conf">{Math.round(a.verdictConfidence * 100)}% confidence</span>
-              </div>
-
               {/* Key metrics grid */}
               <div className="q-metrics">
-                <Metric k="Format" v={`${a.codec.toUpperCase()} · ${a.sampleRate / 1000} kHz · ${a.declaredBits || "float"}${a.declaredBits ? "-bit" : ""}`} />
-                <Metric k="Content to" v={`${khz(a.cutoffHz)}Hz of ${khz(a.nyquistHz)}Hz`} />
-                <Metric k="Effective bits" v={a.effectiveBits != null ? `${a.effectiveBits}` : "—"} />
-                <Metric k="Dynamic range" v={a.dr != null ? `${a.dr.toFixed(1)} dB` : "—"} />
-                <Metric k="Loudness" v={a.integratedLufs != null ? `${a.integratedLufs.toFixed(1)} LUFS` : "—"} />
+                <Metric k="Dynamic range" v={a.dr != null ? `DR${Math.round(a.dr)} · ${a.dr.toFixed(1)} dB` : "—"} />
                 <Metric k="True peak" v={`${a.truePeakDbtp.toFixed(1)} dBTP`} />
+                <Metric k="Loudness" v={a.integratedLufs != null ? `${a.integratedLufs.toFixed(1)} LUFS` : "—"} />
+                <Metric k="Clipped samples" v={`${a.clippedSamples}`} />
+                <Metric k="Codec origin" v={a.lossy.detected ? `lossy (${a.lossy.kind ?? "transcode"})` : "lossless PCM"} />
+                <Metric k="Confidence" v={`${Math.round(a.verdictConfidence * 100)}%`} />
               </div>
 
               {/* How we know */}

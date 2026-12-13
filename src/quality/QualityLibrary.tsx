@@ -115,7 +115,11 @@ export function QualityLibrary({
             <ScatterView rows={scan.rows} />
           ) : (
             <div className="q-headline">
-              <VerdictDonut counts={counts} />
+              <VerdictDonut
+                counts={counts}
+                centerMain={scan.done ? `${Math.round(((counts["genuine"] ?? 0) / scan.done) * 100)}%` : "—"}
+                centerSub="verified lossless"
+              />
               <ul className="q-legend">
                 {VERDICTS.map((m) => (
                   <li key={m.key}>

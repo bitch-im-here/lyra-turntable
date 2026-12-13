@@ -48,6 +48,20 @@ async function windowControlsInTitleBar(page: Page) {
   expect(r.vw - r.closeRight, "close button is near the right edge").toBeLessThan(40);
 }
 
+// R8 (per-column empty-area): in feature mode the horizontal band between the deck
+// column's content and the right panel must not be a big empty gap.
+async function noWideDeckGap(page: Page, where: string) {
+  const gap = await page.evaluate(() => {
+    const panel = document.querySelector(".rightpanel")?.getBoundingClientRect();
+    const rights = [".vu-panel", ".deck-svg", ".np-card"]
+      .map((s) => document.querySelector(s)?.getBoundingClientRect()?.right)
+      .filter((x): x is number => typeof x === "number");
+    if (!panel || !rights.length) return 0;
+    return panel.left - Math.max(...rights); // empty band between deck content and panel
+  });
+  expect(gap, `empty band between the deck and the ${where} panel is too wide`).toBeLessThan(120);
+}
+
 test.describe("menu-001 feature panels — layout matrix", () => {
   for (const s of SIZES) {
     test(`Settings / Quality / Library panels at ${s.name} (${s.width}×${s.height})`, async ({ page }) => {
@@ -63,17 +77,22 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       // Apply / Reset live in a fixed footer, not a scroll area.
       await expect(page.getByRole("button", { name: "Apply" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Reset" })).toBeVisible();
+      // The left column (VU) must never crop when the panel scrolls (R11).
+      await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
+      if (s.width >= 1180) await noWideDeckGap(page, "settings");
 
       // --- Quality panel (real charts from the mocked analysis) ---
       await page.getByRole("button", { name: /Quality/ }).click();
       await expect(page.getByRole("region", { name: "Audio quality" })).toBeVisible();
       await expect(page.locator(".q-ruler")).toBeVisible();
-      await expect(page.locator(".q-verdict")).toBeVisible();
+      await expect(page.locator(".q-verdict-pill")).toBeVisible();
+      await expect(page.locator(".q-decldet")).toBeVisible();
       await windowControlsInTitleBar(page);
       await noHorizontalScroll(page, `quality @ ${s.name}`);
-      await noOverflowBeyondWindow(page, ".featpanel, .q-ruler, .q-metrics, .q-verdict, .q-reason, .q-hero");
-      await fullyVisible(page, ".q-ruler");
+      await noOverflowBeyondWindow(page, ".featpanel, .q-ruler, .q-metrics, .q-decldet, .q-reason, .q-hero");
+      await fullyVisible(page, ".q-ruler, .vu-panel, .np-card");
       await atMostLines(page, ".featpanel-title", 2);
+      if (s.width >= 1180) await noWideDeckGap(page, "quality");
 
       // --- Library panel (empty-state layout) ---
       await page.getByRole("button", { name: /Library/ }).click();
@@ -81,6 +100,7 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       await windowControlsInTitleBar(page);
       await noHorizontalScroll(page, `library @ ${s.name}`);
       await noOverflowBeyondWindow(page, ".featpanel, .q-scanbar, .q-empty");
+      if (s.width >= 1180) await noWideDeckGap(page, "library");
     });
   }
 

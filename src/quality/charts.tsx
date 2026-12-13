@@ -39,7 +39,8 @@ function magma(t: number): string {
 }
 
 // ================================================================= A3 ruler =====
-/** A3 — frequency + bit ruler: filled = real content, hatched = allowed-but-empty. */
+/** A3 — frequency + bit ruler: filled = real content, hatched = allowed-but-empty.
+ *  Bandwidth bar in amber/red, bit-depth bar in blue (design-005 QualityTrack v2). */
 export function RulerSummary({ a }: { a: Analysis }) {
   const bwMax = Math.max(48000, a.nyquistHz, a.cutoffHz);
   const cutPct = clamp(a.cutoffHz / bwMax, 0, 1) * 100;
@@ -54,19 +55,47 @@ export function RulerSummary({ a }: { a: Analysis }) {
       <div className="q-ruler-row">
         <span className="q-ruler-lab">Bandwidth</span>
         <div className="q-bar" title={`content to ${khz(a.cutoffHz)}Hz · source Nyquist ${khz(a.nyquistHz)}Hz`}>
-          <i className="q-bar-fill" style={{ width: `${cutPct}%` }} />
+          <i className="q-bar-fill bw" style={{ width: `${cutPct}%` }} />
           <i className="q-bar-empty" style={{ left: `${cutPct}%`, width: `${Math.max(0, nyqPct - cutPct)}%` }} />
           <span className="q-bar-tick" style={{ left: `${nyqPct}%` }} />
         </div>
         <span className="q-ruler-val">{khz(a.cutoffHz)}Hz</span>
       </div>
+      <div className="q-ruler-scale"><span>0</span><span>real content</span><span>of {khz(a.nyquistHz)}Hz</span></div>
       <div className="q-ruler-row">
         <span className="q-ruler-lab">Bit depth</span>
         <div className="q-bar" title={`effective ${eff} bits of ${a.declaredBits || "float"}`}>
-          <i className="q-bar-fill" style={{ width: `${effPct}%` }} />
+          <i className="q-bar-fill bd" style={{ width: `${effPct}%` }} />
           <i className="q-bar-empty" style={{ left: `${effPct}%`, width: `${Math.max(0, decPct - effPct)}%` }} />
         </div>
         <span className="q-ruler-val">{isFloat ? "float" : `${eff}/${a.declaredBits}`}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Declared (file tags) vs Detected (signal) — the hero upsampling insight. */
+export function DeclaredVsDetected({ a }: { a: Analysis }) {
+  const decBits = a.declaredBits === 0 ? "float" : `${a.declaredBits}-bit`;
+  const effBits = a.effectiveBits == null ? "float" : `${a.effectiveBits}-bit`;
+  const declared = `${decBits} / ${a.sampleRate / 1000} kHz`;
+  // Detected "origin" rate: round the real cutoff to the nearest standard Nyquist.
+  const realK = a.cutoffHz * 2;
+  const origin =
+    realK <= 46000 ? "44.1 kHz" : realK <= 50000 ? "48 kHz" : realK <= 92000 ? "88.2 kHz" : realK <= 100000 ? "96 kHz" : `${Math.round(realK / 1000)} kHz`;
+  const detected = `${effBits} / ${origin} origin`;
+  const genuine = a.verdict === "genuine";
+  return (
+    <div className="q-decldet">
+      <div className="q-decldet-card">
+        <span className="q-decldet-k">Declared (file tags)</span>
+        <span className="q-decldet-v">{declared}</span>
+        <span className="q-decldet-sub">{a.codec.toUpperCase()} · {a.lossy.detected ? "lossy" : "lossless"} container</span>
+      </div>
+      <div className={"q-decldet-card det" + (genuine ? " ok" : " warn")}>
+        <span className="q-decldet-k">Detected (signal)</span>
+        <span className="q-decldet-v">{genuine ? "matches tags" : detected}</span>
+        <span className="q-decldet-sub">{genuine ? "real content fills the container" : "less real data than the tags claim"}</span>
       </div>
     </div>
   );
@@ -195,8 +224,9 @@ export function SpectrogramChart({ a, height = 190 }: { a: Analysis; height?: nu
 // ================================================================ B1 donut ======
 export type VerdictCounts = Record<string, number>;
 
-/** B1 — verdict donut + counts (library headline). */
-export function VerdictDonut({ counts, size = 150 }: { counts: VerdictCounts; size?: number }) {
+/** B1 — verdict donut + counts (library headline). The center shows a headline
+ *  figure (design-005: "67% verified lossless"). */
+export function VerdictDonut({ counts, size = 150, centerMain, centerSub }: { counts: VerdictCounts; size?: number; centerMain?: string; centerSub?: string }) {
   const total = Object.values(counts).reduce((s, n) => s + n, 0);
   const r = size / 2 - 10;
   const cx = size / 2;
@@ -227,8 +257,8 @@ export function VerdictDonut({ counts, size = 150 }: { counts: VerdictCounts; si
     <svg className="q-donut" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="Verdict donut">
       <circle cx={cx} cy={cy} r={r} fill="none" stroke="#e2d7c3" strokeWidth={14} />
       {segs}
-      <text className="q-donut-n" x={cx} y={cy - 2} textAnchor="middle">{total}</text>
-      <text className="q-donut-l" x={cx} y={cy + 14} textAnchor="middle">tracks</text>
+      <text className="q-donut-n" x={cx} y={cy - 2} textAnchor="middle">{centerMain ?? String(total)}</text>
+      <text className="q-donut-l" x={cx} y={cy + 14} textAnchor="middle">{centerSub ?? "tracks"}</text>
     </svg>
   );
 }

@@ -20,6 +20,25 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - Controller review was ignored: resume.ps1 always says "the laptop rebooted"
+- **Symptom:** after reviewing design-004 the controller appended fixes to task.md and ran
+  `tools\cc\resume.ps1`. Claude Code finished in 7 turns, changed nothing, and reported
+  "resumed and verified complete". About 20 minutes were lost before the next check noticed.
+- **Root cause:** `resume.ps1` hard-codes a prompt saying a reboot interrupted the run. The executor
+  reasonably checked that nothing was lost, saw the work complete, and stopped; it never read the
+  review section. The tool was built for one case (reboot) and reused for another (follow-up review).
+- **Fix:** new `tools/cc/continue.ps1` sends a prompt file verbatim to the same session
+  (`claude -p --resume <session>`), writing `result-continue.json`. Reviews are now written as
+  `target/cc-runs/<id>/review-N.md` that start with "CONTROLLER REVIEW … this is NOT a reboot".
+  Controller also checks every 10 minutes and always reports (Hoai's request).
+- **Alternatives considered:** passing `-Note` to resume.ps1 (quoting broke through Start-Process);
+  starting a fresh run (loses the session's context and costs more).
+- **Strengths:** one clear tool per intent; prompt lives in a file, so no quoting problems.
+- **Weaknesses / trade-offs:** two scripts to keep in sync; relies on the session still existing.
+- **Lessons:** a script's built-in prompt is part of its contract; verify the executor actually
+  changed files (timestamps) right after a follow-up, not at the next scheduled check.
+- **Evidence:** design-004 `result-resume.json` (7 turns, no file changes) vs `result-continue.json`.
+
 ## 2026-12-13 - Walkman benchmark saw 9 "file not found" errors — Start-Process quoting bug, again
 - **Symptom:** the first Walkman WASAPI run (hw-001) reported a **9-entry queue**, **9
   i/o errors** and no `Format:` line for a single FLAC file; start latency and the

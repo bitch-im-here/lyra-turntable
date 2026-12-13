@@ -113,6 +113,17 @@ the plan folder `learning_code/lyra-engine` LOG/STATUS/DECISIONS as relevant) an
 The controller verifies and **pushes to GitHub** (`git push` is denied to the executor on purpose,
 so a human-facing check happens before anything leaves the laptop).
 
+### The user's audio files are never changed by default (decision 2026-12-13)
+Every change Lyra makes happens **inside the app by default**: library database, settings,
+playlists, caches. Lyra never modifies a user's original music/audio file (tags, ReplayGain,
+artwork, renames, moves, deletes, re-encodes) unless the user explicitly asks for it **and**
+confirms a prompt that names the files and what will change. Examples:
+- ReplayGain scan stores gain/peak in Lyra's library; a separate "Write tags to files…" action
+  (with a confirmation listing the files) writes `REPLAYGAIN_*` tags. Default = not written.
+- Quality detection, EQ, crossfeed, DSD settings: app-side only.
+Design and implement every feature this way, and test it: an e2e/unit test must prove the
+default path leaves the audio files byte-identical (hash before/after on a test copy).
+
 ## 3. Permissions and limits
 
 Hoai allows everything on this laptop that is needed to finish Lyra: building, running tests,

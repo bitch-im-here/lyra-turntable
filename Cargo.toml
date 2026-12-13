@@ -9,6 +9,7 @@ members = [
     "crates/lyra-output",
     "crates/lyra-engine",
     "crates/lyra-library",
+    "crates/lyra-analysis",
     "crates/lyra-plugin",
     "tools/lyra-probe",
     "tools/lyra-play",

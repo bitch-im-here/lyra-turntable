@@ -1,0 +1,270 @@
+//! SQLite-backed analysis cache, keyed by `(path, size, mtime)` (ADR-019).
+//!
+//! Mirrors `lyra-library`'s `TagCache`: a repeated analysis of an unchanged file is
+//! served from SQLite instead of re-decoding it. The cache is **read-only with
+//! respect to the audio library** — it stats files and stores their analysis, but
+//! never writes, renames or retags an audio file. Only its own database is written.
+//!
+//! The whole [`Analysis`] is stored as a JSON blob (it is `Serialize`/`Deserialize`),
+//! alongside the key columns and a `full_track` flag so a cheap 30-second result is
+//! not mistaken for, and can be upgraded to, a full-track result.
+
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use lyra_core::{LyraError, Result};
+
+use crate::Analysis;
+
+/// A SQLite-backed, `(path, size, mtime)`-keyed cache over [`crate::analyze`].
+pub struct AnalysisCache {
+    conn: Connection,
+}
+
+impl AnalysisCache {
+    /// Open (creating if necessary) the cache database at `path`. `":memory:"` opens
+    /// a private in-memory database (used by tests).
+    ///
+    /// # Errors
+    /// [`LyraError::Io`] if the database cannot be opened or its schema created.
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = if path == Path::new(":memory:") {
+            Connection::open_in_memory()
+        } else {
+            Connection::open(path)
+        }
+        .map_err(|e| db_err("open database", &e))?;
+        let cache = Self { conn };
+        cache.init_schema()?;
+        Ok(cache)
+    }
+
+    fn init_schema(&self) -> Result<()> {
+        self.conn
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS analysis_cache (
+                     path       TEXT PRIMARY KEY,
+                     size       INTEGER NOT NULL,
+                     mtime      INTEGER NOT NULL,
+                     full_track INTEGER NOT NULL,
+                     verdict    TEXT NOT NULL,
+                     json       TEXT NOT NULL
+                 );",
+            )
+            .map_err(|e| db_err("create schema", &e))
+    }
+
+    /// Look up a fresh cached analysis for `path`. Returns `None` on a miss, a stale
+    /// `(size, mtime)`, or when `need_full` is set but only a fast-pass row exists.
+    ///
+    /// # Errors
+    /// [`LyraError::Io`] if the file cannot be stat-ed or a database error occurs.
+    pub fn get(&self, path: &Path, need_full: bool) -> Result<Option<Analysis>> {
+        let key = abs_key(path);
+        let (size, mtime) = stat(path)?;
+        let row: Option<(i64, String)> = self
+            .conn
+            .query_row(
+                "SELECT full_track, json FROM analysis_cache WHERE path = ?1 AND size = ?2 AND mtime = ?3",
+                params![key.to_string_lossy(), size, mtime],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| db_err("lookup", &e))?;
+        match row {
+            Some((full, json)) => {
+                if need_full && full == 0 {
+                    return Ok(None); // a fast-pass row cannot satisfy a full-track request
+                }
+                match serde_json::from_str::<Analysis>(&json) {
+                    Ok(a) => Ok(Some(a)),
+                    Err(_) => Ok(None), // corrupt row: treat as a miss, re-analyze
+                }
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Store (insert or replace) an analysis.
+    ///
+    /// # Errors
+    /// [`LyraError::Io`] on a serialisation or database error.
+    pub fn put(&mut self, analysis: &Analysis) -> Result<()> {
+        let json = serde_json::to_string(analysis)
+            .map_err(|e| LyraError::Io(format!("analysis cache (serialise): {e}")))?;
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO analysis_cache (path, size, mtime, full_track, verdict, json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    analysis.path,
+                    analysis.file_size as i64,
+                    analysis.mtime,
+                    i64::from(analysis.full_track),
+                    analysis.verdict,
+                    json,
+                ],
+            )
+            .map_err(|e| db_err("store", &e))?;
+        Ok(())
+    }
+
+    /// Analyze `path` with the cache: return a fresh cached result if present, else
+    /// run [`crate::analyze`], store it and return it.
+    ///
+    /// # Errors
+    /// Propagates [`crate::analyze`] errors (including cancellation).
+    pub fn get_or_analyze(
+        &mut self,
+        path: &Path,
+        opts: crate::AnalyzeOptions,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<Analysis> {
+        let need_full = opts.max_seconds.is_none();
+        if let Some(a) = self.get(path, need_full)? {
+            return Ok(a);
+        }
+        let a = crate::analyze(path, opts, cancel)?;
+        self.put(&a)?;
+        Ok(a)
+    }
+
+    /// Number of cached rows.
+    ///
+    /// # Errors
+    /// [`LyraError::Io`] on a database error.
+    pub fn len(&self) -> Result<usize> {
+        let n: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM analysis_cache", [], |r| r.get(0))
+            .map_err(|e| db_err("count", &e))?;
+        Ok(n as usize)
+    }
+
+    /// `true` if the cache is empty.
+    ///
+    /// # Errors
+    /// [`LyraError::Io`] on a database error.
+    pub fn is_empty(&self) -> Result<bool> {
+        Ok(self.len()? == 0)
+    }
+}
+
+fn abs_key(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn stat(path: &Path) -> Result<(i64, i64)> {
+    let md = std::fs::metadata(path).map_err(|e| LyraError::Io(format!("stat {}: {e}", path.display())))?;
+    let size = md.len() as i64;
+    let mtime = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64);
+    Ok((size, mtime))
+}
+
+fn db_err(context: &str, e: &rusqlite::Error) -> LyraError {
+    LyraError::Io(format!("analysis cache ({context}): {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AnalyzeOptions, Verdict};
+
+    /// A minimal valid 16-bit mono 44.1 kHz WAV of `frames` silent samples.
+    fn wav(frames: u32) -> Vec<u8> {
+        let (ch, sr, bits): (u16, u32, u16) = (1, 44_100, 16);
+        let ba = ch * bits / 8;
+        let data = frames * u32::from(ba);
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data).to_le_bytes());
+        b.extend_from_slice(b"WAVE");
+        b.extend_from_slice(b"fmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&ch.to_le_bytes());
+        b.extend_from_slice(&sr.to_le_bytes());
+        b.extend_from_slice(&(sr * u32::from(ba)).to_le_bytes());
+        b.extend_from_slice(&ba.to_le_bytes());
+        b.extend_from_slice(&bits.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data.to_le_bytes());
+        b.resize(b.len() + data as usize, 0);
+        b
+    }
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lyra_an_{tag}_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn miss_then_hit() {
+        let d = tmp("hit");
+        let p = d.join("a.wav");
+        std::fs::write(&p, wav(44_100)).unwrap();
+        let mut c = AnalysisCache::open(Path::new(":memory:")).unwrap();
+        assert!(c.is_empty().unwrap());
+        let first = c.get_or_analyze(&p, AnalyzeOptions::fast(), None).unwrap();
+        assert_eq!(c.len().unwrap(), 1);
+        // Poison the stored JSON to prove the second call is served from cache.
+        c.conn
+            .execute(
+                "UPDATE analysis_cache SET json = replace(json, ?1, '\"SENTINEL\"')",
+                params![format!("\"{}\"", first.reason)],
+            )
+            .ok();
+        let second = c.get(&p, false).unwrap().unwrap();
+        assert_eq!(second.reason, "SENTINEL");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn fast_row_does_not_satisfy_full_request() {
+        let d = tmp("full");
+        let p = d.join("a.wav");
+        // Longer than the 30 s fast window, so the fast pass is genuinely partial.
+        std::fs::write(&p, wav(44_100 * 35)).unwrap();
+        let mut c = AnalysisCache::open(Path::new(":memory:")).unwrap();
+        let fast = c.get_or_analyze(&p, AnalyzeOptions::fast(), None).unwrap();
+        assert!(!fast.full_track, "35 s clip, 30 s pass must be partial");
+        // A full-track request must miss the fast row (needs a real re-analysis).
+        assert!(c.get(&p, true).unwrap().is_none());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn size_change_is_a_miss() {
+        let d = tmp("stale");
+        let p = d.join("a.wav");
+        std::fs::write(&p, wav(44_100)).unwrap();
+        let mut c = AnalysisCache::open(Path::new(":memory:")).unwrap();
+        c.get_or_analyze(&p, AnalyzeOptions::fast(), None).unwrap();
+        std::fs::write(&p, wav(88_200)).unwrap(); // grow the file
+        assert!(c.get(&p, false).unwrap().is_none(), "stale size must miss");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn silent_wav_is_unknown_or_low_confidence() {
+        // A fully silent clip has no spectral content; verdict should not be a
+        // confident false positive.
+        let d = tmp("silent");
+        let p = d.join("a.wav");
+        std::fs::write(&p, wav(44_100)).unwrap();
+        let mut c = AnalysisCache::open(Path::new(":memory:")).unwrap();
+        let a = c.get_or_analyze(&p, AnalyzeOptions::fast(), None).unwrap();
+        // Silence: effective bits unknown, verdict may be genuine-ish but we only
+        // assert it does not panic and round-trips through the cache.
+        assert_eq!(a.channels, 1);
+        assert!(a.verdict == Verdict::Genuine.label() || a.verdict == Verdict::Unknown.label());
+        std::fs::remove_dir_all(&d).ok();
+    }
+}

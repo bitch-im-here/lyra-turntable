@@ -24,8 +24,14 @@ const store = {
   get: (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } },
 };
-// "Default Playlist" is a scratch playlist: emptied at every start, unless the user added songs to it themselves
+// "Default Playlist" is a scratch playlist: emptied at every start, unless the user added
+// songs to it themselves. The "keep it" intent is persisted in settings.json (next to the
+// playlist DB) so it can't desync from the data; localStorage is only a fast mirror.
 const TOUCHED = "tt.defaultTouched";
+function markDefaultTouched(touched: boolean): void {
+  store.set(TOUCHED, touched ? "1" : "0");
+  if (inTauri) void invoke("default_touched_set", { touched }).catch(() => {});
+}
 
 const fmt = (s: number) => {
   if (!isFinite(s) || s < 0) s = 0;
@@ -104,11 +110,6 @@ export default function App() {
   const [eq, setEq] = useState<EqConfig>(flatConfig);
   const eqTimer = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLOListElement>(null);
-  // R8: the app frame is capped + centred (styles.css). The VU + deck scale to a
-  // fraction of the frame's REAL height, which we publish as `--frameh` via a
-  // ResizeObserver — reliable across the capped frame at any window size, where
-  // container-query / vh units did not constrain (Round 4).
-  const frameRef = useRef<HTMLDivElement>(null);
   // Playlist card selection + drag-to-reorder (foobar2000-style: click selects, double-click plays).
   const [sel, setSel] = useState<Set<number>>(new Set());
   const anchor = useRef(-1);
@@ -156,14 +157,37 @@ export default function App() {
   const ZMIN = 0.6, ZMAX = 2.0, ZSTEP = 0.1;
   const clampZoom = (z: number) => Math.max(ZMIN, Math.min(ZMAX, Math.round(z * 100) / 100));
   const [zoom, setZoom] = useState<number>(() => clampZoom(parseFloat(store.get(ZOOM_KEY, "1")) || 1));
+  // R21 (scale-to-fit): above the design size the whole UI scales UP so a big/maximized
+  // window is filled by the app (bigger deck, text and hit targets) instead of a small
+  // panel floating in empty desktop. The fit factor is the min of the width/height ratios
+  // to the design size, clamped to >= 1 (below the design size the responsive layout is
+  // used unchanged). Because it is a uniform zoom and the layout then runs at a logical
+  // size >= the design size, the window is filled with no letterbox.
+  const DESIGN_W = 1280, DESIGN_H = 720;
+  const fitFor = () => Math.max(1, Math.min(window.innerWidth / DESIGN_W, window.innerHeight / DESIGN_H));
+  const [fit, setFit] = useState<number>(() => (typeof window === "undefined" ? 1 : fitFor()));
+  const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? DESIGN_H : window.innerHeight));
+  useEffect(() => {
+    const onResize = () => { setFit(fitFor()); setWinH(window.innerHeight); };
+    onResize();
+    addEventListener("resize", onResize);
+    return () => removeEventListener("resize", onResize);
+  }, []);
   useEffect(() => {
     store.set(ZOOM_KEY, String(zoom));
     const root = document.getElementById("root");
-    // `zoom` scales layout like the browser's own zoom; `--zoom` is exposed so
-    // individual rules can opt out (e.g. fixed overlays) if ever needed.
+    // The effective scale is the user zoom times the auto-fit factor. `zoom` scales
+    // layout like the browser's own zoom; `--zoom` exposes the USER zoom so rules can
+    // reason about it if ever needed (the fit factor is layout, not user intent).
+    const applied = Math.round(zoom * fit * 1000) / 1000;
     document.documentElement.style.setProperty("--zoom", String(zoom));
-    if (root) (root.style as CSSStyleDeclaration & { zoom: string }).zoom = String(zoom);
-  }, [zoom]);
+    document.documentElement.style.setProperty("--ui-scale", String(applied));
+    // The app frame fills the window and is scaled by `applied`, so its LOGICAL height
+    // (the coordinate space the deck/VU are laid out in) is the window height / applied.
+    // The VU + deck scale to a fraction of this (styles.css), reliably at any size/zoom.
+    document.documentElement.style.setProperty("--frameh", `${Math.round(winH / applied)}px`);
+    if (root) (root.style as CSSStyleDeclaration & { zoom: string }).zoom = String(applied);
+  }, [zoom, fit, winH]);
   const zoomBy = useCallback((d: number) => setZoom((z) => clampZoom(z + d)), []);
   const zoomReset = useCallback(() => setZoom(1), []);
   useEffect(() => {
@@ -395,7 +419,14 @@ export default function App() {
     (async () => {
       const d = await pRef.current.ensureDefault();
       if (d) {
-        const touched = store.get(TOUCHED, "0") === "1";
+        // The "keep the Default Playlist" intent is stored next to the playlist DB
+        // (settings.json via `default_touched_get`), not the webview's localStorage, so
+        // clearing the webview cache can never make startup wipe a real playlist
+        // (fix-ux-002 R5). localStorage is a fast fallback only.
+        const touched = inTauri
+          ? await invoke<boolean>("default_touched_get").catch(() => store.get(TOUCHED, "0") === "1")
+          : store.get(TOUCHED, "0") === "1";
+        store.set(TOUCHED, touched ? "1" : "0"); // keep the mirror in sync
         const playingHere = pRef.current.playingPlaylist === d.id && pRef.current.state !== "stopped";
         if (!touched && d.count > 0 && !playingHere) await pRef.current.clearById(d.id);
         await pRef.current.refresh();
@@ -431,7 +462,7 @@ export default function App() {
     if (!paths.length) return;
     const pl = pRef.current;
     const sel = pl.playlists.find((x) => x.id === pl.selected);
-    if (sel && isDefault(sel.title)) store.set(TOUCHED, "1");
+    if (sel && isDefault(sel.title)) markDefaultTouched(true);
     const before = pl.list.length;
     await addToBackend(pl.selected ?? "", paths);
     await pRef.current.waitForItems(before + 1);
@@ -440,7 +471,7 @@ export default function App() {
   const selIsDefault = isDefault(p.playlists.find((x) => x.id === p.selected)?.title ?? "");
   const clearShown = () => {
     const sel = p.playlists.find((x) => x.id === p.selected);
-    if (sel && isDefault(sel.title)) store.set(TOUCHED, "0");
+    if (sel && isDefault(sel.title)) markDefaultTouched(false);
     void p.clearPlaylist();
   };
 
@@ -584,19 +615,6 @@ export default function App() {
   // A different playlist or a changed list invalidates the selection.
   useEffect(() => { setSel(new Set()); anchor.current = -1; }, [p.selected, p.list.length]);
 
-  // Publish the app frame's real height to CSS (`--frameh`) so the VU + deck scale
-  // to fit the capped/centred frame at any window size (R8 + Round 2 bug #3).
-  useEffect(() => {
-    const el = frameRef.current;
-    if (!el) return;
-    const apply = () => el.style.setProperty("--frameh", `${Math.round(el.getBoundingClientRect().height)}px`);
-    apply();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(apply);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
   const frac = p.duration ? p.position / p.duration : 0;
 
   // The current file path (native backend exposes it as the track key), for the
@@ -631,7 +649,7 @@ export default function App() {
     "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
 
   return (
-    <div className="appframe" ref={frameRef}>
+    <div className="appframe">
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}

@@ -4,13 +4,14 @@
 // the automatic layout checks (no overflow, no overlap, no horizontal scroll, title
 // ≤ 2 lines) and takes screenshots into docs/benchmarks/img/real-app/.
 import { test, expect, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchRealApp, setWindowSize, findAppExe, type RealApp } from "./launch";
 import {
   SIZE_MATRIX, ZOOM_MATRIX,
-  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, atMostLines,
+  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
 } from "./layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -23,7 +24,53 @@ test.skip(!findAppExe(), "app exe not built — run `npm run tauri build` (relea
 
 let app: RealApp;
 let page: Page;
-test.beforeAll(async () => { app = await launchRealApp(); page = app.page; });
+
+// A realistic 12-track playlist so the real-app shots are not dominated by the empty state
+// (controller Round 4 #4). Now that the Default-Playlist keep flag is persisted in
+// settings.json (R5 fix), a playlist added + marked kept on a first instance SURVIVES into
+// the suite's instance on the same config dir — so this seeds it there (and doubles as a
+// restart-persistence check). Falls back to the empty profile if seeding is unavailable.
+const SEED = [
+  "01 Cò Lả Remix — Yanbi", "02 Blue in Green", "03 Köln Concert", "04 So What", "05 Naima",
+  "06 Take Five", "07 A Love Supreme", "08 My Favorite Things", "09 Round Midnight", "10 Spain",
+  "11 Chameleon", "12 Birdland",
+];
+
+function writeSilentWav(path: string, seconds = 3): void {
+  const sr = 8000, dataLen = sr * 2 * seconds;
+  const b = Buffer.alloc(44 + dataLen);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + dataLen, 4); b.write("WAVE", 8);
+  b.write("fmt ", 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+  b.write("data", 36); b.writeUInt32LE(dataLen, 40);
+  writeFileSync(path, b);
+}
+
+async function seedKeptPlaylist(configDir: string): Promise<void> {
+  const first = await launchRealApp({ configDir });
+  try {
+    await first.page.waitForSelector(".plhead .dd-btn", { timeout: 15_000 }).catch(() => {});
+    const dir = mkdtempSync(join(tmpdir(), "lyra-ux-seed-"));
+    const paths = SEED.map((n) => { const p = join(dir, `${n}.wav`); writeSilentWav(p); return p; });
+    await first.page.evaluate(async (paths: string[]) => {
+      const inv = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__?.invoke;
+      if (!inv) return;
+      let lists = (await inv("playlists_list")) as Array<{ id: string }>;
+      if (!lists.length) { await inv("playlists_create", { title: "Default Playlist" }); lists = (await inv("playlists_list")) as Array<{ id: string }>; }
+      await inv("playlists_add", { id: lists[0].id, paths });
+      await inv("default_touched_set", { touched: true }); // mark kept (as a manual add does) so it survives
+    }, paths);
+  } catch { /* fall back to the empty profile */ }
+  finally { await first.close(); }
+}
+
+test.beforeAll(async () => {
+  const configDir = mkdtempSync(join(tmpdir(), "lyra-config-"));
+  await seedKeptPlaylist(configDir);
+  app = await launchRealApp({ configDir });
+  page = app.page;
+  await page.waitForSelector(".plhead .dd-btn", { timeout: 15_000 }).catch(() => {});
+});
 test.afterAll(async () => { await app?.close(); });
 
 // A long Vietnamese title with diacritics — the exact kind of string that broke one
@@ -56,6 +103,8 @@ test.describe("window-size matrix — layout never breaks", () => {
       await checkLayout(`main @ ${s.name}`);
       if (await page.locator(".title").count()) await atMostLines(page, ".title", 2);
       await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
+      // R8 (no large empty areas): the deck column fills its box at every size.
+      await noLargeEmptyBands(page, ".shell > .deck");
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen with EQ ON + a preset (so the processed + auto-headroom chips show).
@@ -69,6 +118,7 @@ test.describe("window-size matrix — layout never breaks", () => {
         await page.waitForTimeout(150);
         await checkLayout(`EQ @ ${s.name}`);
         await noOverlapBetween(page, ".eq-tabs", ".eq-curve");      // tabs not under the chart (R2 #1)
+        await noLargeEmptyBands(page, ".eq-overlay .eq-deck");      // R8: EQ left column fills its height
         await noTextClip(page, ".eq-statusstrip .chip, .eq-statusstrip .eq-status-now"); // chips don't overflow (R2 #2)
         await fullyVisible(page, ".eq-tabs, .eq-controls, .eq-track, .eq-fl, .eq-fv, .eq-statusstrip .chip, .eq-preset .dd-btn");
         await page.screenshot({ path: `${SHOTS}/eq-${s.name}.png` });

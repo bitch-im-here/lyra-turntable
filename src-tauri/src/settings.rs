@@ -84,6 +84,14 @@ pub struct AppSettings {
     /// entry means off (Natural pre-selected). Shares the per-device store idea with
     /// `dsd_devices`.
     pub crossfeed_devices: BTreeMap<String, crate::crossfeed::CrossfeedSettings>,
+    /// Whether the user has explicitly put content into the Default Playlist (added
+    /// files by hand) and wants it kept across restarts. The Default Playlist is a
+    /// scratch list that startup clears UNLESS this is set. Persisted HERE (next to
+    /// `playlists.sqlite`, both in the config dir) instead of the webview's
+    /// localStorage, so the "keep my playlist" intent can never desync from the
+    /// playlist data — clearing the webview cache no longer wipes a real playlist
+    /// (fix-ux-002 R5 data-loss fix).
+    pub default_touched: bool,
 }
 
 impl Default for AppSettings {
@@ -100,6 +108,7 @@ impl Default for AppSettings {
             vu_meters: true,
             replaygain: crate::replaygain::RgSettings::default(),
             crossfeed_devices: BTreeMap::new(),
+            default_touched: false,
         }
     }
 }
@@ -212,6 +221,23 @@ pub fn settings_set(app: AppHandle, settings: AppSettings) -> Result<(), String>
     persist(&app, &settings)
 }
 
+/// Whether the Default Playlist has user-kept content (fix-ux-002 R5). Read on startup
+/// to decide if the scratch Default should be cleared. Lives in settings.json next to
+/// the playlist DB, so it never desyncs from the data.
+#[tauri::command]
+pub fn default_touched_get(app: AppHandle) -> bool {
+    load(&app).default_touched
+}
+
+/// Record whether the Default Playlist should be kept across restarts. Loads, updates
+/// only this field, and re-persists (never clobbers other settings).
+#[tauri::command]
+pub fn default_touched_set(app: AppHandle, touched: bool) -> Result<(), String> {
+    let mut s = load(&app);
+    s.default_touched = touched;
+    persist(&app, &s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +258,21 @@ mod tests {
         let s: AppSettings = serde_json::from_str(old).unwrap();
         assert_eq!(s.backend, "native");
         assert!(!s.foobar_migrated);
+    }
+
+    #[test]
+    fn default_touched_defaults_false_and_round_trips() {
+        // The Default-Playlist keep flag (R5 data-loss fix) starts false and survives a
+        // JSON round trip, and an older settings.json without it loads as false.
+        assert!(!AppSettings::default().default_touched);
+        let mut s = AppSettings::default();
+        s.default_touched = true;
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"defaultTouched\":true"), "serialised as camelCase: {json}");
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert!(back.default_touched);
+        let old = r#"{"backend":"native"}"#; // pre-R5 file
+        assert!(!serde_json::from_str::<AppSettings>(old).unwrap().default_touched);
     }
 
     #[test]

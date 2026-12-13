@@ -44,6 +44,9 @@ export type RealApp = {
   proc: ChildProcess;
   vite: ChildProcess | null;
   appData: string;
+  /** The LYRA_CONFIG_DIR used (settings.json + playlists.sqlite live here). Reuse it in a
+   *  second launch, or read it directly, to test that added tracks persist across a restart. */
+  configDir: string;
   close: () => Promise<void>;
 };
 
@@ -109,7 +112,7 @@ async function ensureFrontend(port = 1420): Promise<ChildProcess | null> {
  * config dir as settings.json BEFORE launch — used to reproduce "the saved output
  * device is missing at startup" (a bogus deviceId) without touching real settings.
  */
-export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSettings } = {}): Promise<RealApp> {
+export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSettings; configDir?: string } = {}): Promise<RealApp> {
   const port = opts.port ?? 9323;
   const exe = findAppExe();
   if (!exe) {
@@ -126,7 +129,8 @@ export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSe
   const localData = mkdtempSync(join(tmpdir(), "lyra-localappdata-"));
   // LYRA_CONFIG_DIR fully isolates settings.json + playlists.sqlite from the real
   // profile (APPDATA env alone does NOT redirect Tauri's config dir on Windows).
-  const configDir = mkdtempSync(join(tmpdir(), "lyra-config-"));
+  const configDir = opts.configDir ?? mkdtempSync(join(tmpdir(), "lyra-config-"));
+  mkdirSync(configDir, { recursive: true });
   if (opts.seedSettings) {
     mkdirSync(configDir, { recursive: true });
     writeFileSync(join(configDir, "settings.json"), JSON.stringify(opts.seedSettings, null, 2), "utf8");
@@ -178,7 +182,7 @@ export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSe
     try { proc.kill(); } catch { /* ignore */ }
     try { vite?.kill(); } catch { /* ignore */ }
   };
-  return { browser, page, proc, vite, appData, close };
+  return { browser, page, proc, vite, appData, configDir, close };
 }
 
 /** Resize the real OS window from a test via Tauri's internal window IPC (bare module

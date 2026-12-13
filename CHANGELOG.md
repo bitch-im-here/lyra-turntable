@@ -105,6 +105,22 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 1.0.2 — unreleased
 
 ### Fixed
+- **Responsive UI overhaul (fix-ux-001).** The window can be resized, maximized and zoomed
+  without the layout breaking. One opaque rounded app frame with a fixed title bar (File menu,
+  status, window controls top-right) at every size; a tidy single column on narrow windows.
+  - **Fills large windows by scaling up (R8/R21).** On a big or maximized window (1920×1080,
+    2560×1440) the whole UI scales up proportionally so the app fills the window — bigger deck,
+    text and hit targets — instead of a small panel floating in empty desktop. Below the design
+    size the responsive layout is unchanged; the playlist scrolls inside its card.
+  - **No playlist data loss on restart (R5).** The "keep my Default Playlist" flag is now stored
+    next to the playlist database (not in the webview cache), so clearing the cache or resetting the
+    webview profile can no longer wipe a playlist you filled. A manually-added playlist survives a
+    restart; the transient "Open with" scratch list still clears as before.
+  - A per-column empty-area check, a window-size + zoom matrix (min → 1920×1080), real-drag
+    tests (volume knob, EQ faders, seek) and a device-unplug path run against the real window.
+  - **Crash-safe Test DoP volume (R20).** The per-device DSD "Test DoP" lowers the DAC volume
+    for an ear-safe test; it now persists the pre-test volume to disk and restores it on the next
+    start or on exit, so closing or crashing mid-test can no longer leave the DAC turned down.
 - **The underrun counter no longer counts silence while paused or stopped.** In WASAPI
   exclusive mode the device keeps running even when playback is paused or stopped, and Lyra
   was scoring every empty buffer as an underrun — a single 5-second pause-then-stop booked

@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use lyra_analysis::{Analysis, AnalysisCache, AnalyzeOptions};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 /// Progress event channel for library scans.
 pub const SCAN_CHANNEL: &str = "quality://progress";
@@ -41,9 +41,7 @@ pub struct QualityState {
 
 /// Path to the analysis cache DB, creating the config dir if needed.
 fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("analysis.sqlite"))
+    Ok(crate::settings::config_dir(app)?.join("analysis.sqlite"))
 }
 
 /// Run `f` against the cache, opening it on first use.

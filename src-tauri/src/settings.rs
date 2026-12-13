@@ -136,11 +136,21 @@ pub fn engine_config(device_id: &str, mode: &str, dsd_mode: &str) -> EngineConfi
     EngineConfig { device, mode: output_mode, ..EngineConfig::default() }
 }
 
+/// The app config directory, honoring the `LYRA_CONFIG_DIR` override used by
+/// tests/benchmarks to isolate from the real profile. Falls back to Tauri's
+/// `app_config_dir()`. Creates the directory if needed.
+pub(crate) fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = match std::env::var_os("LYRA_CONFIG_DIR") {
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => app.path().app_config_dir().map_err(|e| e.to_string())?,
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
 /// Path to the settings file, creating the config dir if needed.
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("settings.json"))
+    Ok(config_dir(app)?.join("settings.json"))
 }
 
 /// Load persisted settings, falling back to defaults when the file is missing or

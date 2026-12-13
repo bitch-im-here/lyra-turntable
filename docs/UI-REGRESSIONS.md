@@ -28,6 +28,7 @@ processed badge, DSD, Vietnamese title, empty playlist, long playlist). See CLAU
 | R17 | 2026-12-13 | Parametric EQ table: Q column cut off, ON column missing | no table column clipped (header right edge ≤ table right edge) |
 | R18 | 2026-12-13 | EQ panel lost its header/tabs; chart tiny in a big empty box | design match check (header, tabs, chart ≥ 50 % of its card height) |
 | R19 | 2026-12-13 | Window buttons (hide panel / minimize / maximize / close) move with the panel; in the narrow layout they get pushed down the left side | window controls live in ONE fixed title bar at the top-right of the app at every size and layout; never inside a scrolling area; never move below content |
+| R20 | 2026-12-13 | Test DoP lowers the endpoint (device) volume to ~12 %; if the app closes/crashes mid-test the volume is never restored (endpoint left quiet after a reboot) | any op that lowers device volume must persist the pre-op value and restore it crash-safely: on next start if a test was interrupted, and via a native exit/panic guard; happy-path-only restore is a fail (hw-002) |
 
 Add a row for every new bug, the same day it is found, with its check.
 

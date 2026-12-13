@@ -20,6 +20,68 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - Test DoP leaves the endpoint volume lowered if the app closes mid-test (found, NOT yet fixed)
+- **Symptom:** after an interrupted in-app "Test DoP" run on the Walkman, `Speakers (Sony Audio)`
+  was left quiet — endpoint volume at ~12–15 % when it had been 95 % before. Reopening the app did
+  not fix it; the volume stayed low until set back by hand.
+- **Root cause (how found):** `src/DsdDelivery.tsx` lowers the endpoint volume to `TEST_VOLUME`
+  (0.12) in `startTest()` and only restores the saved `prevVolume` in `finish()` or the component
+  unmount cleanup. Both paths are **in the webview**: if the app window is closed, crashes, or the
+  WebView2 page is torn down while the test modal is open, neither runs, so the lowered volume is
+  never restored. Proven in hw-002: `checks123-results.json` shows `endpointVolumeBeforeTest=0.95`,
+  `endpointVolumeDuringTest=0.12`; the harness page then closed (transparent-WebView2 instability)
+  before Yes/No was clicked, and the Sony endpoint was found stranded at a reduced level afterwards.
+  The value lives only in a React `useRef`, so it is also lost across an app restart.
+- **Fix:** **not applied here** (hw-002 is a test run; per the task UI code is reported, not changed).
+  Proposed: persist the pre-test endpoint volume to disk (settings/cache) the moment the test lowers
+  it, clear it on normal restore, and on next app start detect a stale "test in progress" marker and
+  restore the saved volume; additionally restore in a Rust-side exit/panic guard (`dsd_test_stop` /
+  a drop guard around the test engine) so a native-side teardown also restores it. Tracked as
+  **UI-REGRESSIONS R20** and a BACKLOG item.
+- **Alternatives considered:** (a) do not lower the endpoint volume at all and rely on the near-silent
+  test signal + low hardware volume — weaker safety for a DAC that mis-decodes DoP as noise;
+  (b) restore only on next start — simpler but leaves the user quiet until a restart. The persist +
+  exit-guard combination covers both crash and restart.
+- **Strengths:** survives crash, window-close and restart; keeps the ear-safe lowered volume during
+  the test.
+- **Weaknesses / trade-offs:** adds a disk write on the test path and a startup check; a hard power
+  loss between lowering and persisting is still a (tiny) window.
+- **Lessons:** any operation that changes a durable system/endpoint setting must have a crash-safe
+  restore (persisted intent + exit guard), not a restore that only runs on the happy path. The
+  hw-002 harness learned the same lesson: it now restores the endpoint volume via the external
+  `endpoint_vol.ps1` tool in `finally`, because an in-page restore can't run once the page is gone.
+- **Evidence:** `target/cc-runs/hw-002/checks123-results.json` (check1), endpoint left at 0.15 after
+  the interrupted run; `docs/benchmarks/2026-12-13-hw-002.md`.
+
+## 2026-12-13 - hw-002 harness slips: cargo-built app loads the dev URL; 10-min handshake raced the human; CDP page crash
+- **Symptom:** (1) the app built with `cargo build --release -p turntable` opened a blank
+  `chrome-error://` window — CDP found the page at `http://localhost:1420/` with no dev server
+  running. (2) The real-app check script fell through to the "No" branch of Test DoP even though
+  Hoai answered "yes". (3) `check2`/`check3` then failed with "Target page closed".
+- **Root cause (how found):** (1) a plain `cargo build` of the `turntable` crate is a **dev** build
+  that points the webview at `build.devUrl` (`:1420`); the production binary is `lyra.exe` built via
+  `npx tauri build --no-bundle`, which embeds `frontendDist` and loads `http://tauri.localhost/`.
+  CDP `/json/list` showing `:1420` was the giveaway. (2) the script's handshake timeout was 10 min;
+  the controller relayed Hoai's answer at ~the 10-minute mark, so `askPoll` returned `null` seconds
+  before `answer-2.txt` appeared, and `null` took the No path. (3) the script replayed the 6 s DoP
+  test signal in a loop for the full 10 min (~120 engine restarts); the frameless transparent
+  WebView2 page became unresponsive/closed — the known instability recorded in the `lyra-real-app-testing`
+  memory, made worse by the hammering.
+- **Fix:** build the real app with `npx tauri build --no-bundle` (→ `target/release/lyra.exe`);
+  re-ran the checks with a hardened script (`checks_redo.mjs`): no long replay loop, short waits,
+  `browser.close()` guarded by a `Promise.race` timeout, endpoint-volume restore via the external
+  PowerShell tool in `finally`. All three checks then passed.
+- **Alternatives considered:** serving the Vite dev frontend on `:1420` and keeping the cargo binary
+  — rejected: the task wants the real release app, and the dev server is extra moving parts.
+- **Strengths:** tests the true production binary; the hardened harness is crash-tolerant.
+- **Weaknesses / trade-offs:** `tauri build` is slower than `cargo build`; the transparent-WebView2
+  CDP path is still occasionally flaky and needs an interactive desktop.
+- **Lessons:** for this app, "build the release app" means `tauri build` (produces `lyra.exe`), not
+  `cargo build` (produces the dev-URL `turntable.exe`). Give human-in-the-loop handshakes generous
+  timeouts and don't hammer the WebView2 in a tight loop. Restore endpoint state from outside the
+  page. (Recorded in the `lyra-real-app-testing` memory.)
+- **Evidence:** `target/cc-runs/hw-002/logs/checks123.log`, `checks-redo.log`, `checks-redo-results.json`.
+
 ## 2026-12-13 - Quality cutoff detection: global peak-relative threshold let transcodes read as "genuine"
 - **Symptom:** the first cutoff/upsampling detector (quality-engine-001) scored only ~70 % on the
   validation set. High-bitrate MP3/AAC/Vorbis transcodes re-wrapped as FLAC read a cutoff of ~22 kHz

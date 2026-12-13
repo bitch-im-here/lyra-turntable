@@ -218,7 +218,7 @@ test.describe("zoom × size matrix — no broken words / sliver card at any zoom
         await noBrokenWords(page, ".card .title, .card .artist, .list .t, .list .t em, .np-title, .np-sub, .plhead .dd-btn, .eq-np");
         await cardWidthAtLeast(page, ".shell > .card", 300);
         await atMostLines(page, ".card .title", 2);
-        if (size.name === "default" && (z === 1.25 || z === 1.5)) await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
+        if (size.name === "default") await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
       }
       await page.keyboard.press("Control+0");
     });

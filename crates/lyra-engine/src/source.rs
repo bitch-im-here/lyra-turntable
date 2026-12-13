@@ -108,11 +108,12 @@ pub(crate) trait Source: Send {
     /// Default no-op for sources that do not probe (the test fakes).
     fn invalidate_caps(&mut self) {}
 
-    /// Set whether the EQ stage is enabled. While enabled, a DSD source is forced to
-    /// the DSD→PCM path (ADR-018): DoP/native carry bit-exact DSD that an EQ cannot
-    /// touch, so EQ needs decimated PCM. The next DSD open reads this. Default no-op
-    /// for sources that never route DSD (the test fakes).
-    fn set_eq_enabled(&mut self, _enabled: bool) {}
+    /// Set whether **any** DSP stage (EQ, crossfeed or a digital ReplayGain gain) is
+    /// active. While active, a DSD source is forced to the DSD→PCM path (ADR-018/020):
+    /// DoP/native carry bit-exact DSD that a DSP stage cannot touch, so it needs
+    /// decimated PCM. The next DSD open reads this. Default no-op for sources that
+    /// never route DSD (the test fakes).
+    fn set_dsp_active(&mut self, _active: bool) {}
 }
 
 /// Boxed [`Source`] handed to the worker.
@@ -127,9 +128,9 @@ pub(crate) fn real_source(
     mode: OutputMode,
     force_dop: bool,
     force_pcm: bool,
-    eq_enabled: bool,
+    dsp_active: bool,
 ) -> SourceBox {
-    Box::new(RealSource { device, mode, force_dop, force_pcm, eq_enabled, caps: None })
+    Box::new(RealSource { device, mode, force_dop, force_pcm, dsp_active, caps: None })
 }
 
 /// The real [`Source`]: `lyra_decode` for PCM, `lyra_dsd` for DSD, `lyra_library`
@@ -144,9 +145,10 @@ struct RealSource {
     /// (EngineConfig::force_pcm, the per-device "Convert to PCM" default). Default
     /// false. Takes precedence over `force_dop` when both are set (the safe path).
     force_pcm: bool,
-    /// When `true` the EQ stage is active, so DSD is forced to the DSD→PCM path
-    /// regardless of device caps (ADR-018). Updated live via [`Source::set_eq_enabled`].
-    eq_enabled: bool,
+    /// When `true` a DSP stage (EQ, crossfeed or a digital ReplayGain gain) is
+    /// active, so DSD is forced to the DSD→PCM path regardless of device caps
+    /// (ADR-018/020). Updated live via [`Source::set_dsp_active`].
+    dsp_active: bool,
     /// Cached device capabilities for DSD routing, probed at most once per engine
     /// (ADR-017 fix 3). `None` until the first DSD load, and cleared on device-lost.
     caps: Option<lyra_core::DeviceCaps>,
@@ -173,8 +175,8 @@ impl Source for RealSource {
         self.caps = None;
     }
 
-    fn set_eq_enabled(&mut self, enabled: bool) {
-        self.eq_enabled = enabled;
+    fn set_dsp_active(&mut self, active: bool) {
+        self.dsp_active = active;
     }
 }
 
@@ -298,13 +300,13 @@ impl RealSource {
         Ok(Opened { decoder, delivery, produced_pcm })
     }
 
-    /// The DSD delivery decision, honouring the EQ override: an enabled EQ forces
-    /// the decimated-PCM path (ADR-018) because DoP/native carry bit-exact DSD that
-    /// an EQ cannot process.
+    /// The DSD delivery decision, honouring the DSP override: an active DSP stage
+    /// (EQ, crossfeed or digital ReplayGain) forces the decimated-PCM path
+    /// (ADR-018/020) because DoP/native carry bit-exact DSD a DSP stage cannot process.
     fn dsd_delivery(&self, caps: &lyra_core::DeviceCaps) -> DsdDelivery {
-        // EQ or the per-device "Convert to PCM" setting force the decimated-PCM
-        // path; PCM wins over force_dop when both are somehow set (the safe path).
-        if self.eq_enabled || self.force_pcm {
+        // An active DSP stage, or the per-device "Convert to PCM" setting, forces the
+        // decimated-PCM path; PCM wins over force_dop when both are somehow set.
+        if self.dsp_active || self.force_pcm {
             DsdDelivery::ToPcm
         } else {
             choose_dsd_delivery(caps, self.mode, self.force_dop)

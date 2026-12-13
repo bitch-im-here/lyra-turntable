@@ -19,16 +19,23 @@
 #![forbid(unsafe_code)]
 
 mod command;
+mod crossfeed;
 mod decoder;
 mod device;
 mod eq;
 mod error;
 mod event;
+mod replaygain;
+mod signalpath;
 mod spec;
 mod tags;
 mod track;
 
 pub use command::EngineCommand;
+pub use crossfeed::{
+    CrossfeedConfig, CrossfeedPreset, CROSSFEED_MAX_CUT_HZ, CROSSFEED_MAX_FEED_DB,
+    CROSSFEED_MIN_CUT_HZ, CROSSFEED_MIN_FEED_DB,
+};
 pub use decoder::Decoder;
 pub use eq::{
     EqConfig, EqFilter, EqMode, FilterType, DEFAULT_GRAPHIC_Q, GRAPHIC_BANDS, GRAPHIC_FREQS,
@@ -37,6 +44,11 @@ pub use eq::{
 pub use device::{DeviceCaps, OutputDevice, OutputMode};
 pub use error::{LyraError, Result};
 pub use event::{EngineEvent, PlayState};
+pub use replaygain::{
+    clip_cap_db, gain_from_loudness, resolve as resolve_replaygain, GainBasis, GainSource,
+    ReplayGainConfig, ReplayGainMode, ResolvedGain, TrackGain, REFERENCE_LUFS,
+};
+pub use signalpath::{SignalPath, SignalStage, StageQuality};
 pub use spec::{DsdRate, DsdSpec, Frames, PcmSpec, SampleFormat, StreamSpec};
 pub use tags::TagMap;
 pub use track::{TrackInfo, TrackRef};

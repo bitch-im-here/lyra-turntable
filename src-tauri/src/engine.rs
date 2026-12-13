@@ -42,6 +42,30 @@ struct Shared {
     /// Whether the EQ stage is enabled, mirrored here so the event thread can build
     /// the "Processed · EQ …" badge. Set at engine start and by [`apply_eq`].
     eq_enabled: AtomicBool,
+    /// Crossfeed preset label when on (`"Natural"`), or `None` when off (ADR-020).
+    crossfeed_label: Mutex<Option<String>>,
+    /// ReplayGain application for the signal path: `""`/`"none"`, `"deviceVolume"` or
+    /// `"digital"`, and its dB (ADR-021).
+    rg_source: Mutex<String>,
+    rg_db: Mutex<f64>,
+    /// Output mode + device labels for the signal path, set at engine start.
+    output_mode_label: Mutex<String>,
+    device_name: Mutex<String>,
+    /// The last format seen (for rebuilding the signal path on a DSP change).
+    last_format: Mutex<Option<FormatSnapshot>>,
+    /// The current signal path (cached for `signal_path_get`).
+    signal_path: Mutex<Option<crate::signalpath::SignalPathDto>>,
+}
+
+/// A snapshot of the last `Format` event, used to rebuild the signal path when a DSP
+/// stage changes without a new track.
+#[derive(Clone)]
+struct FormatSnapshot {
+    source_desc: String,
+    device_desc: String,
+    codec_ext: Option<String>,
+    source_is_dsd: bool,
+    bit_perfect: bool,
 }
 
 /// One running engine plus its event-forwarding thread.
@@ -275,9 +299,11 @@ fn frames_to_seconds(frame: u64, rate: u32) -> f64 {
 }
 
 /// Turn one [`EngineEvent`] into its webview payload, updating `shared` with the
-/// rate/extension the later `Position`/`Seek` math depends on.
-fn to_payload(ev: EngineEvent, shared: &Shared) -> EnginePayload {
-    match ev {
+/// rate/extension the later `Position`/`Seek` math depends on. Returns whether the
+/// signal path should be rebuilt (a format change).
+fn to_payload(ev: EngineEvent, shared: &Shared) -> (EnginePayload, bool) {
+    let mut signal_path_changed = false;
+    let payload = match ev {
         EngineEvent::State(s) => EnginePayload::State {
             state: match s {
                 PlayState::Playing => "playing",
@@ -309,6 +335,14 @@ fn to_payload(ev: EngineEvent, shared: &Shared) -> EnginePayload {
             let source_desc = spec_desc(&source);
             let device_desc = spec_desc(&device);
             let badge = eq_badge(&source, &device, &source_desc, &device_desc, bit_perfect, shared);
+            *shared.last_format.lock().unwrap() = Some(FormatSnapshot {
+                source_desc: source_desc.clone(),
+                device_desc: device_desc.clone(),
+                codec_ext: shared.track_ext.lock().unwrap().clone(),
+                source_is_dsd: matches!(source, StreamSpec::Dsd(_)),
+                bit_perfect,
+            });
+            signal_path_changed = true;
             EnginePayload::Format { source_desc, device_desc, bit_perfect, badge }
         }
         // The UI shows the honest, audible-glitch count (idle pause/stop silence does
@@ -318,7 +352,37 @@ fn to_payload(ev: EngineEvent, shared: &Shared) -> EnginePayload {
             EnginePayload::Meter { peak_l: peak[0], peak_r: peak[1], rms_l: rms[0], rms_r: rms[1] }
         }
         EngineEvent::Error(e) => EnginePayload::Error { message: e.to_string() },
-    }
+    };
+    (payload, signal_path_changed)
+}
+
+/// Build the signal path from the last format snapshot + the live DSP state, cache
+/// it in `shared` and emit it on the signal-path channel. No-op before any format.
+fn emit_signal_path(app: &AppHandle, shared: &Shared) {
+    let snap = shared.last_format.lock().unwrap().clone();
+    let Some(snap) = snap else { return };
+    let crossfeed = shared.crossfeed_label.lock().unwrap().clone();
+    let rg_source = shared.rg_source.lock().unwrap().clone();
+    let rg_source = if rg_source.is_empty() { "none".to_string() } else { rg_source };
+    let rg_db = *shared.rg_db.lock().unwrap();
+    let mode_label = shared.output_mode_label.lock().unwrap().clone();
+    let device_name = shared.device_name.lock().unwrap().clone();
+    let ctx = crate::signalpath::BuildCtx {
+        source_desc: &snap.source_desc,
+        device_desc: &snap.device_desc,
+        codec_ext: snap.codec_ext.as_deref(),
+        source_is_dsd: snap.source_is_dsd,
+        eq_enabled: shared.eq_enabled.load(Ordering::Relaxed),
+        crossfeed_label: crossfeed.as_deref(),
+        rg_source: &rg_source,
+        rg_db,
+        output_mode_label: &mode_label,
+        device_name: &device_name,
+        bit_perfect: snap.bit_perfect,
+    };
+    let dto = crate::signalpath::build(&ctx);
+    *shared.signal_path.lock().unwrap() = Some(dto.clone());
+    let _ = app.emit(crate::signalpath::EVENT_CHANNEL, dto);
 }
 
 // --- Lifecycle --------------------------------------------------------------
@@ -331,9 +395,15 @@ fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig
     stop(state);
 
     let eq_enabled = config.eq.enabled;
+    let crossfeed_label = crossfeed_preset_label(&config.crossfeed);
+    let mode_label = output_mode_label(config.mode).to_string();
+    let device_name = device_label(&config.device);
     let (handle, rx) = Engine::new(config).map_err(|e| e.to_string())?;
     let shared = Arc::new(Shared::default());
     shared.eq_enabled.store(eq_enabled, Ordering::Relaxed);
+    *shared.crossfeed_label.lock().unwrap() = crossfeed_label;
+    *shared.output_mode_label.lock().unwrap() = mode_label;
+    *shared.device_name.lock().unwrap() = device_name;
     let thread_shared = Arc::clone(&shared);
     let app = app.clone();
     let event_thread = std::thread::Builder::new()
@@ -342,8 +412,11 @@ fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig
             // `rx.iter()` ends when the engine drops its event sender during
             // shutdown, so this thread exits on its own and joins cleanly.
             for ev in rx.iter() {
-                let payload = to_payload(ev, &thread_shared);
+                let (payload, signal_path_changed) = to_payload(ev, &thread_shared);
                 let _ = app.emit(EVENT_CHANNEL, payload);
+                if signal_path_changed {
+                    emit_signal_path(&app, &thread_shared);
+                }
             }
         })
         .map_err(|e| e.to_string())?;
@@ -544,6 +617,74 @@ pub fn apply_eq(state: &EngineState, enabled: bool, config: EqConfig) {
         if let Some(handle) = rt.handle.as_ref() {
             handle.send(EngineCommand::SetEq(config));
         }
+    }
+}
+
+/// Apply a crossfeed config to the running engine live (ADR-020): update the
+/// signal-path label and push a `SetCrossfeed` command. No-op if not running.
+pub fn apply_crossfeed(state: &EngineState, config: lyra_core::CrossfeedConfig) {
+    let guard = state.0.lock().unwrap();
+    if let Some(rt) = guard.as_ref() {
+        *rt.shared.crossfeed_label.lock().unwrap() = crossfeed_preset_label(&config);
+        if let Some(handle) = rt.handle.as_ref() {
+            handle.send(EngineCommand::SetCrossfeed(config));
+        }
+    }
+}
+
+/// Apply a ReplayGain decision to the running engine live (ADR-021): record the
+/// source/dB for the signal path, push the **digital** gain to the engine
+/// (`SetGain`; 0 dB for the device-volume / off paths), and refresh the signal path.
+/// No-op if the engine is not running.
+pub fn apply_replaygain(app: &AppHandle, state: &EngineState, source: &str, gain_db: f64, digital_db: f64) {
+    let guard = state.0.lock().unwrap();
+    if let Some(rt) = guard.as_ref() {
+        *rt.shared.rg_source.lock().unwrap() = source.to_string();
+        *rt.shared.rg_db.lock().unwrap() = gain_db;
+        if let Some(handle) = rt.handle.as_ref() {
+            handle.send(EngineCommand::SetGain(digital_db));
+        }
+        // The digital path triggers a Format event that refreshes the path; the
+        // device-volume / off paths do not, so refresh here too (cheap, idempotent).
+        emit_signal_path(app, &rt.shared);
+    }
+}
+
+/// The current cached signal path, if any.
+#[must_use]
+pub fn current_signal_path(state: &EngineState) -> Option<crate::signalpath::SignalPathDto> {
+    let guard = state.0.lock().unwrap();
+    guard.as_ref().and_then(|rt| rt.shared.signal_path.lock().unwrap().clone())
+}
+
+/// The crossfeed preset label for the signal path (`Some("Natural")` when on).
+fn crossfeed_preset_label(config: &lyra_core::CrossfeedConfig) -> Option<String> {
+    if !config.enabled {
+        return None;
+    }
+    let label = match config.preset {
+        lyra_core::CrossfeedPreset::Natural => "Natural",
+        lyra_core::CrossfeedPreset::Classic => "Classic",
+        lyra_core::CrossfeedPreset::Strong => "Strong",
+        lyra_core::CrossfeedPreset::Custom => "Custom",
+    };
+    Some(label.to_string())
+}
+
+/// A human output-mode label for the signal path.
+fn output_mode_label(mode: lyra_core::OutputMode) -> &'static str {
+    match mode {
+        lyra_core::OutputMode::WasapiExclusive => "WASAPI exclusive",
+        lyra_core::OutputMode::WasapiShared => "WASAPI shared",
+        lyra_core::OutputMode::Asio { .. } => "ASIO",
+    }
+}
+
+/// A device label for the signal path from the configured device id.
+fn device_label(device: &DeviceId) -> String {
+    match device {
+        DeviceId::Default => "System default".to_string(),
+        DeviceId::Endpoint(id) => id.clone(),
     }
 }
 

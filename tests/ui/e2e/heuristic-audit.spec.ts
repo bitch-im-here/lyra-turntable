@@ -39,9 +39,10 @@ test.describe("accessibility (axe-core) — 0 serious/critical", () => {
   test("Settings panel", async ({ page }) => {
     await page.setViewportSize({ width: 1040, height: 724 });
     await load(page);
-    await page.getByRole("button", { name: "Settings" }).click();
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-    await axeSerious(page, ".modal");
+    // menu-001: Settings is now a right-hand panel (region), not a modal dialog.
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+    await axeSerious(page, ".set-panel");
   });
 });
 

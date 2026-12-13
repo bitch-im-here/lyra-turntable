@@ -29,23 +29,25 @@ async function load(page: Page) {
 // R19: every window control sits inside the one fixed title bar, at the top-right.
 async function windowControlsInTitleBar(page: Page) {
   const r = await page.evaluate(() => {
+    const frame = document.querySelector(".appframe");
     const bar = document.querySelector(".titlebar");
     const btns = [...document.querySelectorAll(".winbtns .wb")];
     const close = document.querySelector(".winbtns .wb.close");
+    const fr = frame?.getBoundingClientRect();
     const cr = close?.getBoundingClientRect();
     return {
       hasBar: !!bar,
       allInBar: !!bar && btns.length >= 4 && btns.every((b) => bar.contains(b)),
-      // the close button must be within the 40px title bar at the top and near the right edge
-      closeTop: cr?.top ?? 999,
-      closeRight: cr?.right ?? 0,
-      vw: window.innerWidth,
+      // The app frame (R12) is capped + centred on large windows, so the title bar is
+      // not always at window-top; measure the close button RELATIVE TO THE FRAME.
+      closeFromFrameTop: (cr?.top ?? 999) - (fr?.top ?? 0),
+      closeToFrameRight: (fr?.right ?? 0) - (cr?.right ?? 0),
     };
   });
   expect(r.hasBar, "one fixed title bar exists").toBe(true);
   expect(r.allInBar, "all window controls live in the title bar").toBe(true);
-  expect(r.closeTop, "close button is within the top title bar").toBeLessThan(44);
-  expect(r.vw - r.closeRight, "close button is near the right edge").toBeLessThan(40);
+  expect(r.closeFromFrameTop, "close button is within the top title bar").toBeLessThan(44);
+  expect(r.closeToFrameRight, "close button is near the frame's right edge").toBeLessThan(44);
 }
 
 // R8 (per-column empty-area): in feature mode the horizontal band between the deck

@@ -20,6 +20,45 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - EQ worker integration: byte-identity when off, and clippy/toolchain lints (feat-eq-quality-001)
+- **Symptom:** several small things surfaced while wiring the EQ DSP stage into the engine and
+  the Tauri/UI layers: (a) needing to prove EQ **off** stays byte-for-byte bit-perfect; (b)
+  `cargo clippy --workspace --all-targets -D warnings` failed on code I had **not** touched; (c)
+  a `cargo test --workspace` run showed one lyra-engine test failing while every EQ test passed.
+- **Root cause / how found:**
+  - (a) The decode worker's `produce_into_pending` is the single place source bytes become
+    device bytes. Routing through the EQ unconditionally would have risked the bit-perfect path.
+    Fix: branch on `self.eq_processor.is_some()` so **EQ off runs the exact same `pad_frames`
+    code as before** — structurally byte-identical, proven by a new offline byte-identity engine
+    test (`eq_off_is_byte_identical`) and the null test (`eq_on_flat_differs_only_at_dither_level`).
+  - (b) Two **newer-clippy** lints (rust 1.100): `type_complexity` on a pre-existing test helper
+    (`draining_prime_worker`, a 5-tuple return) and `items_after_test_module` in
+    `lyra-decode/src/backend.rs` (an inline test module followed by real functions). Both are
+    pre-existing (git blame: 4425dc4 and earlier) and unrelated to EQ; the project's gate hadn't
+    run `--all-targets` on this toolchain. Found by running the strict workspace clippy myself.
+  - (c) The failing test was `coalesced_reloads_flush_and_reprime_once` (pre-existing, 4425dc4),
+    which is **timing-racy**: its coalescing only triggers if three commands land in one 5 ms
+    worker wake. It fails intermittently even in isolation single-threaded (reproduced 1/5), so
+    it is not caused by EQ. A clean workspace re-run passed; the EQ tests ran 10× with 0 failures.
+- **Fix:** EQ-off structural bypass (above); added `#[allow(clippy::type_complexity)]` /
+  `#[allow(clippy::items_after_test_module)]` with explaining comments on the two pre-existing
+  spots so the strict workspace gate is green. Did **not** touch the racy coalescing test (a real
+  fix needs the P8 timing owner; logged under BACKLOG/report as a pre-existing flake).
+- **Alternatives considered:** reordering `lyra-decode` to move functions above the test module
+  (more churn in an unrelated crate); weakening the coalescing test's assertion (would defeat its
+  purpose); routing EQ through a shared buffer always (a copy on the hot bit-perfect path — worse).
+- **Strengths:** the bit-perfect path is untouched when EQ is off (the strongest possible
+  guarantee — same code runs), and the clippy allows are local + documented.
+- **Weaknesses / trade-offs:** the two `allow`s mask pre-existing debt rather than reordering it;
+  the coalescing flake remains and can fail `cargo test --workspace` occasionally under heavy
+  parallelism (re-run passes).
+- **Lessons:** verify "byte-identical when the feature is off" structurally (same code path), not
+  just by a tolerance test; run the strict gate the task names (`--all-targets`) early, because a
+  newer toolchain surfaces lints the project's own gate never hit.
+- **Evidence:** commits cf03404 / 2af116d / c8bc1f0 / e2ee566; tests `eq_off_is_byte_identical`,
+  `eq_on_flat_differs_only_at_dither_level`, `set_eq_live_emits_format_changed` (lyra-engine),
+  `lyra-eq` 22 unit tests, `eq-dsp`/`equalizer` UI tests; `target/cc-runs/feat-eq-quality-001/`.
+
 ## 2026-12-13 - CPU loaders never started (Start-Process didn't quote `node -e`) — the stress wasn't stressing
 - **Symptom:** during the overnight `long-tests-001` CPU-stress run, a check showed **0**
   `node` busy-loop processes even though the script logged "15 loaders" — so the "under CPU

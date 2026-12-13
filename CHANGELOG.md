@@ -3,6 +3,33 @@
 All notable changes to Lyra Turntable are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.1.0 — unreleased
+
+### Added
+- **Equalizer (ADR-018).** A 64-bit float equalizer with a **Graphic** 10-band mode
+  (31 Hz … 16 kHz) and a **Parametric** mode (peak, low/high shelf, low/high pass, each
+  with its own Q and a draggable curve node). Opens from the engraved **E Q** key on the
+  deck or a mirror row in Settings. Presets: Flat, Bass boost, Vocal, Classical, Late
+  night, plus **Save as…**; an **A/B compare** button; a **preamp** with an **auto
+  headroom** meter that lowers the level so a boosted curve cannot clip.
+- **Honest badge.** With EQ off the badge stays green and the output is **byte-for-byte
+  identical** to the bit-perfect path. With EQ on it turns amber and says exactly what is
+  happening — `Processed · EQ (64-bit float)`, or `Processed · EQ · DSD64 → PCM 176.4 kHz`
+  when a DSD track is converted so the EQ can run. One click on **Bypass** restores the
+  green, bit-perfect badge.
+- **AutoEQ import.** Load your headphone correction with **Import ParametricEq.txt…**
+  (AutoEq's own export). No profiles are bundled — the AutoEq code is MIT but its result
+  files derive from third-party measurements with mixed licences, so Lyra imports yours
+  rather than shipping them.
+
+### Notes
+- The EQ runs on the decode worker thread, off the real-time feeder: coefficients are
+  computed off the audio path and the feeder only copies already-processed bytes. Filter
+  state and dither reset at a seek. Live EQ changes apply without stopping playback (a DSD
+  track reloads to re-route; a PCM track swaps its filter bank in place).
+- Audio-quality detection (the task's Phase B) is **not** in this release yet — see the
+  backlog.
+
 ## 1.0.2 — unreleased
 
 ### Fixed

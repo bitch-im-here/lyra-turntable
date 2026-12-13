@@ -155,3 +155,15 @@ for the same observation so the orchestrator can relay it.
 
 ## Open: release the audio device on Stop (ADR-017 §next, UX decision)
 - [ ] **Release the WASAPI exclusive device on Stop / end-of-queue** (like foobar2000), so other apps regain the endpoint and the idle stream stops clocking silence entirely (raw idle underruns -> 0, not just suppressed). Deferred from the 1.0.2 underrun fix because it needs a UX call on the re-open cost (~70-130 ms open + possible DAC relock click on the next play); mask with a short silence pre-roll (Roon uses ~500 ms). Keep the device open on **pause** (seamless resume), which the active-flag fix already stops counting. [lyra-engine, lyra-output, lyra-app]
+## Equalizer + audio-quality (feat-eq-quality-001, 2026-12-13)
+
+The Equalizer (Phase A, ADR-018) is implemented, tested and documented. Parked items:
+
+| # | Item | Notes |
+|---|---|---|
+| E1 | **Audio-quality detection (Phase B) is not done** | The task's Phase B — STFT spectrogram, cutoff/upsampling detection, effective bit depth, lossy-origin fingerprints, DR/EBU R128/true-peak, a Quality panel and a Library quality scan — was deferred so Phase A shipped clean (per the task's "finish Phase A cleanly before starting Phase B"). The design screens (QualityTrack, QualityLibrary) are approved and ready. Next run picks this up: new analyzer (lean toward a `lyra-analysis` crate reusing `lyra-decode`), a verdict cache in lyra-library SQLite, Tauri scan commands + progress events, validate verdicts against ffmpeg `ebur128`/`astats` and synthetic files. Always analyse the decoded **source**, pre-EQ (ADR-018). |
+| E2 | EQ screenshots vs the design | Component + smoke tests pass; a real-window screenshot next to each design screen (`design-002`) was not captured in this run (needs the packaged window / tauri-driver via `lyra-ui-qa`). |
+| E3 | Per-track / per-playlist EQ | EQ is global today. The design left this open; a per-track override could live next to the quality cache. |
+| E4 | Target-curve overlay (Harman) in parametric | The design floated drawing the Harman target behind the response; not implemented. |
+| E5 | Mid-track DSD EQ toggle | Enabling/disabling EQ while a **DSD** track plays reloads the track to re-route DoP↔PCM (a brief gap, playing only). PCM tracks swap the filter bank live with no gap. Acceptable; revisit if DSD+EQ becomes common. |
+| E6 | Bundled AutoEQ index | Deliberately not bundled (licence — ADR-018). If a redistributable measurement set is ever cleared, a compact model→filters index + search could be added behind "Import". |

@@ -23,11 +23,16 @@ let playlists = [
   { id: "eve", title: "Evening Set", isCurrent: false, itemCount: 12 },
   { id: "def", title: "Default Playlist", isCurrent: false, itemCount: 0 },
 ];
-// A realistic 12-track playlist so the panel is not mostly empty in screenshots.
+// A realistic 12-track playlist so the panel is not mostly empty in screenshots. Track 0
+// is the long Vietnamese title Hoai hit, so the SAME track is in the list, marked current,
+// in the Now-playing card and on the deck (fixture consistency, Round 5), and it still
+// exercises long-title truncation in the list row.
 const mkFull = (t: string, artist: string, len: number): Dto => ({ title: t, artist, album: "Evening Set", length: len, key: t });
+export const EVE_PLAYING = { title: "Cò Lả Remix Yanbi , Yến Lê , T Akayz , DJ DSmall 1", artist: "Yanbi · Yến Lê", key: "co-la", length: 254 };
 const items: Record<string, Dto[]> = {
   mix: [mk("Alpha Track"), mk("Bravo Song"), mk("Charlie Tune")],
   eve: [
+    { title: EVE_PLAYING.title, artist: EVE_PLAYING.artist, album: "Remix", length: EVE_PLAYING.length, key: EVE_PLAYING.key },
     mkFull("Blue in Green", "Miles-style quartet", 327),
     mkFull("Köln Concert, Pt. I", "Keith-style piano", 1543),
     mkFull("So What", "Modal quintet", 562),
@@ -39,7 +44,6 @@ const items: Record<string, Dto[]> = {
     mkFull("Spain", "Fusion ensemble", 592),
     mkFull("Chameleon", "Headhunters-style", 941),
     mkFull("Birdland", "Big-band revival", 346),
-    mkFull("Cantaloupe Island", "Hard-bop quartet", 332),
   ],
   def: [],
 };
@@ -54,6 +58,7 @@ const devices = [
   },
 ];
 let endpointVolume = 0.5;
+let defaultTouched = false;
 let cur = { ...settings };
 
 type Call = { cmd: string; args: Record<string, unknown> };
@@ -65,6 +70,8 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
   switch (cmd) {
     case "settings_get": return cur;
     case "settings_set": cur = args.settings as typeof cur; return null;
+    case "default_touched_get": return defaultTouched; // R5: Default-Playlist keep flag (settings.json)
+    case "default_touched_set": defaultTouched = args.touched as boolean; return null;
     case "engine_running": return true;
     case "devices": return devices;
     case "take_pending": return [];
@@ -104,6 +111,8 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "endpoint_volume_set": endpointVolume = args.level as number; return null;
     case "dsd_test_play": return "C:/tmp/dop-test-dsd64.dsf";
     case "dsd_test_stop": return null;
+    case "dsd_test_arm_restore": return null; // R20: crash-safe restore (persisted on disk)
+    case "dsd_test_disarm_restore": return null;
     case "eq_get": return null;
     default: return null; // engine_send, engine_shutdown, plugin:* window/webview/dialog/http, ...
   }

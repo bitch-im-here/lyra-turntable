@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { isDefault, type MeterLevel, type PlayerBackend, type Playlist, type Track } from "./PlayerBackend";
+import { isDefault, nfc, type MeterLevel, type PlayerBackend, type Playlist, type Track } from "./PlayerBackend";
 
 // Outside Tauri (Playwright/jsdom) there is no engine: degrade to connected=false.
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -39,6 +39,8 @@ type EngineEvent =
   | { kind: "format"; sourceDesc: string; deviceDesc: string; bitPerfect: boolean; badge: string }
   | { kind: "underrun"; count: number }
   | { kind: "meter"; peakL: number; peakR: number; rmsL: number; rmsR: number }
+  | { kind: "deviceFallback"; message: string }
+  | { kind: "deviceReturned"; message: string }
   | { kind: "error"; message: string };
 
 // DTOs returned by the Rust playlist/tag commands (src-tauri/src/library.rs).
@@ -64,17 +66,39 @@ export function baseName(path: string): string {
 // the playlist list builds its own index-based keys, so here the key is the path.
 export function trackFromEvent(ev: Extract<EngineEvent, { kind: "track" }>): Track {
   return {
-    title: ev.title || baseName(ev.path) || STR.unknownTitle,
-    artist: ev.artist || "",
-    album: ev.album && ev.album !== ev.title ? ev.album : "",
+    title: nfc(ev.title || baseName(ev.path) || STR.unknownTitle),
+    artist: nfc(ev.artist || ""),
+    album: nfc(ev.album && ev.album !== ev.title ? ev.album : ""),
     length: ev.durationSeconds ?? 0,
     key: ev.path,
   };
 }
 
+// NFC-normalize a playlist-item DTO's display text (title/artist/album) before it
+// reaches the UI; the `key` (path) is left byte-exact so look-ups still match.
+function trackFromDto(it: TrackDto, key: string): Track {
+  return { title: nfc(it.title), artist: nfc(it.artist), album: nfc(it.album), length: it.length, key };
+}
+
 // Status line shown next to the transport: the format badge once negotiated.
 export function statusFor(badge: string | null): string {
   return badge ? `Lyra Engine · ${badge}` : STR.ready;
+}
+
+// Never show a raw WASAPI endpoint id to the user (defense-in-depth: the engine
+// already scrubs these, but a message that slips through is translated here too).
+// Example raw message: "device error: no Render endpoint with id {0.0.0.00000000}.{f9ac…}".
+export function friendlyEngineError(message: string): string {
+  if (/endpoint with id|\{0\.0\.0\.|device error: no .* endpoint/i.test(message)) {
+    return "The selected audio device is no longer available.";
+  }
+  return message;
+}
+
+// A device error means the endpoint went away (missing at start, or unplugged
+// while playing). The UI pauses and shows a friendly message instead of crashing.
+export function isDeviceError(message: string): boolean {
+  return /endpoint|device error|no render endpoint/i.test(message);
 }
 
 // --- Hook ---------------------------------------------------------------------
@@ -92,6 +116,7 @@ export function useNativeBackend(): PlayerBackend {
   const [underruns, setUnderruns] = useState(0);
   const [level, setLevel] = useState<MeterLevel | null>(null);
   const [lastError, setLastError] = useState<{ message: string; seq: number } | null>(null);
+  const [lastNotice, setLastNotice] = useState<{ message: string; seq: number } | null>(null);
   // Device (endpoint) volume: applied by Windows after the render client, so the
   // stream itself stays bit-perfect. Device = the one chosen in Settings.
   const [volume, setVolumeState] = useState(1);
@@ -118,6 +143,8 @@ export function useNativeBackend(): PlayerBackend {
   const queueOwner = useRef<string | null>(null); // playlist id those paths came from
   const stateRef = useRef<EngineState>("stopped");
   stateRef.current = state;
+  const posRef = useRef(0); // latest position (seconds), for resume-after-device-switch
+  posRef.current = pos;
   const trackPath = useRef<string>(""); // current track path, for artwork fetches
 
   const send = useCallback((cmd: UiCommand) => {
@@ -144,7 +171,7 @@ export function useNativeBackend(): PlayerBackend {
     try {
       const items = (await invoke("playlists_items", { id })) as TrackDto[];
       // Index-composite keys keep React list keys unique even with duplicate paths.
-      setList(items.map((it, i) => ({ ...it, key: `${id}:${i}` })));
+      setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
       // Keep the picker's "title · N" count in step with the list just loaded.
       setPlaylists((pls) => pls.map((p) => (p.id === id ? { ...p, itemCount: items.length } : p)));
       if (id === queueOwner.current) queuePaths.current = items.map((it) => it.key);
@@ -158,7 +185,7 @@ export function useNativeBackend(): PlayerBackend {
     try {
       const pls = (await invoke("playlists_list", {})) as PlaylistDto[];
       const sel = selRef.current;
-      setPlaylists(pls.map((p) => ({ id: p.id, title: p.title, isCurrent: p.id === sel, itemCount: p.itemCount })));
+      setPlaylists(pls.map((p) => ({ id: p.id, title: nfc(p.title), isCurrent: p.id === sel, itemCount: p.itemCount })));
       if (!sel && pls.length) {
         setSelected(pls[0].id);
         selRef.current = pls[0].id;
@@ -229,6 +256,27 @@ export function useNativeBackend(): PlayerBackend {
     [pathsOf, play],
   );
 
+  // The hot-plug watcher says the saved device is back: restart the engine on it
+  // (resolve_device now finds it present) and resume the current track where it was.
+  // The Windows default is never changed.
+  const resumeOnSavedDevice = useCallback(async () => {
+    if (!inTauri) return;
+    let cfg = { deviceId: "", mode: "exclusive", dsdMode: "auto" };
+    try {
+      const s = JSON.parse(localStorage.getItem("tt.settings") || "{}");
+      cfg = { deviceId: s.deviceId || "", mode: s.mode || "exclusive", dsdMode: s.dsdMode || "auto" };
+    } catch { /* use defaults */ }
+    await invoke("engine_start", { config: cfg }).catch(() => {});
+    const id = queueOwner.current ?? selRef.current;
+    const idx = Math.max(0, playingIdxRef.current);
+    const wasPlaying = stateRef.current !== "stopped";
+    if (id && wasPlaying) {
+      const at = posRef.current;
+      await play(id, idx);
+      if (at > 0.5) send({ type: "seek", seconds: at });
+    }
+  }, [play, send]);
+
   // Subscribe to the engine event stream and map events onto React state.
   useEffect(() => {
     if (!inTauri) {
@@ -270,10 +318,27 @@ export function useNativeBackend(): PlayerBackend {
         case "meter":
           setLevel({ peakL: ev.peakL, peakR: ev.peakR, rmsL: ev.rmsL, rmsR: ev.rmsR });
           break;
-        case "error":
+        case "deviceFallback":
+          // Not an error: the engine fell back to the default device (missing at start)
+          // or the saved device was lost during playback. Friendly info toast + status.
           setStatus(ev.message);
-          setLastError((e) => ({ message: ev.message, seq: (e?.seq ?? 0) + 1 }));
+          setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
           break;
+        case "deviceReturned":
+          // The saved device is back: switch playback back to it automatically.
+          setStatus(ev.message);
+          setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
+          void resumeOnSavedDevice();
+          break;
+        case "error": {
+          const msg = friendlyEngineError(ev.message);
+          setStatus(msg);
+          // A device going away mid-playback pauses rather than leaving a stale
+          // "playing" state (the stream is already gone).
+          if (isDeviceError(ev.message)) { setState("stopped"); setLevel(null); }
+          setLastError((e) => ({ message: msg, seq: (e?.seq ?? 0) + 1 }));
+          break;
+        }
       }
     };
     listen<EngineEvent>("engine://event", (e) => {
@@ -294,7 +359,7 @@ export function useNativeBackend(): PlayerBackend {
       alive = false;
       if (unlisten) unlisten();
     };
-  }, [loadArt, refresh]);
+  }, [loadArt, refresh, resumeOnSavedDevice]);
 
   return {
     connected,
@@ -389,7 +454,7 @@ export function useNativeBackend(): PlayerBackend {
           try {
             const items = (await invoke("playlists_items", { id })) as TrackDto[];
             if (items.length >= atLeast) {
-              setList(items.map((it, i) => ({ ...it, key: `${id}:${i}` })));
+              setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
               if (id === queueOwner.current) queuePaths.current = items.map((it) => it.key);
               return true;
             }
@@ -425,6 +490,7 @@ export function useNativeBackend(): PlayerBackend {
     playIn: (id, i) => void play(id, i),
     playingPlaylist: playingPl,
     lastError,
+    lastNotice,
     // Forward-looking fields the native engine fills in (P4+).
     format,
     bitPerfect,

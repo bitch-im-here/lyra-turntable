@@ -95,6 +95,14 @@ all of these hold, with evidence in the report:
    Record pass/fail counts; any failure is a bug to fix (with a FIX-LOG entry) before "done".
 3. Component tests + smoke tests + `tsc` green, and the audio path still bit-perfect when no DSP
    is active (offline parity check).
+4. **The real-app user-behaviour suite passes** (`lyra-user-test` skill). The old gate ran the Vite
+   build at ONE fixed size (1040x724) with a mocked engine, so it missed every resize / zoom /
+   responsive-layout / missing-device bug (fix-ux-001). Before reporting a UI feature done, the
+   window-size matrix (min → maximized) and zoom matrix (80/100/125/150%) must pass with real drags
+   (volume knob circular + vertical, EQ faders, seek) and the device-unplug path, with the automatic
+   layout checks green (no overflow, no overlapping text, no horizontal scroll, title ≤ 2 lines).
+   Run `npm run test:responsive` (deterministic browser matrix) and `npm run test:real-app` (real
+   Tauri window over CDP); see `.claude/skills/lyra-user-test/SKILL.md`.
 
 ### Audio quality testing: per-format benchmark with evidence
 Every audio test or re-measurement produces a **benchmark table per format** plus screenshots:
@@ -106,6 +114,27 @@ Every audio test or re-measurement produces a **benchmark table per format** plu
   start latency, seek latency, and the foobar2000 value for the same file where measurable.
 - Save raw data in `target/cc-runs/<id>/` and the table in `docs/benchmarks/<date>-<topic>.md`
   with screenshots in `docs/benchmarks/img/`.
+
+### Release gate (no gate = no installer) — Hoai, 2026-12-13
+An installer (`npm run tauri build`) is built and handed to Hoai **only when every gate below is
+green**, and the report must show each gate's result. Build the installer **last**, after all gates pass.
+
+| Gate | How | Must be |
+|---|---|---|
+| Rust | `cargo test` (workspace) + `cargo check` | all pass |
+| Component | `npm run test:ui` | all pass |
+| Smoke | `npm run test:ui:smoke` (+ real-window smoke when available) | all pass |
+| Stress | the e2e stress spec (`npm run test:e2e`) | all pass |
+| Real-app suite | `npm run test:responsive` **and** `npm run test:real-app` (size/zoom matrix incl. short heights + ~1500×1080, real drags, device unplug/replug) | all pass |
+| Heuristic audit | `playwright … heuristic-audit` (axe-core a11y, hit targets, alignment) + `… visual-regression` (baselines) + `web-design-guidelines` skill on `src/` | **0 serious/critical a11y; baselines unchanged or reviewed; guideline violations fixed** |
+| Regression catalog | every row in `docs/UI-REGRESSIONS.md` (R1–R19) has an automated check that passes | all pass |
+| Visual review | open EVERY screenshot + the contact sheet (`docs/benchmarks/img/real-app/contact-sheet.png`); list any clipping/overlap/cropping | **empty list** |
+| Exploratory | a full exploratory session (`lyra-user-test` + `exploratory-test`) in the real states (long/Vietnamese/DSD title, EQ on, processed badge, empty + long playlist) | **0 open Critical/High bugs** |
+
+Any gate not green (including an exploratory session that can't be completed, e.g. no desktop
+session for the real-app layer) means **no installer** — record the blocked gate in the report and
+stop before building. Medium/Low bugs are fixed where reasonable and the rest listed in `docs/BACKLOG-polish.md`.
+The run is not done until the visual-review list is empty.
 
 ### Docs and GitHub after every tested update
 Once an update has passed its tests: update the docs (README, CHANGELOG, `docs/BACKLOG-polish.md`,

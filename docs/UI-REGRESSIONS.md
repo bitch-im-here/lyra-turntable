@@ -3,7 +3,8 @@
 Every UI bug Hoai or the controller has found becomes a **permanent test case** here. Each case
 must be covered by an automated check in the real-app suite (`tests/ui/real-app/`) and/or the
 browser matrix, and run for **every screen and every feature** (existing and future), at every
-window size in the matrix (min, 1040x724, 1280x800, 1440x900, ~1500x1080, 1920x1080, maximized)
+window size in the matrix (min 440×600, short 1040×620, default 1040×764, 1280×800, 1440×900,
+1520×1080, 1920×1080, 2560×1440, maximized)
 and zoom 80/100/125/150%, in the states users actually see (idle, playing a long title, EQ on,
 processed badge, DSD, Vietnamese title, empty playlist, long playlist). See CLAUDE.md "Release gate".
 
@@ -28,8 +29,18 @@ processed badge, DSD, Vietnamese title, empty playlist, long playlist). See CLAU
 | R17 | 2026-12-13 | Parametric EQ table: Q column cut off, ON column missing | no table column clipped (header right edge ≤ table right edge) |
 | R18 | 2026-12-13 | EQ panel lost its header/tabs; chart tiny in a big empty box | design match check (header, tabs, chart ≥ 50 % of its card height) |
 | R19 | 2026-12-13 | Window buttons (hide panel / minimize / maximize / close) move with the panel; in the narrow layout they get pushed down the left side | window controls live in ONE fixed title bar at the top-right of the app at every size and layout; never inside a scrolling area; never move below content |
+| R20 | 2026-12-13 | Test DoP lowers the endpoint (device) volume to ~12 %; if the app closes/crashes mid-test the volume is never restored (endpoint left quiet after a reboot) | any op that lowers device volume must persist the pre-op value and restore it crash-safely: on next start if a test was interrupted, and via a native exit/panic guard; happy-path-only restore is a fail (hw-002) |
+| R21 | 2026-12-14 | A large/maximized window (1920×1080, 2560×1440) showed the app as a small panel floating in empty desktop (the frame was capped + centred) | above the design size the WHOLE UI scales up (root `zoom` = user zoom × auto-fit) so the frame fills ≥ 95 % of the window (width or height), text + hit targets grow with the scale, and no transparent desktop/empty area is left inside the window |
+| R22 | 2026-12-14 | At high USER zoom (Ctrl+ to 1.25/1.5) the playlist card collapsed to a sliver — every title wrapped one character per line ("0 1 C ò L ả…") and at 1.5 the card was cut off the right edge | the card keeps a real minimum width (two-column) and the layout switches to a single column (R13) when the LOGICAL width (window ÷ applied scale) is narrow — never squeezed; checks at zoom 0.8/1/1.25/1.5 × every size: no per-character word break (`noBrokenWords`), card ≥ its minimum or full-width (`cardWidthAtLeast`), titles ≤ 2 visible lines, no viewport overflow |
 
 Add a row for every new bug, the same day it is found, with its check.
+
+**R20 automated checks:** Rust unit tests `dop_restore::tests::*` (arm → persist → read-back →
+clear round-trip, default-endpoint id, corrupt record ignored) prove the disk record; the
+component test `settings.test.tsx` ("'No' keeps PCM…") asserts the Test DoP flow **arms** the
+restore (persists the pre-test volume) BEFORE it lowers the volume and **disarms** it after a clean
+restore. Startup + `RunEvent::Exit` both call `dop_restore::restore_if_armed` (crash/abrupt-close
+recovery).
 
 ## Basic UI rules checked proactively (do not wait for Hoai to find them)
 Hoai (2026-12-13): "I cannot screenshot bug after bug — these are basic and must not happen again."

@@ -20,6 +20,524 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-14 - R22 review-7: high user zoom collapsed the playlist card to a one-char-per-line sliver
+- **Symptom (controller review-7):** at a high USER zoom (Ctrl+ to 1.25 / 1.5) the playlist card
+  collapsed to a narrow sliver — "Nothing playing" and every track title wrapped one character per
+  line ("0 1 C ò L ả …") — and at 1.5 the card was cut off the right window edge.
+- **Root cause:** the review-6 grid `minmax(0,580px) 24px minmax(0,1fr)` let the deck column keep its
+  580 px while the `1fr` card was starved toward 0 when space was tight. The user zoom (CSS `zoom` on
+  the root) composes with the auto-fit scale, so a high zoom SHRINKS the logical layout width — but the
+  single-column breakpoint was a `@media (max-width: 720px)` query, and CSS `zoom` does NOT change the
+  media viewport, so the physical width was still "wide" and the two-column layout stayed, squeezing the
+  card.
+- **Fix:** (1) the card now has a real MINIMUM — grid `minmax(0,580px) 24px minmax(320px,1fr)` — so the
+  deck yields width and the card never collapses. (2) the single-column switch is driven by a
+  `.appframe.narrow` class that App.tsx sets from the LOGICAL width (`window.innerWidth / applied`),
+  not a media query, so it triggers correctly under zoom. (3) the single-column scroll container is
+  bounded by `--frameh` (CSS `zoom` + flex-height is unreliable), and the frame is clamped to `--frameh`.
+- **Alternatives considered:** a container query (not yet reliable for this with the fixed deck);
+  scaling the user zoom down when narrow (fights the user's intent — single column is the right answer).
+- **Strengths:** no sliver / per-character wrap at any zoom; clean single column when cramped; the
+  R-catalog now asserts no per-char word break, a card minimum / full-width, ≤ 2 visible title lines and
+  no overflow at zoom 0.8/1/1.25/1.5 × every size (so this can't regress).
+- **Weaknesses / trade-offs:** the single-column breakpoint is a fixed logical width (720); CSS `zoom`
+  still leaves a few px of sub-pixel height rounding, so the vertical-overflow check allows a small slack
+  (the real "header clipped at top" symptom is caught precisely by the control-hit-test checks).
+- **Lessons:** when CSS `zoom` drives the layout, breakpoints must key off the LOGICAL size (JS class),
+  never a `@media` query; and a flexible column must always pair a minimum with a layout that yields.
+- **Evidence:** `responsive.spec.ts` zoom×size sweep 3/3 + real-app `ux.spec.ts`; `docs/benchmarks/img/zoom-{1.25,1.5}.png`.
+
+## 2026-12-14 - Flaky gate test: lyra-engine `coalesced_reloads_flush_and_reprime_once` (timing-racy)
+- **Symptom:** a single `cargo test --workspace` run failed with
+  `test result: FAILED. 54 passed; 1 failed` in the `lyra-engine` lib tests; the failing test is
+  `tests::coalesced_reloads_flush_and_reprime_once`. Re-running `cargo test -p lyra-engine --lib`
+  immediately gave `55 passed; 0 failed` (the named test `... ok`).
+- **Root cause:** the test is **timing-racy** (it asserts on how coalesced reload commands flush and
+  re-prime within a time window; commit 4425dc4). It is sensitive to scheduler jitter on a busy
+  machine (this run had an installer build + Playwright suites running in parallel), so it can report
+  a spurious failure. It is NOT a regression from this change — fix-ux-002 touches only the UI
+  (App.tsx / styles.css / tests) and the app layer (settings/library commands), never `lyra-engine`.
+- **Fix:** none required in product code; the test passes on a clean re-run. Tracked so the gate's "all
+  pass" is honest and a future session re-runs before calling it a regression. Candidate hardening (for
+  whoever owns lyra-engine): make the assertion wait on the flush/prime counters with a bounded poll
+  instead of a fixed timing window, or mark it `#[ignore]` in the fast gate and run it in the long suite.
+- **Lessons:** a known-flaky test must be recorded (name + output) so it is not mistaken for a real
+  failure, and must be re-run (not papered over) before the gate is called green.
+- **Evidence:** this run's `cargo test --workspace` output (1 failed) + the clean re-run
+  (`cargo test -p lyra-engine --lib` → 55 passed); memory note `lyra-pre-existing-flaky-test`.
+
+## 2026-12-14 - R21 review-6: EQ view overflowed when scaled; big empty band between the main columns
+- **Symptom (controller review-6):** at 1920×1080 / 2560×1440 / short, the scaled-up EQ view overflowed
+  the window — the "EQUALIZER" kicker and the top of the title were cut off, the EQ window controls
+  (⚙ T – ×) were cut at y=0, and a vertical scrollbar appeared. Separately the main view at 1920 had
+  ~350 px of empty band between the deck column and the playlist card.
+- **Root cause:** the scale-to-fit factor `autoFit = min(winW/1280, winH/720)` assumed EVERY view fits
+  in 1280×720 at scale 1. The EQ view's content (kicker + title + toggle + tabs + chart + 10 faders +
+  preamp + preset + status strip) is ~820–840 px tall, so `winH/720` scaled it up PAST the window and
+  it overflowed. The main empty band was the old grid `minmax(0,1fr) 24px clamp(300,34vw,380)`: the
+  DECK column grew to fill (1fr) while the deck/VU are width-capped, so the extra width became empty
+  space beside the (narrow) deck, with the card pinned at a fixed ~380.
+- **Fix (App.tsx + styles.css):** a PER-VIEW design height — `autoFit = min(winW/1280, winH/(eqOpen ?
+  900 : 720))` — recomputed whenever the active panel or the window changes, so the EQ scales only as
+  far as it still fits. The shell grid now HUGS the deck column (`minmax(0,580px)`) and lets the
+  playlist card take the remaining width (`minmax(0,1fr)`), so the card fills the extra space and the
+  deck↔card gap stays tight. New checks: `noViewportOverflow` (document scrollHeight/scrollWidth ≤
+  client+1), `titleControlsHittable` (title bar + every window control inside the viewport AND
+  hit-testable via `elementFromPoint`), the EQ header/controls reachable at the panel top, and
+  `noWideColumnGap` (largest EMPTY inter-column span, measured in logical px, ≤ 48) — run for main AND
+  EQ at every size incl. 2560×1440.
+- **Alternatives considered:** measuring each view's natural content size at run time (the views FILL
+  their container via flex/grid height:100%, so they have no stable intrinsic height to read — a
+  per-view design height is simpler and deterministic); widening the deck to fill (the deck/VU are
+  height- and aspect-capped, so they can't grow to fill a wide column — give the width to the card).
+- **Strengths:** no overflow at any size; the title bar / controls stay on-screen under scaling; the
+  main columns are tight; checks guard every view × size.
+- **Weaknesses / trade-offs:** the EQ design height (900) is a constant tuned with margin — a much
+  taller future panel would need its own value; R19 (title bar pinned WHILE a panel scrolls on a tiny
+  window) is feat/menu-001's job, so on min/short the header is reachable by scrolling, not pinned.
+- **Evidence:** `responsive.spec.ts` 12/12 (adds overflow/hit-test/gap checks for main + EQ incl. 2560),
+  real-app `ux.spec.ts`, regenerated `docs/benchmarks/img/{main,eq}-*.png`.
+
+## 2026-12-14 - R21: a big/maximized window showed the app as a small floating panel (cap REJECTED → scale-to-fit)
+- **Symptom:** the controller (and Hoai) rejected Round 4's R8 fix. At 1920×1080 / 2560×1440 the app
+  frame was capped to 1120×800 and centred, so the window showed a small panel floating in empty
+  transparent desktop — "scale theo chứ" (scale it up), text must scale with the window, no large empty
+  areas.
+- **Root cause:** the cap traded "empty area inside the frame" for "empty desktop around the frame" —
+  still a small UI in a big window, which is not what a maximized app should look like.
+- **Fix:** removed the frame cap; the frame now always fills the window. Above the design size
+  (1280×720) the WHOLE UI scales UP via the root `zoom` property (`App.tsx`: `zoom = userZoom ×
+  autoFit`, `autoFit = max(1, min(winW/1280, winH/720))`). Because it is a uniform zoom and the
+  responsive layout then runs at a logical size ≥ the design size, the window is filled with no
+  letterbox and text + hit targets grow with it. The EQ overlay fills the window too; its deck column
+  widens with `--frameh` so the deck fills a taller logical layout. `--frameh` is now computed as
+  `windowHeight / appliedZoom` (the frame's logical height). Commit <this round>.
+- **Alternatives considered:** the cap (rejected); scaling by width only (a very short wide window
+  would get too little logical height); a fixed-aspect letterboxed stage (leaves visible margins — the
+  controller wants it filled).
+- **Strengths:** a maximized window is fully used; the layout below the design size is unchanged; the
+  deck, text and controls all grow together; automated R21 check (frame fills ≥ 95 %, zoom > 1 above the
+  design size) at 1520/1920/2560.
+- **Weaknesses / trade-offs:** `zoom` is a non-standard (but Chromium/WebView2-native) property; the
+  line-count check had to be made zoom-aware (rect height is visual, line-height logical).
+- **Lessons:** "fill the window, scale the UI" beats "cap + centre" for a desktop app; test big-screen
+  sizes (2560×1440) explicitly.
+- **Evidence:** `responsive.spec.ts` 12/12 (adds 2560×1440 + R21 fill/zoom checks), `docs/benchmarks/img/{main,eq}-{1920x1080,2560x1440,…}.png`.
+
+## 2026-12-14 - R5 data-loss: added tracks could be wiped on restart (Default-Playlist "keep" flag was in localStorage)
+- **Symptom:** (controller High) add tracks → restart → the tracks are gone. A real-app test added via
+  IPC, quit, relaunched on the same config dir, and the playlist was empty.
+- **Root cause (found by a layered repro):** the store layer persists fine (new `items_persist_across_reopen`
+  cargo test passes), and the rows WERE committed to `playlists.sqlite` (read the file directly: present).
+  The loss happened in `App.tsx` startup: the Default Playlist is a scratch list that startup CLEARS
+  unless it was "touched" — and that "keep it" flag lived in the webview's **localStorage**
+  (`tt.defaultTouched`). The flag can desync from the DB: a fresh/cleared webview profile has no flag,
+  so startup wiped a real, committed playlist. (A normal user's persistent profile keeps the flag, so
+  normal use was safe — but clearing the webview cache, or any profile reset, would lose the playlist.)
+- **Fix:** persist the "keep the Default Playlist" flag in `settings.json` (new `AppSettings.default_touched`
+  + `default_touched_get/set` commands), which lives in the SAME config dir as `playlists.sqlite`, so the
+  intent can never desync from the data. `App.tsx` reads it on startup (localStorage is only a fast
+  mirror) and sets it when the user adds to the Default by hand; the transient "Open with" flow still does
+  not set it, so the scratch behaviour is preserved. Commit <this round>.
+- **Alternatives considered:** removing the startup clear entirely (changes the approved foobar-parity
+  scratch behaviour); storing a per-playlist flag in the DB (heavier; settings.json is enough and already
+  colocated).
+- **Strengths:** the keep-flag now travels with the data; a cache/profile reset no longer loses a
+  playlist; scratch "Open with" behaviour preserved.
+- **Weaknesses / trade-offs:** the distinction between "manual add (keep)" and "Open with (scratch)"
+  still depends on the UI calling the right path; a raw `playlists_add` without the keep flag is treated
+  as scratch (by design).
+- **Lessons:** state that governs whether to DELETE user data must live with the data, never in a
+  separate volatile store. Test the real restart path (quit → relaunch), and read the DB file directly to
+  localise "store vs app-layer".
+- **Evidence:** cargo `playlists::tests::items_persist_across_reopen` + `settings` default_touched test;
+  real-app `persistence.spec.ts` (manual add survives a restart; untouched scratch is still cleared).
+- **Symptom:** (found on hw-002) the per-device Test DoP flow lowers the endpoint (device) volume to
+  ~12 % for an ear-safe near-silent test. If the app is closed or crashes while the test is running, the
+  volume is never put back — the DAC stays quiet, surviving a reboot (the user hears nothing and has no
+  idea why).
+- **Root cause:** the restore was **in-memory only** — the webview kept the pre-test volume in a React
+  ref and restored it on finish / on component unmount. A process kill or window close never runs that
+  code, so the lowered volume persists. Happy-path-only restore.
+- **Fix:** a disk-persisted "armed restore" (`src-tauri/src/dop_restore.rs`). The webview ARMS a restore
+  (writes `{device_id, level}` to the app config dir) right BEFORE it lowers the volume, and DISARMS it
+  after a clean restore. App startup and `RunEvent::Exit` both call `restore_if_armed`, which sets the
+  endpoint volume back and clears the record — so a crash recovers on next start and an abrupt close
+  recovers on exit (`DsdDelivery.tsx`, `lib.rs`). Commit f1f9bf3.
+- **Alternatives considered:** a Windows exit/panic signal handler that restores synchronously (fragile
+  under a hard kill, and still misses a power loss); not lowering the volume at all (unsafe — the test
+  must be near-silent). The persist-and-reconcile approach covers crash, kill AND reboot.
+- **Strengths:** survives process kill and reboot (the record is on disk); idempotent (re-running
+  restore to an already-correct volume is harmless); device-agnostic; isolated per profile via
+  `LYRA_CONFIG_DIR`.
+- **Weaknesses / trade-offs:** if the DAC is unplugged before the next start, the record is cleared
+  without restoring (nothing to restore to); a *different* app lowering the same endpoint between crash
+  and restart is not accounted for (we restore to the value we lowered from, which is the right intent).
+- **Lessons:** any operation that changes a persistent device/system setting must persist enough to undo
+  it crash-safely, not rely on an in-memory restore. "Happy-path-only restore is a fail."
+- **Evidence:** `dop_restore::tests` (arm→persist→read-back→clear, default-endpoint id, corrupt record
+  ignored) — `cargo test` green; `settings.test.tsx` asserts arm-before-lower + disarm-after-restore;
+  `docs/UI-REGRESSIONS.md` R20.
+
+## 2026-12-13 - R8: big windows wasted space; a realistic playlist clipped the deck's card on short windows
+- **Symptom:** at 1520×1080 / 1920×1080 the deck column sat tiny in the middle of a big empty parchment
+  area and the EQ left column ended at ~55–60 % height with an empty block below it (controller Round 4
+  review of the contact sheet). Separately, once the screenshot matrix used a realistic 12-track
+  playlist, the deck column's "Now playing" card was clipped off the bottom on the short (1040×620)
+  window.
+- **Root cause (two findings):** (1) the app stretched to fill any window, so a large window was mostly
+  empty; the prior round's CSS already switched the deck/VU scaling to a `--frameh` custom property but
+  **the ResizeObserver that sets `--frameh` was never added to `App.tsx`**, so it fell back to a fixed
+  760 px and did not adapt. (2) the real bug behind the short-window clip was NOT the deck size: the
+  shell grid row was **auto-sized**, so a tall (12-track) playlist card grew the row past the frame,
+  stretching the deck column below the window and pushing its card off-screen — the empty-playlist
+  fixture had hidden this.
+- **Fix:** cap + centre the app frame (`#root{place-items:center}`, `.appframe{max-width/height}`, EQ
+  overlay capped to the same bounds) so a big window's empty space is transparent desktop OUTSIDE the
+  frame; add the `--frameh` ResizeObserver in `App.tsx` so VU/deck scale to the frame's real height and
+  the EQ left column fills; give the shell a **definite** row (`grid-template-rows: minmax(0,1fr)`) so the
+  playlist scrolls inside its card instead of growing the row; scale the deck/VU down a touch more on
+  short (≤640 px) windows. Commit 07730a8.
+- **Alternatives considered:** keep stretching and just enlarge the deck on big windows (still leaves big
+  empty bands and an unbounded "parchment"); container-query / `vh` units for scaling (did not constrain
+  across the capped, centred frame — that is why `--frameh` exists); clamping the playlist height with a
+  magic px value (brittle vs the definite grid row).
+- **Strengths:** one bounded, centred app panel at every size; the deck/EQ fill their columns; the
+  playlist always scrolls internally; the per-column empty-area check (`noLargeEmptyBands`) now fails the
+  build if any column leaves a >120 px / >25 % empty band.
+- **Weaknesses / trade-offs:** the frame cap (1120×800) is a product choice — on a 4K display the app is
+  a centred panel, not full-bleed; Hoai should confirm the cap size. The short-window deck is noticeably
+  smaller (acceptable — the whole column must fit).
+- **Lessons:** when a CSS var drives layout, grep that it is actually SET somewhere; test the realistic
+  (full) fixture, not just the empty state — the empty playlist masked a real overflow bug.
+- **Evidence:** `responsive.spec.ts` 11/11 (adds `noLargeEmptyBands` on the deck + EQ deck at every
+  size), regenerated `docs/benchmarks/img/{main,eq}-*.png`, visual-regression baselines.
+
+## 2026-12-13 - R3: app had no frame; window controls moved with the panel; messy single column (R12/R13/R19)
+- **Symptom:** Hoai on the installer: the app looked "cut off" — VU/deck/card floated on the desktop
+  with no frame (VU cut at the top, card at the bottom); the window buttons (hide/min/max/close) sat in
+  the playlist panel and, when the window narrowed, followed the panel down the left side; the narrow
+  single-column layout had mismatched margins/widths, overlap and a stray scrollbar.
+- **Root cause:** there was no app shell — `html/body/#root` were transparent and the deck + card were
+  two free-floating columns; the window controls lived in the card's `.bar`; the narrow layout reused
+  the two-column grid awkwardly.
+- **Fix:** `App.tsx` + `styles.css` — wrap everything in one opaque, rounded `.appframe` (border +
+  shadow on all edges); move File menu + status + window controls into ONE fixed `.titlebar` at the
+  top (controls top-right, the whole bar is the drag region) so they never move with the panel; make
+  the narrow layout a single flex column with one shared margin, aligned edges, one scroll container
+  and no drawer (the deck's redundant Now-playing card is hidden). The deck/VU scale via container-query
+  units (`cqh` of the `.deck` section, which excludes the title bar) so they fit short windows without
+  shrinking at the default size.
+- **Alternatives considered:** keeping the frameless floating look (rejected — Hoai explicitly asked for
+  a frame); `vh`-based scaling (the title bar threw it off, cropping the deck on short windows).
+- **Strengths:** a real app shell; controls are predictable; nothing floats or is cut off; the narrow
+  mode is tidy; default look preserved.
+- **Weaknesses / trade-offs:** the frame is a visible departure from the "floating turntable" look —
+  before/after screenshots are in `docs/benchmarks/img/`; Hoai should sign off the final frame styling.
+- **Evidence:** `responsive.spec.ts` (R12/R19 frame + title-bar checks at every size; R13 single-column
+  via `alignedEdges`), `docs/benchmarks/img/{main-default,main-short,...}.png`, contact sheet.
+
+## 2026-12-13 - R3: proactive accessibility + heuristic audit (so basics don't reach Hoai again)
+- **Symptom:** Hoai kept finding basic UI bugs; "these are basic and must not happen again."
+- **Root cause:** the suite checked layout but never ran an accessibility / guideline audit, so
+  a11y and heuristic issues shipped.
+- **Fix:** added axe-core (`@axe-core/playwright`) to the browser matrix on main/EQ/Settings and fixed
+  every serious/critical finding — the deck SVG `role=img`→`role=group` (nested-interactive); the
+  transport/EQ keys became icon-only buttons with decorative, pointer-transparent sibling text +
+  `aria-label` (WCAG 2.5.3 label-in-name); the `Dropdown` accessible name now includes its value;
+  `.hint`/`.dsd-sub`/`.eq-filters th` darkened and the inactive DSD chips given a readable outline
+  (contrast ≥ 4.5); a visible focus ring on the volume knob; `aria-label` on the pin/add/drawer
+  buttons; `touch-action`/`overscroll-behavior`. Added hit-target (≥24 px) and sibling-edge alignment
+  checks, Playwright `toHaveScreenshot` visual baselines per screen × breakpoint, and the Vercel
+  `web-design-guidelines` skill (run on `src/`). The `lyra-user-test` skill + CLAUDE.md Release gate now
+  require this heuristic audit before reporting done.
+- **Lessons:** run an a11y + external-guideline audit proactively; a parallel worktree's dev server on
+  the shared port can serve foreign code into tests (`reuseExistingServer`) — isolate on a unique port.
+- **Evidence:** `tests/ui/e2e/heuristic-audit.spec.ts` (axe 0 serious/critical on 3 screens; hit
+  targets; alignment), `visual-regression.spec.ts` baselines, `.claude/skills/web-design-guidelines/`.
+
+## 2026-12-13 - R2: EQ tabs clipped by the chart; status chips overflowed; shrinking cropped the VU top
+- **Symptom:** (enlarged EQ) the Graphic/Parametric tabs were clipped — the chart card started on top
+  of them; the bottom status chips ("Processed · EQ Graphic", "Auto headroom −3.5 dB") ran past the
+  window edge; shrinking the window cropped the VU meters at the top instead of scaling the left column.
+  A visual review also found a long device toast cut off at the edge.
+- **Root cause:** a `justify-content: safe center` on the EQ panel pushed the tabs under the chart when
+  content was near the panel height; the status-strip chips had no shrink/ellipsis/wrap; `.deck` used
+  `justify-content: center` + `overflow: hidden` so a too-tall column was centred and the top (VU) was
+  clipped; the toast was `white-space: nowrap`.
+- **Fix:** `styles.css` — top-align the EQ panel (never centre the flex column); make the status strip
+  `flex-wrap` with shrinkable/ellipsizing chips and now-playing; scale the left column with viewport
+  height and `justify-content: safe center` on `.deck` (top-align on overflow) so the VU is never
+  cropped; wrap the toast with a max-width. New scroll-aware checks (`fullyVisible` top+bottom,
+  `noTextClip`, `noOverlapBetween(.eq-tabs,.eq-curve)`); the matrix now includes short (1040×600) and
+  1520×1080 and runs with EQ ON + preset + processed badge — Hoai's real state.
+- **Lessons:** test the real playing states (EQ on, processed, long DSD/Vietnamese title) at short
+  heights and the enlarged size; check vertical clipping and content under fixed bars, not just h-scroll.
+- **Evidence:** `responsive.spec.ts` (7 sizes × main+EQ), `docs/benchmarks/img/{eq-1520x1080,eq-min,main-short}.png`.
+
+## 2026-12-13 - R1 #1: the "WebView2 crash under automation" was the dev-server URL, not a crash
+- **Symptom:** driving the real Tauri window over CDP, the page intermittently showed
+  `chrome-error://chromewebdata/` instead of the app. First read as a transparent-window/GPU crash.
+- **Root cause (how found):** `tools/webview-diag.mjs` launched the exe under CDP and captured the
+  page: `crashed=false`, `page.evaluate` worked, and the error body was **"localhost refused to
+  connect … ERR_CONNECTION_REFUSED"**. A `cargo`/`cargo --release` build (not `tauri build`) loads
+  the **dev-server URL** `http://localhost:1420`; with no Vite running the webview shows a connection
+  error. It was never a crash, never transparency, never GPU. Proof the other way: the real
+  `tauri build` `lyra.exe` (embedded frontend) loads `http://tauri.localhost/` with 449 nodes and NO
+  dev server — so a real installed user can never hit this.
+- **Fix:** the real-app harness (`tests/ui/real-app/launch.ts`) serves the frontend on :1420 before
+  launching the exe and selects the real app page. `npm run test:real-app` now runs to completion on
+  the real window, verified 3× (10 passed each). Defense-in-depth: `install_webview_crash_recovery`
+  adds a WebView2 `ProcessFailed` handler (logs `ProcessFailedKind`, reloads) for a genuine renderer
+  crash. Also fixed a real console error: `VuMeter` had an invalid `<svg height="auto">` attribute.
+- **Alternatives considered:** chasing transparency/GPU (ruled out by the evidence); using `tauri
+  dev` in the harness (heavier; serving the static frontend on :1420 is enough).
+- **Strengths:** evidence-led — the hypotheses were tested, not guessed; the suite is now stable.
+- **Weaknesses / trade-offs:** the harness needs Vite on :1420 for a `cargo`-built exe (the
+  production `lyra.exe` embeds the frontend and needs nothing).
+- **Lessons:** capture the actual error before theorizing; `chrome-error` ≠ crash. A debug build's
+  dev-URL dependency is invisible until you run it without the dev server.
+- **Evidence:** `tools/webview-diag.mjs`, 3× `test:real-app` (10 passed), `docs/benchmarks/img/real-app/`.
+
+## 2026-12-13 - R1 #2: EQ faders cut off under the bottom status strip at the min window size
+- **Symptom:** at the minimum window size the EQ fader handles + frequency labels were hidden behind
+  the bottom "Now playing" status strip. The layout checks only tested horizontal overflow.
+- **Root cause:** the EQ panel is a grid item whose default `min-height: auto` let it grow to its
+  content height and spill past its grid row onto the fixed status strip, instead of scrolling.
+- **Fix:** `.eq-panel { min-height: 0 }` bounds it to its row so `overflow-y: auto` scrolls; the
+  fader track height is now responsive (`clamp(96px, 20vh, 168px)`). New scroll-aware layout checks
+  (`fullyVisible`, `noOverlapBetween` in `layout-checks.ts`) catch vertical clipping by a
+  non-scrolling ancestor; the responsive e2e runs them at every size.
+- **Alternatives considered:** shrinking the faders to fit without scroll (loses usable travel); the
+  controller allowed "let the panel scroll", which is cleaner.
+- **Strengths:** faders always reachable; the check now covers vertical clipping, not just horizontal.
+- **Weaknesses / trade-offs:** at the very smallest size the EQ scrolls (a scrollbar appears).
+- **Lessons:** always test vertical clipping and content under fixed bars, not just horizontal scroll.
+- **Evidence:** `responsive.spec.ts` (min size, fullyVisible), `docs/benchmarks/img/eq-min.png`.
+
+## 2026-12-13 - R1 #3: Vietnamese diacritics rendered "Yến" as "Yê´n"
+- **Symptom:** titles/artists/status showed "Yê´n Lê" instead of "Yến Lê" (base letter + a separate
+  acute mark).
+- **Root cause:** the app referenced "Newsreader" / "DM Mono" but **never loaded them** — the only
+  font loader was a runtime `fonts.googleapis.com` `<link>` in `main.tsx`, which fails in an OFFLINE
+  Tauri app (and in headless Edge), so text fell back to a system font that lacks Vietnamese
+  precomposed glyphs. (NFD tags would make it worse.)
+- **Fix:** bundle the fonts locally incl. the `vietnamese` subset (`tools/bundle-fonts.mjs` →
+  `src/fonts.css`, imported by `main.tsx` and the e2e `mock-entry.tsx`), and NFC-normalize all
+  tag/playlist text at the UI boundary (`nfc()` in `PlayerBackend`, applied in the Native + Foobar
+  backends). "Yến Lê" now renders composed; proven by an e2e font-load/compose check + NFC unit tests.
+- **Alternatives considered:** keeping the CDN link (breaks offline); only NFC (doesn't help when the
+  font never loads).
+- **Strengths:** works offline, consistent across environments, Vietnamese renders correctly.
+- **Weaknesses / trade-offs:** ~230 KB of bundled woff2 (acceptable for correct non-Latin text).
+- **Lessons:** a referenced font family is not a loaded font; an offline app must bundle its fonts.
+- **Evidence:** `native-backend.test.ts` (NFC), `responsive.spec.ts` (fonts load + composed), `main-default.png`.
+
+## 2026-12-13 - R1 #4/#6: wasted space on large windows; min window size too small
+- **Symptom:** at 1920×1080 the deck column was ~420 px wide in a sea of empty space with the card
+  pinned right, and an empty band sat under the EQ preamp; the 380×520 minimum was too small to use.
+- **Root cause:** fixed content max-widths didn't grow with the window; the EQ panel was top-aligned
+  leaving a bottom gap; the min size allowed a cramped window.
+- **Fix:** deck/VU/card max-widths now grow with the window (`min(.., max(default, NNvw))`), the EQ
+  panel centres its content on tall windows (`justify-content: safe center` ≥ 860 px tall), the wide
+  layout is capped + centred (≥ 1400 px), and the minimum is 440×560 with a documented single-column
+  mode below ~720 px wide (deck stacked above the playlist card).
+- **Alternatives considered:** vertical centring only (left horizontal emptiness); a global max-width
+  (left an in-column gap).
+- **Strengths:** no large empty areas from 440 px to maximized; default/1280 unchanged.
+- **Weaknesses / trade-offs:** at very large widths the outer margins are transparent desktop
+  (intentional breathing room for a floating player) — worth Hoai's eye in design review.
+- **Evidence:** `responsive.spec.ts` (1440/1920), `docs/benchmarks/img/{main,eq}-1920x1080.png`.
+
+## 2026-12-13 - R1 #5: device hot-plug — pause on unplug, auto-switch back on replug
+- **Symptom:** (extends #5) the saved device disappearing/returning during playback wasn't handled
+  live — only the missing-at-start case was.
+- **Root cause:** there was no device-change watcher.
+- **Fix:** `src-tauri/src/devicewatch.rs` registers an `IMMNotificationClient`. Its COM callbacks do
+  the minimum (forward a cheap event over a channel — never call MMDevice APIs in the callback, which
+  can deadlock); a worker thread runs a **pure, unit-tested policy** (`decide`, 5 simulated-event
+  tests): saved device gone while playing → friendly "paused" notice; saved device active again →
+  `DeviceReturned`, and the webview restarts the engine on the saved device and resumes at the
+  current position. The Windows default is never changed.
+- **Alternatives considered:** polling device list (misses fast unplug/replug, wastes CPU); changing
+  the system default (never allowed).
+- **Strengths:** reacts live; the policy is pure and tested with simulated notifications; deadlock-safe.
+- **Weaknesses / trade-offs:** auto-switch resumes from the current position via a re-queue (a brief
+  re-buffer); the physical unplug-during-playback case is only verifiable with the real Walkman.
+- **Evidence:** `cargo test` `devicewatch::tests` (5), `responsive.spec.ts` (deviceReturned →
+  engine_start), real-app `device-missing-fallback.png`.
+
+## 2026-12-13 - fix-ux-001 exploratory find: large empty area in the maximized/wide window
+- **Symptom:** found during the exploratory session — at 1920×1080 (maximized) with the playlist
+  open, the deck floated left-of-centre while the playlist card was pinned to the far right, leaving
+  a large empty gap between them (breaks CLAUDE.md's "no large empty areas" design rule).
+- **Root cause:** the fluid grid let the deck column grow unbounded (`1fr`), so on a wide window the
+  deck's fixed-max content sat in a huge column with the card pinned to the right edge.
+- **Fix:** `styles.css` adds a `@media (min-width: 1400px)` rule that caps the deck column
+  (`minmax(0,680px)`) and the card, and centres the grid (`justify-content: center`), so the deck +
+  card stay a tight group with balanced breathing room. Only applies ≥ 1400 px, so the verified
+  default/1280 layouts are unchanged.
+- **Alternatives considered:** a global `max-width` + `margin:auto` (still left a big in-column gap);
+  filling the gap with more content (none to add that belongs there).
+- **Strengths:** the wide/maximized window now reads as a centred player, not a broken layout;
+  default untouched.
+- **Weaknesses / trade-offs:** at very large widths the balanced outer margins are transparent
+  desktop — intentional breathing room for a floating player, but worth Hoai's eye in design review.
+- **Lessons:** test the maximized/large end of the size matrix, not just narrow — "empty space" bugs
+  live there.
+- **Evidence:** `responsive.spec.ts` (1440/1920 still pass the checks), `docs/benchmarks/img/main-1920x1080.png`.
+
+## 2026-12-13 - fix-ux-001 #5: engine crashed with a raw endpoint id when the saved device was gone
+- **Symptom:** after switching to the Lyra engine (the Walkman had just been unplugged) a toast
+  read "Cannot play: device error: no Render endpoint with id {0.0.0.00000000}.{f9acaf4a…". A raw
+  WASAPI id leaked to the user and nothing played.
+- **Root cause:** the saved output device id (`AppSettings.device_id`) pointed at an endpoint that
+  was no longer present. `lyra_output::open_endpoint` returned `LyraError::Device("no Render
+  endpoint with id …")`, which flowed straight through `EngineEvent::Error` to the toast. There was
+  no fallback and no message scrubbing.
+- **Fix:** `engine.rs` now resolves the device before starting: `resolve_device()` enumerates the
+  present endpoints and, if the saved id is missing, falls back to the **current default** device
+  (the Windows default is never changed) and emits a new `DeviceFallback` event with a friendly,
+  id-free message that names the saved device and where it is playing instead ("Sony Audio isn’t
+  connected — playing on Speakers (Senary Audio)."). `friendly_error()` scrubs any remaining raw
+  endpoint id from error messages ("The selected audio device is no longer available."). The native
+  backend maps `deviceFallback` to an info toast and, on a device error mid-playback, pauses instead
+  of leaving a stale "playing". `AppSettings.device_name` was added so the message can name the
+  device; Settings saves it when the device is chosen. The DoP **test** path deliberately does NOT
+  fall back (a DoP stream must never be re-routed to an unverified default DAC).
+- **Alternatives considered:** falling back inside `lyra_output::open_endpoint` (rejected: the
+  output layer shouldn't silently pick a different device, and it can't name the fallback for the
+  UI); changing the Windows default (never — that affects the whole system).
+- **Strengths:** no raw id can reach the user (unit-tested with the exact string Hoai saw); the app
+  keeps playing on a sensible device; the risky DoP path is excluded.
+- **Weaknesses / trade-offs:** automatic switch-BACK when the saved device returns needs an
+  `IMMNotificationClient` hot-plug watcher (not yet wired — today the saved device is used again on
+  the next start/transport once present). Device-removed-DURING-playback shows the friendly message
+  and pauses but relies on the engine surfacing the error.
+- **Lessons:** translate device/OS errors at the boundary; never show ids; a missing resource should
+  degrade, not crash.
+- **Evidence:** `cargo test -p turntable --lib` (engine::device_fallback, 4 tests), `native-backend.test.ts`
+  (friendlyEngineError / isDeviceError, 8 tests), `responsive.spec.ts` device-fallback toast assertion,
+  `docs/benchmarks/img/device-missing.png`.
+
+## 2026-12-13 - fix-ux-001 #4: the UI could not be zoomed; type did not scale
+- **Symptom:** "Text should scale with the zoom level." There was no way to zoom the UI; text was a
+  fixed pixel size regardless of window size or preference.
+- **Root cause:** no zoom control existed, and the stylesheet used fixed px font sizes.
+- **Fix:** `App.tsx` adds a zoom controller — Ctrl +/−/0 and Ctrl+wheel, clamped to 0.6–2.0, applied
+  with the CSS `zoom` property on `#root` (native in WebView2, exactly like the browser's own zoom)
+  and persisted to localStorage (`tt.zoom`). The big titles now use `clamp()` fluid sizes so type
+  also scales with window width within limits. Windows display scaling still applies underneath.
+- **Alternatives considered:** a root `font-size`/`rem` refactor (large, touches every rule); a
+  transform:scale (breaks hit-testing and layout). `zoom` is the least invasive and matches user
+  expectation.
+- **Strengths:** one line to zoom; persists; fluid type on top.
+- **Weaknesses / trade-offs:** `zoom` is non-standard (fine in WebView2/Chromium, the only target).
+- **Evidence:** `app-playlist.test.tsx` (Ctrl +/−/0 + Ctrl+wheel clamp, 2 tests), `responsive.spec.ts`
+  zoom matrix, `docs/benchmarks/img/zoom-{0.8,1,1.3,1.6}.png`.
+
+## 2026-12-13 - fix-ux-001 #3: a narrow window broke the layout (EQ screen "very ugly")
+- **Symptom:** Hoai's screenshot of the EQ screen in a narrow window: the title broke one word per
+  line ("Cò Lả / Remix / Yanbi ,…"), the chart was tiny, the 10 fader value labels overlapped
+  ("+3.0+2.5+1.5…"), frequency labels ran together, PREAMP and PRESET overlapped, the preset box was
+  cut off on the right, and a horizontal scrollbar appeared.
+- **Root cause:** the shell was a fixed `width: 1040px` grid that only ever snapped between two
+  widths; there were no responsive breakpoints and no title truncation, so at any other width content
+  overlapped, clipped and overflowed.
+- **Fix:** `styles.css` makes the shell fluid (`width: 100%`, flexible grid tracks) and adds
+  breakpoints: at narrow widths the playlist card stacks below the deck (vertical scroll, never
+  sideways); the EQ overlay shrinks its deck column, then stacks the deck above, then hides it so the
+  panel owns the window; PREAMP/PRESET stack; fader labels shrink with `clamp()`; the preset column
+  may shrink instead of clipping. Titles (`.title`, `.np-title`, `.eq-h1`, `.eq-np`) truncate to 2
+  lines with an ellipsis. At the default 1040×724 the layout is unchanged.
+- **Alternatives considered:** keeping the fixed two-width snap (rejected: that IS the bug once the
+  window is resizable); container queries (not needed — window-width media queries suffice).
+- **Strengths:** every size from 380 px up renders cleanly; default look preserved; proven by a
+  size-matrix e2e with screenshots.
+- **Weaknesses / trade-offs:** the responsive stacking is a visual change at off-default sizes and
+  should get Hoai's design sign-off before merge (design-approval rule).
+- **Evidence:** `responsive.spec.ts` (5 sizes × main+EQ, automatic no-overflow / no-overlap /
+  no-h-scroll / ≤2-line checks), `docs/benchmarks/img/{main,eq}-{min,default,1280x800,1440x900,1920x1080}.png`.
+
+## 2026-12-13 - fix-ux-001 #2: the volume knob was hard to drag
+- **Symptom:** "Dragging the volume knob is hard."
+- **Root cause:** the knob supported only a narrow vertical drag (a ±160 px clientY mapping) on a
+  small hit area, with no circular drag, no fine adjust and no feedback while dragging.
+- **Fix:** `Turntable.tsx` — the knob now takes vertical AND circular (rotary) drag, follows whichever
+  gesture the user makes, keeps mouse wheel and arrow keys, adds Shift = fine (5× slower drag / 0.01
+  steps), Home/End = 0/100, PageUp/Down = ±10, a bigger invisible hit area, and a value tooltip + live
+  % readout while dragging. Double-click still does nothing on purpose (no accidental mute/max). The
+  bit-perfect lock still makes it a no-op.
+- **foobar2000 comparison:** foobar2000's volume is a horizontal slider (click-to-set + wheel);
+  pro audio knobs are usually vertical-drag + wheel (circular drag is often considered worse). Lyra
+  keeps vertical as the primary and adds circular as an option, so it matches the rotary look without
+  giving up the precise/predictable vertical gesture — a reasonable superset of both.
+- **Strengths:** easy to grab; multiple input methods; precise with Shift; honest feedback.
+- **Weaknesses / trade-offs:** circular drag needs the SVG matrix, so it is skipped in jsdom (covered
+  by the real browser e2e instead).
+- **Evidence:** `turntable-knob.test.tsx` (11 tests: vertical drag, wheel, arrows, Shift fine,
+  Home/End, tooltip, clamp, locked no-op), `ux.spec.ts` circular-drag interaction.
+
+## 2026-12-13 - fix-ux-001 #1: the window could not be resized or maximized
+- **Symptom:** "Interactions look odd — I can't make the window bigger/smaller."
+- **Root cause:** `tauri.conf.json` had `"resizable": false` at a fixed 1040×724, and the frameless
+  (`decorations: false`, `transparent: true`) window has no OS resize border.
+- **Fix:** `tauri.conf.json` sets `resizable: true`, `maximizable: true`, `minWidth: 380`,
+  `minHeight: 520`. `App.tsx` draws thin transparent resize grips on the window edges/corners that
+  hand off to Windows' own resize loop (`startResizeDragging`), adds a maximize/restore button, and
+  persists + restores the window size/position/maximized state (`tt.win`). The sidebar toggle now
+  resizes by a delta from the current width so it works at any size. Capabilities add the resize /
+  maximize / min-size / scale-factor permissions.
+- **Alternatives considered:** `tauri-plugin-window-state` (not present; manual persistence keeps the
+  dependency surface small and is enough); enabling native decorations (rejected — it would break the
+  frameless turntable aesthetic).
+- **Strengths:** the window resizes and maximizes; geometry is remembered; isolation-safe.
+- **Weaknesses / trade-offs:** the resize-grip UX and the full size range need Hoai's design sign-off
+  and real-window validation (driving the transparent WebView2 window over CDP was flaky in the
+  headless run); there is no `onMoved` event, so a pure title-drag move is saved on a short delay.
+- **Evidence:** `cargo check -p turntable` (config + capabilities compile), `app-playlist.test.tsx`
+  (geometry/maximize mock path + delta sidebar resize), real-app suite `tests/ui/real-app/ux.spec.ts`
+  (size matrix, to run on a desktop session).
+
+## 2026-12-13 - fix-ux-001 process gap: the UI gate ran at ONE fixed size with a mocked engine
+- **Symptom:** all five bugs above shipped past a green UI gate. Hoai hit them 10 minutes after
+  installing.
+- **Root cause:** the e2e gate ran the Vite build in Chromium at exactly 1040×724 with mocked Tauri
+  IPC and mocked devices. It never resized the window, never zoomed, and never touched a real audio
+  device — so resize, zoom, responsive-layout and missing-device bugs were invisible to it.
+- **Fix:** a real-app user-behaviour suite was added — `tests/ui/real-app/` drives the actual Tauri
+  exe over CDP (temp profiles via `LYRA_CONFIG_DIR`/`LYRA_E2E`, size+zoom matrix, real interactions,
+  device events), plus `tests/ui/e2e/responsive.spec.ts` (a deterministic browser matrix with the
+  same automatic layout checks). A `lyra-user-test` project skill documents how to run it, Anthropic's
+  `webapp-testing` skill was installed, and CLAUDE.md's UI "Definition of done" now requires the
+  real-app suite to pass before reporting done.
+- **Alternatives considered:** only adding more fixed-size screenshot tests (rejected — misses the
+  resize/zoom/device classes entirely).
+- **Strengths:** the exact bug classes Hoai hit are now automatically checked at many sizes/zooms.
+- **Weaknesses / trade-offs:** the real-app CDP layer can be flaky on a transparent window under
+  headless/GPU-limited sessions; the browser matrix is the deterministic fallback.
+- **Lessons:** a UI gate that tests one size with a mock is a smoke test, not a user test. Test the
+  real window, resized, zoomed, with real devices.
+- **Evidence:** `tests/ui/real-app/*`, `tests/ui/e2e/responsive.spec.ts`, `.claude/skills/lyra-user-test/`,
+  `.claude/skills/webapp-testing/`.
+
+## 2026-12-13 - fix-ux-001 tooling slips: a masked `cargo check` and APPDATA not redirecting Tauri
+- **Symptom:** (a) `cargo check -p app | tail` reported exit 0 twice while actually printing nothing
+  useful; (b) the first real-app device-missing test found no fallback toast.
+- **Root cause:** (a) the crate is named `turntable`, not `app`; cargo errored "package `app` did not
+  match", but the trailing `| tail` made the pipeline's exit code `tail`'s (0), so the failure was
+  masked and I briefly believed the Rust compiled. (b) the harness redirected `APPDATA` to a temp dir
+  to isolate settings, but Tauri's `app_config_dir()` on Windows reads the known-folder path, not the
+  `APPDATA` env var, so the app read Hoai's real settings (which had a valid device → no fallback).
+- **Fix:** (a) run cargo with the correct package name and capture the real exit code (`2>err; echo
+  $?`), never `cmd | tail` when the exit code matters. (b) the app now honors a `LYRA_CONFIG_DIR`
+  override for its config dir (settings + playlist DB), and the harness sets it to a temp dir — true
+  isolation from the real profile.
+- **Strengths:** the override is a small, generally-useful test hook; the exit-code lesson is cheap.
+- **Weaknesses / trade-offs:** none notable.
+- **Lessons:** never let a pipe swallow a command's exit code you depend on; don't assume an env var
+  redirects a platform path — verify where the app actually reads/writes.
+- **Evidence:** `settings.rs::config_dir`, `tests/ui/real-app/launch.ts`.
 ## 2026-12-13 - features-engine-001: DSP-chain refactor + crate-wiring slips (dither-once, Copy, lofty, serde)
 - **Symptom:** several compile/design issues while adding crossfeed + ReplayGain to the engine:
   (a) adding crossfeed and digital ReplayGain gain as *separate* processors after the existing

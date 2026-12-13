@@ -33,6 +33,9 @@ export type PlayerBackend = {
   deletePlaylist?: (id: string) => Promise<void>;
   // Last playback error with a counter so the same message can be shown again.
   lastError?: { message: string; seq: number } | null;
+  // Last friendly, non-error notice (e.g. "device not connected — playing on …"),
+  // with a counter so the same message can be re-shown. Native backend only.
+  lastNotice?: { message: string; seq: number } | null;
   clearPlaylist: () => Promise<void>;
   refresh: () => Promise<void>;
   waitForItems: (atLeast: number, ms?: number) => Promise<boolean>;
@@ -55,6 +58,12 @@ export type MeterLevel = { peakL: number; peakR: number; rmsL: number; rmsR: num
 
 // Backward-compat alias so older `import type { PlayerView }` keeps working.
 export type PlayerView = PlayerBackend;
+
+// Normalize text to NFC (precomposed) before it reaches the UI. Tags can arrive in
+// NFD (decomposed) form — e.g. "Yến" as y + combining marks — which some fonts/
+// renderers show as "Yê´n". NFC composes them to the precomposed code points the
+// bundled fonts render cleanly. Safe no-op for already-composed or ASCII text.
+export const nfc = (s: string | null | undefined): string => (s ? s.normalize("NFC") : s ?? "");
 
 // foobar2000 names its scratch playlist "Default" (older) or "Default Playlist"
 export const isDefault = (title: string) => /^default( playlist)?$/i.test(title.trim());

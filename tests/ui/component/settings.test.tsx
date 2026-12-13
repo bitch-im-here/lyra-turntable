@@ -139,6 +139,14 @@ describe("Settings panel — English UI, working dropdowns, persistence (0.4.1)"
     await waitFor(() => expect(h.calls.some((c) => c.cmd === "dsd_test_play")).toBe(true));
     const vols = h.calls.filter((c) => c.cmd === "endpoint_volume_set");
     expect((vols.at(-1)!.args.level as number)).toBeLessThan(0.5); // lowered for the test
+    // R20: a crash-safe restore is ARMED (persisted) with the original volume BEFORE
+    // the volume is lowered, so a close/crash mid-test cannot leave the DAC turned down.
+    const armIdx = h.calls.findIndex((c) => c.cmd === "dsd_test_arm_restore");
+    const lowerIdx = h.calls.findIndex((c) => c.cmd === "endpoint_volume_set" && (c.args.level as number) < 0.5);
+    expect(armIdx).toBeGreaterThanOrEqual(0);
+    expect(armIdx).toBeLessThan(lowerIdx); // armed before lowering
+    expect(h.calls[armIdx].args.level).toBe(0.5); // the pre-test volume
+    expect(h.calls[armIdx].args.deviceId).toBe("dev-xmos");
 
     // Answer "No": stays on PCM, restores the volume, stops the test engine.
     fireEvent.click(screen.getByRole("button", { name: /No — keep PCM/ }));
@@ -149,6 +157,9 @@ describe("Settings panel — English UI, working dropdowns, persistence (0.4.1)"
     });
     const restored = h.calls.filter((c) => c.cmd === "endpoint_volume_set").at(-1);
     expect(restored!.args.level).toBe(0.5); // original volume restored
+    // R20: the volume is back, so the persisted restore is DISARMED (no stale restore
+    // on the next start).
+    expect(h.calls.some((c) => c.cmd === "dsd_test_disarm_restore")).toBe(true);
   });
 
   it("DSD delivery: 'Yes' enables DoP for this device and marks it tested", async () => {

@@ -1,21 +1,62 @@
 /* Transparent frameless window: only the turntable and the index card are visible. */
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
 html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
-body { font-family: "Newsreader", Georgia, serif; color: #2a2622; -webkit-user-select: none; user-select: none; }
-button { font: inherit; border: 0; background: none; cursor: pointer; color: inherit; }
 
-.shell { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 10px 14px 14px 6px; align-items: center; }
+/* R12: one opaque, rounded app frame around the WHOLE app (title bar + content), with a
+   visible border/shadow on all four edges, so the app never looks "cut off" or like
+   floating parts on the desktop. The transparent window shows the rounded corners.
+
+   R21 (scale-to-fit): the frame ALWAYS fills the window (width/height 100%). Above the
+   design size (1280×720), App.tsx scales the whole UI up via the root `zoom` (= user zoom
+   × an auto-fit factor), so a big/maximized window shows the app filling it — bigger deck,
+   text and hit targets — instead of a small panel floating in empty desktop. Because the
+   fit factor is the min of the width/height ratios, the responsive layout runs at a logical
+   size ≥ the design size and the uniform zoom fills the window with no letterbox. */
+/* `max-height: var(--frameh)` clamps the frame to the window's LOGICAL height (App.tsx
+   sets `--frameh` = window height / applied scale). Plain `height: 100%` resolves a few px
+   too tall under CSS `zoom` (Chromium quirk), which pushed the frame's bottom just past the
+   window on a zoomed single-column window (review-7); the clamp keeps it exactly inside. */
+.appframe { width: 100%; height: 100%; max-height: var(--frameh, 100vh); display: flex; flex-direction: column; overflow: hidden;
+  background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
+/* R19: ONE fixed title bar at the top — File menu (left), status, window controls
+   (top-right) — at every size/layout; the whole bar is the window drag region. */
+.titlebar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 12px;
+  background: linear-gradient(#f3ead9, #e8ddc7); border-bottom: 1px solid #cdbfa6; border-radius: 11px 11px 0 0; cursor: grab; position: relative; z-index: 30; }
+.titlebar .status { flex: 1; min-width: 0; }
+.titlebar .winbtns { margin-left: auto; }
+body { font-family: "Newsreader", Georgia, serif; color: #2a2622; -webkit-user-select: none; user-select: none; }
+button { font: inherit; border: 0; background: none; cursor: pointer; color: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+.shell { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 10px 14px 14px 6px; align-items: center; }
 /* Left deck column (feat-ui-002): VU meters + deck + Now playing, stacked. */
-.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 6px 10px; overflow: hidden; }
-/* Explicit aspect-ratio so the SVG does not collapse to 0 height as a flex item. */
-.deck-svg { width: 100%; max-width: 432px; aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
-.vu-panel { width: 100%; max-width: 468px; aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
+/* `safe center`: centre the left column when it fits, but TOP-align it if it is taller
+   than the space (so the VU meters are never cropped at the top when the window shrinks
+   — Round 2 bug #3); the deck items also scale down with the window height (above). */
+.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 6px 10px; overflow: hidden; }
+/* Explicit aspect-ratio so the SVG does not collapse to 0 height as a flex item.
+   The max-width grows on large windows (so the deck column is not a sea of empty
+   space when maximized) but never below the approved default size. The max-height
+   (vh) makes the whole left column SCALE DOWN to fit a short window instead of being
+   cropped at the top (keeps aspect — height caps width via aspect-ratio). */
+/* The VU + deck scale to fit the deck column's height: their max-height is a fraction
+   of `--frameh` (the app frame's real height, set by a ResizeObserver in App.tsx — this
+   is reliable across the capped frame at any window size, where container-query/vh units
+   did not constrain). max-height + aspect-ratio shrinks BOTH dimensions, so the whole
+   left column fits WITHOUT cropping the Now-playing card below. When there is room the
+   max-width caps them instead. */
+.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); max-height: calc((var(--frameh, 760px) - 56px) * 0.50); aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
+.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); max-height: calc((var(--frameh, 760px) - 56px) * 0.18); aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
 
 /* Now playing card (approved design-left-column.md geometry) */
-.np-card { width: 100%; max-width: 480px; flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
+.np-card { width: 100%; max-width: min(580px, max(480px, 44vw)); flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
 .np-kicker { margin: 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #9c2f22; }
-.np-title { margin: 4px 0 0; font-size: 22px; font-weight: 600; line-height: 1.12; overflow-wrap: anywhere; }
-.np-sub { margin: 2px 0 0; font-size: 14px; font-style: italic; color: #5a5147; overflow-wrap: anywhere; }
+/* Long titles (Vietnamese with diacritics) truncate to 2 lines with an ellipsis
+   rather than breaking one word per line (bug Hoai hit on the narrow EQ screen). */
+.np-title { margin: 4px 0 0; font-size: clamp(16px, 1.6vw + 10px, 22px); font-weight: 600; line-height: 1.12; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.np-sub { margin: 2px 0 0; font-size: 14px; font-style: italic; color: #5a5147; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .np-bar { margin-top: 12px; height: 6px; border-radius: 3px; background: #e4d7bd; position: relative; cursor: pointer; touch-action: none; }
 .np-bar.disabled { cursor: default; opacity: .7; }
 .np-bar:focus-visible { outline: 2px solid #9c2f22; outline-offset: 3px; }
@@ -31,7 +72,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .lamp { filter: drop-shadow(0 0 6px #f2a33a); }
 .pkey:hover rect:first-child { fill: #fffaf0; }
 .pkey:active { transform: translateY(1.5px); }
-[role=slider]:focus-visible, .pkey:focus-visible { outline: none; }
+.pkey:focus-visible { outline: none; }
+/* The volume knob is a [role=slider]; it must show a visible focus ring (was
+   outline:none with no replacement — accessibility audit). */
+.deck-svg [role=slider]:focus-visible { outline: 2.5px solid #9c2f22; outline-offset: 2px; border-radius: 6px; }
 .pkey:focus-visible rect:first-child { stroke: #9c2f22; stroke-width: 2; }
 
 .card {
@@ -51,7 +95,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .wb:focus-visible, .list button:focus-visible { outline: 2px solid #9c2f22; outline-offset: 1px; }
 
 .kicker { font: 12px "DM Mono", monospace; letter-spacing: .04em; color: #9c2f22; margin: 0; }
-.title { font-size: 26px; line-height: 1.1; font-weight: 600; margin: 6px 0 4px; overflow-wrap: anywhere; }
+.title { font-size: clamp(18px, 1.4vw + 14px, 26px); line-height: 1.1; font-weight: 600; margin: 6px 0 4px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .artist { margin: 0; font-size: 15px; font-style: italic; color: #5a5147; }
 .seekrow { margin-top: 12px; display: flex; align-items: center; gap: 8px; font: 12px "DM Mono", monospace; font-variant-numeric: tabular-nums; }
 .seekrow input { flex: 1; accent-color: #9c2f22; }
@@ -62,7 +107,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .list [data-current=true] button { background: rgba(156,47,34,.12); }
 .list .n, .list .d { font: 11px "DM Mono", monospace; color: #8a7f72; }
 .list .t { font-size: 15px; overflow-wrap: anywhere; }
-.list .t em { display: block; font-size: 12.5px; color: #7a6f62; }
+.list .t em { display: block; font-size: 12.5px; color: #655c51; }
 .empty { font-size: 14px; color: #6b6258; }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 12s; } }
 
@@ -95,10 +140,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .list .row .d { margin-right: 4px; }
 .empty p { margin: 6px 0; font-size: 14px; color: #6b6258; }
 
-.toast { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); padding: 8px 14px; border-radius: 4px; background: #2a2622; color: #f3ead9; font: 12px "DM Mono", monospace; white-space: nowrap; }
+/* Toasts (incl. long device messages like "Sony Audio isn't connected — playing on
+   Speakers (Senary Audio)") wrap and stay within the card instead of being cut off at
+   the edge (visual-review find, Round 2). */
+.toast { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 14px; border-radius: 4px; background: #2a2622; color: #f3ead9; font: 12px "DM Mono", monospace; white-space: normal; text-align: center; line-height: 1.4; }
 .card { position: relative; }
 .dropzone { position: fixed; inset: 10px; border: 3px dashed #e2b56a; border-radius: 14px; background: rgba(27,20,16,.55); color: #f3ead9; display: grid; place-items: center; font: 600 20px "Newsreader", serif; pointer-events: none; }
-.modal { position: fixed; inset: 0; background: rgba(20,15,12,.45); display: grid; place-items: center; }
+.modal { position: fixed; inset: 0; background: rgba(20,15,12,.45); display: grid; place-items: center; overscroll-behavior: contain; }
 .dialog { width: 380px; background: #f3ead9; border-radius: 6px; padding: 18px 20px; box-shadow: 0 18px 40px rgba(0,0,0,.45); }
 .dialog h2 { margin: 0 0 12px; font-size: 20px; }
 .dialog label { display: block; font: 12px "DM Mono", monospace; color: #6b6258; margin-bottom: 4px; }
@@ -119,7 +167,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .dialog .radios { display: flex; flex-direction: column; gap: 6px; }
 .dialog .radios label { display: flex; align-items: center; gap: 8px; margin: 0; font: 14px "Newsreader", serif; color: #2a2622; cursor: pointer; }
 .dialog .radios input { width: auto; height: auto; accent-color: #9c2f22; }
-.dialog .hint { margin: 6px 0 0; font-size: 12.5px; font-style: italic; color: #7a6f62; }
+.dialog .hint { margin: 6px 0 0; font-size: 12.5px; font-style: italic; color: #655c51; }
 .dialog .advanced { margin-top: 10px; border-top: 1px solid #d8ccb6; padding-top: 8px; }
 .dialog .advanced > summary { font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; list-style: revert; }
 .dialog .advanced > summary:focus-visible { outline: 2px solid #9c2f22; outline-offset: 2px; }
@@ -135,11 +183,76 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .list::-webkit-scrollbar-button { display: none; height: 0; }
 
 /* ---- sidebar drawer ----
-   Fixed columns so the turntable never changes size: 6 + 642 + 8 + 24 + 8 + 340 + 12 = 1040 (open window).
-   Closed, the window is 690 wide and simply cuts the card off after it has slid away. */
-.shell { width: 1040px; grid-template-columns: 642px 24px 340px; gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
+   Fluid, resizable window (the window can now be resized and maximized). The deck
+   column flexes; the card has a sensible min/max so text never clips. At the default
+   1040×724 this renders the same three-column layout as before (deck · drawer · card).
+   Closed, the card column collapses to 0 and the window is shrunk by the card width. */
+/* `grid-template-rows: minmax(0,1fr)` makes the single row fill the shell's (definite,
+   flex) height, so the playlist card has a DEFINITE height and its `.list` scrolls
+   INTERNALLY instead of growing the row past the frame and shoving the deck column's
+   Now-playing card off the bottom on short windows (Round 4, realistic-playlist fixture).
+
+   The DECK column HUGS its content (capped ~580 px — the deck/VU/Now-playing max width);
+   the PLAYLIST card takes the remaining width (1fr) so it FILLS the extra space on a wide
+   window instead of leaving a big empty band between the (capped) deck and the card
+   (controller review-6). The card keeps a real MINIMUM (320 px): the deck yields width so
+   the card never collapses to a sliver with one-character-per-line text — and below the
+   narrow logical width the layout switches to a single column (`.appframe.narrow`, R13),
+   so it is never squeezed (controller review-7). Tight inter-column gap at any size. */
+.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 580px) 24px minmax(320px, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
+.shell.closed { grid-template-columns: minmax(0, 1fr) 24px 0; }
 .shell > .card { align-self: center; }
 .shell > .drawer { align-self: center; }
+
+/* (The old ≥1400px content-centring is no longer needed: the app frame is now capped
+   and centred in the window — R8 — so the shell always fills a bounded frame.) */
+
+/* Short windows: drop the redundant "Up next" line, tighten the card, and scale the
+   VU + deck down further so the whole left column (VU + deck + card) fits without
+   clipping the card bottom (Round 2 bug #3 / Round 4 short-height clip). */
+@media (max-height: 640px) {
+  .np-next { display: none; } .np-card { padding: 9px 16px; } .np-bar { margin-top: 8px; }
+  .shell > .deck { gap: 7px; }
+  .deck-svg { max-height: calc((var(--frameh, 620px) - 56px) * 0.38); }
+  .vu-panel { max-height: calc((var(--frameh, 620px) - 56px) * 0.14); }
+}
+
+/* R13: narrow single-column — one shared margin, one column width, aligned edges,
+   consistent gaps, no drawer, ONE scroll container (the shell). The deck and the card
+   are full-width siblings with the same horizontal padding, so nothing is misaligned
+   or overlapping. Applies whether "open" or "closed" (the card always shows here).
+
+   Triggered by the `.appframe.narrow` class (App.tsx sets it from the LOGICAL width =
+   window / applied scale), NOT a `@media (max-width)` query — CSS `zoom` does not change
+   the media viewport, so a high USER zoom shrinks the logical layout below this breakpoint
+   while the physical width is still wide; keying off the class makes the single column
+   trigger correctly under zoom (controller review-7). */
+/* Bound the single-column scroll container to the frame's LOGICAL height (`--frameh`,
+   minus the title bar) so its content scrolls INSIDE it. `flex:1` alone does not reliably
+   constrain a scroll container under CSS `zoom` (Chromium quirk), so the tall playlist
+   would otherwise overflow the frame and be clipped (unreachable) at high zoom (review-7). */
+.appframe.narrow .shell { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; overflow-x: hidden; align-items: stretch; max-height: calc(var(--frameh, 720px) - 44px); }
+.appframe.narrow .shell > .deck { height: auto; width: 100%; padding: 0; overflow: visible; justify-content: flex-start; gap: 8px; }
+.appframe.narrow .shell > .deck .deck-svg, .appframe.narrow .shell > .deck .vu-panel { flex: none; } /* single column scrolls; keep natural size */
+.appframe.narrow .shell > .drawer { display: none; }
+.appframe.narrow .shell > .card { width: 100%; height: auto; max-height: none; align-self: stretch; position: static;
+  transform: none !important; opacity: 1 !important; visibility: visible !important; transition: none; }
+/* The deck's own "Now playing" card duplicates the playlist panel's header in the single
+   column, so hide it here (the deck keeps VU + turntable). */
+.appframe.narrow .shell > .deck .np-card { display: none; }
+
+/* Window resize grips for the frameless window (bug: cannot resize). Transparent,
+   thin, along the window edges/corners; they hand off to the OS resize loop. */
+.grip { position: fixed; z-index: 90; }
+.grip-North, .grip-South { left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+.grip-East, .grip-West { top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+.grip-North { top: 0; } .grip-South { bottom: 0; }
+.grip-West { left: 0; } .grip-East { right: 0; }
+.grip-NorthWest, .grip-NorthEast, .grip-SouthWest, .grip-SouthEast { width: 12px; height: 12px; z-index: 91; }
+.grip-NorthWest { top: 0; left: 0; cursor: nwse-resize; }
+.grip-SouthEast { bottom: 0; right: 0; cursor: nwse-resize; }
+.grip-NorthEast { top: 0; right: 0; cursor: nesw-resize; }
+.grip-SouthWest { bottom: 0; left: 0; cursor: nesw-resize; }
 .card { transition: transform .22s cubic-bezier(.65,0,.35,1), opacity .22s, visibility 0s; }
 .shell.closed .card { transform: translateX(-40px); opacity: 0; visibility: hidden;
   transition: transform .2s cubic-bezier(.65,0,.35,1), opacity .2s, visibility 0s .2s; }
@@ -177,9 +290,21 @@ body.moving, body.moving * { cursor: move !important; }
 
 /* ---- Equalizer overlay (ADR-018) — two-column (deck left, EQ panel right) with a
    full-width status strip at the bottom, matching design-002. ---- */
-.eq-overlay { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: 430px 1fr; grid-template-rows: minmax(0,1fr) auto;
+/* R21 (scale-to-fit): the EQ overlay fills the window (inset:0). It sits inside the
+   `zoom`-scaled app tree, so on a big window it scales up with everything else and fills
+   — never a small panel with empty desktop around it. The left deck column fills its
+   height; the EQ panel fills the right. */
+/* The deck column widens with the frame height (`--frameh`) so on a tall logical layout
+   (e.g. 1520×1080 → logical ~1280×909) the width-limited deck/VU grow to FILL the taller
+   column instead of leaving a big empty band above/below (R8/R21). It stays 430 px at the
+   design height and never eats more than ~560 px of the EQ panel. */
+.eq-overlay { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: clamp(430px, calc(var(--frameh, 720px) * 0.54), 560px) 1fr; grid-template-rows: minmax(0,1fr) auto;
   background: radial-gradient(1200px 700px at 30% -10%, rgba(239,231,212,.98) 0%, rgba(227,216,192,.98) 60%, rgba(217,204,178,.99) 100%); }
-.eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; }
+/* Distribute the VU + deck + Now-playing to FILL the column height (no big empty band
+   above/below) at any window aspect — `safe` falls back to top-align (no crop) when the
+   column is short. Combined with the height-responsive column width above, the deck is
+   both a sensible size and spread to fill (R8/R21). */
+.eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; justify-content: space-between; }
 .eq-overlay > .eq-panel { grid-row: 1; grid-column: 2; align-self: stretch; justify-self: stretch; width: auto; height: 100%; max-height: none; border-radius: 0; box-shadow: none; }
 /* When no deck is supplied (back-compat) the panel is a centered card. */
 .eq-overlay:not(:has(.eq-deck)) { place-items: center; grid-template-columns: 1fr; grid-template-rows: 1fr; }
@@ -187,18 +312,23 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-panel { overflow: auto; display: flex; flex-direction: column; gap: 10px;
   background: repeating-linear-gradient(180deg, transparent 0 27px, rgba(80,110,160,.10) 27px 28px), #f3ead9;
   border-radius: 10px; box-shadow: 0 26px 60px rgba(0,0,0,.35); padding: 16px 22px 16px; }
-/* Full-width status strip along the bottom (design-002). */
-.eq-statusstrip { grid-row: 2; grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px;
+/* Full-width status strip along the bottom (design-002). Everything is shrinkable and
+   may wrap to a second row, so the chips never run past the window edge (Round 2 bug #2):
+   the now-playing text (redundant with the deck card) gives way first, then the chips
+   ellipsize, then they wrap. `height:auto` + grid-row:auto lets the strip grow a row. */
+.eq-statusstrip { grid-row: 2; grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 44px; height: auto; padding: 7px 16px;
   border-top: 1px solid #d8ccb6; background: #efe6d4; font: 11px "DM Mono", monospace; color: #6b6258; overflow: hidden; }
 .eq-statusstrip .dot { width: 9px; height: 9px; border-radius: 50%; background: #2f6b3a; flex: none; }
-.eq-statusstrip .sp { flex: 1; }
-.eq-statusstrip .chip { padding: 4px 9px; border-radius: 12px; border: 1px solid #c9bda7; background: #fffaf0; white-space: nowrap; }
-.eq-statusstrip .eq-status-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.eq-statusstrip .sp { flex: 1 1 0; min-width: 0; }
+.eq-statusstrip .chip { padding: 4px 9px; border-radius: 12px; border: 1px solid #c9bda7; background: #fffaf0; white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.eq-statusstrip .eq-status-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; max-width: 55%; }
 .eq-win { display: flex; gap: 2px; flex: none; align-self: flex-start; }
 .eq-head { display: flex; align-items: flex-start; gap: 10px; }
 .eq-kicker { font: 12px "DM Mono", monospace; letter-spacing: .06em; color: #9c2f22; margin: 0; text-transform: uppercase; }
-.eq-h1 { font-size: 28px; font-weight: 600; margin: 2px 0 0; }
-.eq-np { font-size: 13px; font-style: italic; color: #5a5147; margin: 3px 0 0; }
+.eq-h1 { font-size: clamp(18px, 1.2vw + 14px, 28px); font-weight: 600; margin: 2px 0 0; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.eq-np { font-size: 13px; font-style: italic; color: #5a5147; margin: 3px 0 0; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .eq-head-sp { flex: 1; }
 .eq-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .eq-toggle { display: inline-flex; align-items: center; gap: 9px; font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; white-space: nowrap; flex: none; }
@@ -224,7 +354,7 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-faders { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 12px 6px 8px; }
 .eq-fader { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .eq-fv { font: 10px "DM Mono", monospace; color: #9c2f22; font-variant-numeric: tabular-nums; }
-.eq-track { position: relative; width: 8px; height: 150px; border-radius: 5px; cursor: ns-resize; touch-action: none;
+.eq-track { position: relative; width: 8px; height: clamp(96px, 20vh, 168px); border-radius: 5px; cursor: ns-resize; touch-action: none;
   box-shadow: inset 0 0 3px rgba(0,0,0,.25); background-image: repeating-linear-gradient(180deg, rgba(0,0,0,.08) 0 1px, transparent 1px 25px), linear-gradient(180deg, #e7dcc6, #d7c9ad); }
 .eq-track:focus-visible { outline: 2px solid #9c2f22; outline-offset: 3px; }
 .eq-knob { position: absolute; left: 50%; transform: translate(-50%, -50%); width: 26px; height: 16px; border-radius: 4px; background: linear-gradient(180deg, #3a3632, #211e1b); box-shadow: 0 2px 3px rgba(0,0,0,.4); border-top: 1px solid #6b655d; pointer-events: none; }
@@ -237,7 +367,7 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-filters table { width: 100%; border-collapse: collapse; font: 12px "DM Mono", monospace; table-layout: fixed; }
 .eq-filters col.c-num { width: 30px; } .eq-filters col.c-type { width: auto; } .eq-filters col.c-n { width: 62px; } .eq-filters col.c-on { width: 28px; } .eq-filters col.c-del { width: 26px; }
 .eq-on-dot { width: 15px; height: 15px; border-radius: 50%; border: 2px solid; padding: 0; cursor: pointer; display: inline-block; }
-.eq-filters th { text-align: left; font-weight: 400; color: #8a7f72; border-bottom: 1px solid #d8ccb6; padding: 5px 4px; font-size: 10.5px; text-transform: uppercase; }
+.eq-filters th { text-align: left; font-weight: 400; color: #5a5147; border-bottom: 1px solid #d8ccb6; padding: 5px 4px; font-size: 10.5px; text-transform: uppercase; }
 .eq-filters td { padding: 5px 4px; border-bottom: 1px solid #e2d7c3; }
 .eq-filters tr.sel { background: rgba(156,47,34,.08); }
 .eq-nn { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; color: #fff; align-items: center; justify-content: center; font-size: 10px; }
@@ -257,6 +387,46 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-hr-val { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
 .eq-mini-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
+/* ---- Equalizer responsive (bug: "when it shrinks the display is very ugly") ----
+   Never overlap, never clip, never horizontal-scroll. The panel always has room:
+   as the window narrows the deck column shrinks, then the deck stacks above (short),
+   then it hides entirely and the panel owns the window. */
+.eq-overlay { overflow: hidden; overscroll-behavior: contain; }
+/* `min-height: 0` defeats the grid/flex default (`min-height: auto`) that would let
+   the panel grow to its content height and spill the faders under the bottom status
+   strip; with it bounded to its grid row, overflow-y:auto scrolls instead. */
+.eq-panel { overflow-x: hidden; overflow-y: auto; min-width: 0; min-height: 0; }
+.eq-overlay > .eq-panel { min-height: 0; }
+.eq-faders { gap: 2px; }
+.eq-fader { min-width: 0; }
+.eq-fv, .eq-fl { font-size: clamp(8px, 1.1vw, 10px); white-space: nowrap; }
+/* PREAMP + PRESET never overlap: the preset column may shrink instead of clipping. */
+.eq-foot { grid-template-columns: minmax(0, 1fr) minmax(0, 240px); }
+.eq-preamp, .eq-preset { min-width: 0; }
+.eq-tabs, .eq-controls { max-width: 100%; }
+
+/* The EQ panel is TOP-ALIGNED (never centre the flex column): centring could push the
+   tabs under the chart card / crop the top when the content is near the panel height
+   (Round 2 bug #1). Spare height on a tall window sits under the preamp as harmless
+   breathing room — far better than clipped tabs. */
+.eq-panel { justify-content: flex-start; }
+
+@media (max-width: 920px) { .eq-overlay { grid-template-columns: 340px 1fr; } }
+@media (max-width: 760px) {
+  .eq-overlay { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .eq-overlay .eq-deck { grid-row: 1; grid-column: 1; border-right: 0; border-bottom: 1px solid #d8ccb6; max-height: 38vh; }
+  .eq-overlay > .eq-panel { grid-row: 2; grid-column: 1; }
+  .eq-statusstrip { grid-row: 3; grid-column: 1 / -1; }
+  .eq-foot { grid-template-columns: 1fr; }   /* preamp above preset, both full width */
+}
+@media (max-width: 520px) {
+  .eq-overlay { grid-template-rows: minmax(0, 1fr) auto; }
+  .eq-overlay .eq-deck { display: none; }    /* panel owns the whole window */
+  .eq-overlay > .eq-panel { grid-row: 1; }
+  .eq-statusstrip { grid-row: 2; }
+  .eq-head { flex-wrap: wrap; }
+}
+
 /* ---- Per-device DSD delivery + Test DoP flow (feat-ui-002, design-003) ---- */
 .dsd-radios { display: flex; flex-direction: column; gap: 9px; }
 /* `.dialog label` forces DM Mono globally; raise specificity so the delivery
@@ -266,7 +436,7 @@ body.moving, body.moving * { cursor: move !important; }
    must stay their natural small size, not stretch to a full-width 38px box. */
 .dsd-opt input, .dsd-field input[type="checkbox"] { width: auto; height: auto; max-width: 18px; margin-top: 3px; accent-color: #9c2f22; }
 .dsd-opt input:disabled { cursor: not-allowed; }
-.dsd-sub { font: 12px "DM Mono", monospace; color: #7a6f62; }
+.dsd-sub { font: 12px "DM Mono", monospace; color: #655c51; }
 .dsd-tag { font: 11px "DM Mono", monospace; color: #6b6258; margin-left: 2px; }
 .dsd-tag.ok { color: #2f6b3a; }
 .dsd-tag.warn { font-size: 9.5px; color: #855715; background: #f3e2c2; border: 1px solid #d8b878; border-radius: 9px; padding: 1px 7px; }
@@ -277,8 +447,12 @@ body.moving, body.moving * { cursor: move !important; }
 .dsd-testbtn:hover:not(:disabled) { background: #9c2f22; color: #fff; }
 .dsd-testbtn:disabled { opacity: .5; cursor: default; }
 .dsd-badges { margin-top: 10px; display: flex; gap: 7px; flex-wrap: wrap; }
-.dsd-chip { font: 10px "DM Mono", monospace; padding: 4px 9px; border-radius: 12px; color: #f6f1e6; white-space: nowrap; opacity: .4; }
-.dsd-chip.on { opacity: 1; }
+/* Active chip: white text on its colour (>= 4.5 contrast). Inactive chip: a readable
+   muted outline instead of a faded low-contrast fill (accessibility — the colour fill
+   is forced off with !important because it is set inline per delivery type). */
+.dsd-chip { font: 10px "DM Mono", monospace; padding: 4px 9px; border-radius: 12px; white-space: nowrap; }
+.dsd-chip.on { color: #fff; }
+.dsd-chip:not(.on) { background: #efe7d6 !important; color: #5a5147; border: 1px solid #c9bda7; }
 
 /* Test DoP dialog */
 .dialog.dsd-test { width: 440px; max-height: 90vh; overflow: auto; }

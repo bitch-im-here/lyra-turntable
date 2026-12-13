@@ -17,6 +17,9 @@ type DsdMode = "auto" | "dop" | "native" | "pcm";
 type AppSettings = {
   backend: Backend;
   deviceId: string;
+  // Friendly name of the chosen device, so a "… isn't connected — playing on …"
+  // message can name it (never its id). Set whenever the device is changed.
+  deviceName: string;
   mode: Mode;
   dsdMode: DsdMode;
   dsdDevices: Record<string, DsdPref>;
@@ -38,7 +41,7 @@ const inTauri = "__TAURI_INTERNALS__" in window;
 const KEY = "tt.settings"; // localStorage fallback key
 
 // P8.4 cutover: native is the default; foobar2000 is a hidden legacy fallback.
-const DEFAULTS: AppSettings = { backend: "native", deviceId: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true };
+const DEFAULTS: AppSettings = { backend: "native", deviceId: "", deviceName: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true };
 
 function loadLocal(): AppSettings {
   try {
@@ -168,7 +171,7 @@ export function Settings({ onClose, onBackendChange, onOpenEq, onVuChange, onToa
           <Dropdown
             id="set-device"
             value={s.deviceId}
-            onChange={(v) => save({ deviceId: v })}
+            onChange={(v) => save({ deviceId: v, deviceName: v ? devices.find((d) => d.id === v)?.name ?? "" : "" })}
             options={[
               { value: "", label: S.deviceSystemDefault },
               ...devices.map((d) => {

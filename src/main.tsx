@@ -1,12 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+// Bundle the fonts locally (incl. the vietnamese subset) instead of a runtime CDN
+// link: this is an OFFLINE Tauri app, so a fonts.googleapis.com request fails with
+// no network, falling back to a system font that lacks Vietnamese precomposed glyphs
+// (so "Yến Lê" rendered as "Yê´n Lê"). See tools/bundle-fonts.mjs.
+import "./fonts.css";
 import "./styles.css";
-
-const fonts = document.createElement("link");
-fonts.rel = "stylesheet";
-fonts.href = "https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&display=swap&subset=vietnamese";
-document.head.appendChild(fonts);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

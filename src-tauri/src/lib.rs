@@ -24,6 +24,8 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 // enumeration, app settings, and the playlist/tag/artwork command stubs.
 mod albums;
 mod crossfeed;
+mod devicewatch;
+mod dop_restore;
 mod dsd_test;
 mod engine;
 mod eq;
@@ -216,6 +218,45 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// Defense-in-depth renderer-crash recovery (controller Round 1 #1). If the WebView2
+/// render process dies (OOM, GPU-driver crash, …) the page would otherwise go blank;
+/// this logs the `ProcessFailedKind` and reloads the page so the app recovers instead
+/// of showing a dead window. (The `chrome-error://` seen under the test harness was a
+/// *different* thing — a `cargo` build loads the dev-server URL, which 404s without
+/// Vite running; a real installed build embeds the frontend and never hits that.)
+#[cfg(windows)]
+fn install_webview_crash_recovery(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.with_webview(|wv| {
+        use webview2_com::ProcessFailedEventHandler;
+        // SAFETY: with_webview runs this on the webview's own (UI) thread.
+        unsafe {
+            let controller = wv.controller();
+            let core = match controller.CoreWebView2() {
+                Ok(c) => c,
+                Err(_) => return,
+            };
+            let core_for_reload = core.clone();
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_sender, args| {
+                let kind = args.as_ref().and_then(|a| {
+                    let mut k = Default::default();
+                    a.ProcessFailedKind(&mut k).ok().map(|_| k)
+                });
+                eprintln!("webview ProcessFailed (kind={kind:?}) — reloading to recover");
+                let _ = core_for_reload.Reload();
+                Ok(())
+            }));
+            let mut token = Default::default();
+            let _ = core.add_ProcessFailed(&handler, &mut token);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn install_webview_crash_recovery(_app: &AppHandle) {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     *PENDING.lock().unwrap() = files_from(std::env::args().skip(1));
@@ -253,9 +294,14 @@ pub fn run() {
             // per-device DSD Test DoP flow (feat-ui-002)
             dsd_test::dsd_test_play,
             dsd_test::dsd_test_stop,
+            // R20: crash-safe endpoint-volume restore around Test DoP
+            dop_restore::dsd_test_arm_restore,
+            dop_restore::dsd_test_disarm_restore,
             // app settings
             settings::settings_get,
             settings::settings_set,
+            settings::default_touched_get,
+            settings::default_touched_set,
             // equalizer (ADR-018)
             eq::eq_get,
             eq::eq_set,
@@ -300,7 +346,21 @@ pub fn run() {
             albums::album_cover,
         ])
         .setup(|app| {
-            thread::spawn(register_open_with);
+            // Under the real-app test harness (LYRA_E2E=1) skip the HKCU "Open with"
+            // registration so the suite never modifies the real machine's file
+            // associations. Everything else runs as normal (temp profiles isolate settings).
+            if std::env::var_os("LYRA_E2E").is_none() {
+                thread::spawn(register_open_with);
+            }
+            // R20: if a previous run was closed/crashed mid Test-DoP, the DAC may be
+            // left turned down. Honor any armed restore now (and clear it).
+            dop_restore::restore_if_armed(app.handle());
+            // Watch for the saved output device being unplugged / replugged (hot-plug)
+            // so playback pauses with a friendly message and switches back when it
+            // returns — without ever changing a Windows audio setting.
+            devicewatch::start(app.handle().clone());
+            // Recover automatically if the WebView2 render process ever crashes.
+            install_webview_crash_recovery(app.handle());
             // Open-with registration is backend-agnostic (it just launches Lyra). The
             // native engine is the default and only path a fresh user ever lands on
             // (P8.4): Lyra never starts or requires foobar2000. foobar2000 is launched
@@ -369,6 +429,9 @@ pub fn run() {
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
+            // R20: if the app is exiting mid Test-DoP (abrupt close), put the DAC's
+            // endpoint volume back before we go, in case the webview could not.
+            dop_restore::restore_if_armed(app);
             // Release the audio device and join the event thread before we go.
             engine::shutdown_on_exit(app);
             if STARTED_BY_APP.load(Ordering::SeqCst) {

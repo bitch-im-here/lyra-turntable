@@ -11,7 +11,7 @@
 // writes Hoai's installed app, its settings, or the foobar2000 profile. We only kill
 // the process we started, by handle.
 import { chromium, type Browser, type Page } from "@playwright/test";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
@@ -53,11 +53,45 @@ export type RealApp = {
  *  `chrome-error://` ERR_CONNECTION_REFUSED page (THIS was the "WebView2 crash" — it
  *  was never a crash or a transparency issue). Returns the Vite process (or null if a
  *  server is already answering on 1420). */
+/** Fail loudly if the server already on `port` belongs to a DIFFERENT worktree.
+ *  Windows-only (the real-app harness is WebView2/Windows); best-effort elsewhere. */
+function foreignServerGuard(port: number): void {
+  if (process.platform !== "win32") return;
+  let cmdline = "";
+  try {
+    const ps =
+      `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1;` +
+      `if ($c) { (Get-CimInstance Win32_Process -Filter ("ProcessId=" + $c.OwningProcess)).CommandLine }`;
+    cmdline = execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" }).trim();
+  } catch { return; /* can't introspect — don't block */ }
+  if (!cmdline) return;
+  const norm = (s: string) => s.replace(/\\/g, "/").toLowerCase();
+  if (!norm(cmdline).includes(norm(ROOT))) {
+    throw new Error(
+      `A dev server is already on :${port} but it belongs to another worktree, not this one:\n` +
+        `  this worktree: ${ROOT}\n` +
+        `  server cmd:    ${cmdline}\n` +
+        `It would serve the WRONG branch's frontend into the real window. Free :${port} ` +
+        `(stop that worktree's \`npm run dev\`/vite) and re-run, or run this suite from the ` +
+        `worktree that owns :${port}.`,
+    );
+  }
+}
+
 async function ensureFrontend(port = 1420): Promise<ChildProcess | null> {
   const ok = async () => {
     try { const r = await fetch(`http://localhost:${port}/`); return r.ok; } catch { return false; }
   };
-  if (await ok()) return null;
+  if (await ok()) {
+    // A server is already answering on :1420. In a multi-worktree checkout this can
+    // be ANOTHER worktree's vite (the port is shared), which would silently serve a
+    // DIFFERENT branch's frontend into our real window — the real-app suite would
+    // then "pass" against the wrong UI and overwrite our screenshots with it. Guard:
+    // the listening process's command line must reference THIS worktree root; else
+    // fail loudly so the operator frees :1420 (we never kill a process we didn't start).
+    foreignServerGuard(port);
+    return null;
+  }
   const vite = spawn(process.platform === "win32" ? "npx.cmd" : "npx", ["vite", "--port", String(port), "--strictPort"], {
     cwd: ROOT, stdio: "ignore", shell: process.platform === "win32",
   });

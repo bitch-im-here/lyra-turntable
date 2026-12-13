@@ -20,6 +20,71 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - menu-002: real-app harness silently served another worktree's frontend
+- **Symptom:** the real-app suite "passed" (12 tests) and `menu-shots.spec` captured
+  `01-main-m1.png` — but the real window showed the **old** UI: a standalone gear in the title bar,
+  **no** M1 feature menu, and the drawer handle still floating in the gap. None of my menu-001
+  frontend changes were present, yet the gate went green and overwrote the committed menu-001 +
+  real-app screenshots with that wrong UI.
+- **Root cause (how found):** `tests/ui/real-app/launch.ts` `ensureFrontend()` reuses ANY server
+  already answering on :1420. We run several git worktrees; the concurrent **fix-ux-001** worktree
+  session had its own `vite --port 1420` (PID 3556, cwd `...\turntable-wt\fix-ux-001`) running. The
+  debug exe loads its dev URL `http://localhost:1420`, so our real window loaded **fix/ux-001's**
+  frontend (which has no FeatureMenu). Found by: the captured `01-main-m1.png` showing old UI →
+  `netstat`/`Get-CimInstance` on :1420 → PID 3556 rooted in the fix-ux-001 worktree → confirmed that
+  worktree's `src/App.tsx` has 0 `FeatureMenu` references.
+- **Fix:** added `foreignServerGuard()` to `ensureFrontend` — when a server is already on :1420, read
+  the listening process's command line (Windows `Get-NetTCPConnection` → `Win32_Process.CommandLine`)
+  and throw a clear, actionable error unless it references THIS worktree root, instead of silently
+  serving the wrong UI. We never kill a process we didn't start (CLAUDE.md §3). Restored the
+  overwritten screenshots from git. The real-app CDP layer is recorded **blocked** for this run
+  (shared :1420 held by the concurrent fix-ux-001 session) → no installer.
+- **Alternatives considered:** (a) kill PID 3556 and take :1420 — violates "kill only processes you
+  started" and would break the other live session mid-work; (b) run our vite on another port — the
+  debug exe hard-codes devUrl :1420 at build time, so the window would still load :1420; (c) content-
+  hash the served `/` to detect staleness — index.html is identical across branches, so unreliable.
+  Checking the owner process's cwd is the reliable, non-destructive guard.
+- **Strengths:** converts a silent, trust-destroying false-pass into a loud, specific failure that
+  names the offending worktree and tells the operator how to free the port; no process is touched.
+- **Weaknesses / trade-offs:** Windows-only (acceptable — the real-app harness is WebView2/Windows);
+  best-effort (returns quietly if it can't introspect the PID); does not by itself SOLVE the shared-
+  port contention between worktrees — two worktrees still can't run real-app at once, so Hoai/the
+  controller must sequence them (or give each worktree its own dev port + a matching exe build).
+- **Lessons:** a reused shared resource (:1420) across worktrees is a correctness hazard, not just a
+  convenience; a gate that "passes" against an unverified frontend is worse than one that fails.
+  Always pin the gate to the artifact under test.
+- **Evidence:** guard in `tests/ui/real-app/launch.ts`; the guard firing (error names the fix-ux-001
+  vite); `target/cc-runs/menu-002/report.md`.
+
+## 2026-12-13 - menu-002: fix/ux-001 re-merge surfaced four stale/latent gate failures
+- **Symptom:** after `git merge fix/ux-001` (app frame R12 + the new heuristic-audit spec) and
+  `npm install` (the merge added `@axe-core/playwright`, not yet installed here), `npm run test:e2e`
+  had 4 failures: menu-screens window-control check at 1440/1920; heuristic-audit Settings-panel
+  a11y + hit-targets.
+- **Root cause (how found):** three independent causes. (1) menu-screens `windowControlsInTitleBar`
+  asserted the close button's top `< 44` **in the viewport**, but fix/ux-001's `.appframe` is capped
+  (1120×800) and centred on large windows, so the title bar is not at window-top there — the close
+  button sat ~150px down (seen in the failure screenshot). (2) The heuristic-audit Settings test (from
+  fix/ux-001, written when Settings was a modal) still did `getByRole("dialog","Settings")` +
+  `.modal`; menu-001 made Settings a region panel (`.set-panel`). (3) A genuine a11y defect the now-
+  running axe exposed: `.hint` (`#7a6f62`) is only ~3.95:1 on the `#f3ead9` panel and the cream
+  sub-boxes, and `.set-applybar-note` on `#efe6d4` — both under WCAG AA 4.5:1.
+- **Fix:** (1) measure the close button **relative to `.appframe`** (mirroring fix/ux-001's own
+  responsive.spec). (2) assert `region "Settings"` + audit `.set-panel`. (3) darken hints to `#5f564b`
+  (≥5.6:1 on all cream backgrounds); axe-core now reports 0 serious/critical. Also kept the drawer
+  pull-tab at 24px (≥ hit-target min) while attaching it to the card edge (R1 #4). `npm install`
+  pulled in the declared `@axe-core/playwright`.
+- **Alternatives considered:** for the a11y contrast, enlarging the hint text to qualify as "large
+  text" (3:1) — rejected; the hints are deliberately small, darkening is the honest fix.
+- **Strengths:** the title-bar check is now correct under the real (framed) layout; the a11y fix is a
+  real contrast improvement, not a test relaxation.
+- **Weaknesses / trade-offs:** none notable; the hint is marginally darker.
+- **Lessons:** when a branch changes the frame/centering model (R12), every absolute-position layout
+  assertion written before it must be re-expressed relative to the frame. Install declared devDeps in
+  each worktree before trusting a gate — a missing dep made the whole e2e run error out, masking the
+  real failures.
+- **Evidence:** commit (post-merge gate fixes); `npm run test:e2e` 56 passed; `heuristic-audit` 5/5.
+
 ## 2026-12-13 - menu-001: merging two independent title bars silently dropped the app frame
 - **Symptom:** `git merge fix/ux-001` reported only a trivial FIX-LOG conflict and "Auto-merging
   src/App.tsx / src/styles.css" with no markers — yet the merged app had my fixed-position title bar

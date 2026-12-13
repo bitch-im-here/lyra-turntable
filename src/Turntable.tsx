@@ -28,7 +28,7 @@ const A_START = armAngle(R_START), A_END = armAngle(R_END);
 // `volumeLocked` lets the parent force the bit-perfect lock (P4.5 may pass it
 // explicitly); when omitted we derive it from the backend's `bitPerfect` flag.
 // The foobar backend leaves `bitPerfect` unset, so its volume stays fully live.
-export function Turntable({ p, volumeLocked }: { p: PlayerView; volumeLocked?: boolean }) {
+export function Turntable({ p, volumeLocked, eqOn, onEq }: { p: PlayerView; volumeLocked?: boolean; eqOn?: boolean; onEq?: () => void }) {
   const svg = useRef<SVGSVGElement>(null);
   const knob = useRef<{ y: number; v: number } | null>(null);
   const playing = p.state === "playing";
@@ -203,6 +203,15 @@ export function Turntable({ p, volumeLocked }: { p: PlayerView; volumeLocked?: b
 
       {/* bit-perfect badge, near the POWER lamp (hidden for the foobar backend) */}
       <Badge p={p} x={455} y={408} />
+
+      {/* EQ key, engraved on the plinth's lower-left (design-002) */}
+      {onEq && (
+        <g {...key(onEq)} aria-label={S.eqButtonTitle} className="pkey">
+          <rect x="60" y="360" width="112" height="40" rx="7" fill="#efe9df" stroke={eqOn ? "#9c2f22" : "#b5ae9f"} strokeWidth={eqOn ? 1.6 : 1.2} />
+          <text x="116" y="379" textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="11" letterSpacing="2" fill="#9c2f22">E Q</text>
+          <text x="116" y="392" textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="7" fill="#7a6f62">{eqOn ? "ON" : "OFF"}</text>
+        </g>
+      )}
 
       {/* piano keys */}
       <rect x="56" y="420" width="188" height="52" rx="8" fill="#2c2926" />

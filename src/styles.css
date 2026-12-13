@@ -155,3 +155,63 @@ body.moving, body.moving * { cursor: move !important; }
 .list [data-drag=true] { opacity: .45; }
 .list [data-over=above] { box-shadow: inset 0 2px 0 #9c2f22; }
 .list [data-over=below] { box-shadow: inset 0 -2px 0 #9c2f22; }
+
+/* ---- Equalizer overlay (ADR-018) ---- */
+.eq-overlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+  background: radial-gradient(1200px 700px at 30% -10%, rgba(239,231,212,.96) 0%, rgba(227,216,192,.96) 60%, rgba(217,204,178,.97) 100%); }
+.eq-panel { width: min(960px, 96vw); max-height: 94vh; overflow: auto; display: flex; flex-direction: column; gap: 12px;
+  background: repeating-linear-gradient(180deg, transparent 0 27px, rgba(80,110,160,.10) 27px 28px), #f3ead9;
+  border-radius: 10px; box-shadow: 0 26px 60px rgba(0,0,0,.35); padding: 18px 24px 20px; }
+.eq-head { display: flex; align-items: flex-start; gap: 10px; }
+.eq-kicker { font: 12px "DM Mono", monospace; letter-spacing: .06em; color: #9c2f22; margin: 0; text-transform: uppercase; }
+.eq-h1 { font-size: 28px; font-weight: 600; margin: 2px 0 0; }
+.eq-np { font-size: 13px; font-style: italic; color: #5a5147; margin: 3px 0 0; }
+.eq-head-sp { flex: 1; }
+.eq-controls { display: flex; align-items: center; gap: 12px; }
+.eq-toggle { display: inline-flex; align-items: center; gap: 9px; font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; }
+.eq-toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.eq-switch { width: 52px; height: 26px; border-radius: 14px; background: #cdbfa6; position: relative; border: 1px solid #bdad90; display: inline-block; transition: background .15s; }
+.eq-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #f3ead9; box-shadow: 0 1px 2px rgba(0,0,0,.4); transition: left .15s; }
+.eq-toggle input:checked + .eq-switch { background: #2a2622; }
+.eq-toggle input:checked + .eq-switch::after { left: 28px; }
+.eq-toggle input:focus-visible + .eq-switch { outline: 2px solid #9c2f22; outline-offset: 2px; }
+.eq-hint { font: 12px "DM Mono", monospace; color: #8a7f72; font-style: italic; }
+.eq-btn { height: 30px; padding: 0 13px; border-radius: 5px; font: 12px "DM Mono", monospace; border: 1px solid #c9bda7; background: #fffaf0; color: #2a2622; cursor: pointer; }
+.eq-btn:hover { background: #2a2622; color: #f3ead9; }
+.eq-tabs { display: inline-flex; border: 1px solid #c9bda7; border-radius: 6px; overflow: hidden; align-self: flex-start; }
+.eq-tabs button { height: 32px; padding: 0 20px; font: 12.5px "DM Mono", monospace; background: #fffaf0; border: 0; border-right: 1px solid #c9bda7; color: #6b6258; cursor: pointer; }
+.eq-tabs button:last-child { border-right: 0; }
+.eq-tabs button.on { background: #2a2622; color: #f3ead9; }
+.eq-curve { background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 10px; }
+.eq-gt { font: 9.5px "DM Mono", monospace; fill: #6b6258; }
+.eq-node-n { font: 9px "DM Mono", monospace; fill: #fff; }
+.eq-faders { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 12px 6px 8px; }
+.eq-fader { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.eq-fv { font: 10px "DM Mono", monospace; color: #9c2f22; font-variant-numeric: tabular-nums; }
+.eq-track { position: relative; width: 8px; height: 150px; border-radius: 5px; cursor: ns-resize; touch-action: none;
+  box-shadow: inset 0 0 3px rgba(0,0,0,.25); background-image: repeating-linear-gradient(180deg, rgba(0,0,0,.08) 0 1px, transparent 1px 25px), linear-gradient(180deg, #e7dcc6, #d7c9ad); }
+.eq-track:focus-visible { outline: 2px solid #9c2f22; outline-offset: 3px; }
+.eq-knob { position: absolute; left: 50%; transform: translate(-50%, -50%); width: 26px; height: 16px; border-radius: 4px; background: linear-gradient(180deg, #3a3632, #211e1b); box-shadow: 0 2px 3px rgba(0,0,0,.4); border-top: 1px solid #6b655d; pointer-events: none; }
+.eq-knob::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 2px; background: #f2a33a; border-radius: 1px; }
+.eq-fl { font: 9.5px "DM Mono", monospace; color: #6b6258; }
+.eq-param { display: grid; grid-template-columns: 1fr 300px; gap: 16px; }
+.eq-filters, .eq-autoeq { background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 12px 14px; }
+.eq-filters table { width: 100%; border-collapse: collapse; font: 12px "DM Mono", monospace; }
+.eq-filters th { text-align: left; font-weight: 400; color: #8a7f72; border-bottom: 1px solid #d8ccb6; padding: 5px 4px; font-size: 10.5px; text-transform: uppercase; }
+.eq-filters td { padding: 5px 4px; border-bottom: 1px solid #e2d7c3; }
+.eq-filters tr.sel { background: rgba(156,47,34,.08); }
+.eq-nn { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; color: #fff; align-items: center; justify-content: center; font-size: 10px; }
+.eq-num { width: 56px; height: 26px; border: 1px solid #c9bda7; border-radius: 4px; background: #fffaf0; font: 11px "DM Mono", monospace; padding: 0 4px; }
+.eq-del { width: 22px; height: 22px; border-radius: 4px; color: #9c8f7f; font-size: 15px; }
+.eq-del:hover { background: #9c2f22; color: #fff; }
+.eq-empty { color: #8a7f72; font-style: italic; text-align: center; padding: 12px; }
+.eq-autoeq h3 { font: 12px "DM Mono", monospace; text-transform: uppercase; color: #6b6258; margin: 0 0 10px; }
+.eq-autoeq-note { margin-top: 10px; background: #eef3ea; border: 1px solid #cfe0c8; border-radius: 6px; padding: 9px 11px; font: 11.5px "DM Mono", monospace; color: #2f6b3a; }
+.eq-autoeq-note.err { background: #faeee8; border-color: #9c2f22; color: #9c2f22; }
+.eq-foot { display: grid; grid-template-columns: 1fr 300px; gap: 22px; align-items: start; margin-top: 2px; }
+.eq-label { font: 11px "DM Mono", monospace; color: #6b6258; margin: 0 0 7px; text-transform: uppercase; letter-spacing: .04em; }
+.eq-preamp input[type=range] { width: 100%; accent-color: #9c2f22; }
+.eq-headroom { margin-top: 9px; display: flex; align-items: center; gap: 8px; font: 11px "DM Mono", monospace; color: #855715; }
+.eq-hr-toggle input { accent-color: #9c6a1e; }
+.eq-hr-val { margin-left: auto; }
+.eq-mini-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

@@ -50,7 +50,7 @@ function maxRateKHz(d: DeviceDto): number | null {
 
 // `onBackendChange` lets App switch the live backend the moment the user flips the
 // radio (P4.5): no app restart needed. A restart still honours the saved choice.
-export function Settings({ onClose, onBackendChange }: { onClose: () => void; onBackendChange?: (b: Backend) => void }) {
+export function Settings({ onClose, onBackendChange, onOpenEq }: { onClose: () => void; onBackendChange?: (b: Backend) => void; onOpenEq?: () => void }) {
   const [s, setS] = useState<AppSettings>(DEFAULTS);
   const [devices, setDevices] = useState<DeviceDto[]>([]);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -196,6 +196,14 @@ export function Settings({ onClose, onBackendChange }: { onClose: () => void; on
           />
           <p className="hint">{S.dsdHint}</p>
         </fieldset>
+
+        {/* Equalizer mirror row (ADR-018): the EQ lives on the deck, mirrored here. */}
+        {onOpenEq && (
+          <fieldset className="sfield">
+            <legend>{S.eqSettingsLabel}</legend>
+            <button type="button" className="eq-btn" onClick={onOpenEq}>{S.eqSettingsOpen}</button>
+          </fieldset>
+        )}
 
         <p className="hint applynote">{S.applyNote}</p>
 

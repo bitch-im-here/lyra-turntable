@@ -6,8 +6,10 @@ import { listen } from "@tauri-apps/api/event";
 import { open as pick, save as pickSave } from "@tauri-apps/plugin-dialog";
 import { Turntable } from "./Turntable";
 import { Settings } from "./Settings";
+import { Equalizer } from "./Equalizer";
 import { Dropdown } from "./Dropdown";
 import { S } from "./strings";
+import { type EqConfig, flatConfig } from "./eq-dsp";
 import { isDefault } from "./backend/PlayerBackend";
 import { useFoobar } from "./backend/FoobarBackend";
 import { useNativeBackend } from "./backend/NativeBackend";
@@ -85,6 +87,9 @@ export default function App() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [eqOpen, setEqOpen] = useState(false);
+  const [eq, setEq] = useState<EqConfig>(flatConfig);
+  const eqTimer = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLOListElement>(null);
   // Playlist card selection + drag-to-reorder (foobar2000-style: click selects, double-click plays).
   const [sel, setSel] = useState<Set<number>>(new Set());
@@ -107,6 +112,34 @@ export default function App() {
     void invoke<{ backend?: string }>("settings_get")
       .then((s) => setBackend(s?.backend === "foobar" ? "foobar" : "native"))
       .catch(() => {});
+  }, []);
+
+  // Load the persisted EQ on start. The engine lazy-starts from the same settings,
+  // so the badge already reflects it; this just fills the Equalizer panel.
+  useEffect(() => {
+    if (!inTauri) return;
+    void invoke<EqConfig>("eq_get")
+      .then((cfg) => cfg && setEq({ ...flatConfig(), ...cfg }))
+      .catch(() => {});
+  }, []);
+
+  // Edit the EQ: update the UI at once, and debounce the persist + live-apply so a
+  // fader drag does not spam `eq_set` (each call re-tunes the engine off the RT path).
+  const applyEq = useCallback((next: EqConfig) => {
+    setEq(next);
+    if (!inTauri) return;
+    window.clearTimeout(eqTimer.current);
+    eqTimer.current = window.setTimeout(() => {
+      void invoke("eq_set", { eq: next }).catch(() => {});
+    }, 80);
+  }, []);
+
+  // AutoEQ import: pick a ParametricEq.txt and read its text (Rust side).
+  const importEqFile = useCallback(async (): Promise<string | null> => {
+    if (!inTauri) return null;
+    const r = await pick({ multiple: false, title: "Import AutoEQ ParametricEq.txt", filters: [{ name: "AutoEQ", extensions: ["txt"] }] });
+    if (typeof r !== "string") return null;
+    return await invoke<string>("eq_read_text", { path: r }).catch(() => null);
   }, []);
 
   // On every backend switch, STOP the backend we are leaving so two players never
@@ -374,7 +407,7 @@ export default function App() {
   return (
     <div className={"shell " + (showList ? "open" : "closed")} onClick={() => setMenu(false)}>
       <section className="deck" aria-label="Turntable">
-        <Turntable p={p} />
+        <Turntable p={p} eqOn={eq.enabled} onEq={() => setEqOpen(true)} />
       </section>
 
       <button className="drawer" onClick={toggleSidebar} aria-expanded={showList} aria-controls="sidebar"
@@ -518,7 +551,23 @@ export default function App() {
 
       {dropping && <div className="dropzone">Drop to add to playlist</div>}
 
-      {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} onBackendChange={setBackend} />}
+      {settingsOpen && (
+        <Settings
+          onClose={() => setSettingsOpen(false)}
+          onBackendChange={setBackend}
+          onOpenEq={() => { setSettingsOpen(false); setEqOpen(true); }}
+        />
+      )}
+
+      {eqOpen && (
+        <Equalizer
+          config={eq}
+          onChange={applyEq}
+          onClose={() => setEqOpen(false)}
+          nowPlaying={p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null}
+          importDialog={importEqFile}
+        />
+      )}
 
       {ask && (
         <div className="modal" onClick={() => setAsk(null)}>

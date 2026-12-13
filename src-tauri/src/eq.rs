@@ -114,6 +114,13 @@ pub fn eq_get(app: AppHandle) -> EqSettings {
     settings::load(&app).eq
 }
 
+/// Read a UTF-8 text file (the AutoEQ `ParametricEq.txt` import picks a path with the
+/// file dialog, then reads it here). Kept minimal and read-only.
+#[tauri::command]
+pub fn eq_read_text(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
 /// Persist the EQ settings and apply them to the running engine live. Non-blocking
 /// relative to audio I/O: the engine swaps its filter bank off the render thread.
 #[tauri::command]

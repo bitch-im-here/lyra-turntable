@@ -247,6 +247,7 @@ pub fn run() {
             // equalizer (ADR-018)
             eq::eq_get,
             eq::eq_set,
+            eq::eq_read_text,
             // playlist / tag / artwork (P4.2 wiring pending)
             library::playlists_list,
             library::playlists_create,

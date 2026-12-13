@@ -148,6 +148,29 @@ export async function minFontSize(page: Page, selector: string, minPx = 11): Pro
   expect(tooSmall, `text below ${minPx}px: ${JSON.stringify(tooSmall)}`).toEqual([]);
 }
 
+/** Interactive controls matching `sel` have a usable hit target (>= minPx on both
+ *  axes). Hidden (0×0) elements are ignored. */
+export async function hitTargets(page: Page, sel: string, minPx = 24): Promise<void> {
+  const small = await page.evaluate(({ sel, minPx }) => {
+    return [...document.querySelectorAll(sel)]
+      .map((e) => ({ e, r: e.getBoundingClientRect() }))
+      .filter(({ r }) => !(r.width === 0 && r.height === 0) && (r.width < minPx - 0.5 || r.height < minPx - 0.5))
+      .map(({ e, r }) => `${(e.className && typeof e.className === "string" ? e.className : e.tagName)} ${Math.round(r.width)}×${Math.round(r.height)}`);
+  }, { sel, minPx });
+  expect(small, `hit targets below ${minPx}px: ${JSON.stringify(small.slice(0, 8))}`).toEqual([]);
+}
+
+/** All elements matching `sel` share the same `edge` (left or right) within `tol` px —
+ *  catches misaligned columns/cards (R13). */
+export async function alignedEdges(page: Page, sel: string, edge: "left" | "right" = "left", tol = 2): Promise<void> {
+  const spread = await page.evaluate(({ sel, edge }) => {
+    const xs = [...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => (edge === "left" ? r.left : r.right));
+    if (xs.length < 2) return 0;
+    return Math.max(...xs) - Math.min(...xs);
+  }, { sel, edge });
+  expect(spread, `${sel} ${edge} edges differ by ${Math.round(spread)}px`).toBeLessThanOrEqual(tol);
+}
+
 /** The window size matrix the suite sweeps (logical px). "min" is the config min. */
 export const SIZE_MATRIX = [
   { name: "min", width: 440, height: 560 },

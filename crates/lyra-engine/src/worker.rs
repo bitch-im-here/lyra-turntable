@@ -23,11 +23,11 @@
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
-use lyra_core::{EqConfig, LyraError, PcmSpec, StreamSpec, TrackInfo, TrackRef};
-use lyra_eq::EqProcessor;
+use lyra_core::{CrossfeedConfig, EqConfig, LyraError, PcmSpec, StreamSpec, TrackInfo, TrackRef};
 use lyra_output::pad_frames;
 
 use crate::clock::PositionClock;
+use crate::dsp::{DspChain, DspConfig};
 use crate::sink::{AudioSink, SinkFactory};
 use crate::source::{Delivery, Opened, Resolved, SourceBox};
 
@@ -75,6 +75,10 @@ pub(crate) enum WorkerCmd {
     Seek(u64),
     /// Replace the equalizer configuration (ADR-018). Applied live.
     SetEq(EqConfig),
+    /// Replace the crossfeed configuration (ADR-020). Applied live.
+    SetCrossfeed(CrossfeedConfig),
+    /// Set the digital ReplayGain gain in dB (ADR-021); `0.0` = none. Applied live.
+    SetGain(f64),
     /// Tear down and exit.
     Shutdown,
 }
@@ -191,13 +195,17 @@ struct Worker {
     current_device_spec: Option<StreamSpec>,
     dev_pcm: Option<PcmSpec>,
 
-    /// The active EQ configuration. When `enabled`, `eq_processor` carries the built
-    /// stage for the current segment (ADR-018).
+    /// The active EQ configuration (ADR-018).
     eq_config: EqConfig,
-    /// The EQ stage for the current segment, built from `eq_config`, the segment's
-    /// produced-PCM spec and the device format. `None` when EQ is off or no segment
-    /// is loaded. Replaces `pad_frames` on the producer thread while present.
-    eq_processor: Option<EqProcessor>,
+    /// The active crossfeed configuration (ADR-020).
+    crossfeed_config: CrossfeedConfig,
+    /// The active digital ReplayGain gain in dB (ADR-021); `0.0` = none.
+    gain_db: f64,
+    /// The unified DSP stage for the current segment (gain → EQ → crossfeed →
+    /// dither), built from the three configs above, the segment's produced-PCM spec
+    /// and the device format. `None` when nothing is active or no segment is loaded;
+    /// then the worker uses `pad_frames` and the path stays bit-perfect.
+    dsp: Option<DspChain>,
 
     // Current segment (flat, to keep delivery mutation and scratch buffers from
     // fighting the borrow checker).
@@ -262,7 +270,7 @@ pub(crate) fn run(
     sink_factory: SinkFactory,
     source: SourceBox,
     preroll: Duration,
-    eq: EqConfig,
+    dsp: DspConfig,
 ) {
     // Raise the decode worker above normal priority (MMCSS "Audio", ADR-017 fix 4) so
     // a CPU-stress load cannot starve the expensive DSD→PCM first fill. Kept below the
@@ -280,8 +288,10 @@ pub(crate) fn run(
         sink: None,
         current_device_spec: None,
         dev_pcm: None,
-        eq_config: eq,
-        eq_processor: None,
+        eq_config: dsp.eq,
+        crossfeed_config: dsp.crossfeed,
+        gain_db: dsp.gain_db,
+        dsp: None,
         decoder: None,
         delivery: None,
         produced_pcm: None,
@@ -322,7 +332,7 @@ pub(crate) fn run(
     worker.sink = None;
     worker.decoder = None;
     worker.delivery = None;
-    worker.eq_processor = None;
+    worker.dsp = None;
 }
 
 impl Worker {
@@ -402,6 +412,8 @@ impl Worker {
                 }
             }
             WorkerCmd::SetEq(cfg) => self.set_eq(cfg),
+            WorkerCmd::SetCrossfeed(cfg) => self.set_crossfeed(cfg),
+            WorkerCmd::SetGain(db) => self.set_gain(db),
             WorkerCmd::Shutdown => return false,
         }
         true
@@ -472,7 +484,7 @@ impl Worker {
                 return;
             }
         };
-        let bit_perfect = sink.is_bit_perfect() && !resolved.processed && !self.eq_config.enabled;
+        let bit_perfect = sink.is_bit_perfect() && !resolved.processed && !self.dsp_active();
         // A fresh device restarts the append point; a reused device appends after
         // whatever is still queued.
         if !reuse {
@@ -527,17 +539,30 @@ impl Worker {
         }
         self.device_lost_reported = false;
         self.last_position_at = Instant::now();
-        self.rebuild_eq();
+        self.rebuild_dsp();
     }
 
-    /// (Re)build the EQ stage for the current segment from `eq_config`, the segment's
-    /// produced-PCM spec and the device format. Clears to `None` when EQ is disabled
-    /// or no PCM-producing segment is loaded. Runs on the worker thread (off the RT
-    /// feeder), so the trig-heavy coefficient design never touches the render path.
-    fn rebuild_eq(&mut self) {
-        self.eq_processor = match (self.eq_config.enabled, self.produced_pcm, self.dev_pcm) {
+    /// The combined DSP configuration (EQ + crossfeed + digital gain).
+    fn dsp_config(&self) -> DspConfig {
+        DspConfig { eq: self.eq_config.clone(), crossfeed: self.crossfeed_config, gain_db: self.gain_db }
+    }
+
+    /// `true` when any DSP stage (EQ, crossfeed or a digital gain) will process the
+    /// samples, so the path is no longer bit-perfect.
+    fn dsp_active(&self) -> bool {
+        self.dsp_config().is_active()
+    }
+
+    /// (Re)build the unified DSP stage for the current segment from the active
+    /// configs, the segment's produced-PCM spec and the device format. Clears to
+    /// `None` when nothing is active or no PCM-producing segment is loaded. Runs on
+    /// the worker thread (off the RT feeder), so coefficient design never touches the
+    /// render path.
+    fn rebuild_dsp(&mut self) {
+        let cfg = self.dsp_config();
+        self.dsp = match (cfg.is_active(), self.produced_pcm, self.dev_pcm) {
             (true, Some(src), Some(dev)) => {
-                Some(EqProcessor::new(&self.eq_config, src, dev.format, dev.bits_valid))
+                Some(DspChain::new(&cfg, src, dev.format, dev.bits_valid))
             }
             _ => None,
         };
@@ -548,38 +573,58 @@ impl Worker {
         matches!(self.delivery, Some(Delivery::DsdToPcm(_)))
     }
 
-    /// Apply a live EQ change (ADR-018). Updates the config and the source's DSD
-    /// routing flag, then either rebuilds the stage in place (PCM, or DSD already on
-    /// the PCM path — no gap) or asks control to reload the current track (a DSD
-    /// enable/disable flip, whose DoP↔PCM routing is fixed at open).
+    /// Apply a live EQ change (ADR-018).
     fn set_eq(&mut self, cfg: EqConfig) {
-        let was_enabled = self.eq_config.enabled;
+        let was_active = self.dsp_active();
         self.eq_config = cfg;
-        self.source.set_eq_enabled(self.eq_config.enabled);
+        self.apply_dsp_change(was_active);
+    }
+
+    /// Apply a live crossfeed change (ADR-020).
+    fn set_crossfeed(&mut self, cfg: CrossfeedConfig) {
+        let was_active = self.dsp_active();
+        self.crossfeed_config = cfg;
+        self.apply_dsp_change(was_active);
+    }
+
+    /// Apply a live digital ReplayGain gain change (ADR-021).
+    fn set_gain(&mut self, db: f64) {
+        let was_active = self.dsp_active();
+        self.gain_db = db;
+        self.apply_dsp_change(was_active);
+    }
+
+    /// Shared live-DSP-change path. Updates the source's DSD routing flag, then
+    /// either rebuilds the stage in place (PCM, or DSD already on the PCM path — no
+    /// gap) or asks control to reload the current track when a DSP enable/disable flip
+    /// changes a DSD track's DoP↔PCM routing (fixed at open).
+    fn apply_dsp_change(&mut self, was_active: bool) {
+        let now_active = self.dsp_active();
+        self.source.set_dsp_active(now_active);
 
         // No segment loaded: just store; the next load builds the stage.
         if self.source_spec.is_none() || self.sink.is_none() {
-            self.eq_processor = None;
+            self.dsp = None;
             return;
         }
         let is_pcm = matches!(self.source_spec, Some(StreamSpec::Pcm(_)));
-        if !is_pcm && was_enabled != self.eq_config.enabled {
-            // Toggling EQ on a DSD track changes its DoP↔PCM routing, decided at open.
+        if !is_pcm && was_active != now_active {
+            // Toggling DSP on a DSD track changes its DoP↔PCM routing, decided at open.
             self.evt(WorkerEvt::ReloadRequested);
             return;
         }
-        // PCM (live, gapless), or DSD already on the EQ'd PCM path (re-tune coeffs).
-        self.rebuild_eq();
+        // PCM (live, gapless), or DSD already on the processed PCM path (re-tune).
+        self.rebuild_dsp();
         self.emit_format_changed();
     }
 
-    /// Re-emit the format with the current bit-perfect state after a live EQ change.
+    /// Re-emit the format with the current bit-perfect state after a live DSP change.
     fn emit_format_changed(&mut self) {
         let (Some(source), Some(sink)) = (self.source_spec, self.sink.as_ref()) else {
             return;
         };
         let device = sink.negotiated();
-        let bit_perfect = sink.is_bit_perfect() && !self.segment_processed() && !self.eq_config.enabled;
+        let bit_perfect = sink.is_bit_perfect() && !self.segment_processed() && !self.dsp_active();
         self.evt(WorkerEvt::FormatChanged { source, device, bit_perfect });
     }
 
@@ -652,8 +697,8 @@ impl Worker {
         if let Some(d) = self.delivery.as_mut() {
             d.reset();
         }
-        if let Some(eq) = self.eq_processor.as_mut() {
-            eq.reset(); // clear filter history + reseed dither at the discontinuity
+        if let Some(dsp) = self.dsp.as_mut() {
+            dsp.reset(); // clear filter history + reseed dither at the discontinuity
         }
         self.carry.clear();
         self.pending.clear();
@@ -922,11 +967,11 @@ impl Worker {
                 };
                 let use_frames = frames_in.min(allowed);
                 let use_bytes = use_frames * bpf;
-                // EQ on: 64-bit float filter + dither replaces the lossless pad
-                // (processed path). EQ off: identical `pad_frames` as before, so the
-                // bit-perfect output stays byte-for-byte unchanged.
-                if let Some(eq) = self.eq_processor.as_mut() {
-                    eq.process(&self.in_buf[..use_bytes], &mut self.dev_buf);
+                // DSP on: 64-bit float gain/EQ/crossfeed + dither replaces the lossless
+                // pad (processed path). DSP off: identical `pad_frames` as before, so
+                // the bit-perfect output stays byte-for-byte unchanged.
+                if let Some(dsp) = self.dsp.as_mut() {
+                    dsp.process(&self.in_buf[..use_bytes], &mut self.dev_buf);
                 } else {
                     pad_frames(src, dev_format, &self.in_buf[..use_bytes], &mut self.dev_buf);
                 }
@@ -944,10 +989,10 @@ impl Worker {
                 self.conv_buf.clear();
                 conv.process(&self.in_buf, &mut self.conv_buf);
                 let src = conv.out_spec();
-                // DSD→PCM is already a processed path; with EQ on, the decimated PCM
-                // additionally runs through the filter bank (same `eq_processor`).
-                if let Some(eq) = self.eq_processor.as_mut() {
-                    eq.process(&self.conv_buf, &mut self.dev_buf);
+                // DSD→PCM is already a processed path; with DSP on, the decimated PCM
+                // additionally runs through the gain/EQ/crossfeed chain.
+                if let Some(dsp) = self.dsp.as_mut() {
+                    dsp.process(&self.conv_buf, &mut self.dev_buf);
                 } else {
                     pad_frames(src, dev_format, &self.conv_buf, &mut self.dev_buf);
                 }
@@ -1076,12 +1121,12 @@ impl Worker {
         self.clock.rebase(0, self.ring_end_dev);
         self.eos = false;
         self.last_position_at = Instant::now();
-        self.rebuild_eq();
+        self.rebuild_dsp();
     }
 
     fn emit_advanced(&mut self, resolved: &Resolved, spec_changed: bool) {
         let sink = self.sink.as_ref().expect("sink present at advance");
-        let bit_perfect = sink.is_bit_perfect() && !resolved.processed && !self.eq_config.enabled;
+        let bit_perfect = sink.is_bit_perfect() && !resolved.processed && !self.dsp_active();
         let device = sink.negotiated();
         self.evt(WorkerEvt::Advanced {
             info: resolved.info.clone(),

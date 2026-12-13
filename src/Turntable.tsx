@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import type { PlayerView } from "./backend/PlayerBackend";
 import { Badge } from "./Badge";
 import { S } from "./strings";
@@ -155,7 +155,7 @@ export function Turntable({ p, volumeLocked, eqOn, onEq }: { p: PlayerView; volu
   const showVol = dragVol ?? vol;
 
   return (
-    <svg ref={svg} viewBox={`0 0 ${W} ${H}`} className="deck-svg" role="img" aria-label="Turntable">
+    <svg ref={svg} viewBox={`0 0 ${W} ${H}`} className="deck-svg" role="group" aria-label="Turntable">
       <defs>
         <linearGradient id="alu" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#ece7dc" />
@@ -282,29 +282,36 @@ export function Turntable({ p, volumeLocked, eqOn, onEq }: { p: PlayerView; volu
       {/* bit-perfect badge, near the POWER lamp (hidden for the foobar backend) */}
       <Badge p={p} x={455} y={408} />
 
-      {/* EQ key, engraved on the plinth's lower-left (design-002) */}
+      {/* EQ key (design-002). The engraved "E Q / ON|OFF" is a decorative, pointer-
+          transparent sibling — NOT button content — so the button is icon-only with an
+          aria-label and there is no label-in-name mismatch (a11y audit). */}
       {onEq && (
-        <g {...key(onEq)} aria-label={S.eqButtonTitle} className="pkey">
-          <rect x="60" y="360" width="112" height="40" rx="7" fill="#efe9df" stroke={eqOn ? "#9c2f22" : "#b5ae9f"} strokeWidth={eqOn ? 1.6 : 1.2} />
-          <text x="116" y="379" textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="11" letterSpacing="2" fill="#9c2f22">E Q</text>
-          <text x="116" y="392" textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="7" fill="#7a6f62">{eqOn ? "ON" : "OFF"}</text>
-        </g>
+        <Fragment>
+          <g {...key(onEq)} aria-label={`${S.eqButtonTitle} (${eqOn ? "on" : "off"})`} className="pkey">
+            <rect x="60" y="360" width="112" height="40" rx="7" fill="#efe9df" stroke={eqOn ? "#9c2f22" : "#b5ae9f"} strokeWidth={eqOn ? 1.6 : 1.2} />
+          </g>
+          <text x="116" y="379" textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="11" letterSpacing="2" fill="#9c2f22" aria-hidden pointerEvents="none">E Q</text>
+          <text x="116" y="392" textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="7" fill="#7a6f62" aria-hidden pointerEvents="none">{eqOn ? "ON" : "OFF"}</text>
+        </Fragment>
       )}
 
-      {/* piano keys */}
+      {/* piano keys — icon-only buttons (aria-label) with the engraved PREV/PLAY/NEXT
+          text as a decorative pointer-transparent sibling. */}
       <rect x="56" y="420" width="188" height="52" rx="8" fill="#2c2926" />
       {[
         { x: 62, label: "PREV", icon: "M 14 0 L 4 7 L 14 14 Z M 2 0 L 2 14", fn: p.prev, aria: "Previous" },
         { x: 122, label: playing ? "PAUSE" : "PLAY", icon: playing ? "M 3 0 L 3 14 M 11 0 L 11 14" : "M 3 0 L 14 7 L 3 14 Z", fn: p.playPause, aria: playing ? "Pause" : "Play" },
         { x: 182, label: "NEXT", icon: "M 2 0 L 12 7 L 2 14 Z M 14 0 L 14 14", fn: p.next, aria: "Next" },
       ].map((k) => (
-        <g key={k.x} {...key(k.fn)} aria-label={k.aria} className="pkey">
-          <rect x={k.x} y="425" width="56" height="42" rx="5" fill="#efeae0" stroke="#b5ae9f" />
-          <g transform={`translate(${k.x + 21} 432)`} stroke="#2c2926" strokeWidth="2.2" fill="#2c2926" strokeLinejoin="round">
-            <path d={k.icon} />
+        <Fragment key={k.x}>
+          <g {...key(k.fn)} aria-label={k.aria} className="pkey">
+            <rect x={k.x} y="425" width="56" height="42" rx="5" fill="#efeae0" stroke="#b5ae9f" />
+            <g transform={`translate(${k.x + 21} 432)`} stroke="#2c2926" strokeWidth="2.2" fill="#2c2926" strokeLinejoin="round" pointerEvents="none">
+              <path d={k.icon} />
+            </g>
           </g>
-          <text x={k.x + 28} y="460" textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="7.5" fill="#6b655b" letterSpacing="1.2">{k.label}</text>
-        </g>
+          <text x={k.x + 28} y="460" textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="7.5" fill="#6b655b" letterSpacing="1.2" aria-hidden pointerEvents="none">{k.label}</text>
+        </Fragment>
       ))}
 
       {/* volume knob: drag vertically OR circularly, mouse wheel, or arrow keys
@@ -339,7 +346,7 @@ export function Turntable({ p, volumeLocked, eqOn, onEq }: { p: PlayerView; volu
         <g transform={`rotate(${vAng} 560 430)`} pointerEvents="none">
           <line x1="560" y1="430" x2="560" y2="408" stroke="#9c2f22" strokeWidth="3" strokeLinecap="round" />
         </g>
-        <text x="560" y="476" textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="7.5" fill="#6b655b" letterSpacing="1.2" pointerEvents="none">VOLUME</text>
+        <text x="560" y="476" textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="7.5" fill="#6b655b" letterSpacing="1.2" pointerEvents="none" aria-hidden>VOLUME</text>
         {/* Value tooltip while dragging (and the live % readout). */}
         {!locked && dragVol != null && (
           <g pointerEvents="none">

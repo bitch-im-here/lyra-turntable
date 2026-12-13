@@ -180,6 +180,19 @@ The Equalizer (Phase A, ADR-018) is implemented, tested and documented. Parked i
 | E5 | Mid-track DSD EQ toggle | Enabling/disabling EQ while a **DSD** track plays reloads the track to re-route DoP↔PCM (a brief gap, playing only). PCM tracks swap the filter bank live with no gap. Acceptable; revisit if DSD+EQ becomes common. |
 | E6 | Bundled AutoEQ index | Deliberately not bundled (licence — ADR-018). If a redistributable measurement set is ever cleared, a compact model→filters index + search could be added behind "Import". |
 
+## Features engine (features-engine-001, 2026-12-13) — engine/library/commands DONE, UI parked
+
+The backend for ReplayGain, Crossfeed, Signal path and Album library is implemented, tested and
+documented (ADR-020…023; `docs/benchmarks/2026-12-13-features-engine.md`). Parked / follow-up:
+
+| # | Item | Notes |
+|---|---|---|
+| F1 | **UI for all four features** | The engine/library/command layer is done; the UI run wires the approved design-004 screens to `crossfeed_*`, `replaygain_*`, `signal_path_get` + the `signal_path` event, and `albums_*`. No engine code change expected. |
+| F2 | Hardware audio benchmark tables | Per-format bit-perfect/underrun/CPU/latency tables, device-volume ReplayGain on a real DAC, playback-during-RG-scan underruns, and 1,208-track album-index perf — not run here (muted-only). Deferred to the UI/benchmark pass. |
+| F3 | Album index on a background thread + incremental updates | `albums_build` is synchronous (fine for ~1.2 k tracks via the cached tag reads); a 10 k+ library should build off-thread with progress and update on file-watch events. |
+| F4 | ALAC-in-MP4 tier | Classed lossy by codec/ext alone (needs a decode probe to tell ALAC from AAC); the quality verdict still catches a true transcode. |
+| F5 | Crossfeed clip headroom | An adversarial uncorrelated worst case can momentarily sum above full scale (the quantiser clamps); add an auto-headroom trim like the EQ if real material ever clips. |
+
 ## Decision 2026-12-13: ASIO deferred (Hoai)
 - [ ] **Real ASIO backend** - deferred. hw-001 proved that forced **DoP over WASAPI exclusive** gives native
   DSD64 on the Sony NW-A55 (Sony driver 8.0.5.3526; screen showed "USB DAC - DSD 2.8 MHz"), so ASIO is not

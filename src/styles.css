@@ -1,22 +1,38 @@
 /* Transparent frameless window: only the turntable and the index card are visible. */
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
 html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
-body { font-family: "Newsreader", Georgia, serif; color: #2a2622; -webkit-user-select: none; user-select: none; }
-button { font: inherit; border: 0; background: none; cursor: pointer; color: inherit; }
 
-.shell { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 10px 14px 14px 6px; align-items: center; }
+/* R12: one opaque, rounded app frame around the WHOLE app (title bar + content), with a
+   visible border/shadow on all four edges, so the app never looks "cut off" or like
+   floating parts on the desktop. The transparent window shows the rounded corners. */
+.appframe { height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
+/* R19: ONE fixed title bar at the top — File menu (left), status, window controls
+   (top-right) — at every size/layout; the whole bar is the window drag region. */
+.titlebar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 12px;
+  background: linear-gradient(#f3ead9, #e8ddc7); border-bottom: 1px solid #cdbfa6; border-radius: 11px 11px 0 0; cursor: grab; position: relative; z-index: 30; }
+.titlebar .status { flex: 1; min-width: 0; }
+.titlebar .winbtns { margin-left: auto; }
+body { font-family: "Newsreader", Georgia, serif; color: #2a2622; -webkit-user-select: none; user-select: none; }
+button { font: inherit; border: 0; background: none; cursor: pointer; color: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+.shell { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 10px 14px 14px 6px; align-items: center; }
 /* Left deck column (feat-ui-002): VU meters + deck + Now playing, stacked. */
 /* `safe center`: centre the left column when it fits, but TOP-align it if it is taller
    than the space (so the VU meters are never cropped at the top when the window shrinks
    — Round 2 bug #3); the deck items also scale down with the window height (above). */
-.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 6px 10px; overflow: hidden; }
+.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 6px 10px; overflow: hidden; container-type: size; }
 /* Explicit aspect-ratio so the SVG does not collapse to 0 height as a flex item.
    The max-width grows on large windows (so the deck column is not a sea of empty
    space when maximized) but never below the approved default size. The max-height
    (vh) makes the whole left column SCALE DOWN to fit a short window instead of being
    cropped at the top (keeps aspect — height caps width via aspect-ratio). */
-.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); max-height: 46vh; aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
-.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); max-height: 16vh; aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
+/* max-height in `cqh` (query units of the `.deck` section, which already excludes the
+   title bar) scales the deck/VU down to fit a short window WITHOUT shrinking them at
+   the default size — unlike `vh`, which the title bar would have thrown off. */
+.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); max-height: 50cqh; aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
+.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); max-height: 18cqh; aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
 
 /* Now playing card (approved design-left-column.md geometry) */
 .np-card { width: 100%; max-width: min(580px, max(480px, 44vw)); flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
@@ -42,7 +58,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .lamp { filter: drop-shadow(0 0 6px #f2a33a); }
 .pkey:hover rect:first-child { fill: #fffaf0; }
 .pkey:active { transform: translateY(1.5px); }
-[role=slider]:focus-visible, .pkey:focus-visible { outline: none; }
+.pkey:focus-visible { outline: none; }
+/* The volume knob is a [role=slider]; it must show a visible focus ring (was
+   outline:none with no replacement — accessibility audit). */
+.deck-svg [role=slider]:focus-visible { outline: 2.5px solid #9c2f22; outline-offset: 2px; border-radius: 6px; }
 .pkey:focus-visible rect:first-child { stroke: #9c2f22; stroke-width: 2; }
 
 .card {
@@ -74,7 +93,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .list [data-current=true] button { background: rgba(156,47,34,.12); }
 .list .n, .list .d { font: 11px "DM Mono", monospace; color: #8a7f72; }
 .list .t { font-size: 15px; overflow-wrap: anywhere; }
-.list .t em { display: block; font-size: 12.5px; color: #7a6f62; }
+.list .t em { display: block; font-size: 12.5px; color: #655c51; }
 .empty { font-size: 14px; color: #6b6258; }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 12s; } }
 
@@ -113,7 +132,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .toast { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 14px; border-radius: 4px; background: #2a2622; color: #f3ead9; font: 12px "DM Mono", monospace; white-space: normal; text-align: center; line-height: 1.4; }
 .card { position: relative; }
 .dropzone { position: fixed; inset: 10px; border: 3px dashed #e2b56a; border-radius: 14px; background: rgba(27,20,16,.55); color: #f3ead9; display: grid; place-items: center; font: 600 20px "Newsreader", serif; pointer-events: none; }
-.modal { position: fixed; inset: 0; background: rgba(20,15,12,.45); display: grid; place-items: center; }
+.modal { position: fixed; inset: 0; background: rgba(20,15,12,.45); display: grid; place-items: center; overscroll-behavior: contain; }
 .dialog { width: 380px; background: #f3ead9; border-radius: 6px; padding: 18px 20px; box-shadow: 0 18px 40px rgba(0,0,0,.45); }
 .dialog h2 { margin: 0 0 12px; font-size: 20px; }
 .dialog label { display: block; font: 12px "DM Mono", monospace; color: #6b6258; margin-bottom: 4px; }
@@ -134,7 +153,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .dialog .radios { display: flex; flex-direction: column; gap: 6px; }
 .dialog .radios label { display: flex; align-items: center; gap: 8px; margin: 0; font: 14px "Newsreader", serif; color: #2a2622; cursor: pointer; }
 .dialog .radios input { width: auto; height: auto; accent-color: #9c2f22; }
-.dialog .hint { margin: 6px 0 0; font-size: 12.5px; font-style: italic; color: #7a6f62; }
+.dialog .hint { margin: 6px 0 0; font-size: 12.5px; font-style: italic; color: #655c51; }
 .dialog .advanced { margin-top: 10px; border-top: 1px solid #d8ccb6; padding-top: 8px; }
 .dialog .advanced > summary { font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; list-style: revert; }
 .dialog .advanced > summary:focus-visible { outline: 2px solid #9c2f22; outline-offset: 2px; }
@@ -171,12 +190,21 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    left column (VU + deck + card) fits without clipping the card bottom (Round 2 bug #3). */
 @media (max-height: 640px) { .np-next { display: none; } .np-card { padding: 9px 16px; } .np-bar { margin-top: 8px; } }
 
-/* Narrow + open: stack the card below the deck instead of overlapping or clipping.
-   The whole shell scrolls vertically; it never scrolls sideways. */
+/* R13: narrow single-column — one shared margin, one column width, aligned edges,
+   consistent gaps, no drawer, ONE scroll container (the shell). The deck and the card
+   are full-width siblings with the same horizontal padding, so nothing is misaligned
+   or overlapping. Applies whether "open" or "closed" (the card always shows here). */
 @media (max-width: 720px) {
-  .shell.open { grid-template-columns: minmax(0, 1fr) 24px 0; grid-auto-rows: min-content; align-content: start; overflow-y: auto; }
-  .shell.open > .card { grid-column: 1 / -1; align-self: start; width: 100%; height: auto; max-height: none; margin-top: 8px; }
-  .shell.open > .card.compact { height: auto; }
+  .shell { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; overflow-x: hidden; align-items: stretch; }
+  .shell > .deck { height: auto; width: 100%; padding: 0; overflow: visible; justify-content: flex-start; container-type: normal; }
+  .shell > .deck .deck-svg, .shell > .deck .vu-panel { max-height: none; } /* width-capped; the shell scrolls */
+  .shell > .drawer { display: none; }
+  .shell > .card { width: 100%; height: auto; max-height: none; align-self: stretch; position: static;
+    transform: none !important; opacity: 1 !important; visibility: visible !important; transition: none; }
+  /* The deck's own "Now playing" card duplicates the playlist panel's header in the
+     single column, so hide it here (the deck keeps VU + turntable). */
+  .shell > .deck .np-card { display: none; }
+  .shell > .deck { gap: 8px; }
 }
 
 /* Window resize grips for the frameless window (bug: cannot resize). Transparent,
@@ -293,7 +321,7 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-filters table { width: 100%; border-collapse: collapse; font: 12px "DM Mono", monospace; table-layout: fixed; }
 .eq-filters col.c-num { width: 30px; } .eq-filters col.c-type { width: auto; } .eq-filters col.c-n { width: 62px; } .eq-filters col.c-on { width: 28px; } .eq-filters col.c-del { width: 26px; }
 .eq-on-dot { width: 15px; height: 15px; border-radius: 50%; border: 2px solid; padding: 0; cursor: pointer; display: inline-block; }
-.eq-filters th { text-align: left; font-weight: 400; color: #8a7f72; border-bottom: 1px solid #d8ccb6; padding: 5px 4px; font-size: 10.5px; text-transform: uppercase; }
+.eq-filters th { text-align: left; font-weight: 400; color: #5a5147; border-bottom: 1px solid #d8ccb6; padding: 5px 4px; font-size: 10.5px; text-transform: uppercase; }
 .eq-filters td { padding: 5px 4px; border-bottom: 1px solid #e2d7c3; }
 .eq-filters tr.sel { background: rgba(156,47,34,.08); }
 .eq-nn { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; color: #fff; align-items: center; justify-content: center; font-size: 10px; }
@@ -317,7 +345,7 @@ body.moving, body.moving * { cursor: move !important; }
    Never overlap, never clip, never horizontal-scroll. The panel always has room:
    as the window narrows the deck column shrinks, then the deck stacks above (short),
    then it hides entirely and the panel owns the window. */
-.eq-overlay { overflow: hidden; }
+.eq-overlay { overflow: hidden; overscroll-behavior: contain; }
 /* `min-height: 0` defeats the grid/flex default (`min-height: auto`) that would let
    the panel grow to its content height and spill the faders under the bottom status
    strip; with it bounded to its grid row, overflow-y:auto scrolls instead. */
@@ -362,7 +390,7 @@ body.moving, body.moving * { cursor: move !important; }
    must stay their natural small size, not stretch to a full-width 38px box. */
 .dsd-opt input, .dsd-field input[type="checkbox"] { width: auto; height: auto; max-width: 18px; margin-top: 3px; accent-color: #9c2f22; }
 .dsd-opt input:disabled { cursor: not-allowed; }
-.dsd-sub { font: 12px "DM Mono", monospace; color: #7a6f62; }
+.dsd-sub { font: 12px "DM Mono", monospace; color: #655c51; }
 .dsd-tag { font: 11px "DM Mono", monospace; color: #6b6258; margin-left: 2px; }
 .dsd-tag.ok { color: #2f6b3a; }
 .dsd-tag.warn { font-size: 9.5px; color: #855715; background: #f3e2c2; border: 1px solid #d8b878; border-radius: 9px; padding: 1px 7px; }
@@ -373,8 +401,12 @@ body.moving, body.moving * { cursor: move !important; }
 .dsd-testbtn:hover:not(:disabled) { background: #9c2f22; color: #fff; }
 .dsd-testbtn:disabled { opacity: .5; cursor: default; }
 .dsd-badges { margin-top: 10px; display: flex; gap: 7px; flex-wrap: wrap; }
-.dsd-chip { font: 10px "DM Mono", monospace; padding: 4px 9px; border-radius: 12px; color: #f6f1e6; white-space: nowrap; opacity: .4; }
-.dsd-chip.on { opacity: 1; }
+/* Active chip: white text on its colour (>= 4.5 contrast). Inactive chip: a readable
+   muted outline instead of a faded low-contrast fill (accessibility — the colour fill
+   is forced off with !important because it is set inline per delivery type). */
+.dsd-chip { font: 10px "DM Mono", monospace; padding: 4px 9px; border-radius: 12px; white-space: nowrap; }
+.dsd-chip.on { color: #fff; }
+.dsd-chip:not(.on) { background: #efe7d6 !important; color: #5a5147; border: 1px solid #c9bda7; }
 
 /* Test DoP dialog */
 .dialog.dsd-test { width: 440px; max-height: 90vh; overflow: auto; }
@@ -406,20 +438,11 @@ body.moving, body.moving * { cursor: move !important; }
    names so the shared shell/EQ CSS (owned by fix-ux-001) is untouched.
    ========================================================================= */
 
-/* ---- R19: ONE in-flow title bar at the top of the app frame (adopts fix-ux-001's
-   .appframe), shared by the M1 feature menu + the window controls ---- */
-.appframe { height: 100%; display: flex; flex-direction: column; overflow: hidden;
-  background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
-  box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
-.titlebar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 12px;
-  background: linear-gradient(#f3ead9, #e8ddc7); border-bottom: 1px solid #cdbfa6; border-radius: 11px 11px 0 0;
-  cursor: grab; position: relative; z-index: 30; overflow: hidden; }
+/* ---- R19: the M1 feature menu + window controls share fix-ux-001's in-flow title
+   bar (.appframe / .titlebar are defined there); add only what the menu needs ---- */
+.titlebar { overflow: hidden; }               /* clip the M1 menu rather than overflow the bar */
 .titlebar .menuwrap { flex: none; }
 .titlebar .featmenu-m1 { flex: none; min-width: 0; }
-.titlebar .status { flex: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.titlebar .winbtns { flex: none; margin-left: auto; }
-/* The shell fills the frame below the title bar; it scrolls within, the frame doesn't. */
-.appframe > .shell { flex: 1 1 auto; min-height: 0; height: auto; }
 .shell.menu-m2 { padding-bottom: 66px; }
 .shell.menu-m3 { padding-left: 58px; }
 

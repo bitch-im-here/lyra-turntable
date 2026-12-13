@@ -67,7 +67,9 @@ export function Dropdown<T extends string>({
         className="dd-btn"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={ariaLabel}
+        /* Include the current value so the accessible name contains the visible text
+           (WCAG 2.5.3 label-in-name), e.g. "Preset: Flat". */
+        aria-label={ariaLabel ? `${ariaLabel}: ${cur?.label ?? ""}` : undefined}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="dd-val">{cur?.label ?? ""}</span>

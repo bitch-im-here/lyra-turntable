@@ -36,7 +36,7 @@ function Host({ onChange }: { onChange?: (v: string) => void }) {
 describe("Dropdown — app-drawn replacement for native <select>", () => {
   it("is closed initially and shows the current value as the button label", () => {
     render(<Host />);
-    const btn = screen.getByRole("button", { name: "Mode" });
+    const btn = screen.getByRole("button", { name: /^Mode/ });
     expect(btn.getAttribute("aria-expanded")).toBe("false");
     expect(within(btn).getByText("WASAPI exclusive (bit-perfect)")).toBeTruthy();
     expect(screen.queryByRole("listbox")).toBeNull();
@@ -44,7 +44,7 @@ describe("Dropdown — app-drawn replacement for native <select>", () => {
 
   it("opens on click and lists every option", () => {
     render(<Host />);
-    fireEvent.click(screen.getByRole("button", { name: "Mode" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Mode/ }));
     const list = screen.getByRole("listbox");
     expect(list).toBeTruthy();
     const opts = within(list).getAllByRole("option");
@@ -56,18 +56,18 @@ describe("Dropdown — app-drawn replacement for native <select>", () => {
   it("picks an option with the mouse and applies it", () => {
     const onChange = vi.fn();
     render(<Host onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "Mode" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Mode/ }));
     fireEvent.click(screen.getByRole("option", { name: "ASIO" }));
     expect(onChange).toHaveBeenCalledWith("asio");
     // closes and reflects the new value on the button
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(screen.getByRole("button", { name: "Mode" }).textContent).toContain("ASIO");
+    expect(screen.getByRole("button", { name: /^Mode/ }).textContent).toContain("ASIO");
   });
 
   it("opens with ArrowDown, moves the highlight, and picks with Enter via the keyboard", () => {
     const onChange = vi.fn();
     render(<Host onChange={onChange} />);
-    const btn = screen.getByRole("button", { name: "Mode" });
+    const btn = screen.getByRole("button", { name: /^Mode/ });
     btn.focus();
     fireEvent.keyDown(btn, { key: "ArrowDown" }); // opens
     expect(screen.getByRole("listbox")).toBeTruthy();
@@ -79,7 +79,7 @@ describe("Dropdown — app-drawn replacement for native <select>", () => {
   it("does not fire onChange when the already-selected option is re-picked", () => {
     const onChange = vi.fn();
     render(<Host onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "Mode" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Mode/ }));
     fireEvent.click(screen.getByRole("option", { name: "WASAPI exclusive (bit-perfect)" }));
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.queryByRole("listbox")).toBeNull();
@@ -95,7 +95,7 @@ describe("Dropdown — app-drawn replacement for native <select>", () => {
     window.addEventListener("keydown", onWinKey);
     try {
       render(<Host />);
-      fireEvent.click(screen.getByRole("button", { name: "Mode" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Mode/ }));
       const list = screen.getByRole("listbox");
       fireEvent.keyDown(within(list).getAllByRole("option")[0], { key: "Escape" });
       // dropdown closed…

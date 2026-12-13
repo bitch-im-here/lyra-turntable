@@ -642,13 +642,13 @@ export default function App() {
           <FeatureMenu style="m1" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />
         )}
         <span className={"status " + (p.connected ? "ok" : "")} title={p.status}>{p.connected ? (backend === "native" ? "Lyra" : "foobar2000") : "waiting…"}</span>
+        {/* Settings is reached via the feature menu entry (no duplicate gear, R1 #4). */}
         <div className="winbtns">
-          <button className={"wb " + (activePanel === "settings" ? "on" : "")} title={S.settingsBtn} aria-label={S.settingsBtn} aria-pressed={activePanel === "settings"} onClick={() => selectPanel("settings")}>⚙</button>
-          <button className={"wb " + (pinned ? "on" : "")} title={pinned ? "Unpin" : "Always on top"} aria-pressed={pinned}
+          <button className={"wb " + (pinned ? "on" : "")} title={pinned ? "Unpin" : "Always on top"} aria-label={pinned ? "Unpin" : "Always on top"} aria-pressed={pinned}
             onClick={async () => { await win?.setAlwaysOnTop(!pinned); setPinned(!pinned); }}>⊤</button>
           <button className="wb" title="Minimize" aria-label="Minimize" onClick={() => win?.minimize()}>–</button>
           <button className="wb" title={maximized ? "Restore" : "Maximize"} aria-label={maximized ? "Restore" : "Maximize"} aria-pressed={maximized} onClick={toggleMaximize}>{maximized ? "❐" : "▢"}</button>
-          <button className="wb close" title="Close (also closes foobar2000 if the app started it)" aria-label="Close" onClick={() => win?.close()}>×</button>
+          <button className="wb close" title="Close window" aria-label="Close window" onClick={() => win?.close()}>×</button>
         </div>
       </header>
 
@@ -657,6 +657,7 @@ export default function App() {
       )}
 
       <div className={shellClass} onClick={() => setMenu(false)}>
+
       <section className="deck" aria-label="Turntable">
         <DeckColumn p={p} eqOn={eq.enabled} onEq={() => setEqOpen(true)} vuOn={vuMeters} />
       </section>
@@ -665,7 +666,7 @@ export default function App() {
 
       {activePanel === "playlists" && (<>
       <button className="drawer" onClick={toggleSidebar} aria-expanded={showList} aria-controls="sidebar"
-        title={showList ? "Hide playlist" : "Show playlist"}>
+        aria-label={showList ? "Hide playlist" : "Show playlist"} title={showList ? "Hide playlist" : "Show playlist"}>
         <span aria-hidden>{showList ? "‹" : "›"}</span>
       </button>
 
@@ -691,7 +692,7 @@ export default function App() {
             onChange={(v) => { setConfirmClear(false); void p.selectPlaylist(v); }}
             options={p.playlists.map((pl) => ({ value: pl.id, label: `${pl.title} · ${pl.itemCount}` }))}
           />
-          <button className="mini" title="New playlist (Ctrl+N)" onClick={actions.newPlaylist}>＋</button>
+          <button className="mini" title="New playlist (Ctrl+N)" aria-label="New playlist" onClick={actions.newPlaylist}>＋</button>
           {p.deletePlaylist && (
             <button className={"mini " + (confirmDelete ? "danger" : "")} aria-label="Delete this playlist"
               title={selIsDefault ? "The Default Playlist cannot be deleted" : "Delete this playlist"} disabled={!p.selected || selIsDefault}

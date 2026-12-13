@@ -21,7 +21,28 @@ This project follows [Semantic Versioning](https://semver.org/).
   verdict donut + B3 worst-first list, selectable B2 scatter) with scan progress + cancel, cached
   results and **read-only** on the files. Crossfeed / ReplayGain / Signal path open a "coming
   soon" panel until their engine merges.
-
+- **Features engine: ReplayGain, Crossfeed, Signal path, Album library (ADR-020…023 — no UI
+  yet).** The engine / library / command layer for the four design-004 features, so a later UI
+  run wires them.
+  - **ReplayGain (option C).** A scan measures track/album loudness (reusing the analyzer's EBU
+    R128 pass) and stores gain + peak in Lyra's own DB (`replaygain.sqlite`, keyed
+    path+size+mtime) — **never in the audio file by default**. Modes Off/Track/Album/Auto
+    (album when the queue is a full album in order); tagged/untagged preamp (default −6 dB
+    untagged); clipping prevention by the peak. An attenuation is applied through the **device
+    endpoint volume** when possible, so the samples stay bit-perfect; otherwise a **digital**
+    gain (32-bit float + dither). A separate **"Write tags to files…"** action can write
+    `REPLAYGAIN_*` tags, but it is never run by a scan and refuses the read-only music corpus.
+  - **Crossfeed (headphones).** A Bauer/bs2b-style crossfeed in the DSP stage (with the EQ),
+    presets Natural (default, 700 Hz/−4 dB) / Classic / Strong / Custom, **off by default** and
+    remembered per output. A centred (mono) signal passes through perfectly flat; off = byte-
+    identical to the bit-perfect path.
+  - **Signal path.** A live source → decoder → DSP → output → device chain with a green/amber/
+    grey dot per stage (green = untouched to the DAC, including ReplayGain via device volume),
+    emitted on every change for the panel.
+  - **Album library.** Albums grouped from tags (NFC-normalised, so Vietnamese NFD tags group
+    with their NFC twin; missing tags → Unknown), with format tiers (DSD/Hi-Res/CD/Lossy),
+    quality-verdict join, a filter rail (format / resolution / verdict), search over
+    title/artist/composer, sort, pagination, and cover-art cached into the app folder only.
 - **Audio-quality analysis engine (ADR-019, Phase B part 1 — no UI yet).** A new
   `lyra-analysis` crate decodes a track off the audio thread and measures, in one streaming
   read-only pass: a spectrogram matrix and average spectrum, the content **cutoff** vs the

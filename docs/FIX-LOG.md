@@ -67,6 +67,68 @@ from it (see CLAUDE.md, "Log every error").
   the chrome; when two sessions own the same layer, prefer an additive rule over editing theirs.
 - **Evidence:** the clipped-element measurement; responsive size-matrix "short (1040×600)" green after.
 
+## 2026-12-13 - R3: app had no frame; window controls moved with the panel; messy single column (R12/R13/R19)
+- **Symptom:** Hoai on the installer: the app looked "cut off" — VU/deck/card floated on the desktop
+  with no frame (VU cut at the top, card at the bottom); the window buttons (hide/min/max/close) sat in
+  the playlist panel and, when the window narrowed, followed the panel down the left side; the narrow
+  single-column layout had mismatched margins/widths, overlap and a stray scrollbar.
+- **Root cause:** there was no app shell — `html/body/#root` were transparent and the deck + card were
+  two free-floating columns; the window controls lived in the card's `.bar`; the narrow layout reused
+  the two-column grid awkwardly.
+- **Fix:** `App.tsx` + `styles.css` — wrap everything in one opaque, rounded `.appframe` (border +
+  shadow on all edges); move File menu + status + window controls into ONE fixed `.titlebar` at the
+  top (controls top-right, the whole bar is the drag region) so they never move with the panel; make
+  the narrow layout a single flex column with one shared margin, aligned edges, one scroll container
+  and no drawer (the deck's redundant Now-playing card is hidden). The deck/VU scale via container-query
+  units (`cqh` of the `.deck` section, which excludes the title bar) so they fit short windows without
+  shrinking at the default size.
+- **Alternatives considered:** keeping the frameless floating look (rejected — Hoai explicitly asked for
+  a frame); `vh`-based scaling (the title bar threw it off, cropping the deck on short windows).
+- **Strengths:** a real app shell; controls are predictable; nothing floats or is cut off; the narrow
+  mode is tidy; default look preserved.
+- **Weaknesses / trade-offs:** the frame is a visible departure from the "floating turntable" look —
+  before/after screenshots are in `docs/benchmarks/img/`; Hoai should sign off the final frame styling.
+- **Evidence:** `responsive.spec.ts` (R12/R19 frame + title-bar checks at every size; R13 single-column
+  via `alignedEdges`), `docs/benchmarks/img/{main-default,main-short,...}.png`, contact sheet.
+
+## 2026-12-13 - R3: proactive accessibility + heuristic audit (so basics don't reach Hoai again)
+- **Symptom:** Hoai kept finding basic UI bugs; "these are basic and must not happen again."
+- **Root cause:** the suite checked layout but never ran an accessibility / guideline audit, so
+  a11y and heuristic issues shipped.
+- **Fix:** added axe-core (`@axe-core/playwright`) to the browser matrix on main/EQ/Settings and fixed
+  every serious/critical finding — the deck SVG `role=img`→`role=group` (nested-interactive); the
+  transport/EQ keys became icon-only buttons with decorative, pointer-transparent sibling text +
+  `aria-label` (WCAG 2.5.3 label-in-name); the `Dropdown` accessible name now includes its value;
+  `.hint`/`.dsd-sub`/`.eq-filters th` darkened and the inactive DSD chips given a readable outline
+  (contrast ≥ 4.5); a visible focus ring on the volume knob; `aria-label` on the pin/add/drawer
+  buttons; `touch-action`/`overscroll-behavior`. Added hit-target (≥24 px) and sibling-edge alignment
+  checks, Playwright `toHaveScreenshot` visual baselines per screen × breakpoint, and the Vercel
+  `web-design-guidelines` skill (run on `src/`). The `lyra-user-test` skill + CLAUDE.md Release gate now
+  require this heuristic audit before reporting done.
+- **Lessons:** run an a11y + external-guideline audit proactively; a parallel worktree's dev server on
+  the shared port can serve foreign code into tests (`reuseExistingServer`) — isolate on a unique port.
+- **Evidence:** `tests/ui/e2e/heuristic-audit.spec.ts` (axe 0 serious/critical on 3 screens; hit
+  targets; alignment), `visual-regression.spec.ts` baselines, `.claude/skills/web-design-guidelines/`.
+
+## 2026-12-13 - R2: EQ tabs clipped by the chart; status chips overflowed; shrinking cropped the VU top
+- **Symptom:** (enlarged EQ) the Graphic/Parametric tabs were clipped — the chart card started on top
+  of them; the bottom status chips ("Processed · EQ Graphic", "Auto headroom −3.5 dB") ran past the
+  window edge; shrinking the window cropped the VU meters at the top instead of scaling the left column.
+  A visual review also found a long device toast cut off at the edge.
+- **Root cause:** a `justify-content: safe center` on the EQ panel pushed the tabs under the chart when
+  content was near the panel height; the status-strip chips had no shrink/ellipsis/wrap; `.deck` used
+  `justify-content: center` + `overflow: hidden` so a too-tall column was centred and the top (VU) was
+  clipped; the toast was `white-space: nowrap`.
+- **Fix:** `styles.css` — top-align the EQ panel (never centre the flex column); make the status strip
+  `flex-wrap` with shrinkable/ellipsizing chips and now-playing; scale the left column with viewport
+  height and `justify-content: safe center` on `.deck` (top-align on overflow) so the VU is never
+  cropped; wrap the toast with a max-width. New scroll-aware checks (`fullyVisible` top+bottom,
+  `noTextClip`, `noOverlapBetween(.eq-tabs,.eq-curve)`); the matrix now includes short (1040×600) and
+  1520×1080 and runs with EQ ON + preset + processed badge — Hoai's real state.
+- **Lessons:** test the real playing states (EQ on, processed, long DSD/Vietnamese title) at short
+  heights and the enlarged size; check vertical clipping and content under fixed bars, not just h-scroll.
+- **Evidence:** `responsive.spec.ts` (7 sizes × main+EQ), `docs/benchmarks/img/{eq-1520x1080,eq-min,main-short}.png`.
+
 ## 2026-12-13 - R1 #1: the "WebView2 crash under automation" was the dev-server URL, not a crash
 - **Symptom:** driving the real Tauri window over CDP, the page intermittently showed
   `chrome-error://chromewebdata/` instead of the app. First read as a transparent-window/GPU crash.
@@ -330,6 +392,38 @@ from it (see CLAUDE.md, "Log every error").
 - **Lessons:** never let a pipe swallow a command's exit code you depend on; don't assume an env var
   redirects a platform path — verify where the app actually reads/writes.
 - **Evidence:** `settings.rs::config_dir`, `tests/ui/real-app/launch.ts`.
+
+## 2026-12-13 - features-engine-001: DSP-chain refactor + crate-wiring slips (dither-once, Copy, lofty, serde)
+- **Symptom:** several compile/design issues while adding crossfeed + ReplayGain to the engine:
+  (a) adding crossfeed and digital ReplayGain gain as *separate* processors after the existing
+  EQ processor would have dithered the samples once per stage; (b) `DspConfig` derived `Copy`
+  but holds an `EqConfig` (a `Vec`), so it would not compile; (c) `TagExt::save_to_path` was not
+  in scope for writing ReplayGain tags (lofty needs `AudioFile::save_to_path` to preserve the
+  whole file); (d) `lyra-library` had `serde_json` but not `serde` derive, so the album DTOs'
+  `#[serde(...)]` failed; (e) a few unused imports under `-D warnings`.
+- **Root cause (how found):** `cargo build`/`clippy -D warnings` per crate as each piece landed.
+  The dither-once issue was a design call, not a compile error: three independent processors each
+  owning a `Quantizer` would stack three TPDF dithers on a processed path.
+- **Fix:** one unified `DspChain` (`crates/lyra-engine/src/dsp.rs`) reads the source once, applies
+  gain → EQ → crossfeed in `f64`, and dithers **once** into the device container; the worker uses
+  it in place of the old EQ-only processor and falls back to `pad_frames` when nothing is active
+  (so bit-perfect stays byte-identical). `DspConfig` is `Clone` not `Copy`; added
+  `use lofty::file::AudioFile`; added `serde` (derive) to `lyra-library`; removed the unused
+  imports.
+- **Alternatives considered:** keep three chained processors (rejected — multiple dithers, and
+  three read/convert round-trips); make crossfeed a method on the EQ bank (rejected — couples two
+  unrelated DSP stages and blocks independent testing).
+- **Strengths:** one honest dither on the processed path; the bit-perfect path is provably
+  unchanged (`pad_frames`, byte-identity tests); each stage still lives in its own crate and is
+  unit-tested in isolation.
+- **Weaknesses / trade-offs:** the DSP chain now owns a small per-frame scratch buffer; the
+  worker's `set_dsp_active` generalisation means any DSP stage (not just EQ) forces DSD→PCM — a
+  correct but broader rule to keep in mind.
+- **Lessons:** when adding a second/third DSP stage, extend the single chain (one dither, one
+  pass) rather than stacking processors; check a crate's own deps before using a derive.
+- **Evidence:** commits on `feat/engine-002` (unified DSP chain; ReplayGain; albums; Tauri
+  layer). Engine byte-identity tests (EQ/crossfeed/gain off = byte-identical);
+  `cargo clippy --workspace -- -D warnings` clean; `docs/benchmarks/2026-12-13-features-engine.md`.
 
 ## 2026-12-13 - Quality cutoff detection: global peak-relative threshold let transcodes read as "genuine"
 - **Symptom:** the first cutoff/upsampling detector (quality-engine-001) scored only ~70 % on the

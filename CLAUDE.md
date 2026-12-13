@@ -125,12 +125,16 @@ green**, and the report must show each gate's result. Build the installer **last
 | Component | `npm run test:ui` | all pass |
 | Smoke | `npm run test:ui:smoke` (+ real-window smoke when available) | all pass |
 | Stress | the e2e stress spec (`npm run test:e2e`) | all pass |
-| Real-app suite | `npm run test:responsive` **and** `npm run test:real-app` (size/zoom matrix, real drags, device unplug/replug) | all pass |
-| Exploratory | a full exploratory session (`lyra-user-test` + `exploratory-test`) | **0 open Critical/High bugs** |
+| Real-app suite | `npm run test:responsive` **and** `npm run test:real-app` (size/zoom matrix incl. short heights + ~1500×1080, real drags, device unplug/replug) | all pass |
+| Heuristic audit | `playwright … heuristic-audit` (axe-core a11y, hit targets, alignment) + `… visual-regression` (baselines) + `web-design-guidelines` skill on `src/` | **0 serious/critical a11y; baselines unchanged or reviewed; guideline violations fixed** |
+| Regression catalog | every row in `docs/UI-REGRESSIONS.md` (R1–R19) has an automated check that passes | all pass |
+| Visual review | open EVERY screenshot + the contact sheet (`docs/benchmarks/img/real-app/contact-sheet.png`); list any clipping/overlap/cropping | **empty list** |
+| Exploratory | a full exploratory session (`lyra-user-test` + `exploratory-test`) in the real states (long/Vietnamese/DSD title, EQ on, processed badge, empty + long playlist) | **0 open Critical/High bugs** |
 
 Any gate not green (including an exploratory session that can't be completed, e.g. no desktop
 session for the real-app layer) means **no installer** — record the blocked gate in the report and
 stop before building. Medium/Low bugs are fixed where reasonable and the rest listed in `docs/BACKLOG-polish.md`.
+The run is not done until the visual-review list is empty.
 
 ### Docs and GitHub after every tested update
 Once an update has passed its tests: update the docs (README, CHANGELOG, `docs/BACKLOG-polish.md`,

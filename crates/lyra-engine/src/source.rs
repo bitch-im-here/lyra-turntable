@@ -107,6 +107,12 @@ pub(crate) trait Source: Send {
     /// settings / device changes rebuild the whole engine, so the cache is per-engine.
     /// Default no-op for sources that do not probe (the test fakes).
     fn invalidate_caps(&mut self) {}
+
+    /// Set whether the EQ stage is enabled. While enabled, a DSD source is forced to
+    /// the DSD→PCM path (ADR-018): DoP/native carry bit-exact DSD that an EQ cannot
+    /// touch, so EQ needs decimated PCM. The next DSD open reads this. Default no-op
+    /// for sources that never route DSD (the test fakes).
+    fn set_eq_enabled(&mut self, _enabled: bool) {}
 }
 
 /// Boxed [`Source`] handed to the worker.
@@ -116,8 +122,14 @@ pub(crate) type SourceBox = Box<dyn Source>;
 ///
 /// `device`/`mode` decide DSD routing (device caps are probed lazily, only when a
 /// DSD file is opened, so PCM playback never touches the device twice).
-pub(crate) fn real_source(device: DeviceId, mode: OutputMode, force_dop: bool) -> SourceBox {
-    Box::new(RealSource { device, mode, force_dop, caps: None })
+pub(crate) fn real_source(
+    device: DeviceId,
+    mode: OutputMode,
+    force_dop: bool,
+    force_pcm: bool,
+    eq_enabled: bool,
+) -> SourceBox {
+    Box::new(RealSource { device, mode, force_dop, force_pcm, eq_enabled, caps: None })
 }
 
 /// The real [`Source`]: `lyra_decode` for PCM, `lyra_dsd` for DSD, `lyra_library`
@@ -128,6 +140,13 @@ struct RealSource {
     /// Force DoP delivery for DSD even when the device does not advertise it
     /// (EngineConfig::force_dop, H-DoP). Default false.
     force_dop: bool,
+    /// Force the DSD→PCM path even when the device advertises DoP
+    /// (EngineConfig::force_pcm, the per-device "Convert to PCM" default). Default
+    /// false. Takes precedence over `force_dop` when both are set (the safe path).
+    force_pcm: bool,
+    /// When `true` the EQ stage is active, so DSD is forced to the DSD→PCM path
+    /// regardless of device caps (ADR-018). Updated live via [`Source::set_eq_enabled`].
+    eq_enabled: bool,
     /// Cached device capabilities for DSD routing, probed at most once per engine
     /// (ADR-017 fix 3). `None` until the first DSD load, and cleared on device-lost.
     caps: Option<lyra_core::DeviceCaps>,
@@ -152,6 +171,10 @@ impl Source for RealSource {
 
     fn invalidate_caps(&mut self) {
         self.caps = None;
+    }
+
+    fn set_eq_enabled(&mut self, enabled: bool) {
+        self.eq_enabled = enabled;
     }
 }
 
@@ -262,7 +285,7 @@ impl RealSource {
             return Err(LyraError::Decode("DSD reader returned a non-DSD spec".into()));
         };
         let caps = self.caps();
-        let delivery = match choose_dsd_delivery(&caps, self.mode, self.force_dop) {
+        let delivery = match self.dsd_delivery(&caps) {
             DsdDelivery::ToPcm => Delivery::DsdToPcm(DsdToPcm::new(dsd, TargetRate::Pcm176_4)?),
             DsdDelivery::Dop => Delivery::Dop { packer: DopPacker::new(dsd), word_spec: dop_word_spec(dsd) },
             DsdDelivery::Native => {
@@ -275,10 +298,23 @@ impl RealSource {
         Ok(Opened { decoder, delivery, produced_pcm })
     }
 
+    /// The DSD delivery decision, honouring the EQ override: an enabled EQ forces
+    /// the decimated-PCM path (ADR-018) because DoP/native carry bit-exact DSD that
+    /// an EQ cannot process.
+    fn dsd_delivery(&self, caps: &lyra_core::DeviceCaps) -> DsdDelivery {
+        // EQ or the per-device "Convert to PCM" setting force the decimated-PCM
+        // path; PCM wins over force_dop when both are somehow set (the safe path).
+        if self.eq_enabled || self.force_pcm {
+            DsdDelivery::ToPcm
+        } else {
+            choose_dsd_delivery(caps, self.mode, self.force_dop)
+        }
+    }
+
     /// The device spec and processed flag a DSD source would take, without opening.
     fn dsd_target(&mut self, dsd: DsdSpec) -> Result<(StreamSpec, bool)> {
         let caps = self.caps();
-        match choose_dsd_delivery(&caps, self.mode, self.force_dop) {
+        match self.dsd_delivery(&caps) {
             DsdDelivery::ToPcm => {
                 let conv = DsdToPcm::new(dsd, TargetRate::Pcm176_4)?;
                 Ok((StreamSpec::Pcm(conv.out_spec()), true))

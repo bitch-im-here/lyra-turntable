@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { S } from "./strings";
 import { Dropdown } from "./Dropdown";
+import { DsdDelivery, type DsdPref, defaultPref } from "./DsdDelivery";
 
 // Settings panel (S08): backend, output device, output mode and DSD routing.
 // Persists via the P4.1 Tauri commands `settings_get` / `settings_set`; outside
@@ -13,7 +14,14 @@ type Mode = "exclusive" | "shared" | "asio";
 type DsdMode = "auto" | "dop" | "native" | "pcm";
 
 // Mirror of Rust `AppSettings` (serde camelCase) from src-tauri/src/settings.rs.
-type AppSettings = { backend: Backend; deviceId: string; mode: Mode; dsdMode: DsdMode };
+type AppSettings = {
+  backend: Backend;
+  deviceId: string;
+  mode: Mode;
+  dsdMode: DsdMode;
+  dsdDevices: Record<string, DsdPref>;
+  vuMeters: boolean;
+};
 
 // Mirror of Rust `DeviceDto` (serde camelCase) from src-tauri/src/engine.rs.
 type FormatDto = { rate: number; format: string; validBits: number };
@@ -30,7 +38,7 @@ const inTauri = "__TAURI_INTERNALS__" in window;
 const KEY = "tt.settings"; // localStorage fallback key
 
 // P8.4 cutover: native is the default; foobar2000 is a hidden legacy fallback.
-const DEFAULTS: AppSettings = { backend: "native", deviceId: "", mode: "exclusive", dsdMode: "auto" };
+const DEFAULTS: AppSettings = { backend: "native", deviceId: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true };
 
 function loadLocal(): AppSettings {
   try {
@@ -50,7 +58,7 @@ function maxRateKHz(d: DeviceDto): number | null {
 
 // `onBackendChange` lets App switch the live backend the moment the user flips the
 // radio (P4.5): no app restart needed. A restart still honours the saved choice.
-export function Settings({ onClose, onBackendChange }: { onClose: () => void; onBackendChange?: (b: Backend) => void }) {
+export function Settings({ onClose, onBackendChange, onOpenEq, onVuChange, onToast }: { onClose: () => void; onBackendChange?: (b: Backend) => void; onOpenEq?: () => void; onVuChange?: (on: boolean) => void; onToast?: (msg: string) => void }) {
   const [s, setS] = useState<AppSettings>(DEFAULTS);
   const [devices, setDevices] = useState<DeviceDto[]>([]);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -107,7 +115,16 @@ export function Settings({ onClose, onBackendChange }: { onClose: () => void; on
     }
     if (inTauri) void invoke("settings_set", { settings: next }).catch(() => {});
     if (patch.backend) onBackendChange?.(patch.backend);
+    if (patch.vuMeters !== undefined) onVuChange?.(patch.vuMeters);
   };
+
+  // The selected device, its display name and a stable signature (name + max
+  // rate) used to prompt a DoP re-test when the DAC/driver changes.
+  const dev = devices.find((d) => d.id === s.deviceId) ?? null;
+  const deviceName = dev ? dev.name : S.deviceSystemDefault;
+  const signature = dev ? `${dev.name}|${maxRateKHz(dev) ?? "?"}` : "default";
+  const pref: DsdPref = s.dsdDevices[s.deviceId] ?? defaultPref;
+  const savePref = (p: DsdPref) => save({ dsdDevices: { ...s.dsdDevices, [s.deviceId]: p } });
 
   return (
     <div className="modal" onClick={onClose}>
@@ -180,24 +197,35 @@ export function Settings({ onClose, onBackendChange }: { onClose: () => void; on
           <p className="hint">{S.modeHint}</p>
         </fieldset>
 
-        {/* DSD routing: auto / DoP / native (ASIO) / PCM. */}
+        {/* DSD delivery: per-device PCM / DoP with a safe Test DoP flow (design-003). */}
+        <DsdDelivery
+          deviceId={s.deviceId}
+          deviceName={deviceName}
+          signature={signature}
+          pref={pref}
+          onSave={savePref}
+          onToast={onToast}
+        />
+
+        {/* VU meters on/off (feat-ui-002). Metering only reads samples. */}
         <fieldset className="sfield">
-          <legend><label htmlFor="set-dsd">{S.dsdLabel}</label></legend>
-          <Dropdown<DsdMode>
-            id="set-dsd"
-            value={s.dsdMode}
-            onChange={(v) => save({ dsdMode: v })}
-            options={[
-              { value: "auto", label: S.dsdAuto },
-              { value: "dop", label: S.dsdDop },
-              { value: "native", label: S.dsdNative },
-              { value: "pcm", label: S.dsdPcm },
-            ]}
-          />
-          <p className="hint">{S.dsdHint}</p>
+          <legend>{S.vuMetersLabel}</legend>
+          <div className="radios">
+            <label>
+              <input type="checkbox" checked={s.vuMeters} onChange={(e) => save({ vuMeters: e.target.checked })} />
+              <span>{s.vuMeters ? S.vuOn : S.vuOff}</span>
+            </label>
+          </div>
+          <p className="hint">{S.vuMetersHint}</p>
         </fieldset>
 
-        <p className="hint applynote">{S.applyNote}</p>
+        {/* Equalizer mirror row (ADR-018): the EQ lives on the deck, mirrored here. */}
+        {onOpenEq && (
+          <fieldset className="sfield">
+            <legend>{S.eqSettingsLabel}</legend>
+            <button type="button" className="eq-btn" onClick={onOpenEq}>{S.eqSettingsOpen}</button>
+          </fieldset>
+        )}
 
         <div className="dlgbtns">
           <button type="button" className="primary" onClick={onClose}>{S.close}</button>

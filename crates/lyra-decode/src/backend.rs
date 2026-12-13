@@ -342,7 +342,11 @@ fn f32_to_int(x: f32, full: f64) -> i32 {
     v.clamp(-full, full - 1.0) as i32
 }
 
+// `collect_tags` and friends follow this inline test module; the newer clippy
+// (1.100) `items_after_test_module` lint flags that. Keeping the test next to the
+// function it covers is deliberate, so the lint is allowed here.
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod float_conversion_tests {
     use super::f32_to_int;
 

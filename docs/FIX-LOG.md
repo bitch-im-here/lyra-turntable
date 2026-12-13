@@ -39,6 +39,118 @@ from it (see CLAUDE.md, "Log every error").
   changed files (timestamps) right after a follow-up, not at the next scheduled check.
 - **Evidence:** design-004 `result-resume.json` (7 turns, no file changes) vs `result-continue.json`.
 
+## 2026-12-13 - feat-ui-002 Round 1: EQ panel clipped its header/preamp, DSD radios rendered as huge boxes
+- **Symptom:** controller review of the actual-vs-design composites. (a) The docked EQ panel's
+  "EQUALIZER/Equalizer" header and the PREAMP row were missing — clipped off the top and bottom.
+  (b) The response curve was tiny and floated in a big empty box. (c) The DSD-delivery radio
+  buttons rendered as ~40 px filled circles on their own lines with the label below.
+- **Root cause / how found:** reading the CSS against the screenshots. (a) `.eq-panel` in the
+  two-column dock used `align-self: center` + `overflow: auto`; when the content (graphic mode,
+  10 faders) was taller than the window the panel was vertically centered and clipped at **both**
+  ends. (b) the curve `<svg>` had a fixed `height={210}` attribute with the default
+  `preserveAspectRatio="xMidYMid meet"`, so at a narrow column width it scaled to fit the width
+  (~134 px tall) but sat inside a 210 px-tall SVG viewport → a letterbox band, curve looks tiny.
+  (c) the global `.dialog input { width:100%; height:38px }` rule (meant for text inputs) also
+  matched the radio `<input type=radio>` inside the DSD section, stretching each to a full-width
+  38 px box; `.dialog .radios input { width:auto }` only covered radios inside `.radios`, not the
+  new `.dsd-opt` labels.
+- **Fix:** (a) the overlay is a grid with a full-width bottom status-strip row; the panel is
+  `align-self: stretch` (header pinned at the top, scrolls internally), widened (deck column
+  560→430). (b) the curve SVG sizes to its natural 720:210 aspect (no height attr; CSS
+  `height:auto`) + a filled area path under it. (c) `.dsd-opt input { width:auto; height:auto;
+  max-width:18px }`. Also restored the EQ window icons + bottom status strip, fixed the preamp
+  row (`white-space:nowrap`), and added a geometry visual-regression guard to the e2e screen spec
+  (radios ≤20 px, header not clipped, chart ≥50 % of its card, nothing overflowing).
+- **Alternatives considered:** scope the global input rule to `.dialog input[type=text]` instead
+  of overriding per-component — rejected for now (riskier blast radius across existing dialogs;
+  the targeted override is safer). Making the window taller for the EQ screen — rejected (the
+  window size is shared; fitting + a top-pinned scroll is cleaner).
+- **Strengths:** the geometry guard will fail CI if any of these regress; the fixes are
+  CSS-only (plus the EQ header/strip markup), no engine/bit-perfect impact.
+- **Weaknesses / trade-offs:** the EQ deck column is a little smaller than the design; the
+  Settings modal still scrolls (EQ-mirror row below the fold). Both flagged (BACKLOG U4).
+- **Lessons:** always open the rendered screenshot and compare element-by-element before claiming
+  a UI matches — a global `.dialog input` style silently restyles radios/checkboxes; a fixed SVG
+  `height` + default `preserveAspectRatio` letterboxes in a flex column (same class of bug as the
+  VU/deck SVG collapse fixed earlier with `aspect-ratio`).
+- **Evidence:** `docs/design/*-actual-vs-design.png` (re-composed), `ui-screens.spec.ts`
+  geometry guards (6 passed), `docs/benchmarks/2026-12-13-ui-stress.md`.
+
+## 2026-12-13 - feat-ui-002: "Convert to PCM" wasn't actually forced, and duplicate adds weren't de-duped
+- **Symptom:** two gaps surfaced while building the per-device DSD UI and the UI stress gate:
+  (a) the approved default "Convert to PCM (safe, default)" could not be honoured on a DAC that
+  *advertises* DoP — the engine's `choose_dsd_delivery` auto-picks DoP the moment `caps.dop` is
+  true, so a user who chose PCM would still get DoP; (b) CLAUDE.md's robustness rule requires
+  "adding a track already in the playlist is de-duplicated", but `playlists_add` appended
+  unconditionally, so re-adding a file (or dropping the same folder twice) made duplicate rows.
+- **Root cause / how found:** (a) reading `crates/lyra-engine/src/routing.rs` — DoP is chosen
+  whenever `caps.dop || force_dop`, with no way to say "always PCM". The existing `eq_enabled`
+  branch already forced PCM, which showed the right shape to follow. (b) reading
+  `src-tauri/src/library.rs::playlists_add` — it mapped paths straight to `add_items` with no
+  existence check; confirmed by adding the same location twice in the e2e harness → two rows.
+- **Fix:** (a) added `EngineConfig::force_pcm` (mirrors `force_dop`); `RealSource::dsd_delivery`
+  now returns `ToPcm` when `eq_enabled || force_pcm`, and PCM wins if both force flags are set
+  (the safe path). `AppSettings::dsd_flags()` resolves `(force_dop, force_pcm)` per device from
+  the new `dsdDevices` map: DoP only when the device's DoP test has passed, else PCM.
+  (b) `playlists_add` now de-dups via a testable `dedup_new_items` helper (skips paths already in
+  the playlist and repeats within the batch, order preserved).
+- **Alternatives considered:** (a) a tri-state `dsd_delivery` enum on the engine (bigger contract
+  change; `force_pcm` is additive and matches the existing `force_dop`/`eq_enabled` pattern).
+  (b) de-dup inside the SQLite store (`add_items`) — rejected because other callers (m3u import)
+  may legitimately want to preserve a file's repeats; de-dup belongs at the "user adds a track"
+  command boundary.
+- **Strengths:** both changes are additive and unit-tested (`dsd_flags_*`, `dedup_*`,
+  `force_dop`/`force_pcm` routing); the bit-perfect path is untouched (PCM forcing only affects
+  DSD routing; metering is read-only).
+- **Weaknesses / trade-offs:** de-dup keys on `(path, subtrack)` only — two different library
+  entries pointing at the same file are still treated as the same track (intended). The real
+  per-device DoP enable still needs a hardware Test DoP pass, which an unattended run can't verify.
+- **Lessons:** an "always safe" default must be *forceable*, not just the fallback of an
+  auto-chooser; a product robustness rule (de-dup) needs its own test even when the underlying
+  store "could" allow duplicates.
+- **Evidence:** `cargo test -p turntable` (17 passed incl. `dsd_flags_*`, `vu_meters_*`,
+  `dedup_*`), `cargo test -p lyra-engine` (44), component/smoke suites green; see the UI stress
+  table `docs/benchmarks/2026-12-13-ui-stress.md`.
+
+## 2026-12-13 - EQ worker integration: byte-identity when off, and clippy/toolchain lints (feat-eq-quality-001)
+- **Symptom:** several small things surfaced while wiring the EQ DSP stage into the engine and
+  the Tauri/UI layers: (a) needing to prove EQ **off** stays byte-for-byte bit-perfect; (b)
+  `cargo clippy --workspace --all-targets -D warnings` failed on code I had **not** touched; (c)
+  a `cargo test --workspace` run showed one lyra-engine test failing while every EQ test passed.
+- **Root cause / how found:**
+  - (a) The decode worker's `produce_into_pending` is the single place source bytes become
+    device bytes. Routing through the EQ unconditionally would have risked the bit-perfect path.
+    Fix: branch on `self.eq_processor.is_some()` so **EQ off runs the exact same `pad_frames`
+    code as before** — structurally byte-identical, proven by a new offline byte-identity engine
+    test (`eq_off_is_byte_identical`) and the null test (`eq_on_flat_differs_only_at_dither_level`).
+  - (b) Two **newer-clippy** lints (rust 1.100): `type_complexity` on a pre-existing test helper
+    (`draining_prime_worker`, a 5-tuple return) and `items_after_test_module` in
+    `lyra-decode/src/backend.rs` (an inline test module followed by real functions). Both are
+    pre-existing (git blame: 4425dc4 and earlier) and unrelated to EQ; the project's gate hadn't
+    run `--all-targets` on this toolchain. Found by running the strict workspace clippy myself.
+  - (c) The failing test was `coalesced_reloads_flush_and_reprime_once` (pre-existing, 4425dc4),
+    which is **timing-racy**: its coalescing only triggers if three commands land in one 5 ms
+    worker wake. It fails intermittently even in isolation single-threaded (reproduced 1/5), so
+    it is not caused by EQ. A clean workspace re-run passed; the EQ tests ran 10× with 0 failures.
+- **Fix:** EQ-off structural bypass (above); added `#[allow(clippy::type_complexity)]` /
+  `#[allow(clippy::items_after_test_module)]` with explaining comments on the two pre-existing
+  spots so the strict workspace gate is green. Did **not** touch the racy coalescing test (a real
+  fix needs the P8 timing owner; logged under BACKLOG/report as a pre-existing flake).
+- **Alternatives considered:** reordering `lyra-decode` to move functions above the test module
+  (more churn in an unrelated crate); weakening the coalescing test's assertion (would defeat its
+  purpose); routing EQ through a shared buffer always (a copy on the hot bit-perfect path — worse).
+- **Strengths:** the bit-perfect path is untouched when EQ is off (the strongest possible
+  guarantee — same code runs), and the clippy allows are local + documented.
+- **Weaknesses / trade-offs:** the two `allow`s mask pre-existing debt rather than reordering it;
+  the coalescing flake remains and can fail `cargo test --workspace` occasionally under heavy
+  parallelism (re-run passes).
+- **Lessons:** verify "byte-identical when the feature is off" structurally (same code path), not
+  just by a tolerance test; run the strict gate the task names (`--all-targets`) early, because a
+  newer toolchain surfaces lints the project's own gate never hit.
+- **Evidence:** commits cf03404 / 2af116d / c8bc1f0 / e2ee566; tests `eq_off_is_byte_identical`,
+  `eq_on_flat_differs_only_at_dither_level`, `set_eq_live_emits_format_changed` (lyra-engine),
+  `lyra-eq` 22 unit tests, `eq-dsp`/`equalizer` UI tests; `target/cc-runs/feat-eq-quality-001/`.
+
 ## 2026-12-13 - Walkman benchmark saw 9 "file not found" errors — Start-Process quoting bug, again
 - **Symptom:** the first Walkman WASAPI run (hw-001) reported a **9-entry queue**, **9
   i/o errors** and no `Format:` line for a single FLAC file; start latency and the
@@ -88,9 +200,15 @@ from it (see CLAUDE.md, "Log every error").
   across PS quoting); use `Start-Job` (heavier, and its children are harder to kill by PID).
 - **Strengths:** space-free file + numeric arg sidesteps the quoting bug entirely; one shared
   loader for both scripts; self-terminating (takes a seconds arg) so no orphan loaders.
-- **Weaknesses / trade-offs:** needs Node on PATH (already a project dep). Does not retro-fix the
-  earlier ADR-017 "15-hog" runs, which used the `-e` form — those load figures may have been
-  lighter than intended (flagged for the controller).
+- **Weaknesses / trade-offs:** needs Node on PATH (already a project dep).
+- **Correction (2026-12-13, feat-ui-002):** an earlier version of this entry claimed the ADR-017
+  "15-hog" runs used the broken `node -e` form and so may have run light. **That is wrong.** The
+  ADR-017 CPU-stress suites `fix-underrun-001/suite.sh` and `diag-underrun-001/suite.sh` used
+  **bash busy loops** (`while :; do :; done &`), which work — those load figures are valid. The
+  broken `Start-Process … node -e` form only affected the **PowerShell** stressors `p8_soak.ps1`
+  (including the original 2026-11-27 P8 soak, whose "15 loaders" were therefore **not** running)
+  and `p83_cpu_stress.ps1`, both fixed here. So: the bash-suite 15-hog numbers stand; only the
+  two PowerShell-soak load figures predating this fix are suspect.
 - **Lessons:** never pass a space-containing string through PS 5.1 Start-Process -ArgumentList;
   always verify a background "stressor" actually consumes CPU before trusting the measurement.
 - **Evidence:** `tools/cc/cpu_loader.js`, `target/cc-runs/long-tests-001/logs/cpu_stress.log`.

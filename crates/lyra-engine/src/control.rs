@@ -103,6 +103,9 @@ impl Control {
             EngineCommand::Seek(frame) => {
                 self.worker_tx.send(WorkerCmd::Seek(frame)).ok();
             }
+            EngineCommand::SetEq(cfg) => {
+                self.worker_tx.send(WorkerCmd::SetEq(cfg)).ok();
+            }
             EngineCommand::Next => self.skip(1),
             EngineCommand::Prev => self.skip(-1),
             EngineCommand::PlayAt(i) => {
@@ -156,6 +159,20 @@ impl Control {
                 self.pending_play = false;
                 self.set_state(PlayState::Stopped);
             }
+            WorkerEvt::FormatChanged { source, device, bit_perfect } => {
+                // A live EQ change re-negotiated the honesty of the path; re-emit
+                // Format so the badge flips green↔amber without a track change.
+                self.emit(EngineEvent::Format { source, device, bit_perfect });
+            }
+            WorkerEvt::ReloadRequested => {
+                // An EQ toggle changed DSD routing (DoP↔PCM), fixed at open. Reload the
+                // current track so it re-routes. Only while playing — a paused/stopped
+                // transport applies the new routing on its next start.
+                if self.state == PlayState::Playing {
+                    self.start_index(self.index);
+                }
+            }
+            WorkerEvt::Meter { peak, rms } => self.emit(EngineEvent::Meter { peak, rms }),
             WorkerEvt::Error(err) => self.emit(EngineEvent::Error(err)),
         }
     }

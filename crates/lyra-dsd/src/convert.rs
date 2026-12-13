@@ -12,12 +12,46 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use lyra_core::{Decoder, LyraError, Result, StreamSpec};
+use lyra_core::{Decoder, DsdRate, DsdSpec, LyraError, Result, StreamSpec};
 
 use crate::open;
 
 /// DSF block size per channel, in bytes (the conventional 4096).
 const BLOCK: u64 = 4096;
+
+/// Write a near-silent stereo DSD `.dsf` file of `seconds` at `rate` to `output`.
+///
+/// Used by the "Test DoP" flow (feat-ui-002): it plays a near-silent DSD signal so
+/// a DAC that accepts DoP shows "DSD" while a DAC that does not stays near-silent
+/// (ear-safe, paired with a lowered endpoint volume). The data is the standard DSD
+/// idle pattern (alternating `0x69`/`0x96` bytes = mid-level silence), stored
+/// LSB-first as DSF requires.
+///
+/// # Errors
+/// [`LyraError`] on any write failure.
+pub fn write_silent_dsf(output: &Path, rate: DsdRate, seconds: f64) -> Result<()> {
+    const CHANNELS: u16 = 2;
+    let spec = DsdSpec { rate, channels: CHANNELS, msb_first: false };
+    let hz = u64::from(rate.hz());
+    // Whole bytes per channel (8 DSD frames per byte).
+    let total_frames = ((hz as f64 * seconds.max(0.0)) as u64 / 8) * 8;
+    let bytes_per_channel = total_frames.div_ceil(8);
+    let groups = bytes_per_channel.div_ceil(BLOCK).max(1);
+    let data_size = groups * BLOCK * u64::from(CHANNELS);
+
+    let out = File::create(output).map_err(|e| LyraError::Io(e.to_string()))?;
+    let mut w = BufWriter::new(out);
+    write_header(&mut w, &spec, total_frames, data_size)?;
+    let mut blk = vec![0u8; BLOCK as usize];
+    for (i, b) in blk.iter_mut().enumerate() {
+        *b = if i % 2 == 0 { 0x69 } else { 0x96 };
+    }
+    for _ in 0..(groups * u64::from(CHANNELS)) {
+        w.write_all(&blk).map_err(|e| LyraError::Io(e.to_string()))?;
+    }
+    w.flush().map_err(|e| LyraError::Io(e.to_string()))?;
+    Ok(())
+}
 
 /// Convert the uncompressed DSD file at `input` (DFF) to a DSF file at `output`.
 ///
@@ -147,4 +181,32 @@ fn write_header<W: Write>(
 
     w.write_all(&h).map_err(|e| LyraError::Io(e.to_string()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod silent_dsf_tests {
+    use super::*;
+    use lyra_core::StreamSpec;
+
+    #[test]
+    fn write_silent_dsf_is_a_valid_decodable_dsf() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("lyra-dop-test-{}.dsf", std::process::id()));
+        write_silent_dsf(&path, DsdRate::Dsd64, 1.0).expect("write silent dsf");
+
+        // Reopens via the real DSF reader: the Test DoP flow plays exactly this.
+        let dec = crate::open(&path).expect("open written dsf");
+        match dec.spec() {
+            StreamSpec::Dsd(s) => {
+                assert_eq!(s.rate, DsdRate::Dsd64);
+                assert_eq!(s.channels, 2);
+                assert!(!s.msb_first, "DSF is LSB-first");
+            }
+            StreamSpec::Pcm(_) => panic!("expected a DSD stream"),
+        }
+        // ~1 s of DSD64 is a positive, byte-aligned frame count.
+        let frames = dec.total_frames().expect("known length");
+        assert!(frames > 0 && frames.is_multiple_of(8));
+        let _ = std::fs::remove_file(&path);
+    }
 }

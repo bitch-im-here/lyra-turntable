@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { isDefault, type PlayerBackend, type Playlist, type Track } from "./PlayerBackend";
+import { isDefault, type MeterLevel, type PlayerBackend, type Playlist, type Track } from "./PlayerBackend";
 
 // Outside Tauri (Playwright/jsdom) there is no engine: degrade to connected=false.
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -38,6 +38,7 @@ type EngineEvent =
     }
   | { kind: "format"; sourceDesc: string; deviceDesc: string; bitPerfect: boolean; badge: string }
   | { kind: "underrun"; count: number }
+  | { kind: "meter"; peakL: number; peakR: number; rmsL: number; rmsR: number }
   | { kind: "error"; message: string };
 
 // DTOs returned by the Rust playlist/tag commands (src-tauri/src/library.rs).
@@ -89,6 +90,7 @@ export function useNativeBackend(): PlayerBackend {
   const [format, setFormat] = useState<string | null>(null);
   const [bitPerfect, setBitPerfect] = useState<boolean>(true);
   const [underruns, setUnderruns] = useState(0);
+  const [level, setLevel] = useState<MeterLevel | null>(null);
   const [lastError, setLastError] = useState<{ message: string; seq: number } | null>(null);
   // Device (endpoint) volume: applied by Windows after the render client, so the
   // stream itself stays bit-perfect. Device = the one chosen in Settings.
@@ -240,6 +242,7 @@ export function useNativeBackend(): PlayerBackend {
       switch (ev.kind) {
         case "state":
           setState(ev.state);
+          if (ev.state === "stopped") setLevel(null); // rest the needles
           break;
         case "position":
           setPos(ev.seconds);
@@ -263,6 +266,9 @@ export function useNativeBackend(): PlayerBackend {
           break;
         case "underrun":
           setUnderruns(ev.count);
+          break;
+        case "meter":
+          setLevel({ peakL: ev.peakL, peakR: ev.peakR, rmsL: ev.rmsL, rmsR: ev.rmsR });
           break;
         case "error":
           setStatus(ev.message);
@@ -423,6 +429,7 @@ export function useNativeBackend(): PlayerBackend {
     format,
     bitPerfect,
     underruns,
+    level,
   };
 }
 

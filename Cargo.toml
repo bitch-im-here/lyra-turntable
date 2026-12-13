@@ -5,6 +5,7 @@ members = [
     "crates/lyra-core",
     "crates/lyra-decode",
     "crates/lyra-dsd",
+    "crates/lyra-eq",
     "crates/lyra-output",
     "crates/lyra-engine",
     "crates/lyra-library",

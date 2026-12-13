@@ -21,6 +21,7 @@
 mod command;
 mod decoder;
 mod device;
+mod eq;
 mod error;
 mod event;
 mod spec;
@@ -29,6 +30,10 @@ mod track;
 
 pub use command::EngineCommand;
 pub use decoder::Decoder;
+pub use eq::{
+    EqConfig, EqFilter, EqMode, FilterType, DEFAULT_GRAPHIC_Q, GRAPHIC_BANDS, GRAPHIC_FREQS,
+    MAX_BAND_DB,
+};
 pub use device::{DeviceCaps, OutputDevice, OutputMode};
 pub use error::{LyraError, Result};
 pub use event::{EngineEvent, PlayState};

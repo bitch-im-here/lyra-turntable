@@ -22,7 +22,9 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
 // Native playback engine surface (P4): engine control + events, device
 // enumeration, app settings, and the playlist/tag/artwork command stubs.
+mod dsd_test;
 mod engine;
+mod eq;
 mod library;
 mod settings;
 mod volume;
@@ -240,9 +242,16 @@ pub fn run() {
             engine::engine_shutdown,
             engine::engine_running,
             engine::devices,
+            // per-device DSD Test DoP flow (feat-ui-002)
+            dsd_test::dsd_test_play,
+            dsd_test::dsd_test_stop,
             // app settings
             settings::settings_get,
             settings::settings_set,
+            // equalizer (ADR-018)
+            eq::eq_get,
+            eq::eq_set,
+            eq::eq_read_text,
             // playlist / tag / artwork (P4.2 wiring pending)
             library::playlists_list,
             library::playlists_create,

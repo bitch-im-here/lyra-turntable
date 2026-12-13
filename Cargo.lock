@@ -2598,8 +2598,16 @@ dependencies = [
  "lyra-core",
  "lyra-decode",
  "lyra-dsd",
+ "lyra-eq",
  "lyra-library",
  "lyra-output",
+]
+
+[[package]]
+name = "lyra-eq"
+version = "0.1.0"
+dependencies = [
+ "lyra-core",
 ]
 
 [[package]]
@@ -5417,6 +5425,7 @@ version = "1.0.1"
 dependencies = [
  "base64 0.22.1",
  "lyra-core",
+ "lyra-dsd",
  "lyra-engine",
  "lyra-library",
  "lyra-output",

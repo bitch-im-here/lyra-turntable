@@ -4,10 +4,12 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as pick, save as pickSave } from "@tauri-apps/plugin-dialog";
-import { Turntable } from "./Turntable";
+import { DeckColumn } from "./DeckColumn";
 import { Settings } from "./Settings";
+import { Equalizer } from "./Equalizer";
 import { Dropdown } from "./Dropdown";
 import { S } from "./strings";
+import { type EqConfig, flatConfig } from "./eq-dsp";
 import { isDefault } from "./backend/PlayerBackend";
 import { useFoobar } from "./backend/FoobarBackend";
 import { useNativeBackend } from "./backend/NativeBackend";
@@ -85,6 +87,10 @@ export default function App() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [eqOpen, setEqOpen] = useState(false);
+  const [vuMeters, setVuMeters] = useState(true);
+  const [eq, setEq] = useState<EqConfig>(flatConfig);
+  const eqTimer = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLOListElement>(null);
   // Playlist card selection + drag-to-reorder (foobar2000-style: click selects, double-click plays).
   const [sel, setSel] = useState<Set<number>>(new Set());
@@ -104,9 +110,40 @@ export default function App() {
   // render used the localStorage mirror). A restart thus honours the saved choice.
   useEffect(() => {
     if (!inTauri) return;
-    void invoke<{ backend?: string }>("settings_get")
-      .then((s) => setBackend(s?.backend === "foobar" ? "foobar" : "native"))
+    void invoke<{ backend?: string; vuMeters?: boolean }>("settings_get")
+      .then((s) => {
+        setBackend(s?.backend === "foobar" ? "foobar" : "native");
+        if (s && typeof s.vuMeters === "boolean") setVuMeters(s.vuMeters);
+      })
       .catch(() => {});
+  }, []);
+
+  // Load the persisted EQ on start. The engine lazy-starts from the same settings,
+  // so the badge already reflects it; this just fills the Equalizer panel.
+  useEffect(() => {
+    if (!inTauri) return;
+    void invoke<EqConfig>("eq_get")
+      .then((cfg) => cfg && setEq({ ...flatConfig(), ...cfg }))
+      .catch(() => {});
+  }, []);
+
+  // Edit the EQ: update the UI at once, and debounce the persist + live-apply so a
+  // fader drag does not spam `eq_set` (each call re-tunes the engine off the RT path).
+  const applyEq = useCallback((next: EqConfig) => {
+    setEq(next);
+    if (!inTauri) return;
+    window.clearTimeout(eqTimer.current);
+    eqTimer.current = window.setTimeout(() => {
+      void invoke("eq_set", { eq: next }).catch(() => {});
+    }, 80);
+  }, []);
+
+  // AutoEQ import: pick a ParametricEq.txt and read its text (Rust side).
+  const importEqFile = useCallback(async (): Promise<string | null> => {
+    if (!inTauri) return null;
+    const r = await pick({ multiple: false, title: "Import AutoEQ ParametricEq.txt", filters: [{ name: "AutoEQ", extensions: ["txt"] }] });
+    if (typeof r !== "string") return null;
+    return await invoke<string>("eq_read_text", { path: r }).catch(() => null);
   }, []);
 
   // On every backend switch, STOP the backend we are leaving so two players never
@@ -128,7 +165,7 @@ export default function App() {
   // to the turntable so no transparent strip covers the desktop.
   const [showList, setShowList] = useState(() => store.get("tt.showList", "1") === "1");
   const [sliding, setSliding] = useState(false);
-  const WIDE = 1040, NARROW = 690, HEIGHT = 560; // must match the fixed grid in styles.css
+  const WIDE = 1040, NARROW = 690, HEIGHT = 724; // must match the fixed grid in styles.css
   useEffect(() => {
     store.set("tt.showList", showList ? "1" : "0");
   }, [showList]);
@@ -374,7 +411,7 @@ export default function App() {
   return (
     <div className={"shell " + (showList ? "open" : "closed")} onClick={() => setMenu(false)}>
       <section className="deck" aria-label="Turntable">
-        <Turntable p={p} />
+        <DeckColumn p={p} eqOn={eq.enabled} onEq={() => setEqOpen(true)} vuOn={vuMeters} />
       </section>
 
       <button className="drawer" onClick={toggleSidebar} aria-expanded={showList} aria-controls="sidebar"
@@ -518,7 +555,28 @@ export default function App() {
 
       {dropping && <div className="dropzone">Drop to add to playlist</div>}
 
-      {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} onBackendChange={setBackend} />}
+      {settingsOpen && (
+        <Settings
+          onClose={() => setSettingsOpen(false)}
+          onBackendChange={setBackend}
+          onOpenEq={() => { setSettingsOpen(false); setEqOpen(true); }}
+          onVuChange={setVuMeters}
+          onToast={say}
+        />
+      )}
+
+      {eqOpen && (
+        <Equalizer
+          config={eq}
+          onChange={applyEq}
+          onClose={() => setEqOpen(false)}
+          nowPlaying={p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null}
+          importDialog={importEqFile}
+          deck={<DeckColumn p={p} eqOn={eq.enabled} vuOn={vuMeters} />}
+          onSettings={() => { setEqOpen(false); setSettingsOpen(true); }}
+          statusInfo={{ title: p.track?.title ?? null, artist: p.track?.artist ?? null, format: p.format ?? null }}
+        />
+      )}
 
       {ask && (
         <div className="modal" onClick={() => setAsk(null)}>

@@ -58,6 +58,16 @@ pub enum EngineEvent {
         /// deliberate flush/prime gap).
         suppressed: u64,
     },
+    /// Output level for the stereo VU meters, read non-destructively from the PCM
+    /// produced for the device. `peak`/`rms` are linear 0.0..=1.0, [left, right]
+    /// (mono duplicates into both; >2 channels uses the first two). Emitted only
+    /// while actively producing audio (~20 Hz); the UI rests the needles otherwise.
+    Meter {
+        /// Per-channel peak magnitude this window, linear 0..=1 [L, R].
+        peak: [f32; 2],
+        /// Per-channel RMS this window, linear 0..=1 [L, R].
+        rms: [f32; 2],
+    },
     /// A recoverable or fatal error occurred.
     Error(LyraError),
 }

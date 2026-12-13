@@ -211,11 +211,35 @@ pub fn playlists_items(app: AppHandle, state: State<'_, LibraryState>, id: Strin
 }
 
 /// Append file paths to a playlist (each becomes a whole-file item).
+///
+/// De-duplicated (feat-ui-002): a path already in the playlist, or repeated within
+/// this batch, is skipped so adding the same track never creates a duplicate row.
 #[tauri::command]
 pub fn playlists_add(app: AppHandle, state: State<'_, LibraryState>, id: String, paths: Vec<String>) -> Result<(), String> {
     let pid = parse_id(&id)?;
-    let items: Vec<TrackRef> = paths.into_iter().map(TrackRef::file).collect();
-    with_store(&app, &state, |store| store.add_items(pid, &items).map_err(|e| e.to_string()))
+    with_store(&app, &state, |store| {
+        let existing = store.items(pid).map_err(|e| e.to_string())?;
+        let items = dedup_new_items(&existing, &paths);
+        if items.is_empty() {
+            return Ok(());
+        }
+        store.add_items(pid, &items).map_err(|e| e.to_string())
+    })
+}
+
+/// New whole-file items for `paths`, skipping any already present in `existing`
+/// and any repeated within `paths` (feat-ui-002 de-dup). Order is preserved.
+fn dedup_new_items(existing: &[TrackRef], paths: &[String]) -> Vec<TrackRef> {
+    let mut seen: std::collections::HashSet<(String, Option<u32>)> =
+        existing.iter().map(|t| (t.path.clone(), t.subtrack)).collect();
+    let mut items: Vec<TrackRef> = Vec::with_capacity(paths.len());
+    for p in paths {
+        let tr = TrackRef::file(p.clone());
+        if seen.insert((tr.path.clone(), tr.subtrack)) {
+            items.push(tr);
+        }
+    }
+    items
 }
 
 /// Remove items at the given indices from a playlist.
@@ -291,4 +315,33 @@ pub fn artwork_read(path: String) -> Option<String> {
     let art = artwork(Path::new(&path)).ok()??;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&art.data);
     Some(format!("data:{};base64,{b64}", art.mime))
+}
+
+#[cfg(test)]
+mod dedup_tests {
+    use super::*;
+
+    #[test]
+    fn skips_paths_already_in_the_playlist() {
+        let existing = vec![TrackRef::file("a.flac"), TrackRef::file("b.flac")];
+        let add = vec!["b.flac".to_string(), "c.flac".to_string()];
+        let got = dedup_new_items(&existing, &add);
+        assert_eq!(got, vec![TrackRef::file("c.flac")], "b.flac already present is skipped");
+    }
+
+    #[test]
+    fn de_dups_within_the_incoming_batch() {
+        let existing: Vec<TrackRef> = vec![];
+        let add = vec!["x.flac".to_string(), "x.flac".to_string(), "y.flac".to_string()];
+        let got = dedup_new_items(&existing, &add);
+        assert_eq!(got, vec![TrackRef::file("x.flac"), TrackRef::file("y.flac")]);
+    }
+
+    #[test]
+    fn keeps_order_and_passes_all_new() {
+        let existing = vec![TrackRef::file("a.flac")];
+        let add = vec!["b.flac".to_string(), "c.flac".to_string()];
+        let got = dedup_new_items(&existing, &add);
+        assert_eq!(got, vec![TrackRef::file("b.flac"), TrackRef::file("c.flac")]);
+    }
 }

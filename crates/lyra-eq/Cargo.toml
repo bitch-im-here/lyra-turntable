@@ -1,0 +1,10 @@
+[package]
+name = "lyra-eq"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "64-bit float equalizer DSP stage for Lyra Engine (RBJ biquads, preamp, auto-headroom, TPDF dither)."
+
+[dependencies]
+lyra-core = { path = "../lyra-core" }

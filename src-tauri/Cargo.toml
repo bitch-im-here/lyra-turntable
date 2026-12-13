@@ -28,6 +28,8 @@ base64 = "0.22"
 lyra-core = { path = "../crates/lyra-core" }
 lyra-output = { path = "../crates/lyra-output" }
 lyra-engine = { path = "../crates/lyra-engine" }
+# Writes the near-silent DSD64 test signal for the per-device Test DoP flow (feat-ui-002).
+lyra-dsd = { path = "../crates/lyra-dsd" }
 # Backs the playlist/tag/artwork commands in src/library.rs (Playlists store,
 # read_tags, artwork), wired to the real API in P4.3.
 lyra-library = { path = "../crates/lyra-library" }

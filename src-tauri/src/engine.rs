@@ -17,11 +17,11 @@
 //! converted to a source frame here using the last sample rate seen on a `Track`
 //! or `Format` event (so the webview never needs the source spec to seek).
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use lyra_core::{DsdRate, EngineCommand, EngineEvent, PlayState, SampleFormat, StreamSpec, TrackInfo, TrackRef};
+use lyra_core::{DsdRate, EngineCommand, EngineEvent, EqConfig, PlayState, SampleFormat, StreamSpec, TrackInfo, TrackRef};
 use lyra_engine::Engine;
 use lyra_output::{DeviceId, ExclusiveFormat};
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,9 @@ pub const EVENT_CHANNEL: &str = "engine://event";
 struct Shared {
     source_rate: AtomicU32,
     track_ext: Mutex<Option<String>>,
+    /// Whether the EQ stage is enabled, mirrored here so the event thread can build
+    /// the "Processed · EQ …" badge. Set at engine start and by [`apply_eq`].
+    eq_enabled: AtomicBool,
 }
 
 /// One running engine plus its event-forwarding thread.
@@ -153,6 +156,20 @@ pub enum EnginePayload {
         /// Cumulative underrun count.
         count: u64,
     },
+    /// Live stereo output level for the VU meters (feat-ui-002). Linear 0..1,
+    /// read non-destructively from the PCM going to the device, so the
+    /// bit-perfect path is untouched (ADR-004). Emitted ~20 Hz while playing
+    /// PCM/DSD→PCM; not emitted for DoP (the UI rests the needles).
+    Meter {
+        /// Left-channel peak this window, linear 0..=1.
+        peak_l: f32,
+        /// Right-channel peak this window, linear 0..=1.
+        peak_r: f32,
+        /// Left-channel RMS this window, linear 0..=1.
+        rms_l: f32,
+        /// Right-channel RMS this window, linear 0..=1.
+        rms_r: f32,
+    },
     /// A recoverable or fatal error occurred.
     Error {
         /// Human-readable message.
@@ -216,6 +233,38 @@ fn format_name(f: SampleFormat) -> &'static str {
     }
 }
 
+/// Build the format badge, honouring the EQ stage (ADR-018).
+///
+/// EQ off: the existing `CODEC src → dev ✓/✗` badge. EQ on: an honest "Processed ·
+/// EQ …" badge — `(64-bit float)` for a PCM source, or `DSD64 → PCM 176.4 kHz` when
+/// a DSD source was converted to PCM so the EQ could run.
+fn eq_badge(
+    source: &StreamSpec,
+    device: &StreamSpec,
+    source_desc: &str,
+    device_desc: &str,
+    bit_perfect: bool,
+    shared: &Shared,
+) -> String {
+    if shared.eq_enabled.load(Ordering::Relaxed) {
+        return match source {
+            StreamSpec::Dsd(_) => {
+                let dev_khz = match device {
+                    StreamSpec::Pcm(p) => khz(p.rate),
+                    StreamSpec::Dsd(_) => device_desc.to_string(),
+                };
+                format!("Processed · EQ · {source_desc} → PCM {dev_khz} kHz")
+            }
+            StreamSpec::Pcm(_) => "Processed · EQ (64-bit float)".to_string(),
+        };
+    }
+    let mark = if bit_perfect { "✓" } else { "✗" };
+    match shared.track_ext.lock().unwrap().clone() {
+        Some(c) => format!("{c} {source_desc} → {device_desc} {mark}"),
+        None => format!("{source_desc} → {device_desc} {mark}"),
+    }
+}
+
 /// Convert a frame count to seconds given a sample rate (0 rate → 0.0).
 fn frames_to_seconds(frame: u64, rate: u32) -> f64 {
     if rate == 0 {
@@ -259,17 +308,15 @@ fn to_payload(ev: EngineEvent, shared: &Shared) -> EnginePayload {
             shared.source_rate.store(spec_rate(&source), Ordering::Relaxed);
             let source_desc = spec_desc(&source);
             let device_desc = spec_desc(&device);
-            let mark = if bit_perfect { "✓" } else { "✗" };
-            let codec = shared.track_ext.lock().unwrap().clone();
-            let badge = match codec {
-                Some(c) => format!("{c} {source_desc} → {device_desc} {mark}"),
-                None => format!("{source_desc} → {device_desc} {mark}"),
-            };
+            let badge = eq_badge(&source, &device, &source_desc, &device_desc, bit_perfect, shared);
             EnginePayload::Format { source_desc, device_desc, bit_perfect, badge }
         }
         // The UI shows the honest, audible-glitch count (idle pause/stop silence does
         // not reach here — the engine fires this only when `counted` rises, ADR-017).
         EngineEvent::Underrun { counted, .. } => EnginePayload::Underrun { count: counted },
+        EngineEvent::Meter { peak, rms } => {
+            EnginePayload::Meter { peak_l: peak[0], peak_r: peak[1], rms_l: rms[0], rms_r: rms[1] }
+        }
         EngineEvent::Error(e) => EnginePayload::Error { message: e.to_string() },
     }
 }
@@ -283,8 +330,10 @@ fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig
     // Tear down an existing engine before opening another device.
     stop(state);
 
+    let eq_enabled = config.eq.enabled;
     let (handle, rx) = Engine::new(config).map_err(|e| e.to_string())?;
     let shared = Arc::new(Shared::default());
+    shared.eq_enabled.store(eq_enabled, Ordering::Relaxed);
     let thread_shared = Arc::clone(&shared);
     let app = app.clone();
     let event_thread = std::thread::Builder::new()
@@ -301,6 +350,23 @@ fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig
 
     *state.0.lock().unwrap() = Some(EngineRuntime { handle: Some(handle), event_thread: Some(event_thread), shared });
     Ok(())
+}
+
+/// Start (or restart) the engine with an explicit [`EngineConfig`]. Used by the
+/// Test DoP flow (feat-ui-002) to bring the engine up with `force_dop` on the
+/// device under test, without going through persisted settings.
+pub(crate) fn start_config(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig) -> Result<(), String> {
+    start(app, state, config)
+}
+
+/// Send one [`EngineCommand`] to the running engine, if any. No-op when stopped.
+pub(crate) fn send_to_engine(state: &EngineState, cmd: EngineCommand) {
+    let guard = state.0.lock().unwrap();
+    if let Some(rt) = guard.as_ref() {
+        if let Some(h) = rt.handle.as_ref() {
+            h.send(cmd);
+        }
+    }
 }
 
 /// Shut the running engine down and join its event thread. No-op if not running.
@@ -466,6 +532,19 @@ pub fn devices() -> Result<Vec<DeviceDto>, String> {
         });
     }
     Ok(out)
+}
+
+/// Apply an EQ config to the running engine live (ADR-018): update the badge flag
+/// and push a `SetEq` command. No-op if the engine is not running (the next lazy
+/// start reads the persisted config). Called by the `eq_set` command.
+pub fn apply_eq(state: &EngineState, enabled: bool, config: EqConfig) {
+    let guard = state.0.lock().unwrap();
+    if let Some(rt) = guard.as_ref() {
+        rt.shared.eq_enabled.store(enabled, Ordering::Relaxed);
+        if let Some(handle) = rt.handle.as_ref() {
+            handle.send(EngineCommand::SetEq(config));
+        }
+    }
 }
 
 /// Shut the engine down from the app-exit hook (takes an [`AppHandle`] so it can

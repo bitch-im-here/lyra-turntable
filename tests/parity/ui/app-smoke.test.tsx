@@ -210,10 +210,10 @@ describe("P4.6 app UI smoke (native backend, mocked engine)", () => {
     // the track title shows in the header (it also appears on the vinyl label, so
     // target the header specifically)
     await waitFor(() => expect(document.querySelector("h1.title")?.textContent).toBe("Test Song"));
-    // "Now playing" = the "playing" kicker label
-    await waitFor(() => expect(screen.getByText("Now playing")).toBeTruthy());
-    // position 0:12 shown in the seek row
-    await waitFor(() => expect(screen.getByText("0:12")).toBeTruthy());
+    // "Now playing" shows as the sidebar kicker and the deck-column card kicker.
+    await waitFor(() => expect(screen.getAllByText("Now playing").length).toBeGreaterThan(0));
+    // position 0:12 shown in the seek row (and the Now playing card elapsed).
+    await waitFor(() => expect(screen.getAllByText("0:12").length).toBeGreaterThan(0));
   });
 
   it("drives the native engine from the transport buttons via engine_send", async () => {

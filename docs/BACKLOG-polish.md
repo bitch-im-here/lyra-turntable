@@ -14,6 +14,16 @@ Small finishing touches, parked on purpose. None of them blocks the engine work 
 | 7 | Bit-perfect indicator | Show the real output format and lock the volume at 0 dB (planned as part of the native engine, see the plan) |
 | 8 | Long test suite (run when there is time) | Phase gates use short tests (ADR-012, speed first). Run the long versions later with `tests\parity\run.ps1 -Long` (laptop on charger, sleep off, headphones plugged in, not listening): device-tap parity on **every** lossless file (30 s each, speakers + headphones), 1 h CPU-stress underrun run, **8 h overnight soak** (0 underruns, no memory growth), 30 min fuzzing per parser, 10-min clock-drift track. Details: `lyra-engine/DECISIONS.md` ADR-012 |
 
+## feat-ui-002 follow-ups (VU meters + per-device DSD, 2026-12-13)
+
+| # | Item | Notes |
+|---|---|---|
+| U1 | **Real-hardware DoP test verification** | The per-device Test DoP flow (lower volume → near-silent DSD64 with `force_dop` → Yes/No) is fully built and tested with mocked IPC, but a real pass needs a DoP-capable DAC plugged in and watched (the Walkman NW-A55). Verify on a device run: the DAC shows DSD during the test, "Yes" enables DoP, playback is bit-perfect DSD, and badge is green. |
+| U2 | **VU needles on real playback** | Needles are driven by the engine's read-only `Meter` event (peak/RMS per channel, ~20 Hz) and verified with injected levels + unit tests. Confirm on a device run that the needles track real music and rest correctly at pause/stop and for native/DoP DSD (metering is skipped for DoP, needles rest). |
+| U3 | **ASIO / native DSD delivery row** | Hidden on purpose (Hoai deferred ASIO). Unhide the third DSD radio and wire `OutputMode::Asio { native_dsd }` when ASIO lands. |
+| U4 | **Settings as a modal vs docked** — *blocked on menu design (design-005)* | The DSD device settings live in the Settings **modal** (deck behind it), kept as a modal for now (controller, 2026-12-13). design-003 shows the deck beside the panel; the EQ screen is already docked two-column. **Blocked on the feature-menu design (design-005)**: once Hoai picks the feature menu, Settings will open as a **right panel like the EQ** (lift it into the same two-column shell + status strip). |
+| U5 | **Now-playing card format text** | The card's middle slot shows a short source format derived from the engine badge; once Phase B's richer format/signal-path data exists, show that instead. |
+
 ## P1+P2 reviewer follow-ups (non-blocking, 2026-11-26)
 
 `lyra-reviewer` PASSed the P1+P2 gate with no blocking findings. These hardening nits were
@@ -155,6 +165,19 @@ for the same observation so the orchestrator can relay it.
 
 ## Open: release the audio device on Stop (ADR-017 §next, UX decision)
 - [ ] **Release the WASAPI exclusive device on Stop / end-of-queue** (like foobar2000), so other apps regain the endpoint and the idle stream stops clocking silence entirely (raw idle underruns -> 0, not just suppressed). Deferred from the 1.0.2 underrun fix because it needs a UX call on the re-open cost (~70-130 ms open + possible DAC relock click on the next play); mask with a short silence pre-roll (Roon uses ~500 ms). Keep the device open on **pause** (seamless resume), which the active-flag fix already stops counting. [lyra-engine, lyra-output, lyra-app]
+## Equalizer + audio-quality (feat-eq-quality-001, 2026-12-13)
+
+The Equalizer (Phase A, ADR-018) is implemented, tested and documented. Parked items:
+
+| # | Item | Notes |
+|---|---|---|
+| E1 | **Audio-quality detection (Phase B) is not done** | The task's Phase B — STFT spectrogram, cutoff/upsampling detection, effective bit depth, lossy-origin fingerprints, DR/EBU R128/true-peak, a Quality panel and a Library quality scan — was deferred so Phase A shipped clean (per the task's "finish Phase A cleanly before starting Phase B"). The design screens (QualityTrack, QualityLibrary) are approved and ready. Next run picks this up: new analyzer (lean toward a `lyra-analysis` crate reusing `lyra-decode`), a verdict cache in lyra-library SQLite, Tauri scan commands + progress events, validate verdicts against ffmpeg `ebur128`/`astats` and synthetic files. Always analyse the decoded **source**, pre-EQ (ADR-018). |
+| E2 | EQ screenshots vs the design | Component + smoke tests pass; a real-window screenshot next to each design screen (`design-002`) was not captured in this run (needs the packaged window / tauri-driver via `lyra-ui-qa`). |
+| E3 | Per-track / per-playlist EQ | EQ is global today. The design left this open; a per-track override could live next to the quality cache. |
+| E4 | Target-curve overlay (Harman) in parametric | The design floated drawing the Harman target behind the response; not implemented. |
+| E5 | Mid-track DSD EQ toggle | Enabling/disabling EQ while a **DSD** track plays reloads the track to re-route DoP↔PCM (a brief gap, playing only). PCM tracks swap the filter bank live with no gap. Acceptable; revisit if DSD+EQ becomes common. |
+| E6 | Bundled AutoEQ index | Deliberately not bundled (licence — ADR-018). If a redistributable measurement set is ever cleared, a compact model→filters index + search could be added behind "Import". |
+
 ## Decision 2026-12-13: ASIO deferred (Hoai)
 - [ ] **Real ASIO backend** - deferred. hw-001 proved that forced **DoP over WASAPI exclusive** gives native
   DSD64 on the Sony NW-A55 (Sony driver 8.0.5.3526; screen showed "USB DAC - DSD 2.8 MHz"), so ASIO is not

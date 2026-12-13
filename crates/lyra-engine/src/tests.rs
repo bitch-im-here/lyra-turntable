@@ -1263,7 +1263,7 @@ fn open_primes_ring_to_cushion_before_first_drain() {
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded::<WorkerCmd>();
     let join = std::thread::Builder::new()
         .name("prime-probe-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL))
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, lyra_core::EqConfig::default()))
         .unwrap();
 
     // Load only — deliberately no Resume — so the sole thing that can fill the ring
@@ -1351,6 +1351,8 @@ const DRAIN_PER_PUSH: u64 = 32;
 
 /// Spawn a bare worker over [`SmallChunkSource`] and a [`DrainOnPushSink`], returning
 /// the command sender, the join handle, and the shared pushed/played counters.
+// A flat tuple of test handles reads more clearly here than a one-off named struct.
+#[allow(clippy::type_complexity)]
 fn draining_prime_worker() -> (
     crossbeam_channel::Sender<crate::worker::WorkerCmd>,
     std::thread::JoinHandle<()>,
@@ -1386,7 +1388,7 @@ fn draining_prime_worker() -> (
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("draining-prime-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL))
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, lyra_core::EqConfig::default()))
         .unwrap();
     (wcmd_tx, join, pushed, played, flushes)
 }
@@ -1666,7 +1668,7 @@ fn seek_past_eof_advances_to_next_track_in_one_reprime() {
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("eof-seek-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL))
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, lyra_core::EqConfig::default()))
         .unwrap();
 
     let cushion = SPEC.rate as u64 * 250 / 1000;
@@ -1810,7 +1812,7 @@ fn stat_worker() -> (
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("stat-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL))
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, lyra_core::EqConfig::default()))
         .unwrap();
     (wcmd_tx, wevt_rx, join, ctl)
 }
@@ -1911,4 +1913,262 @@ fn wait_for_underrun(
             Err(RecvTimeoutError::Disconnected) => return None,
         }
     }
+}
+
+// --- ADR-018: equalizer stage -------------------------------------------------
+
+/// A sink that accepts every pushed byte instantly (unbounded, instant drain) and
+/// records the exact device bytes, so a worker plays a finite track to completion
+/// deterministically and the full device output can be byte-compared.
+struct RecordingSink {
+    spec: StreamSpec,
+    bpf: usize,
+    played: Arc<AtomicU64>,
+    rec: Arc<Mutex<Vec<u8>>>,
+    bit_perfect: bool,
+}
+
+impl AudioSink for RecordingSink {
+    fn negotiated(&self) -> StreamSpec {
+        self.spec
+    }
+    fn is_bit_perfect(&self) -> bool {
+        self.bit_perfect
+    }
+    fn push(&mut self, bytes: &[u8]) -> usize {
+        let whole = (bytes.len() / self.bpf) * self.bpf;
+        self.rec.lock().unwrap().extend_from_slice(&bytes[..whole]);
+        self.played.fetch_add((whole / self.bpf) as u64, Ordering::Relaxed);
+        whole
+    }
+    fn flush(&mut self) {}
+    fn frames_played(&self) -> u64 {
+        self.played.load(Ordering::Relaxed)
+    }
+    fn underruns(&self) -> u64 {
+        0
+    }
+    fn device_lost(&self) -> bool {
+        false
+    }
+}
+
+/// Run a worker over a finite [`MockSource`] (SPEC, 16/48) with the given EQ config,
+/// playing one track to its end; return the `Opened.bit_perfect` flag and the full
+/// recorded device byte stream.
+fn eq_run_once(eq: lyra_core::EqConfig, total: u64) -> (bool, Vec<u8>) {
+    use crate::worker::{self, WorkerCmd, WorkerEvt};
+
+    let recorder = Arc::new(Mutex::new(Vec::new()));
+    let played = Arc::new(AtomicU64::new(0));
+    let rec_c = recorder.clone();
+    let played_c = played.clone();
+    let sink: crate::sink::SinkFactory = Box::new(move |spec: &StreamSpec| {
+        let bpf = match spec {
+            StreamSpec::Pcm(p) => p.bytes_per_frame(),
+            StreamSpec::Dsd(_) => 1,
+        };
+        Ok(Box::new(RecordingSink {
+            spec: *spec,
+            bpf,
+            played: played_c.clone(),
+            rec: rec_c.clone(),
+            bit_perfect: true,
+        }) as Box<dyn AudioSink>)
+    });
+    let opens = Arc::new(AtomicUsize::new(0));
+    let source: Box<dyn Source> =
+        Box::new(MockSource { table: HashMap::new(), default_total: Some(total), opens });
+
+    let (wevt_tx, wevt_rx) = crossbeam_channel::unbounded::<WorkerEvt>();
+    let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
+    let join = std::thread::Builder::new()
+        .name("eq-worker".into())
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, eq))
+        .unwrap();
+
+    wcmd_tx.send(WorkerCmd::Load(tref("a.flac", None))).unwrap();
+    wcmd_tx.send(WorkerCmd::Resume).unwrap();
+
+    let mut bit_perfect = true;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match wevt_rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(WorkerEvt::Opened { bit_perfect: bp, .. }) => bit_perfect = bp,
+            Ok(WorkerEvt::TrackEnded) => break,
+            Ok(_) => {}
+            Err(_) if Instant::now() > deadline => break,
+            Err(_) => {}
+        }
+    }
+    wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
+    join.join().unwrap();
+    let bytes = recorder.lock().unwrap().clone();
+    (bit_perfect, bytes)
+}
+
+/// Decode an interleaved S16 LE byte stream into i16 samples.
+fn s16_samples(bytes: &[u8]) -> Vec<i16> {
+    bytes.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()
+}
+
+/// EQ off: the device output is byte-for-byte identical to the source (bit-perfect).
+#[test]
+fn eq_off_is_byte_identical() {
+    const TOTAL: u64 = 20_000;
+    let (bit_perfect, bytes) = eq_run_once(lyra_core::EqConfig::default(), TOTAL);
+    assert!(bit_perfect, "EQ off must stay bit-perfect");
+    assert_eq!(bytes, pattern_bytes(SPEC, 0, TOTAL), "EQ off must be byte-identical");
+}
+
+/// EQ on (flat): processed (not bit-perfect), but differs from the source only at
+/// dither level — the null test on the full engine path.
+#[test]
+fn eq_on_flat_differs_only_at_dither_level() {
+    const TOTAL: u64 = 20_000;
+    let flat_on = lyra_core::EqConfig { enabled: true, ..Default::default() };
+    let (bit_perfect, bytes) = eq_run_once(flat_on, TOTAL);
+    assert!(!bit_perfect, "EQ on must report processed");
+    let got = s16_samples(&bytes);
+    let want = s16_samples(&pattern_bytes(SPEC, 0, TOTAL));
+    assert_eq!(got.len(), want.len());
+    let max = got.iter().zip(&want).map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs()).max().unwrap();
+    assert!(max <= 2, "flat EQ changed samples by {max} LSB (> dither)");
+}
+
+/// EQ on with a real boost: processed, and the samples are altered well beyond
+/// dither level (a genuine filter effect).
+#[test]
+fn eq_on_boost_alters_samples() {
+    const TOTAL: u64 = 20_000;
+    let mut gains = [0.0; lyra_core::GRAPHIC_BANDS];
+    gains[8] = 10.0; // 8 kHz boost acts on the sawtooth's harmonics
+    let on = lyra_core::EqConfig { enabled: true, graphic_gains_db: gains, auto_headroom: false, ..Default::default() };
+    let (bit_perfect, bytes) = eq_run_once(on, TOTAL);
+    assert!(!bit_perfect, "EQ on must report processed");
+    let got = s16_samples(&bytes);
+    let want = s16_samples(&pattern_bytes(SPEC, 0, TOTAL));
+    let max = got.iter().zip(&want).map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs()).max().unwrap();
+    assert!(max > 50, "a 10 dB boost should alter samples well beyond dither, got {max}");
+}
+
+/// A live `SetEq` toggle on a loaded PCM track re-emits Format with the new
+/// bit-perfect state, with no track reload — the badge flips green↔amber live.
+#[test]
+fn set_eq_live_emits_format_changed() {
+    use crate::worker::{self, WorkerCmd, WorkerEvt};
+
+    let played = Arc::new(AtomicU64::new(0));
+    let played_c = played.clone();
+    let sink: crate::sink::SinkFactory = Box::new(move |spec: &StreamSpec| {
+        let bpf = match spec {
+            StreamSpec::Pcm(p) => p.bytes_per_frame(),
+            StreamSpec::Dsd(_) => 1,
+        };
+        Ok(Box::new(RecordingSink {
+            spec: *spec,
+            bpf,
+            played: played_c.clone(),
+            rec: Arc::new(Mutex::new(Vec::new())),
+            bit_perfect: true,
+        }) as Box<dyn AudioSink>)
+    });
+    let opens = Arc::new(AtomicUsize::new(0));
+    // Endless source so the track stays loaded while we toggle EQ.
+    let source: Box<dyn Source> =
+        Box::new(MockSource { table: HashMap::new(), default_total: None, opens });
+
+    let (wevt_tx, wevt_rx) = crossbeam_channel::unbounded::<WorkerEvt>();
+    let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
+    let join = std::thread::Builder::new()
+        .name("eq-live-worker".into())
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, lyra_core::EqConfig::default()))
+        .unwrap();
+
+    wcmd_tx.send(WorkerCmd::Load(tref("a.flac", None))).unwrap();
+    wcmd_tx.send(WorkerCmd::Resume).unwrap();
+    // Wait for the initial Opened (bit-perfect true).
+    assert!(wait_until(Duration::from_secs(3), || {
+        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::Opened { bit_perfect: true, .. }))
+    }), "expected initial bit-perfect Opened");
+
+    // Enable EQ → expect FormatChanged with bit_perfect = false.
+    let on = lyra_core::EqConfig { enabled: true, ..Default::default() };
+    wcmd_tx.send(WorkerCmd::SetEq(on)).unwrap();
+    let saw_processed = wait_until(Duration::from_secs(3), || {
+        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::FormatChanged { bit_perfect: false, .. }))
+    });
+    assert!(saw_processed, "enabling EQ must re-emit Format as processed");
+
+    // Disable EQ → expect FormatChanged with bit_perfect = true again.
+    wcmd_tx.send(WorkerCmd::SetEq(lyra_core::EqConfig::default())).unwrap();
+    let saw_bitperfect = wait_until(Duration::from_secs(3), || {
+        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::FormatChanged { bit_perfect: true, .. }))
+    });
+    assert!(saw_bitperfect, "disabling EQ must re-emit Format as bit-perfect");
+
+    wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
+    join.join().unwrap();
+}
+
+// --- VU metering ----------------------------------------------------------
+
+/// Build an interleaved S16 stereo buffer where every left sample is `l` and every
+/// right sample is `r`, `frames` long.
+fn s16_stereo_const(l: i16, r: i16, frames: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(frames * 4);
+    for _ in 0..frames {
+        out.extend_from_slice(&l.to_le_bytes());
+        out.extend_from_slice(&r.to_le_bytes());
+    }
+    out
+}
+
+/// A full-scale constant per channel: peak and RMS both ≈ the channel's magnitude.
+/// Left at negative full scale (exactly 1.0), right at half scale (0.5).
+#[test]
+fn meter_full_scale_peak_and_rms() {
+    use crate::worker::meter_accumulate;
+    let spec = PcmSpec { rate: 48_000, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
+    let buf = s16_stereo_const(i16::MIN, -16_384, 200); // L = -1.0, R = -0.5
+    let mut peak = [0.0f32; 2];
+    let mut sumsq = [0.0f64; 2];
+    let frames = meter_accumulate(&buf, spec, &mut peak, &mut sumsq);
+    assert_eq!(frames, 200);
+    assert!((peak[0] - 1.0).abs() < 0.01, "L peak {} ~ 1.0", peak[0]);
+    assert!((peak[1] - 0.5).abs() < 0.01, "R peak {} ~ 0.5", peak[1]);
+    let rms = [(sumsq[0] / frames as f64).sqrt(), (sumsq[1] / frames as f64).sqrt()];
+    assert!((rms[0] - 1.0).abs() < 0.01, "L rms {} ~ 1.0", rms[0]);
+    assert!((rms[1] - 0.5).abs() < 0.01, "R rms {} ~ 0.5", rms[1]);
+}
+
+/// Silence meters to exactly zero peak and RMS on both channels.
+#[test]
+fn meter_silence_is_zero() {
+    use crate::worker::meter_accumulate;
+    let spec = PcmSpec { rate: 48_000, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
+    let buf = s16_stereo_const(0, 0, 128);
+    let mut peak = [0.0f32; 2];
+    let mut sumsq = [0.0f64; 2];
+    let frames = meter_accumulate(&buf, spec, &mut peak, &mut sumsq);
+    assert_eq!(frames, 128);
+    assert_eq!(peak, [0.0, 0.0]);
+    assert_eq!(sumsq, [0.0, 0.0]);
+}
+
+/// Mono fans its single channel into both meter lanes.
+#[test]
+fn meter_mono_duplicates_into_both_lanes() {
+    use crate::worker::meter_accumulate;
+    let spec = PcmSpec { rate: 44_100, channels: 1, bits_valid: 16, format: SampleFormat::S16 };
+    let mut buf = Vec::new();
+    for _ in 0..64 {
+        buf.extend_from_slice(&i16::MIN.to_le_bytes()); // -1.0
+    }
+    let mut peak = [0.0f32; 2];
+    let mut sumsq = [0.0f64; 2];
+    let frames = meter_accumulate(&buf, spec, &mut peak, &mut sumsq);
+    assert_eq!(frames, 64);
+    assert!((peak[0] - 1.0).abs() < 0.01 && (peak[1] - 1.0).abs() < 0.01, "mono → both lanes");
+    assert!((sumsq[0] - sumsq[1]).abs() < 1e-9, "both lanes equal for mono");
 }

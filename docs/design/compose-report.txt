@@ -1,0 +1,6 @@
+OK  main-player-actual-vs-design.png
+OK  eq-graphic-actual-vs-design.png
+OK  eq-parametric-actual-vs-design.png
+OK  eq-badge-actual-vs-design.png
+OK  dsd-settings-actual-vs-design.png
+OK  dsd-test-actual-vs-design.png

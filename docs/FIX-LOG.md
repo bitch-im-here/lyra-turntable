@@ -20,6 +20,98 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - R1 #1: the "WebView2 crash under automation" was the dev-server URL, not a crash
+- **Symptom:** driving the real Tauri window over CDP, the page intermittently showed
+  `chrome-error://chromewebdata/` instead of the app. First read as a transparent-window/GPU crash.
+- **Root cause (how found):** `tools/webview-diag.mjs` launched the exe under CDP and captured the
+  page: `crashed=false`, `page.evaluate` worked, and the error body was **"localhost refused to
+  connect … ERR_CONNECTION_REFUSED"**. A `cargo`/`cargo --release` build (not `tauri build`) loads
+  the **dev-server URL** `http://localhost:1420`; with no Vite running the webview shows a connection
+  error. It was never a crash, never transparency, never GPU. Proof the other way: the real
+  `tauri build` `lyra.exe` (embedded frontend) loads `http://tauri.localhost/` with 449 nodes and NO
+  dev server — so a real installed user can never hit this.
+- **Fix:** the real-app harness (`tests/ui/real-app/launch.ts`) serves the frontend on :1420 before
+  launching the exe and selects the real app page. `npm run test:real-app` now runs to completion on
+  the real window, verified 3× (10 passed each). Defense-in-depth: `install_webview_crash_recovery`
+  adds a WebView2 `ProcessFailed` handler (logs `ProcessFailedKind`, reloads) for a genuine renderer
+  crash. Also fixed a real console error: `VuMeter` had an invalid `<svg height="auto">` attribute.
+- **Alternatives considered:** chasing transparency/GPU (ruled out by the evidence); using `tauri
+  dev` in the harness (heavier; serving the static frontend on :1420 is enough).
+- **Strengths:** evidence-led — the hypotheses were tested, not guessed; the suite is now stable.
+- **Weaknesses / trade-offs:** the harness needs Vite on :1420 for a `cargo`-built exe (the
+  production `lyra.exe` embeds the frontend and needs nothing).
+- **Lessons:** capture the actual error before theorizing; `chrome-error` ≠ crash. A debug build's
+  dev-URL dependency is invisible until you run it without the dev server.
+- **Evidence:** `tools/webview-diag.mjs`, 3× `test:real-app` (10 passed), `docs/benchmarks/img/real-app/`.
+
+## 2026-12-13 - R1 #2: EQ faders cut off under the bottom status strip at the min window size
+- **Symptom:** at the minimum window size the EQ fader handles + frequency labels were hidden behind
+  the bottom "Now playing" status strip. The layout checks only tested horizontal overflow.
+- **Root cause:** the EQ panel is a grid item whose default `min-height: auto` let it grow to its
+  content height and spill past its grid row onto the fixed status strip, instead of scrolling.
+- **Fix:** `.eq-panel { min-height: 0 }` bounds it to its row so `overflow-y: auto` scrolls; the
+  fader track height is now responsive (`clamp(96px, 20vh, 168px)`). New scroll-aware layout checks
+  (`fullyVisible`, `noOverlapBetween` in `layout-checks.ts`) catch vertical clipping by a
+  non-scrolling ancestor; the responsive e2e runs them at every size.
+- **Alternatives considered:** shrinking the faders to fit without scroll (loses usable travel); the
+  controller allowed "let the panel scroll", which is cleaner.
+- **Strengths:** faders always reachable; the check now covers vertical clipping, not just horizontal.
+- **Weaknesses / trade-offs:** at the very smallest size the EQ scrolls (a scrollbar appears).
+- **Lessons:** always test vertical clipping and content under fixed bars, not just horizontal scroll.
+- **Evidence:** `responsive.spec.ts` (min size, fullyVisible), `docs/benchmarks/img/eq-min.png`.
+
+## 2026-12-13 - R1 #3: Vietnamese diacritics rendered "Yến" as "Yê´n"
+- **Symptom:** titles/artists/status showed "Yê´n Lê" instead of "Yến Lê" (base letter + a separate
+  acute mark).
+- **Root cause:** the app referenced "Newsreader" / "DM Mono" but **never loaded them** — the only
+  font loader was a runtime `fonts.googleapis.com` `<link>` in `main.tsx`, which fails in an OFFLINE
+  Tauri app (and in headless Edge), so text fell back to a system font that lacks Vietnamese
+  precomposed glyphs. (NFD tags would make it worse.)
+- **Fix:** bundle the fonts locally incl. the `vietnamese` subset (`tools/bundle-fonts.mjs` →
+  `src/fonts.css`, imported by `main.tsx` and the e2e `mock-entry.tsx`), and NFC-normalize all
+  tag/playlist text at the UI boundary (`nfc()` in `PlayerBackend`, applied in the Native + Foobar
+  backends). "Yến Lê" now renders composed; proven by an e2e font-load/compose check + NFC unit tests.
+- **Alternatives considered:** keeping the CDN link (breaks offline); only NFC (doesn't help when the
+  font never loads).
+- **Strengths:** works offline, consistent across environments, Vietnamese renders correctly.
+- **Weaknesses / trade-offs:** ~230 KB of bundled woff2 (acceptable for correct non-Latin text).
+- **Lessons:** a referenced font family is not a loaded font; an offline app must bundle its fonts.
+- **Evidence:** `native-backend.test.ts` (NFC), `responsive.spec.ts` (fonts load + composed), `main-default.png`.
+
+## 2026-12-13 - R1 #4/#6: wasted space on large windows; min window size too small
+- **Symptom:** at 1920×1080 the deck column was ~420 px wide in a sea of empty space with the card
+  pinned right, and an empty band sat under the EQ preamp; the 380×520 minimum was too small to use.
+- **Root cause:** fixed content max-widths didn't grow with the window; the EQ panel was top-aligned
+  leaving a bottom gap; the min size allowed a cramped window.
+- **Fix:** deck/VU/card max-widths now grow with the window (`min(.., max(default, NNvw))`), the EQ
+  panel centres its content on tall windows (`justify-content: safe center` ≥ 860 px tall), the wide
+  layout is capped + centred (≥ 1400 px), and the minimum is 440×560 with a documented single-column
+  mode below ~720 px wide (deck stacked above the playlist card).
+- **Alternatives considered:** vertical centring only (left horizontal emptiness); a global max-width
+  (left an in-column gap).
+- **Strengths:** no large empty areas from 440 px to maximized; default/1280 unchanged.
+- **Weaknesses / trade-offs:** at very large widths the outer margins are transparent desktop
+  (intentional breathing room for a floating player) — worth Hoai's eye in design review.
+- **Evidence:** `responsive.spec.ts` (1440/1920), `docs/benchmarks/img/{main,eq}-1920x1080.png`.
+
+## 2026-12-13 - R1 #5: device hot-plug — pause on unplug, auto-switch back on replug
+- **Symptom:** (extends #5) the saved device disappearing/returning during playback wasn't handled
+  live — only the missing-at-start case was.
+- **Root cause:** there was no device-change watcher.
+- **Fix:** `src-tauri/src/devicewatch.rs` registers an `IMMNotificationClient`. Its COM callbacks do
+  the minimum (forward a cheap event over a channel — never call MMDevice APIs in the callback, which
+  can deadlock); a worker thread runs a **pure, unit-tested policy** (`decide`, 5 simulated-event
+  tests): saved device gone while playing → friendly "paused" notice; saved device active again →
+  `DeviceReturned`, and the webview restarts the engine on the saved device and resumes at the
+  current position. The Windows default is never changed.
+- **Alternatives considered:** polling device list (misses fast unplug/replug, wastes CPU); changing
+  the system default (never allowed).
+- **Strengths:** reacts live; the policy is pure and tested with simulated notifications; deadlock-safe.
+- **Weaknesses / trade-offs:** auto-switch resumes from the current position via a re-queue (a brief
+  re-buffer); the physical unplug-during-playback case is only verifiable with the real Walkman.
+- **Evidence:** `cargo test` `devicewatch::tests` (5), `responsive.spec.ts` (deviceReturned →
+  engine_start), real-app `device-missing-fallback.png`.
+
 ## 2026-12-13 - fix-ux-001 exploratory find: large empty area in the maximized/wide window
 - **Symptom:** found during the exploratory session — at 1920×1080 (maximized) with the playlist
   open, the deck floated left-of-centre while the playlist card was pinned to the far right, leaving

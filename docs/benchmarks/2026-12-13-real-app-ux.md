@@ -79,14 +79,26 @@ Circular drag is exercised by the real-app `ux.spec.ts` (needs a real SVG matrix
 | Rust compile | `cargo check -p turntable` | PASS |
 | Production build | `npm run build` | PASS |
 
-## Not verified in this run
+## Round 1 update — now verified on the REAL window
 
-- **Real-app CDP suite full execution** (`npm run test:real-app`): the harness launches the real
-  Tauri window and connects over CDP (proven), but the transparent WebView2 window's page crashed to
-  `chrome-error://` intermittently under this headless/unattended session. Run it on an interactive
-  desktop (release build) to complete the real-window size matrix + real-engine interactions.
-- **Device removed DURING playback / auto-switch-back on replug**: needs real hardware (the Walkman)
-  or an `IMMNotificationClient` hot-plug watcher; left as a documented follow-up + skipped placeholder.
-- **Installer (`npm run tauri build`)**: not built here (debug `target/debug/turntable.exe` was built
-  for the real-app harness). Needs NSIS; Hoai installs builds herself (CLAUDE.md §3).
-- **Windows display-scaling 100/125/150/200%** on a real monitor.
+- **Real-app CDP suite runs to completion** on the real Tauri window, verified **3×** (10 passed, 1
+  manual-hardware skip each): size matrix min→1920, zoom 80/100/125/150%, volume knob
+  (vertical+circular+wheel, device volume captured + restored), seek/double-click/next-prev/switch
+  playlist, EQ fader drag. Screenshots in `docs/benchmarks/img/real-app/`. The earlier
+  `chrome-error://` was root-caused (dev-server URL, not a crash — FIX-LOG R1 #1).
+- **Device-missing fallback on the REAL engine**: `img/real-app/device-missing-fallback.png` shows
+  "Sony Audio isn't connected — playing on Speakers (Senary Audio)" from real WASAPI enumeration.
+- **Device hot-plug watcher** (`IMMNotificationClient`): pure policy unit-tested (5 simulated
+  events); auto-switch-back wired + e2e-asserted.
+- **Installer built**: `target/release/bundle/nsis/Lyra Turntable_1.0.1_x64-setup.exe` (4.35 MiB),
+  after all Release gates green. The production `lyra.exe` loads the embedded frontend
+  (`tauri.localhost`, 449 nodes) with no dev server — a real installed user never hits the dev-URL.
+
+## Still not verified (hardware / manual)
+
+- **Device removed DURING playback** and physical replug: needs the real Walkman (the watcher logic
+  + missing-at-start are tested; the physical unplug case is a skipped placeholder).
+- **Windows display-scaling 100/125/150/200%** on a real monitor (the app respects OS scaling; the
+  UI zoom covers the preference axis).
+- **5,000-track playlist performance** (BACKLOG — the list uses `overflow:auto`; virtualization is a
+  polish item).

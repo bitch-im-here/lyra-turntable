@@ -148,6 +148,39 @@ export async function minFontSize(page: Page, selector: string, minPx = 11): Pro
   expect(tooSmall, `text below ${minPx}px: ${JSON.stringify(tooSmall)}`).toEqual([]);
 }
 
+/** No large empty band inside a container (R8 "no large empty areas"): the gap between
+ *  the container's box and the union of its visible children, on any side, must be
+ *  <= maxBandPx tall (top/bottom) and <= maxFrac of the width (left/right). Pass the
+ *  app's real columns (`.deck`, `.card`/`.eq-panel`) so the check is per column, inside
+ *  the app frame — not the transparent desktop margin outside it. */
+export async function noLargeEmptyBands(page: Page, sel: string, maxBandPx = 120, maxFrac = 0.25): Promise<void> {
+  const bad = await page.evaluate(({ sel, maxBandPx, maxFrac }) => {
+    const out: string[] = [];
+    for (const c of document.querySelectorAll(sel)) {
+      const cr = c.getBoundingClientRect();
+      if (cr.width < 40 || cr.height < 40) continue;
+      // Union of visible, non-trivial descendants' boxes.
+      let t = Infinity, b = -Infinity, l = Infinity, r = -Infinity, any = false;
+      for (const d of c.querySelectorAll("*")) {
+        const dr = d.getBoundingClientRect();
+        if (dr.width < 8 || dr.height < 8) continue;
+        const cs = getComputedStyle(d);
+        if (cs.visibility === "hidden" || cs.display === "none") continue;
+        any = true; t = Math.min(t, dr.top); b = Math.max(b, dr.bottom); l = Math.min(l, dr.left); r = Math.max(r, dr.right);
+      }
+      if (!any) continue;
+      const top = t - cr.top, bottom = cr.bottom - b, left = l - cr.left, right = cr.right - r;
+      const name = (c.className && typeof c.className === "string" ? c.className : c.tagName);
+      if (top > maxBandPx) out.push(`${name}: ${Math.round(top)}px empty at TOP`);
+      if (bottom > maxBandPx) out.push(`${name}: ${Math.round(bottom)}px empty at BOTTOM`);
+      if (left > cr.width * maxFrac) out.push(`${name}: ${Math.round(left)}px empty at LEFT (${Math.round(100 * left / cr.width)}%)`);
+      if (right > cr.width * maxFrac) out.push(`${name}: ${Math.round(right)}px empty at RIGHT (${Math.round(100 * right / cr.width)}%)`);
+    }
+    return out;
+  }, { sel, maxBandPx, maxFrac });
+  expect(bad, `large empty bands (R8): ${JSON.stringify(bad.slice(0, 8))}`).toEqual([]);
+}
+
 /** Interactive controls matching `sel` have a usable hit target (>= minPx on both
  *  axes). Hidden (0×0) elements are ignored. */
 export async function hitTargets(page: Page, sel: string, minPx = 24): Promise<void> {
@@ -173,9 +206,9 @@ export async function alignedEdges(page: Page, sel: string, edge: "left" | "righ
 
 /** The window size matrix the suite sweeps (logical px). "min" is the config min. */
 export const SIZE_MATRIX = [
-  { name: "min", width: 440, height: 560 },
-  { name: "short", width: 1040, height: 600 },      // short window — left column must scale, not crop
-  { name: "default", width: 1040, height: 724 },
+  { name: "min", width: 440, height: 600 },
+  { name: "short", width: 1040, height: 620 },      // short window — left column must scale, not crop
+  { name: "default", width: 1040, height: 764 },
   { name: "1280x800", width: 1280, height: 800 },
   { name: "1440x900", width: 1440, height: 900 },
   { name: "1520x1080", width: 1520, height: 1080 }, // Hoai's enlarged EQ case

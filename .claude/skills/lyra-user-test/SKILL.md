@@ -107,3 +107,28 @@ Record PASS/FAIL/PARTIAL per scenario with screenshots in
 `docs/benchmarks/<date>-real-app-ux.md` (+ `img/`). A UI feature is **not done** until this
 suite passes at every size/zoom with before/after screenshots (see CLAUDE.md "Definition of
 done for anything with UI").
+
+
+## Heuristic audit (run BEFORE reporting any UI done — Round 3)
+
+Beyond the R-catalog rows (docs/UI-REGRESSIONS.md), every UI run must pass a heuristic audit, in
+the states users actually see (idle, playing a long/Vietnamese/DSD title, EQ ON + preset + processed
+badge, empty + long playlist), at every size incl. short heights (560-720) and ~1500x1080:
+
+- **App shell:** one app frame + one fixed title bar (drag + window controls top-right) at every
+  size; controls never move with the panel; transport/now-playing stay in a predictable region.
+- **Layout:** shared margins, aligned sibling edges (alignedEdges), consistent gaps; one scroll
+  container per region; no element clipped top/bottom by a non-scrolling parent (fullyVisible).
+- **Text:** no overflow/clipping (noTextClip), titles <= 2 lines, ellipsis for long text.
+- **Controls:** hit targets >= 24px (hitTargets), visible focus/hover, keyboard reachable.
+- **Accessibility:** axe-core on every screen (main, EQ graphic+parametric, Settings) — 0
+  serious/critical (tests/ui/e2e/heuristic-audit.spec.ts).
+- **Visual regression:** Playwright toHaveScreenshot baselines per screen x breakpoint
+  (tests/ui/e2e/visual-regression.spec.ts); review any diff, never blind --update-snapshots.
+- **Code guideline audit:** run the `web-design-guidelines` skill on src/ and fix violations.
+- **Visual review:** after the matrix, open EVERY screenshot (Read the PNG) + the contact sheet
+  (docs/benchmarks/img/real-app/contact-sheet.png, built by tools/contact-sheet.mjs) and list any
+  clipping/overlap/cropping; the run is NOT done until that list is empty.
+
+Run: `npm run test:responsive` + `npm run test:real-app` + `npx playwright test --config
+tests/ui/e2e/playwright.config.ts heuristic-audit visual-regression`.

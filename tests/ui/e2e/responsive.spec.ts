@@ -56,6 +56,26 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       // The left column (VU + deck + card) must scale to fit, never be cropped at the
       // top when the window is short (Round 2 bug #3).
       await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
+      // R12 (app frame) + R19 (window controls in ONE fixed title bar at the top-right):
+      // the frame encloses the app with visible top/bottom edges, and the controls stay
+      // in the title bar (top) at every size — never pushed down with the panel.
+      const shell = await page.evaluate(() => {
+        const frame = document.querySelector(".appframe")?.getBoundingClientRect();
+        const bar = document.querySelector(".titlebar")?.getBoundingClientRect();
+        const btns = document.querySelector(".titlebar .winbtns")?.getBoundingClientRect();
+        const close = document.querySelector(".titlebar .wb.close")?.getBoundingClientRect();
+        return {
+          hasFrame: !!frame, frameTop: Math.round(frame?.top ?? -1), frameBottom: Math.round(frame?.bottom ?? -1),
+          barTop: Math.round(bar?.top ?? -1), btnsTop: Math.round(btns?.top ?? -1),
+          closeRight: Math.round(close?.right ?? -1), W: window.innerWidth, H: window.innerHeight,
+        };
+      });
+      expect(shell.hasFrame, "R12: app frame present").toBe(true);
+      expect(shell.frameTop, "R12: frame top edge inside the window").toBeGreaterThanOrEqual(0);
+      expect(shell.frameBottom, "R12: frame bottom edge inside the window").toBeLessThanOrEqual(shell.H + 1);
+      expect(shell.barTop, "R19: title bar at the very top").toBeLessThanOrEqual(2);
+      expect(shell.btnsTop, "R19: window controls in the title bar (top), not below content").toBeLessThan(48);
+      expect(shell.closeRight, "R19: close button top-right, inside the window").toBeLessThanOrEqual(shell.W);
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen in Hoai's real state: EQ ON, a preset with boost (so the processed +

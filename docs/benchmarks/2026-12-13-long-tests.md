@@ -145,8 +145,39 @@ Reading (honest):
 
 ## Test 3 — CPU-stress playback (FLAC 24/192 30 min + DSD64→PCM 30 min)
 
-_(filled at run end)_
+Each phase loops its file on the muted Speakers endpoint (WASAPI exclusive) for 30 min
+under **15 background CPU loaders** (`cpu_loader.js`). `cpu_stress.json`.
+
+| Phase | elapsed | CPU avg | CPU p99 | RAM max | underruns (c/r/s) | errors | bit-perfect |
+|---|---:|---:|---:|---:|:--:|:--:|:--:|
+| FLAC 24/192 | 1801 s | 0.25 % | 0.68 % | 14.4 MB | **0 / 0 / 0** | 0 | yes |
+| DSD64 DFF→PCM | 1802 s | 2.47 % | 3.05 % | 13.4 MB | **0 / 0 / 0** | 0 | no (processed) |
+
+Verdict: **PASS.** Zero underruns (counted *and* raw) over a full hour under 15-core
+load, both high-rate PCM and DSD→PCM; RAM flat ~13–14 MB; PCM bit-perfect. (CPU% is of
+16 cores; DSD→PCM's 2.47 % ≈ 0.4 core.) First run was discarded — the CPU loaders had
+silently failed to start (Start-Process quoting bug, see FIX-LOG); this run verified 15
+live loaders before trusting the numbers.
 
 ## Test 5 — Soak (ADR-012)
 
-_(filled at run end)_
+Target 8 h, capped by the overnight window: ran **291 min (~4 h 51 m)** on the real
+muted Speakers endpoint (WASAPI exclusive), **7955 transitions** (seek/next/prev/playat
+every 2.5 s) across a 10-entry mixed-rate queue, under **15 CPU loaders**, working set
+sampled every 10 s (1741 samples), linear-fit slope. `soak.json` (full sample series).
+
+| Quantity | Value |
+|---|---|
+| Elapsed | 291.1 min |
+| Transitions | 7955 |
+| CPU loaders | 15 |
+| WS first / last / max | 13.38 / 16.22 / 18.34 MB |
+| **Memory slope** | **0.0028 MB/min** (≈0.17 MB/h) → memTrendOk **true** |
+| **Underruns counted / raw / suppressed** | **0 / 0 / 0** |
+| Underrun events / errors / panics | 0 / 0 / none |
+
+Verdict: **PASS.** Over ~5 h and ~8 k transitions under heavy CPU load on the real
+device: **0 underruns** (audible and raw), **no memory growth** (slope ≈ 0), no errors,
+no panic. This is the strongest confirmation of the ADR-017 underrun fix and ADR-012
+stability goals to date. Not the full 8 h (ran the window that fit before the 08:15
+hard stop); ≥ 4 h target met.

@@ -21,6 +21,14 @@ design + stress tests (CLAUDE.md "Definition of done").
 4. **Album library** (cover grid, filters by format/resolution, "Hi-Res" group, artist/composer views),
    building on the Library mode of the quality scan.
 
+Designs: `target/cc-runs/design-004` (canvas rows "Next features" / "Library"), awaiting approval.
+Decisions by Hoai (2026-12-13):
+- **ReplayGain = option C:** gain/peak stored in Lyra's library; "Write tags to files…" is a
+  separate action with confirmation. Default never touches the audio files (CLAUDE.md rule).
+- **Crossfeed default:** the Crossfeed panel/visual is **shown by default** so users discover it,
+  but crossfeed is **off** and nothing is adjusted; preset pre-selected = **Natural**
+  (700 Hz / −4 dB). Signal stays bit-perfect until the user turns it on.
+
 ## Later (noted, not scheduled)
 - **Upsampling / format conversion** (PCM → DSD, up to 192k) with selectable filters — optional, CPU heavy.
 - **Synced lyrics** (`.lrc` files and embedded tags).

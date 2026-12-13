@@ -23,6 +23,7 @@
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
+pub mod albums;
 pub mod artwork;
 pub mod cache;
 pub mod cue;
@@ -30,6 +31,10 @@ pub mod playlists;
 pub mod replaygain;
 pub mod tags;
 
+pub use albums::{
+    cache_album_cover, AlbumDetail, AlbumIndex, AlbumPage, AlbumQuery, AlbumSort, AlbumSummary,
+    AlbumTrackRow, FacetCounts, FormatTier, LibraryTrack,
+};
 pub use artwork::{artwork, Artwork};
 pub use cache::TagCache;
 pub use cue::{parse_cue, CueFile, CueSheet, CueTrack};

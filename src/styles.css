@@ -384,3 +384,200 @@ body.moving, body.moving * { cursor: move !important; }
 .dsd-yes { background: #2f6b3a; color: #fff; border: 0; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .dsd-no { background: #fffaf0; color: #9c2f22; border: 1px solid #9c2f22; }
 .dialog .dsd-field { margin-bottom: 14px; }
+
+/* =========================================================================
+   menu-001 — feature menu (M1/M2/M3), fixed title bar (R19), feature panels,
+   Settings panel (Apply/R14) and the quality charts. All scoped to new class
+   names so the shared shell/EQ CSS (owned by fix-ux-001) is untouched.
+   ========================================================================= */
+
+/* ---- R19: one fixed title bar; the M1 menu + window controls share it ---- */
+.titlebar { position: fixed; top: 0; left: 8px; right: 8px; height: 40px; z-index: 50;
+  display: flex; align-items: center; gap: 8px; padding: 0 2px; }
+.titlebar-sp { flex: 1; align-self: stretch; min-width: 0; }
+.titlebar .winbtns { flex: none; }
+/* Reserve room under the fixed bar at every size (overrides .shell padding-top). */
+.shell { padding-top: 48px; }
+.shell.menu-m2 { padding-bottom: 66px; }
+.shell.menu-m3 { padding-left: 58px; }
+
+/* ---- feature menu (shared) ---- */
+.featmenu-btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px;
+  border-radius: 6px; color: #5a5147; font: 12px "DM Mono", monospace; white-space: nowrap; background: none; border: 0; cursor: pointer; }
+.featmenu-btn:hover { background: rgba(0,0,0,.06); }
+.featmenu-btn.active { background: #2a2622; color: #f3ead9; }
+.featmenu-btn:focus-visible { outline: 2px solid #9c2f22; outline-offset: 1px; }
+.featmenu-ico { position: relative; display: inline-flex; flex: none; }
+.featmenu-icon { display: block; }
+.featmenu-dot { position: absolute; top: -2px; right: -3px; width: 7px; height: 7px; border-radius: 50%;
+  background: #e2952a; box-shadow: 0 0 0 1.5px #ded2b8; }
+.featmenu-btn.active .featmenu-dot { box-shadow: 0 0 0 1.5px #2a2622; }
+
+/* M1 — header icon bar inside the title bar */
+.featmenu-m1 { display: flex; min-width: 0; overflow: hidden; }
+.featmenu-m1 .featmenu-inner { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
+@media (max-width: 1060px) { .featmenu-m1 .featmenu-label { display: none; } }
+
+/* M2 — bottom dock (engraved hardware buttons) */
+.featmenu-m2 { position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 50;
+  display: flex; justify-content: center; pointer-events: none; }
+.featmenu-m2 .featmenu-inner { pointer-events: auto; display: flex; gap: 4px; max-width: 100%; overflow: auto;
+  padding: 6px 8px; border-radius: 12px; background: linear-gradient(180deg, #332e29, #211d1a);
+  box-shadow: 0 6px 16px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.08); }
+.featmenu-m2 .featmenu-btn { flex-direction: column; gap: 2px; height: auto; padding: 5px 10px; color: #cbbea8; font-size: 10px; }
+.featmenu-m2 .featmenu-btn:hover { background: rgba(255,255,255,.08); }
+.featmenu-m2 .featmenu-btn.active { background: #9c2f22; color: #fff; }
+.featmenu-m2 .featmenu-dot { box-shadow: 0 0 0 1.5px #211d1a; }
+@media (max-width: 1100px) { .featmenu-m2 .featmenu-label { display: none; } }
+
+/* M3 — slim side rail (icon-only + tooltip) */
+.featmenu-m3 { position: fixed; top: 48px; bottom: 8px; left: 8px; width: 48px; z-index: 49; display: flex; }
+.featmenu-m3 .featmenu-inner { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 10px;
+  background: #ece2cd; border: 1px solid #d8ccb6; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+.featmenu-m3 .featmenu-btn { justify-content: center; width: 36px; height: 36px; padding: 0; }
+.featmenu-m3 .featmenu-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* ---- right-column feature panels ---- */
+.rightpanel { grid-column: 3; min-width: 0; height: 100%; display: flex; align-self: stretch; }
+.shell.feature { grid-template-columns: minmax(0, 1fr) 24px clamp(340px, 40vw, 480px); }
+@media (min-width: 1400px) {
+  .shell.feature { grid-template-columns: minmax(0, 640px) 24px clamp(380px, 32vw, 520px); justify-content: center; }
+}
+@media (max-width: 720px) {
+  .shell.feature { grid-template-columns: 1fr; grid-auto-rows: min-content; align-content: start; overflow-y: auto; }
+  .shell.feature > .rightpanel { grid-column: 1 / -1; align-self: start; }
+  .shell.feature > .deck { max-height: 36vh; }
+}
+
+.featpanel { display: flex; flex-direction: column; width: 100%; min-width: 0; height: 100%; max-height: 100%;
+  background: #f3ead9; border: 1px solid #d8ccb6; border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.14);
+  padding: 14px 16px; overflow: auto; gap: 10px; }
+.featpanel-head { flex: none; }
+.featpanel-title { font-size: clamp(17px, 1.1vw + 13px, 23px); line-height: 1.12; font-weight: 600; margin: 2px 0 0;
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* field styling for panels (the shared .sfield rules are scoped to .dialog) */
+.featpanel .sfield { border: 0; margin: 0; padding: 0; }
+.featpanel legend { padding: 0; font: 12px "DM Mono", monospace; color: #6b6258; margin-bottom: 6px; }
+.featpanel legend label { display: inline; font: inherit; color: inherit; margin: 0; }
+.featpanel .radios { display: flex; flex-direction: column; gap: 6px; }
+.featpanel .radios label { display: flex; align-items: center; gap: 8px; margin: 0; font: 14px "Newsreader", serif; color: #2a2622; cursor: pointer; }
+.featpanel .radios input { width: auto; height: auto; accent-color: #9c2f22; }
+.featpanel .hint { margin: 6px 0 0; font-size: 12.5px; font-style: italic; color: #7a6f62; }
+.featpanel .advanced { margin-top: 8px; border-top: 1px solid #d8ccb6; padding-top: 8px; }
+.featpanel .advanced > summary { font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; list-style: revert; }
+.featpanel .eq-btn { align-self: flex-start; }
+
+/* ---- Settings panel (Apply / R14) ---- */
+.set-panel { padding: 14px 16px 0; overflow: hidden; }
+.set-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.set-unsaved { flex: none; font: 11px "DM Mono", monospace; color: #9c6a1e; background: #f6ead2;
+  border: 1px solid #e0c388; border-radius: 10px; padding: 2px 8px; white-space: nowrap; }
+.set-body { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
+.set-dsd-wrap { margin: 0; }
+.set-appearance { background: #faf3e4; border: 1px solid #e6dcc5; border-radius: 8px; padding: 10px 12px; }
+.set-seg { margin-top: 9px; }
+.set-seg-label { display: block; font: 11px "DM Mono", monospace; color: #6b6258; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .03em; }
+.set-seg-opts { display: flex; flex-wrap: wrap; gap: 4px; }
+.set-seg-opt { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid #c9bda7; border-radius: 6px;
+  background: #fffaf0; font: 12px "DM Mono", monospace; color: #5a5147; cursor: pointer; }
+.set-seg-opt.on { background: #2a2622; color: #f3ead9; border-color: #2a2622; }
+.set-seg-opt input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.set-seg:focus-within .set-seg-opt:has(input:focus-visible) { outline: 2px solid #9c2f22; outline-offset: 1px; }
+.set-applybar { flex: none; margin: 10px -16px 0; padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: #efe6d4; border-top: 1px solid #d8ccb6; }
+.set-applybar-note { font: 11px "DM Mono", monospace; color: #7a6f62; }
+.set-applybar-btns { display: flex; gap: 8px; }
+.set-applybar button { height: 34px; padding: 0 16px; border-radius: 5px; font: 13px "DM Mono", monospace; cursor: pointer; }
+.set-applybar .primary { background: #9c2f22; color: #fff; border: 0; }
+.set-applybar .ghost { border: 1px solid #c9bda7; background: #fffaf0; color: #2a2622; }
+.set-applybar .primary:disabled, .set-applybar .ghost:disabled { opacity: .45; cursor: default; }
+
+/* Settings DSD: Test DoP panel beside the radios when wide (design-003) */
+@media (min-width: 1500px) {
+  .set-dsd-wrap .dsd-field { display: grid; grid-template-columns: 1fr auto; column-gap: 16px; align-items: start; }
+  .set-dsd-wrap .dsd-field > legend { grid-column: 1 / -1; }
+  .set-dsd-wrap .dsd-testrow { margin-top: 0; border-top: 0; padding-top: 0; flex-direction: column; align-items: flex-start; }
+}
+
+/* ---- coming-soon placeholder ---- */
+.coming-soon-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; color: #6b6258; padding: 20px; }
+.coming-soon-ico { color: #b7a98d; }
+.coming-soon-body p { max-width: 32ch; font: 13px "Newsreader", serif; font-style: italic; }
+
+/* ---- quality panels + charts ---- */
+.q-empty, .q-loading, .q-error { font: 13px "Newsreader", serif; color: #6b6258; padding: 14px; background: #faf3e4; border: 1px solid #e6dcc5; border-radius: 8px; }
+.q-error { color: #9c2f22; border-color: #e0b6a8; background: #faeee8; }
+.q-empty .hint { font-size: 12px; font-style: italic; }
+
+.q-ruler { display: flex; flex-direction: column; gap: 7px; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 10px 12px; }
+.q-ruler-row { display: grid; grid-template-columns: 74px 1fr auto; align-items: center; gap: 8px; }
+.q-ruler-lab { font: 10.5px "DM Mono", monospace; text-transform: uppercase; color: #6b6258; }
+.q-ruler-val { font: 11px "DM Mono", monospace; color: #9c2f22; font-variant-numeric: tabular-nums; }
+.q-bar { position: relative; height: 14px; border-radius: 7px; background: #e9ddc5; overflow: hidden; }
+.q-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #2f6b3a, #4f8a4c); }
+.q-bar-empty { position: absolute; top: 0; bottom: 0; background-image: repeating-linear-gradient(45deg, #d8c9ad 0 4px, #e9ddc5 4px 8px); }
+.q-bar-tick { position: absolute; top: -1px; bottom: -1px; width: 2px; background: #9c2f22; }
+
+.q-hero { background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 8px; }
+.q-hero-note { margin: 4px 2px; }
+.q-spectrum, .q-spectrogram, .q-scatter, .q-donut { width: 100%; height: auto; display: block; }
+.q-axis { font: 9px "DM Mono", monospace; fill: #6b6258; }
+.q-axis.light { fill: #d8c9ad; }
+.q-spectrum-line { stroke: #9c2f22; stroke-width: 1.6; }
+.q-spectrum-fill { fill: rgba(156,47,34,.10); stroke: none; }
+
+.q-verdict { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border: 1.5px solid #c9bda7; border-radius: 8px; background: #fffaf0; }
+.q-verdict-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.q-verdict-label { font: 600 14px "Newsreader", serif; color: #2a2622; }
+.q-verdict-conf { margin-left: auto; font: 11px "DM Mono", monospace; color: #7a6f62; }
+
+.q-metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
+.q-metric { display: flex; flex-direction: column; gap: 1px; background: #fbf7ef; border: 1px solid #e2d7c3; border-radius: 6px; padding: 7px 9px; min-width: 0; }
+.q-metric-k { font: 9.5px "DM Mono", monospace; text-transform: uppercase; color: #8a7f72; }
+.q-metric-v { font: 12.5px "DM Mono", monospace; color: #2a2622; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-reason { background: #eef3ea; border: 1px solid #cfe0c8; border-radius: 8px; padding: 9px 11px; }
+.q-reason-h { margin: 0 0 4px; font: 10.5px "DM Mono", monospace; text-transform: uppercase; color: #2f6b3a; }
+.q-reason-b { margin: 0; font: 13px "Newsreader", serif; color: #41463f; }
+.q-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+/* library */
+.q-scanbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.q-scan-btn, .q-cancel-btn { height: 34px; padding: 0 14px; border-radius: 6px; font: 12.5px "DM Mono", monospace; cursor: pointer; }
+.q-scan-btn { background: #9c2f22; color: #fff; border: 0; }
+.q-cancel-btn { background: #fffaf0; color: #9c2f22; border: 1px solid #9c2f22; }
+.q-progress { flex: 1; min-width: 160px; }
+.q-progress-bar { height: 8px; border-radius: 4px; background: #e4d7bd; overflow: hidden; }
+.q-progress-bar i { display: block; height: 100%; background: linear-gradient(90deg, #4f8a4c, #6cb35f); transition: width .12s linear; }
+.q-progress-txt { display: block; margin-top: 4px; font: 11px "DM Mono", monospace; color: #6b6258; }
+.q-headline { display: flex; align-items: center; gap: 14px; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 10px 12px; flex-wrap: wrap; }
+.q-donut { width: 140px; height: 140px; flex: none; }
+.q-donut-n { font: 700 22px "DM Mono", monospace; fill: #2a2622; }
+.q-donut-l { font: 10px "DM Mono", monospace; fill: #8a7f72; }
+.q-legend { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 4px; }
+.q-legend li { display: flex; align-items: center; gap: 7px; font: 12px "DM Mono", monospace; color: #5a5147; }
+.q-legend-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.q-legend-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-legend-n { font-variant-numeric: tabular-nums; color: #2a2622; }
+.q-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+.q-tile { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 9px; border-radius: 7px; border: 1px solid #e2d7c3; background: #fbf7ef; }
+.q-tile-n { font: 700 19px "DM Mono", monospace; color: #2a2622; }
+.q-tile-l { font: 9.5px "DM Mono", monospace; text-transform: uppercase; color: #8a7f72; text-align: center; }
+.q-tile-warn .q-tile-n { color: #9c6a1e; }
+.q-tile-ok .q-tile-n { color: #2f6b3a; }
+.q-worst-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 11px "DM Mono", monospace; text-transform: uppercase; color: #6b6258; }
+.q-flagtoggle { display: inline-flex; align-items: center; gap: 6px; text-transform: none; cursor: pointer; }
+.q-flagtoggle input { accent-color: #9c2f22; }
+.q-worst { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.q-worst li { display: grid; grid-template-columns: minmax(0, 1fr) 70px auto auto; align-items: center; gap: 8px; font: 11.5px "DM Mono", monospace; }
+.q-worst-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #2a2622; }
+.q-worst-bar { height: 8px; border-radius: 4px; background: #e9ddc5; overflow: hidden; }
+.q-worst-bar i { display: block; height: 100%; }
+.q-worst-tag { white-space: nowrap; }
+.q-worst-count { color: #7a6f62; font-variant-numeric: tabular-nums; }
+.q-worst-empty { padding: 8px 2px; }
+.q-scatter-wrap { flex-direction: column; align-items: stretch; }
+
+/* floating toast when a feature panel (not the playlist card) is up */
+.toast-float { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 70; }
+.dlg-body { margin: 0; font: 13px "Newsreader", serif; color: #5a5147; }

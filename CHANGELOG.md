@@ -25,7 +25,12 @@ This project follows [Semantic Versioning](https://semver.org/).
   playlist shows a drop zone + Add files / Add folder / Open playlist actions. The per-track
   panel leads with a **Declared (tags) vs Detected (signal)** card and a verdict pill; the
   library donut headlines the "% verified lossless". (menu-001 round 1: drawer handle attached
-  to the panel edge, VU never cropped when a panel is open, hint-text contrast meets WCAG AA.)
+  to the panel edge, VU never cropped when a panel is open, hint-text contrast meets WCAG AA.
+  Round 2: the Equalizer no longer covers the fixed title bar (window controls stay in the one
+  title bar, incl. maximize, for every panel); the Quality verdict is **honest when content stops
+  far below full bandwidth** — a band-limited/HF-light clip reads **Inconclusive** with low
+  confidence, not a false "Verified lossless", and the spectrum chart no longer spikes at low
+  frequencies; the EQ panel fills tall windows under the new scale-to-fit frame.)
 - **Features engine: ReplayGain, Crossfeed, Signal path, Album library (ADR-020…023 — no UI
   yet).** The engine / library / command layer for the four design-004 features, so a later UI
   run wires them.

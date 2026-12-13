@@ -186,8 +186,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* `grid-template-rows: minmax(0,1fr)` makes the single row fill the shell's (definite,
    flex) height, so the playlist card has a DEFINITE height and its `.list` scrolls
    INTERNALLY instead of growing the row past the frame and shoving the deck column's
-   Now-playing card off the bottom on short windows (Round 4, realistic-playlist fixture). */
-.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 1fr) 24px clamp(300px, 34vw, 380px); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
+   Now-playing card off the bottom on short windows (Round 4, realistic-playlist fixture).
+
+   The DECK column HUGS its content (capped ~580 px — the deck/VU/Now-playing max width);
+   the PLAYLIST card takes the remaining width (1fr) so it FILLS the extra space on a wide
+   window instead of leaving a big empty band between the (capped) deck and the card
+   (controller review-6). Keeps a tight inter-column gap at any size. */
+.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 580px) 24px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
 .shell.closed { grid-template-columns: minmax(0, 1fr) 24px 0; }
 .shell > .card { align-self: center; }
 .shell > .drawer { align-self: center; }

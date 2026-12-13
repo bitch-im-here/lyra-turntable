@@ -20,6 +20,57 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-14 - Flaky gate test: lyra-engine `coalesced_reloads_flush_and_reprime_once` (timing-racy)
+- **Symptom:** a single `cargo test --workspace` run failed with
+  `test result: FAILED. 54 passed; 1 failed` in the `lyra-engine` lib tests; the failing test is
+  `tests::coalesced_reloads_flush_and_reprime_once`. Re-running `cargo test -p lyra-engine --lib`
+  immediately gave `55 passed; 0 failed` (the named test `... ok`).
+- **Root cause:** the test is **timing-racy** (it asserts on how coalesced reload commands flush and
+  re-prime within a time window; commit 4425dc4). It is sensitive to scheduler jitter on a busy
+  machine (this run had an installer build + Playwright suites running in parallel), so it can report
+  a spurious failure. It is NOT a regression from this change — fix-ux-002 touches only the UI
+  (App.tsx / styles.css / tests) and the app layer (settings/library commands), never `lyra-engine`.
+- **Fix:** none required in product code; the test passes on a clean re-run. Tracked so the gate's "all
+  pass" is honest and a future session re-runs before calling it a regression. Candidate hardening (for
+  whoever owns lyra-engine): make the assertion wait on the flush/prime counters with a bounded poll
+  instead of a fixed timing window, or mark it `#[ignore]` in the fast gate and run it in the long suite.
+- **Lessons:** a known-flaky test must be recorded (name + output) so it is not mistaken for a real
+  failure, and must be re-run (not papered over) before the gate is called green.
+- **Evidence:** this run's `cargo test --workspace` output (1 failed) + the clean re-run
+  (`cargo test -p lyra-engine --lib` → 55 passed); memory note `lyra-pre-existing-flaky-test`.
+
+## 2026-12-14 - R21 review-6: EQ view overflowed when scaled; big empty band between the main columns
+- **Symptom (controller review-6):** at 1920×1080 / 2560×1440 / short, the scaled-up EQ view overflowed
+  the window — the "EQUALIZER" kicker and the top of the title were cut off, the EQ window controls
+  (⚙ T – ×) were cut at y=0, and a vertical scrollbar appeared. Separately the main view at 1920 had
+  ~350 px of empty band between the deck column and the playlist card.
+- **Root cause:** the scale-to-fit factor `autoFit = min(winW/1280, winH/720)` assumed EVERY view fits
+  in 1280×720 at scale 1. The EQ view's content (kicker + title + toggle + tabs + chart + 10 faders +
+  preamp + preset + status strip) is ~820–840 px tall, so `winH/720` scaled it up PAST the window and
+  it overflowed. The main empty band was the old grid `minmax(0,1fr) 24px clamp(300,34vw,380)`: the
+  DECK column grew to fill (1fr) while the deck/VU are width-capped, so the extra width became empty
+  space beside the (narrow) deck, with the card pinned at a fixed ~380.
+- **Fix (App.tsx + styles.css):** a PER-VIEW design height — `autoFit = min(winW/1280, winH/(eqOpen ?
+  900 : 720))` — recomputed whenever the active panel or the window changes, so the EQ scales only as
+  far as it still fits. The shell grid now HUGS the deck column (`minmax(0,580px)`) and lets the
+  playlist card take the remaining width (`minmax(0,1fr)`), so the card fills the extra space and the
+  deck↔card gap stays tight. New checks: `noViewportOverflow` (document scrollHeight/scrollWidth ≤
+  client+1), `titleControlsHittable` (title bar + every window control inside the viewport AND
+  hit-testable via `elementFromPoint`), the EQ header/controls reachable at the panel top, and
+  `noWideColumnGap` (largest EMPTY inter-column span, measured in logical px, ≤ 48) — run for main AND
+  EQ at every size incl. 2560×1440.
+- **Alternatives considered:** measuring each view's natural content size at run time (the views FILL
+  their container via flex/grid height:100%, so they have no stable intrinsic height to read — a
+  per-view design height is simpler and deterministic); widening the deck to fill (the deck/VU are
+  height- and aspect-capped, so they can't grow to fill a wide column — give the width to the card).
+- **Strengths:** no overflow at any size; the title bar / controls stay on-screen under scaling; the
+  main columns are tight; checks guard every view × size.
+- **Weaknesses / trade-offs:** the EQ design height (900) is a constant tuned with margin — a much
+  taller future panel would need its own value; R19 (title bar pinned WHILE a panel scrolls on a tiny
+  window) is feat/menu-001's job, so on min/short the header is reachable by scrolling, not pinned.
+- **Evidence:** `responsive.spec.ts` 12/12 (adds overflow/hit-test/gap checks for main + EQ incl. 2560),
+  real-app `ux.spec.ts`, regenerated `docs/benchmarks/img/{main,eq}-*.png`.
+
 ## 2026-12-14 - R21: a big/maximized window showed the app as a small floating panel (cap REJECTED → scale-to-fit)
 - **Symptom:** the controller (and Hoai) rejected Round 4's R8 fix. At 1920×1080 / 2560×1440 the app
   frame was capped to 1120×800 and centred, so the window showed a small panel floating in empty

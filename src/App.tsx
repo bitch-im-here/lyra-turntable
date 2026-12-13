@@ -175,6 +175,11 @@ export default function App() {
     Math.max(1, Math.min(window.innerWidth / DESIGN_W, window.innerHeight / (eq ? DESIGN_H_EQ : DESIGN_H_MAIN)));
   // The logical width below which the layout switches to a clean single column (R13).
   const NARROW_LOGICAL = 720;
+  // The logical height below which the left column drops the redundant "Up next" line so the
+  // Now-playing card is never clipped at the bottom (review-4 #1). Tuned just under the design
+  // height (720): a big window whose logical height ≈ 720 (e.g. 2560×1440) and the default
+  // size fit WITH "Up next"; only a tighter logical height (e.g. a high user zoom, ~712) drops it.
+  const SHORT_LOGICAL = 716;
   const [fit, setFit] = useState<number>(() => (typeof window === "undefined" ? 1 : fitFor(false)));
   const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? DESIGN_H_MAIN : window.innerHeight));
   const [winW, setWinW] = useState<number>(() => (typeof window === "undefined" ? DESIGN_W : window.innerWidth));
@@ -205,6 +210,12 @@ export default function App() {
   // The single-column switch keys off the LOGICAL width (window / applied scale), computed
   // reactively here so it is right at first paint and updates on resize/zoom.
   const narrow = winW / Math.max(0.001, zoom * fit) < NARROW_LOGICAL;
+  // The "short" class keys off the LOGICAL height (window / applied scale) — like `narrow`
+  // for width — so a high user zoom (which shrinks the logical layout while the physical
+  // window stays tall) still drops the redundant "Up next" line and shrinks the deck so the
+  // left column FITS and never clips the Now-playing card (review-4 #1). A `@media
+  // (max-height)` query can't see the logical height under CSS `zoom`.
+  const short = winH / Math.max(0.001, zoom * fit) < SHORT_LOGICAL;
   const zoomBy = useCallback((d: number) => setZoom((z) => clampZoom(z + d)), []);
   const zoomReset = useCallback(() => setZoom(1), []);
   useEffect(() => {
@@ -666,7 +677,7 @@ export default function App() {
     "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
 
   return (
-    <div className={"appframe" + (narrow ? " narrow" : "")}>
+    <div className={"appframe" + (narrow ? " narrow" : "") + (short ? " short" : "") + (eqOpen ? " eq-open" : "")}>
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}

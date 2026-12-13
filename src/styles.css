@@ -223,6 +223,18 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   .deck-svg { max-height: calc((var(--frameh, 620px) - 56px) * 0.38); }
   .vu-panel { max-height: calc((var(--frameh, 620px) - 56px) * 0.14); }
 }
+/* review-4 #1: at a tight LOGICAL height (a high user zoom shrinks the logical layout while
+   the physical window stays tall, so `@media (max-height)` above does NOT fire) drop the
+   redundant "Up next" line and shrink the deck a touch so the left column (VU + deck +
+   Now-playing card) FITS — the card's bottom is never clipped at the window edge. */
+/* Only drop the redundant "Up next" line and tighten the card — do NOT shrink the deck
+   (shrinking also fires at a big window whose LOGICAL height equals the design 720, e.g.
+   2560×1440, and would leave the deck floating with empty bands). Hiding "Up next" reclaims
+   the exact line that was clipping and is harmless at any size (it's "Up next · —" when the
+   queue is empty). The deck's own --frameh-based max-heights already scale it to fit. */
+.appframe.short .np-next { display: none; }
+.appframe.short .np-card { padding: 9px 16px; }
+.appframe.short .shell > .deck { gap: 7px; }
 
 /* R13: narrow single-column — one shared margin, one column width, aligned edges,
    consistent gaps, no drawer, ONE scroll container (the shell). The deck and the card
@@ -311,17 +323,28 @@ body.moving, body.moving * { cursor: move !important; }
    taller column instead of leaving a big empty band (R8/R21); it stays 430 px at the
    design height and never eats more than ~560 px of the EQ panel. */
 .eq-overlay { position: absolute; inset: 40px 0 0 0; z-index: 20; display: grid; grid-template-columns: clamp(430px, calc(var(--frameh, 720px) * 0.54), 560px) 1fr; grid-template-rows: minmax(0,1fr) auto;
-  background: radial-gradient(1200px 700px at 30% -10%, rgba(239,231,212,.98) 0%, rgba(227,216,192,.98) 60%, rgba(217,204,178,.99) 100%); }
+  /* Fully OPAQUE (alpha 1) — the EQ view must not let the hidden main view ghost through
+     (review-4 #2); the shell underneath is also visibility:hidden while the EQ is open. An
+     opaque background-COLOR sits behind the gradient so the panel is opaque even where the
+     gradient is lightest and regardless of how it's painted. */
+  background-color: rgb(227,216,192);
+  background-image: radial-gradient(1200px 700px at 30% -10%, rgb(239,231,212) 0%, rgb(227,216,192) 60%, rgb(217,204,178) 100%); }
 /* Distribute the VU + deck + Now-playing to FILL the column height (no big empty band
    above/below) at any window aspect — `safe` falls back to top-align (no crop) when the
    column is short. Combined with the height-responsive column width above, the deck is
    both a sensible size and spread to fill (R8/R21). */
 .eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; justify-content: space-between; }
+/* review-4 #2: while the EQ is open, HIDE the main view (shell) underneath it entirely —
+   nothing from the playlist/deck view may show through or be hit-testable under the EQ.
+   The EQ renders its own deck column (`.eq-deck`), so this hides only the duplicate below. */
+.appframe.eq-open > .shell { visibility: hidden; }
 .eq-overlay > .eq-panel { grid-row: 1; grid-column: 2; align-self: stretch; justify-self: stretch; width: auto; height: 100%; max-height: none; border-radius: 0; box-shadow: none; }
 /* When no deck is supplied (back-compat) the panel is a centered card. */
 .eq-overlay:not(:has(.eq-deck)) { place-items: center; grid-template-columns: 1fr; grid-template-rows: 1fr; }
 .eq-overlay:not(:has(.eq-deck)) > .eq-panel { justify-self: center; align-self: center; width: min(840px, 94%); height: auto; max-height: 94vh; border-radius: 10px; box-shadow: 0 26px 60px rgba(0,0,0,.35); }
-.eq-panel { overflow: auto; display: flex; flex-direction: column; gap: 10px;
+/* gap 8px (was 10) — reclaims height so the panel still fits without scrolling now that the
+   chrome (header/tabs) is `flex:none` and no longer compresses (review-4 #3 vs review-3 #1). */
+.eq-panel { overflow: auto; display: flex; flex-direction: column; gap: 8px;
   background: repeating-linear-gradient(180deg, transparent 0 27px, rgba(80,110,160,.10) 27px 28px), #f3ead9;
   border-radius: 10px; box-shadow: 0 26px 60px rgba(0,0,0,.35); padding: 12px 22px 12px; }
 /* Full-width status strip along the bottom (design-002). Everything is shrinkable and
@@ -353,6 +376,11 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-hint { font: 12px "DM Mono", monospace; color: #8a7f72; font-style: italic; }
 .eq-btn { height: 30px; padding: 0 13px; border-radius: 5px; font: 12px "DM Mono", monospace; border: 1px solid #c9bda7; background: #fffaf0; color: #2a2622; cursor: pointer; }
 .eq-btn:hover { background: #2a2622; color: #f3ead9; }
+/* review-4 #3: the Graphic/Parametric tabs must NEVER shrink away — without `flex: none`
+   the flex column collapses them to a 1px rule at short heights (the taller head/controls
+   can still compress a few px to help the panel fit without scrolling). Tabs are always
+   present at full height; below the no-scroll sizes the panel scrolls instead. */
+.eq-tabs { flex: none; }
 .eq-tabs { display: inline-flex; border: 1px solid #c9bda7; border-radius: 6px; overflow: hidden; align-self: flex-start; }
 .eq-tabs button { height: 32px; padding: 0 20px; font: 12.5px "DM Mono", monospace; background: #fffaf0; border: 0; border-right: 1px solid #c9bda7; color: #6b6258; cursor: pointer; }
 .eq-tabs button:last-child { border-right: 0; }
@@ -366,7 +394,7 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-faders { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 12px 6px 8px; }
 .eq-fader { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .eq-fv { font: 10px "DM Mono", monospace; color: #9c2f22; font-variant-numeric: tabular-nums; }
-.eq-track { position: relative; width: 8px; height: clamp(96px, 20vh, 168px); border-radius: 5px; cursor: ns-resize; touch-action: none;
+.eq-track { position: relative; width: 8px; height: clamp(92px, 18vh, 160px); border-radius: 5px; cursor: ns-resize; touch-action: none;
   box-shadow: inset 0 0 3px rgba(0,0,0,.25); background-image: repeating-linear-gradient(180deg, rgba(0,0,0,.08) 0 1px, transparent 1px 25px), linear-gradient(180deg, #e7dcc6, #d7c9ad); }
 .eq-track:focus-visible { outline: 2px solid #9c2f22; outline-offset: 3px; }
 .eq-knob { position: absolute; left: 50%; transform: translate(-50%, -50%); width: 26px; height: 16px; border-radius: 4px; background: linear-gradient(180deg, #3a3632, #211e1b); box-shadow: 0 2px 3px rgba(0,0,0,.4); border-top: 1px solid #6b655d; pointer-events: none; }

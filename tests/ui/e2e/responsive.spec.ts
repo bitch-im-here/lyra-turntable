@@ -11,6 +11,7 @@ import {
   SIZE_MATRIX,
   noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
   noViewportOverflow, titleControlsHittable, noWideColumnGap, noPanelScroll, noBrokenWords, cardWidthAtLeast,
+  noClip, noGhostUnderPanel, controlsPresent,
 } from "../real-app/layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -121,6 +122,9 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       await noViewportOverflow(page, `main @ ${s.name}`);
       await titleControlsHittable(page, `main @ ${s.name}`);
       await noWideColumnGap(page, ".shell > .deck", ".shell > .card", 48);
+      // review-4 #1: no element in either column is clipped (the deck's overflow:hidden must
+      // never cut the Now-playing card's bottom; the card scrolls its list internally).
+      await noClip(page, ".shell > .deck", `main deck @ ${s.name}`);
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen in Hoai's real state: EQ ON, a preset with boost (so the processed +
@@ -143,6 +147,13 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       // the chrome that must stay visible at the panel top.
       await noViewportOverflow(page, `EQ @ ${s.name}`);
       if (s.width >= 1280 && s.height >= 800) await noPanelScroll(page, ".eq-overlay > .eq-panel", `EQ @ ${s.name}`);
+      // review-4 #2: the EQ is fully opaque and the main view (shell) is hidden under it —
+      // no ghost of the deck/VU/transport shows or is hit-testable through the EQ.
+      await noGhostUnderPanel(page, ".eq-overlay", ".shell", `EQ @ ${s.name}`);
+      // review-4 #3: the Graphic/Parametric tabs are ALWAYS present at a real size (never a rule).
+      await controlsPresent(page, ".eq-tabs button", 2, 18, `EQ tabs @ ${s.name}`);
+      // review-4 #1: the EQ deck column never clips its content.
+      await noClip(page, ".eq-overlay .eq-deck", `EQ deck @ ${s.name}`);
       await page.evaluate(() => document.querySelector(".eq-panel")?.scrollTo(0, 0));
       const eqHeadIn = await page.evaluate(() => {
         const out: string[] = [];
@@ -221,6 +232,9 @@ test.describe("zoom × size matrix — no broken words / sliver card at any zoom
         await noBrokenWords(page, ".card .title, .card .artist, .list .t, .list .t em, .np-title, .np-sub, .plhead .dd-btn, .eq-np");
         await cardWidthAtLeast(page, ".shell > .card", 300);
         await atMostLines(page, ".card .title", 2);
+        // review-4 #1: the left column must never clip — a high zoom shrinks the logical
+        // layout, so the deck + Now-playing card must fit (deck shrinks) or scroll, not clip.
+        await noClip(page, ".shell > .deck", `deck @ ${where}`);
         if (size.name === "default") await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
       }
       await page.keyboard.press("Control+0");

@@ -604,23 +604,44 @@ export default function App() {
       <ComingSoon title={csFeat.label} icon={csFeat.icon} />
     ) : null;
   const inFeature = activePanel !== "playlists";
+  // A feature panel always needs its right column, so force "open" while one is up
+  // (the playlist-drawer collapse only applies in playlist mode).
   const shellClass =
-    "shell " + (showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
+    "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
 
   return (
-    <div className={shellClass} onClick={() => setMenu(false)}>
+    <div className="appframe">
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}
 
-      {/* R19: ONE fixed title bar at the top — the M1 feature menu shares it, and
-          the window controls live here at top-right (never inside the right panel
-          or a scroll area), at every window size. */}
-      <header className="titlebar" data-tauri-drag-region onClick={(e) => e.stopPropagation()}>
+      {/* R19: ONE fixed app title bar — File menu (left), the M1 feature menu and
+          status, window controls (top-right). It never moves with the panel and is
+          never inside a scroll area; the whole bar is the window drag region. */}
+      <header className="titlebar" data-tauri-drag-region onClick={() => setMenu(false)}>
+        <div className="menuwrap" onClick={(e) => e.stopPropagation()}>
+          <button className={"filebtn " + (menu ? "on" : "")} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>File ▾</button>
+          {menu && (
+            <ul className="menu" role="menu">
+              {items.map((it, i) =>
+                it ? (
+                  <li key={i} role="none">
+                    <button role="menuitem" onClick={() => { setMenu(false); void it.run(); }}>
+                      <span>{it.label}</span>
+                      {it.key && <kbd>{it.key}</kbd>}
+                    </button>
+                  </li>
+                ) : (
+                  <li key={i} className="sep" role="separator" />
+                ),
+              )}
+            </ul>
+          )}
+        </div>
         {appearance.menu === "m1" && (
           <FeatureMenu style="m1" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />
         )}
-        <div className="titlebar-sp" data-tauri-drag-region />
+        <span className={"status " + (p.connected ? "ok" : "")} title={p.status}>{p.connected ? (backend === "native" ? "Lyra" : "foobar2000") : "waiting…"}</span>
         <div className="winbtns">
           <button className={"wb " + (activePanel === "settings" ? "on" : "")} title={S.settingsBtn} aria-label={S.settingsBtn} aria-pressed={activePanel === "settings"} onClick={() => selectPanel("settings")}>⚙</button>
           <button className={"wb " + (pinned ? "on" : "")} title={pinned ? "Unpin" : "Always on top"} aria-pressed={pinned}
@@ -635,6 +656,7 @@ export default function App() {
         <FeatureMenu style="m3" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />
       )}
 
+      <div className={shellClass} onClick={() => setMenu(false)}>
       <section className="deck" aria-label="Turntable">
         <DeckColumn p={p} eqOn={eq.enabled} onEq={() => setEqOpen(true)} vuOn={vuMeters} />
       </section>
@@ -648,29 +670,6 @@ export default function App() {
       </button>
 
       <aside id="sidebar" className="card" aria-label="Playlist">
-        <div className="bar" data-tauri-drag-region>
-          <div className="menuwrap" onClick={(e) => e.stopPropagation()}>
-            <button className={"filebtn " + (menu ? "on" : "")} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>File ▾</button>
-            {menu && (
-              <ul className="menu" role="menu">
-                {items.map((it, i) =>
-                  it ? (
-                    <li key={i} role="none">
-                      <button role="menuitem" onClick={() => { setMenu(false); void it.run(); }}>
-                        <span>{it.label}</span>
-                        {it.key && <kbd>{it.key}</kbd>}
-                      </button>
-                    </li>
-                  ) : (
-                    <li key={i} className="sep" role="separator" />
-                  ),
-                )}
-              </ul>
-            )}
-          </div>
-          <span className={"status " + (p.connected ? "ok" : "")} data-tauri-drag-region title={p.status}>{p.connected ? (backend === "native" ? "Lyra" : "foobar2000") : "waiting…"}</span>
-        </div>
-
         <p className="kicker">{p.state === "playing" ? "Now playing" : p.state === "paused" ? "Paused" : "Stopped"}</p>
         <h1 className="title">{p.track?.title || (p.connected ? "Nothing playing" : backend === "native" ? S.engineStarting : "Starting foobar2000…")}</h1>
         {p.track && (p.track.artist || p.track.album) && <p className="artist">{[p.track.artist, p.track.album].filter(Boolean).join(" — ")}</p>}
@@ -774,6 +773,7 @@ export default function App() {
         {toast && <div className="toast" role="status">{toast}</div>}
       </aside>
       </>)}
+      </div>{/* shell */}
 
       {appearance.menu === "m2" && (
         <FeatureMenu style="m2" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />

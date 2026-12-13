@@ -20,6 +20,44 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - Quality cutoff detection: global peak-relative threshold let transcodes read as "genuine"
+- **Symptom:** the first cutoff/upsampling detector (quality-engine-001) scored only ~70 % on the
+  validation set. High-bitrate MP3/AAC/Vorbis transcodes re-wrapped as FLAC read a cutoff of ~22 kHz
+  (full-band) and were called "genuine"; some genuine tracks were called "lossy".
+- **Root cause (how found):** dumping the HF average spectrum (`LYRA_DUMP=1` in the validate example)
+  showed the lossy files *did* fall off (e.g. MP3-320 dropped from −76 dB at 19 kHz to −100 dB at
+  21.5 kHz) but the detector didn't see it. The detector normalised the spectrum to the single peak
+  bin and used a body-median-minus-35-dB "alive" threshold; a dominant bass bin dragged every
+  relative level so low that even the −100 dB noise floor above the wall sat "above" the threshold,
+  so the cutoff saturated at Nyquist. Then two follow-on bugs surfaced while fixing it: (a) a pure
+  local before/after test mistook pink noise's gradual tilt for an edge, and a mid-band dip in music
+  for an edge; (b) using the *mean* spectrum, a track with a quiet intro (first 30 s) read a
+  far-too-low cutoff.
+- **Fix:** rewrote `detect_cutoff` in `crates/lyra-analysis/src/spectral.rs` to (1) run on a
+  **max-hold** spectrum (loudest value per bin across frames), so quiet passages don't lower the
+  measured bandwidth and a transcode — which never exceeds its wall in any frame — is still caught;
+  (2) require a real band edge to pass three gates together: a sharp **local step**, the **whole
+  region above** sitting ≥10 dB below the plateau, and that region being a **flat noise floor** (low
+  variance). Verdict order tests upsample (cliff at a standard lower Nyquist in a high-rate file)
+  before lossy (cliff ≤ ~21.6 kHz in a lossless container). Result: 18/18 (100 %) on the set.
+- **Alternatives considered:** a percentile/min noise-floor estimate (fails for pink noise, which has
+  no flat floor); energy-based spectral rolloff (a pink tilt pushes it far below Nyquist); adding
+  quantization-hole/MDCT-structure analysis (powerful but complex and risky — deferred; bandwidth +
+  the three gates already reach 100 % on the representative set).
+- **Strengths:** local + flatness + max-hold is robust to spectral tilt, dominant bass, quiet
+  intros and mid-band dips; thresholds are named constants Hoai can tune; matches how Spek /
+  fakin'-the-funk-style tools reason about the band edge.
+- **Weaknesses / trade-offs:** a 256/320 kbps transcode of a source already band-limited below the
+  codec low-pass is not separable by bandwidth (neither are foobar2000/Spek); a genuine master with a
+  natural ≤ ~20 kHz roll-off can read as a transcode (lower confidence); the fast 30 s pass on a very
+  quiet intro can still under-report the cutoff — the full-track pass is definitive.
+- **Lessons:** never normalise a spectrum to a single peak bin for a threshold decision; validate a
+  detector on *decoded real files*, not just synthesised signals (pure noise is an adversarial input
+  that encoders don't band-limit like music); dump the intermediate feature when a classifier is
+  wrong instead of guessing at thresholds.
+- **Evidence:** `target/cc-runs/quality-engine-001/confusion.txt` (18/18), the crate's unit tests in
+  `spectral.rs`, `docs/benchmarks/2026-12-13-quality-engine.md`.
+
 ## 2026-12-13 - Controller review was ignored: resume.ps1 always says "the laptop rebooted"
 - **Symptom:** after reviewing design-004 the controller appended fixes to task.md and ran
   `tools\cc\resume.ps1`. Claude Code finished in 7 turns, changed nothing, and reported

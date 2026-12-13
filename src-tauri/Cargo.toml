@@ -33,6 +33,8 @@ lyra-dsd = { path = "../crates/lyra-dsd" }
 # Backs the playlist/tag/artwork commands in src/library.rs (Playlists store,
 # read_tags, artwork), wired to the real API in P4.3.
 lyra-library = { path = "../crates/lyra-library" }
+# Audio-quality analyzer (ADR-019): quality_analyze_track / quality_scan_library.
+lyra-analysis = { path = "../crates/lyra-analysis" }
 
 # NOTE: the `[profile.release]` section moved to the workspace root Cargo.toml.
 # Profiles declared in a workspace member are ignored (with a warning), so it

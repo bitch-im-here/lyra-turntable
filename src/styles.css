@@ -391,11 +391,14 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-preamp, .eq-preset { min-width: 0; }
 .eq-tabs, .eq-controls { max-width: 100%; }
 
-/* The EQ panel is TOP-ALIGNED (never centre the flex column): centring could push the
-   tabs under the chart card / crop the top when the content is near the panel height
-   (Round 2 bug #1). Spare height on a tall window sits under the preamp as harmless
-   breathing room — far better than clipped tabs. */
-.eq-panel { justify-content: flex-start; }
+/* Distribute the sections to FILL the column on a tall window (R21 scale-to-fit makes
+   tall logical layouts common; review-2 #4: no big empty band at the bottom). We must
+   NOT centre (that pushes tabs under the chart / crops the top when content ≈ panel
+   height — Round 2 bug #1); `space-between` only adds space when there is SPARE height,
+   so when the content is tall it stays top-anchored and `overflow-y:auto` scrolls — the
+   top is never cropped. Extra height becomes even breathing room between sections, not a
+   170px dead band under the preamp. */
+.eq-panel { justify-content: space-between; }
 
 @media (max-width: 920px) { .eq-overlay { grid-template-columns: 340px 1fr; } }
 @media (max-width: 760px) {

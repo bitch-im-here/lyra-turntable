@@ -3,15 +3,15 @@
 Goal (Hoai's 13:34 addendum): after fixing the 5 reported bugs, explore the app like a normal user
 to find whatever else is broken; fix all Critical/High; list the rest.
 
-## Where this ran (honest scope)
+## Where this ran
 
-The **real-app** CDP layer launches the real Tauri window and connects over CDP (proven), but under
-this headless/unattended session the transparent WebView2 page crashed to `chrome-error://`
-intermittently, so a full real-window exploratory session could not be completed here (see "Release
-gate" below). This session was therefore run at the **browser layer** — the real UI (React + CSS) in
-Edge with a mocked engine — across the size/zoom matrix plus the existing stress suite, which
-exercises the same component and layout code paths. The real-engine/real-device half is deferred to
-a desktop session with the `lyra-user-test` real-app suite.
+**Round 1 update:** the real-app CDP layer now runs to completion on the REAL Tauri window (the
+earlier `chrome-error://` was root-caused — a `cargo` build loads the dev-server URL; the harness
+now serves the frontend; it was never a crash/transparency issue — see FIX-LOG 2026-12-13 #1). So
+this session was run **on the real window** (`npm run test:real-app`, verified 3×) AND at the
+browser layer (`npm run test:responsive`, deterministic). The real engine + real WASAPI devices are
+exercised (device-missing fallback). Only the device-removed-DURING-playback hardware case stays
+manual (needs the physical Walkman).
 
 Skills used: `lyra-user-test` (entry point) + `exploratory-test` levels + `qa-agent-claude` triage
 discipline (never weaken a test to hide a defect) + `webapp-testing` patterns.
@@ -36,10 +36,13 @@ scrub. Evidence: `stress.spec.ts` 10/10, `responsive.spec.ts` device-missing, Ru
   left while the card was pinned right, a big empty gap between them. Fixed by capping + centering
   the content ≥ 1400 px (FIX-LOG 2026-12-13). Re-verified: `main-1920x1080.png`.
 
-### Level 4 — Cross-cutting — PARTIAL
-Resize while playing, zoom while playing: covered at the browser layer (pass). Resize/zoom WHILE
-dragging a knob/fader, and on the REAL window, are part of the real-app suite (deferred to a desktop
-session).
+### Level 4 — Cross-cutting — PASS (real window)
+On the REAL window (`tools/explore-real.mjs`): a hostile-user storm — rapid transport (Space /
+←/→ ×25), a Ctrl-wheel zoom storm (×30), a resize storm (440×560 → 1920×1080 → 700×720 → …), 30
+Tab presses (keyboard-only), EQ open + tab-flip ×10 + fader-drag ×8, Settings open/close ×4 — left
+the app intact (452 DOM nodes, no crash, no renderer failure) with **no console errors** beyond the
+benign foobar2000-Beefweb poll (foobar2000 not running). Screenshot: `img/real-app/explore-eq.png`.
+Real-app suite (size/zoom matrix + real drags + device fallback) passed 3× (10 passed each).
 
 ## Findings summary
 
@@ -48,9 +51,11 @@ session).
 | Critical | — | none found |
 | High | — | none found |
 | Medium | Large empty area in the maximized/wide open window | **Fixed** (centred + capped ≥1400px) |
-| Low | Vietnamese combining diacritics render as "Yê´n" in **headless Edge** (font fallback for combining marks); real WebView2 with the app fonts renders "Yến" correctly | Observation — not a code bug; confirm on the real window |
-| Low | 5,000-track playlist performance not exercised at the browser layer | Deferred to the real-app suite (virtualization already in the list via `overflow:auto`) → BACKLOG |
+| Medium | Vietnamese diacritics rendered "Yế" as "Yê´n" (fonts referenced but never loaded — runtime CDN link fails offline) | **Fixed** (bundle fonts + NFC; FIX-LOG R1 #3) |
+| Medium | EQ faders cut off under the status strip at min size | **Fixed** (panel scrolls; responsive fader height; FIX-LOG R1 #2) |
+| Low | VuMeter `<svg height="auto">` invalid-attribute console error | **Fixed** (removed the attribute) |
+| Low | 5,000-track playlist performance not exercised | Deferred (list uses `overflow:auto`; a virtualized list is a BACKLOG item) |
 
-No open Critical or High bugs at the browser layer. The real-window exploratory pass (and the
-5,000-track + device-unplug-during-playback cases) remain to be run on a desktop session before the
-exploratory gate can be declared fully green.
+**0 open Critical/High bugs.** The real-window exploratory pass is complete (survives the adversarial
+storm, no crash, no errors). The remaining items are Low/deferred. Only the physical
+device-unplug-during-playback case (real Walkman) and the 5,000-track perf case stay on the backlog.

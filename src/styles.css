@@ -12,7 +12,11 @@ html, body, #root { margin: 0; height: 100%; background: transparent; overflow: 
    text and hit targets — instead of a small panel floating in empty desktop. Because the
    fit factor is the min of the width/height ratios, the responsive layout runs at a logical
    size ≥ the design size and the uniform zoom fills the window with no letterbox. */
-.appframe { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden;
+/* `max-height: var(--frameh)` clamps the frame to the window's LOGICAL height (App.tsx
+   sets `--frameh` = window height / applied scale). Plain `height: 100%` resolves a few px
+   too tall under CSS `zoom` (Chromium quirk), which pushed the frame's bottom just past the
+   window on a zoomed single-column window (review-7); the clamp keeps it exactly inside. */
+.appframe { width: 100%; height: 100%; max-height: var(--frameh, 100vh); display: flex; flex-direction: column; overflow: hidden;
   background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
   box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
 /* R19: ONE fixed title bar at the top — File menu (left), status, window controls
@@ -191,8 +195,11 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    The DECK column HUGS its content (capped ~580 px — the deck/VU/Now-playing max width);
    the PLAYLIST card takes the remaining width (1fr) so it FILLS the extra space on a wide
    window instead of leaving a big empty band between the (capped) deck and the card
-   (controller review-6). Keeps a tight inter-column gap at any size. */
-.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 580px) 24px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
+   (controller review-6). The card keeps a real MINIMUM (320 px): the deck yields width so
+   the card never collapses to a sliver with one-character-per-line text — and below the
+   narrow logical width the layout switches to a single column (`.appframe.narrow`, R13),
+   so it is never squeezed (controller review-7). Tight inter-column gap at any size. */
+.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 580px) 24px minmax(320px, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
 .shell.closed { grid-template-columns: minmax(0, 1fr) 24px 0; }
 .shell > .card { align-self: center; }
 .shell > .drawer { align-self: center; }
@@ -213,19 +220,26 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* R13: narrow single-column — one shared margin, one column width, aligned edges,
    consistent gaps, no drawer, ONE scroll container (the shell). The deck and the card
    are full-width siblings with the same horizontal padding, so nothing is misaligned
-   or overlapping. Applies whether "open" or "closed" (the card always shows here). */
-@media (max-width: 720px) {
-  .shell { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; overflow-x: hidden; align-items: stretch; }
-  .shell > .deck { height: auto; width: 100%; padding: 0; overflow: visible; justify-content: flex-start; }
-  .shell > .deck .deck-svg, .shell > .deck .vu-panel { flex: none; } /* single column scrolls; keep natural size */
-  .shell > .drawer { display: none; }
-  .shell > .card { width: 100%; height: auto; max-height: none; align-self: stretch; position: static;
-    transform: none !important; opacity: 1 !important; visibility: visible !important; transition: none; }
-  /* The deck's own "Now playing" card duplicates the playlist panel's header in the
-     single column, so hide it here (the deck keeps VU + turntable). */
-  .shell > .deck .np-card { display: none; }
-  .shell > .deck { gap: 8px; }
-}
+   or overlapping. Applies whether "open" or "closed" (the card always shows here).
+
+   Triggered by the `.appframe.narrow` class (App.tsx sets it from the LOGICAL width =
+   window / applied scale), NOT a `@media (max-width)` query — CSS `zoom` does not change
+   the media viewport, so a high USER zoom shrinks the logical layout below this breakpoint
+   while the physical width is still wide; keying off the class makes the single column
+   trigger correctly under zoom (controller review-7). */
+/* Bound the single-column scroll container to the frame's LOGICAL height (`--frameh`,
+   minus the title bar) so its content scrolls INSIDE it. `flex:1` alone does not reliably
+   constrain a scroll container under CSS `zoom` (Chromium quirk), so the tall playlist
+   would otherwise overflow the frame and be clipped (unreachable) at high zoom (review-7). */
+.appframe.narrow .shell { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; overflow-x: hidden; align-items: stretch; max-height: calc(var(--frameh, 720px) - 44px); }
+.appframe.narrow .shell > .deck { height: auto; width: 100%; padding: 0; overflow: visible; justify-content: flex-start; gap: 8px; }
+.appframe.narrow .shell > .deck .deck-svg, .appframe.narrow .shell > .deck .vu-panel { flex: none; } /* single column scrolls; keep natural size */
+.appframe.narrow .shell > .drawer { display: none; }
+.appframe.narrow .shell > .card { width: 100%; height: auto; max-height: none; align-self: stretch; position: static;
+  transform: none !important; opacity: 1 !important; visibility: visible !important; transition: none; }
+/* The deck's own "Now playing" card duplicates the playlist panel's header in the single
+   column, so hide it here (the deck keeps VU + turntable). */
+.appframe.narrow .shell > .deck .np-card { display: none; }
 
 /* Window resize grips for the frameless window (bug: cannot resize). Transparent,
    thin, along the window edges/corners; they hand off to the OS resize loop. */

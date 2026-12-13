@@ -20,6 +20,33 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-14 - R22 review-7: high user zoom collapsed the playlist card to a one-char-per-line sliver
+- **Symptom (controller review-7):** at a high USER zoom (Ctrl+ to 1.25 / 1.5) the playlist card
+  collapsed to a narrow sliver — "Nothing playing" and every track title wrapped one character per
+  line ("0 1 C ò L ả …") — and at 1.5 the card was cut off the right window edge.
+- **Root cause:** the review-6 grid `minmax(0,580px) 24px minmax(0,1fr)` let the deck column keep its
+  580 px while the `1fr` card was starved toward 0 when space was tight. The user zoom (CSS `zoom` on
+  the root) composes with the auto-fit scale, so a high zoom SHRINKS the logical layout width — but the
+  single-column breakpoint was a `@media (max-width: 720px)` query, and CSS `zoom` does NOT change the
+  media viewport, so the physical width was still "wide" and the two-column layout stayed, squeezing the
+  card.
+- **Fix:** (1) the card now has a real MINIMUM — grid `minmax(0,580px) 24px minmax(320px,1fr)` — so the
+  deck yields width and the card never collapses. (2) the single-column switch is driven by a
+  `.appframe.narrow` class that App.tsx sets from the LOGICAL width (`window.innerWidth / applied`),
+  not a media query, so it triggers correctly under zoom. (3) the single-column scroll container is
+  bounded by `--frameh` (CSS `zoom` + flex-height is unreliable), and the frame is clamped to `--frameh`.
+- **Alternatives considered:** a container query (not yet reliable for this with the fixed deck);
+  scaling the user zoom down when narrow (fights the user's intent — single column is the right answer).
+- **Strengths:** no sliver / per-character wrap at any zoom; clean single column when cramped; the
+  R-catalog now asserts no per-char word break, a card minimum / full-width, ≤ 2 visible title lines and
+  no overflow at zoom 0.8/1/1.25/1.5 × every size (so this can't regress).
+- **Weaknesses / trade-offs:** the single-column breakpoint is a fixed logical width (720); CSS `zoom`
+  still leaves a few px of sub-pixel height rounding, so the vertical-overflow check allows a small slack
+  (the real "header clipped at top" symptom is caught precisely by the control-hit-test checks).
+- **Lessons:** when CSS `zoom` drives the layout, breakpoints must key off the LOGICAL size (JS class),
+  never a `@media` query; and a flexible column must always pair a minimum with a layout that yields.
+- **Evidence:** `responsive.spec.ts` zoom×size sweep 3/3 + real-app `ux.spec.ts`; `docs/benchmarks/img/zoom-{1.25,1.5}.png`.
+
 ## 2026-12-14 - Flaky gate test: lyra-engine `coalesced_reloads_flush_and_reprime_once` (timing-racy)
 - **Symptom:** a single `cargo test --workspace` run failed with
   `test result: FAILED. 54 passed; 1 failed` in the `lyra-engine` lib tests; the failing test is

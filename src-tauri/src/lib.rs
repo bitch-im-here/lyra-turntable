@@ -23,6 +23,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 // Native playback engine surface (P4): engine control + events, device
 // enumeration, app settings, and the playlist/tag/artwork command stubs.
 mod engine;
+mod eq;
 mod library;
 mod settings;
 mod volume;
@@ -243,6 +244,9 @@ pub fn run() {
             // app settings
             settings::settings_get,
             settings::settings_set,
+            // equalizer (ADR-018)
+            eq::eq_get,
+            eq::eq_set,
             // playlist / tag / artwork (P4.2 wiring pending)
             library::playlists_list,
             library::playlists_create,

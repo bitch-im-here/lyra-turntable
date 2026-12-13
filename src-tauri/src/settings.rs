@@ -40,6 +40,9 @@ pub struct AppSettings {
     /// user has since edited. Stays `false` when no foobar2000 profile was present,
     /// so a later foobar2000 install can still be imported once.
     pub foobar_migrated: bool,
+    /// Equalizer configuration (ADR-018). Defaults to disabled/flat, so an existing
+    /// settings file without this block loads as bit-perfect (no EQ).
+    pub eq: crate::eq::EqSettings,
 }
 
 impl Default for AppSettings {
@@ -50,6 +53,7 @@ impl Default for AppSettings {
             mode: "exclusive".into(),
             dsd_mode: "auto".into(),
             foobar_migrated: false,
+            eq: crate::eq::EqSettings::default(),
         }
     }
 }
@@ -59,7 +63,7 @@ impl AppSettings {
     /// never taps or runs offline, so those fields stay `None`.
     #[must_use]
     pub fn to_engine_config(&self) -> EngineConfig {
-        engine_config(&self.device_id, &self.mode, &self.dsd_mode)
+        EngineConfig { eq: self.eq.to_core(), ..engine_config(&self.device_id, &self.mode, &self.dsd_mode) }
     }
 }
 
@@ -142,8 +146,7 @@ mod tests {
 
     #[test]
     fn migrated_flag_round_trips() {
-        let mut s = AppSettings::default();
-        s.foobar_migrated = true;
+        let s = AppSettings { foobar_migrated: true, ..AppSettings::default() };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"foobarMigrated\":true"));
         let back: AppSettings = serde_json::from_str(&json).unwrap();

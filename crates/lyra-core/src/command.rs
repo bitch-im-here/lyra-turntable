@@ -1,5 +1,6 @@
 //! Commands the UI/backend sends to the engine.
 
+use crate::crossfeed::CrossfeedConfig;
 use crate::eq::EqConfig;
 use crate::track::TrackRef;
 
@@ -32,4 +33,13 @@ pub enum EngineCommand {
     /// filter bank and (if a track is loaded) re-emits [`crate::EngineEvent::Format`]
     /// so the badge reflects the new bit-perfect / processed state at once.
     SetEq(EqConfig),
+    /// Replace the crossfeed configuration (ADR-020). Applied live, like `SetEq`:
+    /// the worker rebuilds its DSP stage and re-emits the format / signal-path so the
+    /// badge flips green↔amber at once.
+    SetCrossfeed(CrossfeedConfig),
+    /// Set the **digital** ReplayGain gain in dB applied in the DSP stage (ADR-021).
+    /// `0.0` means no digital gain (unity / device-volume path, which the app
+    /// realizes through the endpoint volume so the samples stay bit-perfect). A
+    /// non-zero value marks the path processed. Applied live.
+    SetGain(f64),
 }

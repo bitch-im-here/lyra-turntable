@@ -164,8 +164,13 @@ pub struct LoudnessResult {
     pub true_peak_dbtp: f64,
     /// Sample peak in dBFS.
     pub sample_peak_dbfs: f64,
+    /// Sample peak, linear (1.0 = full scale) — the ReplayGain track/album peak.
+    pub sample_peak_linear: f64,
     /// Samples at or above digital full scale.
     pub clipped_samples: u64,
+    /// The 400 ms gating-block mean powers, for merging tracks into an **album**
+    /// loudness (ReplayGain album gain). Combine with [`integrated_from_blocks`].
+    pub block_powers: Vec<f64>,
 }
 
 impl Loudness {
@@ -232,47 +237,65 @@ impl Loudness {
         self.acc_n = 0;
     }
 
-    /// Finalise. Computes the doubly-gated integrated loudness over 400 ms blocks
-    /// (four overlapping 100 ms sub-blocks, 75 % overlap).
+    /// The 400 ms gating-block mean powers (four consecutive 100 ms sub-blocks, 75 %
+    /// overlap). Exposed so several tracks' blocks can be merged into one **album**
+    /// loudness for ReplayGain album gain; feed the concatenation to
+    /// [`integrated_from_blocks`].
     #[must_use]
-    pub fn finish(&self) -> LoudnessResult {
-        // 400 ms blocks = 4 consecutive sub-blocks, stepping by one sub-block.
+    pub fn block_powers(&self) -> Vec<f64> {
         let subs = &self.sub_power;
         let mut block_power = Vec::new();
         if subs.len() >= 4 {
             for i in 0..=subs.len() - 4 {
-                let p = (subs[i] + subs[i + 1] + subs[i + 2] + subs[i + 3]) / 4.0;
-                block_power.push(p);
+                block_power.push((subs[i] + subs[i + 1] + subs[i + 2] + subs[i + 3]) / 4.0);
             }
         } else if !subs.is_empty() {
             // Short clip: one block from whatever we have.
             block_power.push(subs.iter().sum::<f64>() / subs.len() as f64);
         }
+        block_power
+    }
 
-        let loud = |p: f64| -0.691 + 10.0 * p.max(1e-12).log10();
-        // Absolute gate at −70 LUFS.
-        let gated1: Vec<f64> = block_power.iter().cloned().filter(|&p| loud(p) >= -70.0).collect();
-        let integrated = if gated1.is_empty() {
-            None
-        } else {
-            let mean1 = gated1.iter().sum::<f64>() / gated1.len() as f64;
-            let rel = loud(mean1) - 10.0; // relative gate −10 LU
-            let gated2: Vec<f64> = gated1.into_iter().filter(|&p| loud(p) >= rel).collect();
-            if gated2.is_empty() {
-                None
-            } else {
-                let mean2 = gated2.iter().sum::<f64>() / gated2.len() as f64;
-                Some(loud(mean2))
-            }
-        };
-
+    /// Finalise. Computes the doubly-gated integrated loudness over 400 ms blocks
+    /// (four overlapping 100 ms sub-blocks, 75 % overlap).
+    #[must_use]
+    pub fn finish(&self) -> LoudnessResult {
+        let block_power = self.block_powers();
+        let integrated = integrated_from_blocks(&block_power);
         let tp = self.tp.iter().map(|t| t.peak).fold(0.0f64, f64::max);
         LoudnessResult {
             integrated_lufs: integrated,
             true_peak_dbtp: lin_to_db(tp),
             sample_peak_dbfs: lin_to_db(self.sample_peak),
+            sample_peak_linear: self.sample_peak,
             clipped_samples: self.clipped,
+            block_powers: block_power,
         }
+    }
+}
+
+/// The BS.1770 block-power → loudness map (`−0.691 + 10·log10(p)`).
+fn block_loudness(p: f64) -> f64 {
+    -0.691 + 10.0 * p.max(1e-12).log10()
+}
+
+/// The doubly-gated integrated loudness (LUFS) for a set of 400 ms block mean
+/// powers — the absolute −70 LUFS gate, then the −10 LU relative gate. Shared by a
+/// single track's [`Loudness::finish`] and by album aggregation over the merged
+/// blocks of every track. Returns `None` when nothing survives the gate (silence).
+#[must_use]
+pub fn integrated_from_blocks(block_power: &[f64]) -> Option<f64> {
+    let gated1: Vec<f64> = block_power.iter().copied().filter(|&p| block_loudness(p) >= -70.0).collect();
+    if gated1.is_empty() {
+        return None;
+    }
+    let mean1 = gated1.iter().sum::<f64>() / gated1.len() as f64;
+    let rel = block_loudness(mean1) - 10.0; // relative gate −10 LU
+    let gated2: Vec<f64> = gated1.into_iter().filter(|&p| block_loudness(p) >= rel).collect();
+    if gated2.is_empty() {
+        None
+    } else {
+        Some(block_loudness(gated2.iter().sum::<f64>() / gated2.len() as f64))
     }
 }
 

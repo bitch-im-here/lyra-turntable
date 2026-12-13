@@ -1263,7 +1263,7 @@ fn open_primes_ring_to_cushion_before_first_drain() {
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded::<WorkerCmd>();
     let join = std::thread::Builder::new()
         .name("prime-probe-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, lyra_core::EqConfig::default()))
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
         .unwrap();
 
     // Load only — deliberately no Resume — so the sole thing that can fill the ring
@@ -1388,7 +1388,7 @@ fn draining_prime_worker() -> (
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("draining-prime-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, lyra_core::EqConfig::default()))
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
         .unwrap();
     (wcmd_tx, join, pushed, played, flushes)
 }
@@ -1668,7 +1668,7 @@ fn seek_past_eof_advances_to_next_track_in_one_reprime() {
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("eof-seek-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, lyra_core::EqConfig::default()))
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
         .unwrap();
 
     let cushion = SPEC.rate as u64 * 250 / 1000;
@@ -1812,7 +1812,7 @@ fn stat_worker() -> (
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("stat-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, lyra_core::EqConfig::default()))
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
         .unwrap();
     (wcmd_tx, wevt_rx, join, ctl)
 }
@@ -1957,6 +1957,13 @@ impl AudioSink for RecordingSink {
 /// playing one track to its end; return the `Opened.bit_perfect` flag and the full
 /// recorded device byte stream.
 fn eq_run_once(eq: lyra_core::EqConfig, total: u64) -> (bool, Vec<u8>) {
+    dsp_run_once(crate::dsp::DspConfig { eq, ..Default::default() }, total)
+}
+
+/// Run a worker over a finite [`MockSource`] (SPEC, 16/48) with the given DSP config,
+/// playing one track to its end; return the `Opened.bit_perfect` flag and the full
+/// recorded device byte stream.
+fn dsp_run_once(dsp: crate::dsp::DspConfig, total: u64) -> (bool, Vec<u8>) {
     use crate::worker::{self, WorkerCmd, WorkerEvt};
 
     let recorder = Arc::new(Mutex::new(Vec::new()));
@@ -1984,7 +1991,7 @@ fn eq_run_once(eq: lyra_core::EqConfig, total: u64) -> (bool, Vec<u8>) {
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("eq-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, eq))
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, dsp))
         .unwrap();
 
     wcmd_tx.send(WorkerCmd::Load(tref("a.flac", None))).unwrap();
@@ -2052,6 +2059,117 @@ fn eq_on_boost_alters_samples() {
     assert!(max > 50, "a 10 dB boost should alter samples well beyond dither, got {max}");
 }
 
+/// Crossfeed off: the device output is byte-for-byte identical to the source
+/// (bit-perfect), exactly like EQ off.
+#[test]
+fn crossfeed_off_is_byte_identical() {
+    const TOTAL: u64 = 20_000;
+    let dsp = crate::dsp::DspConfig {
+        crossfeed: lyra_core::CrossfeedConfig::default(), // disabled
+        ..Default::default()
+    };
+    let (bit_perfect, bytes) = dsp_run_once(dsp, TOTAL);
+    assert!(bit_perfect, "crossfeed off must stay bit-perfect");
+    assert_eq!(bytes, pattern_bytes(SPEC, 0, TOTAL), "crossfeed off must be byte-identical");
+}
+
+/// Crossfeed on: processed (not bit-perfect), and the samples are altered (the
+/// pattern is not centred, so the cross-channel blend changes it beyond dither).
+#[test]
+fn crossfeed_on_is_processed_and_alters_samples() {
+    const TOTAL: u64 = 20_000;
+    let dsp = crate::dsp::DspConfig {
+        crossfeed: lyra_core::CrossfeedConfig {
+            enabled: true,
+            preset: lyra_core::CrossfeedPreset::Strong,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (bit_perfect, bytes) = dsp_run_once(dsp, TOTAL);
+    assert!(!bit_perfect, "crossfeed on must report processed");
+    assert_ne!(bytes, pattern_bytes(SPEC, 0, TOTAL), "crossfeed must alter the samples");
+}
+
+/// Digital ReplayGain gain off (0 dB): byte-identical and bit-perfect.
+#[test]
+fn gain_zero_is_byte_identical() {
+    const TOTAL: u64 = 20_000;
+    let (bit_perfect, bytes) = dsp_run_once(crate::dsp::DspConfig { gain_db: 0.0, ..Default::default() }, TOTAL);
+    assert!(bit_perfect, "0 dB gain stays bit-perfect");
+    assert_eq!(bytes, pattern_bytes(SPEC, 0, TOTAL));
+}
+
+/// Digital ReplayGain gain on: processed, and a −6 dB gain roughly halves the
+/// sample magnitudes.
+#[test]
+fn digital_gain_attenuates_and_is_processed() {
+    const TOTAL: u64 = 20_000;
+    let (bit_perfect, bytes) = dsp_run_once(crate::dsp::DspConfig { gain_db: -6.0206, ..Default::default() }, TOTAL);
+    assert!(!bit_perfect, "a non-zero digital gain marks the path processed");
+    let got = s16_samples(&bytes);
+    let want = s16_samples(&pattern_bytes(SPEC, 0, TOTAL));
+    // Compare peak magnitudes: the gained peak should be ~half the original.
+    let peak_got = got.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0);
+    let peak_want = want.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0);
+    assert!(peak_want > 0);
+    let ratio = peak_got as f64 / peak_want as f64;
+    assert!((ratio - 0.5).abs() < 0.05, "−6 dB should roughly halve the peak, ratio {ratio}");
+}
+
+/// A live `SetCrossfeed` toggle re-emits Format with the new bit-perfect state (badge
+/// flips green↔amber), with no track reload — same contract as `SetEq`.
+#[test]
+fn set_crossfeed_live_emits_format_changed() {
+    use crate::worker::{self, WorkerCmd, WorkerEvt};
+
+    let played = Arc::new(AtomicU64::new(0));
+    let played_c = played.clone();
+    let sink: crate::sink::SinkFactory = Box::new(move |spec: &StreamSpec| {
+        let bpf = match spec {
+            StreamSpec::Pcm(p) => p.bytes_per_frame(),
+            StreamSpec::Dsd(_) => 1,
+        };
+        Ok(Box::new(RecordingSink {
+            spec: *spec,
+            bpf,
+            played: played_c.clone(),
+            rec: Arc::new(Mutex::new(Vec::new())),
+            bit_perfect: true,
+        }) as Box<dyn AudioSink>)
+    });
+    let opens = Arc::new(AtomicUsize::new(0));
+    let source: Box<dyn Source> =
+        Box::new(MockSource { table: HashMap::new(), default_total: None, opens });
+
+    let (wevt_tx, wevt_rx) = crossbeam_channel::unbounded::<WorkerEvt>();
+    let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
+    let join = std::thread::Builder::new()
+        .name("cf-live-worker".into())
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
+        .unwrap();
+
+    wcmd_tx.send(WorkerCmd::Load(tref("a.flac", None))).unwrap();
+    wcmd_tx.send(WorkerCmd::Resume).unwrap();
+    assert!(wait_until(Duration::from_secs(3), || {
+        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::Opened { bit_perfect: true, .. }))
+    }), "expected initial bit-perfect Opened");
+
+    let on = lyra_core::CrossfeedConfig { enabled: true, ..Default::default() };
+    wcmd_tx.send(WorkerCmd::SetCrossfeed(on)).unwrap();
+    assert!(wait_until(Duration::from_secs(3), || {
+        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::FormatChanged { bit_perfect: false, .. }))
+    }), "enabling crossfeed must re-emit Format as processed");
+
+    wcmd_tx.send(WorkerCmd::SetCrossfeed(lyra_core::CrossfeedConfig::default())).unwrap();
+    assert!(wait_until(Duration::from_secs(3), || {
+        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::FormatChanged { bit_perfect: true, .. }))
+    }), "disabling crossfeed must re-emit Format as bit-perfect");
+
+    wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
+    join.join().unwrap();
+}
+
 /// A live `SetEq` toggle on a loaded PCM track re-emits Format with the new
 /// bit-perfect state, with no track reload — the badge flips green↔amber live.
 #[test]
@@ -2082,7 +2200,7 @@ fn set_eq_live_emits_format_changed() {
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("eq-live-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, lyra_core::EqConfig::default()))
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
         .unwrap();
 
     wcmd_tx.send(WorkerCmd::Load(tref("a.flac", None))).unwrap();

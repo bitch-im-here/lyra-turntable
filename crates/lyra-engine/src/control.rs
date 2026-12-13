@@ -106,6 +106,12 @@ impl Control {
             EngineCommand::SetEq(cfg) => {
                 self.worker_tx.send(WorkerCmd::SetEq(cfg)).ok();
             }
+            EngineCommand::SetCrossfeed(cfg) => {
+                self.worker_tx.send(WorkerCmd::SetCrossfeed(cfg)).ok();
+            }
+            EngineCommand::SetGain(db) => {
+                self.worker_tx.send(WorkerCmd::SetGain(db)).ok();
+            }
             EngineCommand::Next => self.skip(1),
             EngineCommand::Prev => self.skip(-1),
             EngineCommand::PlayAt(i) => {

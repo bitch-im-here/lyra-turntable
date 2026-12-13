@@ -39,6 +39,7 @@
 mod clock;
 mod config;
 mod control;
+mod dsp;
 mod engine;
 mod handle;
 mod routing;

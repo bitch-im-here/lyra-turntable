@@ -76,6 +76,14 @@ pub struct AppSettings {
     /// Whether the stereo VU meters show in the deck column (feat-ui-002). Default
     /// on; metering only reads samples, so the bit-perfect path is untouched.
     pub vu_meters: bool,
+    /// ReplayGain configuration (ADR-021). Defaults to Off (bit-perfect). The gain
+    /// is applied per track by the webview (device volume or a digital `SetGain`),
+    /// so this block only stores the mode + preamps.
+    pub replaygain: crate::replaygain::RgSettings,
+    /// Per-output crossfeed configuration (ADR-020), keyed by endpoint id. A missing
+    /// entry means off (Natural pre-selected). Shares the per-device store idea with
+    /// `dsd_devices`.
+    pub crossfeed_devices: BTreeMap<String, crate::crossfeed::CrossfeedSettings>,
 }
 
 impl Default for AppSettings {
@@ -90,6 +98,8 @@ impl Default for AppSettings {
             eq: crate::eq::EqSettings::default(),
             dsd_devices: BTreeMap::new(),
             vu_meters: true,
+            replaygain: crate::replaygain::RgSettings::default(),
+            crossfeed_devices: BTreeMap::new(),
         }
     }
 }
@@ -102,10 +112,20 @@ impl AppSettings {
         let (force_dop, force_pcm) = self.dsd_flags();
         EngineConfig {
             eq: self.eq.to_core(),
+            crossfeed: self.active_crossfeed().to_core(),
+            // ReplayGain gain is applied per track by the webview (device volume or a
+            // live SetGain), so the engine starts at unity.
+            gain_db: 0.0,
             force_dop,
             force_pcm,
             ..engine_config(&self.device_id, &self.mode, &self.dsd_mode)
         }
+    }
+
+    /// The crossfeed settings for the active output (empty / missing = off).
+    #[must_use]
+    pub fn active_crossfeed(&self) -> crate::crossfeed::CrossfeedSettings {
+        self.crossfeed_devices.get(&self.device_id).cloned().unwrap_or_default()
     }
 
     /// Resolve `(force_dop, force_pcm)` for the selected device from its per-device

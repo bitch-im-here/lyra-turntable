@@ -22,13 +22,17 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
 // Native playback engine surface (P4): engine control + events, device
 // enumeration, app settings, and the playlist/tag/artwork command stubs.
+mod albums;
+mod crossfeed;
 mod devicewatch;
 mod dsd_test;
 mod engine;
 mod eq;
 mod library;
 mod quality;
+mod replaygain;
 mod settings;
+mod signalpath;
 mod volume;
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -270,6 +274,8 @@ pub fn run() {
         .manage(engine::EngineState::default())
         .manage(library::LibraryState::default())
         .manage(quality::QualityState::default())
+        .manage(replaygain::ReplayGainState::default())
+        .manage(albums::AlbumsState::default())
         .invoke_handler(tauri::generate_handler![
             // foobar2000 backend (unchanged)
             fb_add,
@@ -312,6 +318,26 @@ pub fn run() {
             quality::quality_scan_library,
             quality::quality_cancel,
             quality::quality_scanning,
+            // crossfeed (ADR-020)
+            crossfeed::crossfeed_get,
+            crossfeed::crossfeed_set,
+            // ReplayGain (ADR-021)
+            replaygain::replaygain_get,
+            replaygain::replaygain_set,
+            replaygain::replaygain_resolve,
+            replaygain::replaygain_apply,
+            replaygain::replaygain_scan,
+            replaygain::replaygain_cancel,
+            replaygain::replaygain_scanning,
+            replaygain::replaygain_write_tags,
+            // signal path (ADR-022)
+            signalpath::signal_path_get,
+            // album library (ADR-023)
+            albums::albums_build,
+            albums::albums_query,
+            albums::albums_facets,
+            albums::albums_detail,
+            albums::album_cover,
         ])
         .setup(|app| {
             // Under the real-app test harness (LYRA_E2E=1) skip the HKCU "Open with"

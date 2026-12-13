@@ -32,11 +32,14 @@ mod decode;
 mod dynamics;
 mod fft;
 mod loudness;
+mod replaygain;
 mod sample;
 mod spectral;
 mod verdict;
 
 pub use cache::AnalysisCache;
+pub use loudness::integrated_from_blocks;
+pub use replaygain::{album_values, measure_loudness, TrackLoudness};
 pub use spectral::{AvgSpectrum, LossyFingerprint, Spectrogram};
 pub use verdict::Verdict;
 

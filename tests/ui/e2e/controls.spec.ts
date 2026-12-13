@@ -40,8 +40,10 @@ test.describe("Lyra Turntable UI — browser e2e (mocked IPC)", () => {
     await expect(page.getByRole("menu")).toBeVisible();
     const menuText = (await page.getByRole("menu").textContent()) ?? "";
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Settings" }).click();
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    // menu-001: Settings is a right panel; the title-bar ⚙ and the menu entry share
+    // the "Settings" name, so open via the first.
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
     const bodyText = (await page.locator("body").textContent()) ?? "";
     const offenders = [...(menuText + bodyText)].filter((ch) => VIET.test(ch));
     expect(offenders, `Vietnamese chars: ${JSON.stringify(offenders)}`).toEqual([]);
@@ -50,8 +52,8 @@ test.describe("Lyra Turntable UI — browser e2e (mocked IPC)", () => {
 
   test("Settings dropdowns open and persist (fix #2)", async ({ page }) => {
     await load(page);
-    await page.getByRole("button", { name: "Settings" }).click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    const dialog = page.getByRole("region", { name: "Settings" });
     // Mode dropdown: open, list, pick 'shared'
     const modeField = dialog.locator("fieldset", { hasText: "Mode" });
     await modeField.getByRole("button").click();
@@ -59,6 +61,8 @@ test.describe("Lyra Turntable UI — browser e2e (mocked IPC)", () => {
     await expect(page.getByRole("option")).toHaveCount(3);
     await shot(page, "03-mode-dropdown-open");
     await page.getByRole("option", { name: "WASAPI shared (not bit-perfect)" }).click();
+    // menu-001 (R14): changes are pending until Apply; persist then assert.
+    await dialog.getByRole("button", { name: "Apply" }).click();
     await expect.poll(async () => {
       const calls = await ipc(page);
       return calls.filter((c) => c.cmd === "settings_set").at(-1)?.args.settings;
@@ -72,11 +76,14 @@ test.describe("Lyra Turntable UI — browser e2e (mocked IPC)", () => {
 
   test("backend radio switches and persists", async ({ page }) => {
     await load(page);
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    const dialog = page.getByRole("region", { name: "Settings" });
     // The legacy foobar2000 radio lives inside a collapsed <details> (Advanced /
     // Legacy). Expand it first — a real browser hides collapsed <details> content.
     await page.locator("summary", { hasText: "Advanced / Legacy" }).click();
     await page.getByRole("radio", { name: /foobar2000 \(requires foobar2000\)/ }).check();
+    // menu-001 (R14): persist via Apply, then assert.
+    await dialog.getByRole("button", { name: "Apply" }).click();
     await expect.poll(async () => (await ipc(page)).filter((c) => c.cmd === "settings_set").at(-1)?.args.settings)
       .toMatchObject({ backend: "foobar" });
   });

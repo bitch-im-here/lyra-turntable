@@ -123,15 +123,20 @@ const lastCmdArg = (cmd: string) => {
 // Open Settings and switch the backend radio to native; returns once the UI shows
 // the native backend as connected.
 async function switchToNative() {
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  const dialog = await screen.findByRole("dialog", { name: "Settings" });
-  expect(dialog).toBeTruthy();
+  // menu-001: Settings is a right panel now; the title-bar ⚙ and the menu entry are
+  // both named "Settings", so open via the first. The backend is pending until Apply.
+  fireEvent.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+  await screen.findByRole("region", { name: "Settings" });
   const nativeRadio = screen.getByRole("radio", { name: /Lyra \(bit-perfect\)/ });
   await act(async () => {
     fireEvent.click(nativeRadio);
   });
-  // close the panel
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  // Apply persists via settings_set and switches the live backend (R14).
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  });
+  // back to the playlist view
+  fireEvent.click(screen.getByRole("button", { name: /Playlists/ }));
 }
 
 describe("P4.6 app UI smoke (native backend, mocked engine)", () => {
@@ -146,9 +151,9 @@ describe("P4.6 app UI smoke (native backend, mocked engine)", () => {
     render(<App />);
     // let the mount effects (settings_get, take_pending) flush
     await waitFor(() => expect(calledWith("settings_get").length).toBeGreaterThan(0));
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const dialog = await screen.findByRole("dialog", { name: "Settings" });
-    expect(dialog).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+    const panel = await screen.findByRole("region", { name: "Settings" });
+    expect(panel).toBeTruthy();
     // the backend radios are present
     expect(screen.getByRole("radio", { name: /foobar2000/ })).toBeTruthy();
     expect(screen.getByRole("radio", { name: /Lyra \(bit-perfect\)/ })).toBeTruthy();

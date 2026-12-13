@@ -142,27 +142,37 @@ test.describe("feat-ui-002 screens", () => {
   // delivery section is already device-scoped on open.
   test("DSD device settings — per-device radios", async ({ page }) => {
     await load(page);
-    await page.getByRole("button", { name: "Settings" }).click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    const dialog = page.getByRole("region", { name: "Settings" });
     await expect(dialog.getByText(/Remembered for this device/)).toBeVisible();
     await expect(page.getByRole("radio", { name: /Convert to PCM/ })).toBeChecked();
     await expect(page.getByText(/needs test first/)).toBeVisible();
-    // geometry guards: radios are normal-sized (not full-width 38px boxes), the
-    // modal is within the window, and the delivery badges are not clipped.
+    // menu-001: Settings is a scrolling right panel now; bring the delivery badges
+    // into view before the geometry guards.
+    await page.locator(".dsd-badges").scrollIntoViewIfNeeded();
+    // geometry guards: radios are normal-sized (not full-width 38px boxes), and the
+    // delivery badges sit within the panel (not clipped past its right/bottom edge).
     const dsd = await page.evaluate(() => {
       const radios = [...document.querySelectorAll(".dsd-opt input[type=radio]")].map((r) => r.getBoundingClientRect().width);
       const chips = [...document.querySelectorAll(".dsd-chip")].map((c) => c.getBoundingClientRect());
-      const modal = document.querySelector(".dialog.wide")!.getBoundingClientRect();
-      return { maxRadio: Math.max(...radios), chipsBottom: Math.max(...chips.map((c) => c.bottom)), modalBottom: modal.bottom, H: window.innerHeight };
+      const panel = document.querySelector(".set-panel")!.getBoundingClientRect();
+      return {
+        maxRadio: Math.max(...radios),
+        chipsBottom: Math.max(...chips.map((c) => c.bottom)),
+        chipsRight: Math.max(...chips.map((c) => c.right)),
+        panelBottom: panel.bottom,
+        panelRight: panel.right,
+      };
     });
     expect(dsd.maxRadio, "radios must be ≤20px, not stretched").toBeLessThanOrEqual(20);
-    expect(dsd.chipsBottom, "delivery badges must sit within the modal (not clipped)").toBeLessThanOrEqual(dsd.modalBottom + 1);
+    expect(dsd.chipsRight, "delivery badges must sit within the panel (not clipped sideways)").toBeLessThanOrEqual(dsd.panelRight + 1);
+    expect(dsd.chipsBottom, "delivery badges must sit within the panel (not clipped)").toBeLessThanOrEqual(dsd.panelBottom + 1);
     await page.screenshot({ path: `${SHOTS}/dsd-settings-impl.png` });
   });
 
   test("DSD Test DoP flow — safe test dialog", async ({ page }) => {
     await load(page);
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Settings" }).first().click();
     await page.getByRole("button", { name: /Test DoP/ }).click();
     await expect(page.getByRole("dialog", { name: /Test DoP on this device/ })).toBeVisible();
     await expect(page.getByText(/Volume held low/)).toBeVisible();

@@ -149,6 +149,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .shell > .card { align-self: center; }
 .shell > .drawer { align-self: center; }
 
+/* Wide + open: cap the content and centre it so the deck and card stay a tight
+   group with balanced breathing room, instead of the deck floating in a big empty
+   gap with the card pinned to the far right (the "no large empty areas" rule). Only
+   affects windows >= 1400 px, so the default/1280 layout is unchanged. */
+@media (min-width: 1400px) {
+  .shell:not(.closed) { grid-template-columns: minmax(0, 680px) 24px clamp(320px, 28vw, 400px); justify-content: center; }
+}
+
 /* Narrow + open: stack the card below the deck instead of overlapping or clipping.
    The whole shell scrolls vertically; it never scrolls sideways. */
 @media (max-width: 720px) {

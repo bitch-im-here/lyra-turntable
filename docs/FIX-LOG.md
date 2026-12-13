@@ -20,6 +20,26 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - fix-ux-001 exploratory find: large empty area in the maximized/wide window
+- **Symptom:** found during the exploratory session — at 1920×1080 (maximized) with the playlist
+  open, the deck floated left-of-centre while the playlist card was pinned to the far right, leaving
+  a large empty gap between them (breaks CLAUDE.md's "no large empty areas" design rule).
+- **Root cause:** the fluid grid let the deck column grow unbounded (`1fr`), so on a wide window the
+  deck's fixed-max content sat in a huge column with the card pinned to the right edge.
+- **Fix:** `styles.css` adds a `@media (min-width: 1400px)` rule that caps the deck column
+  (`minmax(0,680px)`) and the card, and centres the grid (`justify-content: center`), so the deck +
+  card stay a tight group with balanced breathing room. Only applies ≥ 1400 px, so the verified
+  default/1280 layouts are unchanged.
+- **Alternatives considered:** a global `max-width` + `margin:auto` (still left a big in-column gap);
+  filling the gap with more content (none to add that belongs there).
+- **Strengths:** the wide/maximized window now reads as a centred player, not a broken layout;
+  default untouched.
+- **Weaknesses / trade-offs:** at very large widths the balanced outer margins are transparent
+  desktop — intentional breathing room for a floating player, but worth Hoai's eye in design review.
+- **Lessons:** test the maximized/large end of the size matrix, not just narrow — "empty space" bugs
+  live there.
+- **Evidence:** `responsive.spec.ts` (1440/1920 still pass the checks), `docs/benchmarks/img/main-1920x1080.png`.
+
 ## 2026-12-13 - fix-ux-001 #5: engine crashed with a raw endpoint id when the saved device was gone
 - **Symptom:** after switching to the Lyra engine (the Walkman had just been unplugged) a toast
   read "Cannot play: device error: no Render endpoint with id {0.0.0.00000000}.{f9acaf4a…". A raw

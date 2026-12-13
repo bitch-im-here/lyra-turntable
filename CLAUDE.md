@@ -115,6 +115,23 @@ Every audio test or re-measurement produces a **benchmark table per format** plu
 - Save raw data in `target/cc-runs/<id>/` and the table in `docs/benchmarks/<date>-<topic>.md`
   with screenshots in `docs/benchmarks/img/`.
 
+### Release gate (no gate = no installer) — Hoai, 2026-12-13
+An installer (`npm run tauri build`) is built and handed to Hoai **only when every gate below is
+green**, and the report must show each gate's result. Build the installer **last**, after all gates pass.
+
+| Gate | How | Must be |
+|---|---|---|
+| Rust | `cargo test` (workspace) + `cargo check` | all pass |
+| Component | `npm run test:ui` | all pass |
+| Smoke | `npm run test:ui:smoke` (+ real-window smoke when available) | all pass |
+| Stress | the e2e stress spec (`npm run test:e2e`) | all pass |
+| Real-app suite | `npm run test:responsive` **and** `npm run test:real-app` (size/zoom matrix, real drags, device unplug/replug) | all pass |
+| Exploratory | a full exploratory session (`lyra-user-test` + `exploratory-test`) | **0 open Critical/High bugs** |
+
+Any gate not green (including an exploratory session that can't be completed, e.g. no desktop
+session for the real-app layer) means **no installer** — record the blocked gate in the report and
+stop before building. Medium/Low bugs are fixed where reasonable and the rest listed in `docs/BACKLOG-polish.md`.
+
 ### Docs and GitHub after every tested update
 Once an update has passed its tests: update the docs (README, CHANGELOG, `docs/BACKLOG-polish.md`,
 the plan folder `learning_code/lyra-engine` LOG/STATUS/DECISIONS as relevant) and commit.

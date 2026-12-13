@@ -33,6 +33,9 @@ export type PlayerBackend = {
   deletePlaylist?: (id: string) => Promise<void>;
   // Last playback error with a counter so the same message can be shown again.
   lastError?: { message: string; seq: number } | null;
+  // Last friendly, non-error notice (e.g. "device not connected — playing on …"),
+  // with a counter so the same message can be re-shown. Native backend only.
+  lastNotice?: { message: string; seq: number } | null;
   clearPlaylist: () => Promise<void>;
   refresh: () => Promise<void>;
   waitForItems: (atLeast: number, ms?: number) => Promise<boolean>;

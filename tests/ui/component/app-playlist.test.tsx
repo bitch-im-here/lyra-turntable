@@ -95,12 +95,24 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: h.listen }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     setSize: h.setSize,
+    setMinSize: vi.fn(async () => {}),
+    setPosition: vi.fn(async () => {}),
     setAlwaysOnTop: vi.fn(async () => {}),
     minimize: vi.fn(async () => {}),
+    maximize: vi.fn(async () => {}),
+    unmaximize: vi.fn(async () => {}),
+    toggleMaximize: vi.fn(async () => {}),
+    isMaximized: vi.fn(async () => false),
     close: vi.fn(async () => {}),
     startDragging: vi.fn(async () => {}),
+    startResizeDragging: vi.fn(async () => {}),
+    scaleFactor: vi.fn(async () => 1),
+    innerSize: vi.fn(async () => ({ width: 1040, height: 724 })),
+    outerPosition: vi.fn(async () => ({ x: 0, y: 0 })),
+    onResized: vi.fn(async () => () => {}),
   }),
   LogicalSize: class { constructor(public width: number, public height: number) {} },
+  LogicalPosition: class { constructor(public x: number, public y: number) {} },
 }));
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: () => Promise.resolve(() => {}) }),
@@ -279,5 +291,32 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     const text = document.body.textContent ?? "";
     const offenders = [...text].filter((ch) => VIET.test(ch));
     expect(offenders, `Vietnamese chars in UI: ${JSON.stringify(offenders)}`).toEqual([]);
+  });
+
+  // Bug: "Text should scale with the zoom level." Ctrl +/-/0 zoom the whole UI and
+  // the factor is persisted (and re-applied via the root `zoom` / `--zoom`).
+  it("Ctrl +/-/0 change and persist the UI zoom (fix #4)", async () => {
+    await renderApp();
+    const z = () => parseFloat(localStorage.getItem("tt.zoom") ?? "1");
+    const varZoom = () => parseFloat(document.documentElement.style.getPropertyValue("--zoom") || "1");
+    expect(z()).toBeCloseTo(1, 5);
+    act(() => { fireEvent.keyDown(document.body, { key: "=", ctrlKey: true }); });
+    await waitFor(() => expect(z()).toBeCloseTo(1.1, 5));
+    expect(varZoom()).toBeCloseTo(1.1, 5);
+    act(() => { fireEvent.keyDown(document.body, { key: "-", ctrlKey: true }); });
+    await waitFor(() => expect(z()).toBeCloseTo(1.0, 5));
+    act(() => { fireEvent.keyDown(document.body, { key: "=", ctrlKey: true }); });
+    act(() => { fireEvent.keyDown(document.body, { key: "0", ctrlKey: true }); }); // reset
+    await waitFor(() => expect(z()).toBeCloseTo(1.0, 5));
+  });
+
+  it("Ctrl+wheel zooms and clamps within limits (fix #4)", async () => {
+    await renderApp();
+    const z = () => parseFloat(localStorage.getItem("tt.zoom") ?? "1");
+    // zoom out past the 0.6 floor: many steps, then assert it clamped.
+    for (let i = 0; i < 12; i++) act(() => { fireEvent.wheel(document.body, { deltaY: 100, ctrlKey: true }); });
+    await waitFor(() => expect(z()).toBeCloseTo(0.6, 5));
+    for (let i = 0; i < 30; i++) act(() => { fireEvent.wheel(document.body, { deltaY: -100, ctrlKey: true }); });
+    await waitFor(() => expect(z()).toBeCloseTo(2.0, 5));
   });
 });

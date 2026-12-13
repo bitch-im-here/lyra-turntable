@@ -95,6 +95,14 @@ all of these hold, with evidence in the report:
    Record pass/fail counts; any failure is a bug to fix (with a FIX-LOG entry) before "done".
 3. Component tests + smoke tests + `tsc` green, and the audio path still bit-perfect when no DSP
    is active (offline parity check).
+4. **The real-app user-behaviour suite passes** (`lyra-user-test` skill). The old gate ran the Vite
+   build at ONE fixed size (1040x724) with a mocked engine, so it missed every resize / zoom /
+   responsive-layout / missing-device bug (fix-ux-001). Before reporting a UI feature done, the
+   window-size matrix (min → maximized) and zoom matrix (80/100/125/150%) must pass with real drags
+   (volume knob circular + vertical, EQ faders, seek) and the device-unplug path, with the automatic
+   layout checks green (no overflow, no overlapping text, no horizontal scroll, title ≤ 2 lines).
+   Run `npm run test:responsive` (deterministic browser matrix) and `npm run test:real-app` (real
+   Tauri window over CDP); see `.claude/skills/lyra-user-test/SKILL.md`.
 
 ### Audio quality testing: per-format benchmark with evidence
 Every audio test or re-measurement produces a **benchmark table per format** plus screenshots:

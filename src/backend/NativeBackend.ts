@@ -39,6 +39,7 @@ type EngineEvent =
   | { kind: "format"; sourceDesc: string; deviceDesc: string; bitPerfect: boolean; badge: string }
   | { kind: "underrun"; count: number }
   | { kind: "meter"; peakL: number; peakR: number; rmsL: number; rmsR: number }
+  | { kind: "deviceFallback"; message: string }
   | { kind: "error"; message: string };
 
 // DTOs returned by the Rust playlist/tag commands (src-tauri/src/library.rs).
@@ -77,6 +78,22 @@ export function statusFor(badge: string | null): string {
   return badge ? `Lyra Engine · ${badge}` : STR.ready;
 }
 
+// Never show a raw WASAPI endpoint id to the user (defense-in-depth: the engine
+// already scrubs these, but a message that slips through is translated here too).
+// Example raw message: "device error: no Render endpoint with id {0.0.0.00000000}.{f9ac…}".
+export function friendlyEngineError(message: string): string {
+  if (/endpoint with id|\{0\.0\.0\.|device error: no .* endpoint/i.test(message)) {
+    return "The selected audio device is no longer available.";
+  }
+  return message;
+}
+
+// A device error means the endpoint went away (missing at start, or unplugged
+// while playing). The UI pauses and shows a friendly message instead of crashing.
+export function isDeviceError(message: string): boolean {
+  return /endpoint|device error|no render endpoint/i.test(message);
+}
+
 // --- Hook ---------------------------------------------------------------------
 
 export function useNativeBackend(): PlayerBackend {
@@ -92,6 +109,7 @@ export function useNativeBackend(): PlayerBackend {
   const [underruns, setUnderruns] = useState(0);
   const [level, setLevel] = useState<MeterLevel | null>(null);
   const [lastError, setLastError] = useState<{ message: string; seq: number } | null>(null);
+  const [lastNotice, setLastNotice] = useState<{ message: string; seq: number } | null>(null);
   // Device (endpoint) volume: applied by Windows after the render client, so the
   // stream itself stays bit-perfect. Device = the one chosen in Settings.
   const [volume, setVolumeState] = useState(1);
@@ -270,10 +288,21 @@ export function useNativeBackend(): PlayerBackend {
         case "meter":
           setLevel({ peakL: ev.peakL, peakR: ev.peakR, rmsL: ev.rmsL, rmsR: ev.rmsR });
           break;
-        case "error":
+        case "deviceFallback":
+          // Not an error: the engine fell back to the default device. Show it as a
+          // friendly info toast and reflect it in the status line.
           setStatus(ev.message);
-          setLastError((e) => ({ message: ev.message, seq: (e?.seq ?? 0) + 1 }));
+          setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
           break;
+        case "error": {
+          const msg = friendlyEngineError(ev.message);
+          setStatus(msg);
+          // A device going away mid-playback pauses rather than leaving a stale
+          // "playing" state (the stream is already gone).
+          if (isDeviceError(ev.message)) { setState("stopped"); setLevel(null); }
+          setLastError((e) => ({ message: msg, seq: (e?.seq ?? 0) + 1 }));
+          break;
+        }
       }
     };
     listen<EngineEvent>("engine://event", (e) => {
@@ -425,6 +454,7 @@ export function useNativeBackend(): PlayerBackend {
     playIn: (id, i) => void play(id, i),
     playingPlaylist: playingPl,
     lastError,
+    lastNotice,
     // Forward-looking fields the native engine fills in (P4+).
     format,
     bitPerfect,

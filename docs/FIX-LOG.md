@@ -20,6 +20,158 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - fix-ux-001 #5: engine crashed with a raw endpoint id when the saved device was gone
+- **Symptom:** after switching to the Lyra engine (the Walkman had just been unplugged) a toast
+  read "Cannot play: device error: no Render endpoint with id {0.0.0.00000000}.{f9acaf4a…". A raw
+  WASAPI id leaked to the user and nothing played.
+- **Root cause:** the saved output device id (`AppSettings.device_id`) pointed at an endpoint that
+  was no longer present. `lyra_output::open_endpoint` returned `LyraError::Device("no Render
+  endpoint with id …")`, which flowed straight through `EngineEvent::Error` to the toast. There was
+  no fallback and no message scrubbing.
+- **Fix:** `engine.rs` now resolves the device before starting: `resolve_device()` enumerates the
+  present endpoints and, if the saved id is missing, falls back to the **current default** device
+  (the Windows default is never changed) and emits a new `DeviceFallback` event with a friendly,
+  id-free message that names the saved device and where it is playing instead ("Sony Audio isn’t
+  connected — playing on Speakers (Senary Audio)."). `friendly_error()` scrubs any remaining raw
+  endpoint id from error messages ("The selected audio device is no longer available."). The native
+  backend maps `deviceFallback` to an info toast and, on a device error mid-playback, pauses instead
+  of leaving a stale "playing". `AppSettings.device_name` was added so the message can name the
+  device; Settings saves it when the device is chosen. The DoP **test** path deliberately does NOT
+  fall back (a DoP stream must never be re-routed to an unverified default DAC).
+- **Alternatives considered:** falling back inside `lyra_output::open_endpoint` (rejected: the
+  output layer shouldn't silently pick a different device, and it can't name the fallback for the
+  UI); changing the Windows default (never — that affects the whole system).
+- **Strengths:** no raw id can reach the user (unit-tested with the exact string Hoai saw); the app
+  keeps playing on a sensible device; the risky DoP path is excluded.
+- **Weaknesses / trade-offs:** automatic switch-BACK when the saved device returns needs an
+  `IMMNotificationClient` hot-plug watcher (not yet wired — today the saved device is used again on
+  the next start/transport once present). Device-removed-DURING-playback shows the friendly message
+  and pauses but relies on the engine surfacing the error.
+- **Lessons:** translate device/OS errors at the boundary; never show ids; a missing resource should
+  degrade, not crash.
+- **Evidence:** `cargo test -p turntable --lib` (engine::device_fallback, 4 tests), `native-backend.test.ts`
+  (friendlyEngineError / isDeviceError, 8 tests), `responsive.spec.ts` device-fallback toast assertion,
+  `docs/benchmarks/img/device-missing.png`.
+
+## 2026-12-13 - fix-ux-001 #4: the UI could not be zoomed; type did not scale
+- **Symptom:** "Text should scale with the zoom level." There was no way to zoom the UI; text was a
+  fixed pixel size regardless of window size or preference.
+- **Root cause:** no zoom control existed, and the stylesheet used fixed px font sizes.
+- **Fix:** `App.tsx` adds a zoom controller — Ctrl +/−/0 and Ctrl+wheel, clamped to 0.6–2.0, applied
+  with the CSS `zoom` property on `#root` (native in WebView2, exactly like the browser's own zoom)
+  and persisted to localStorage (`tt.zoom`). The big titles now use `clamp()` fluid sizes so type
+  also scales with window width within limits. Windows display scaling still applies underneath.
+- **Alternatives considered:** a root `font-size`/`rem` refactor (large, touches every rule); a
+  transform:scale (breaks hit-testing and layout). `zoom` is the least invasive and matches user
+  expectation.
+- **Strengths:** one line to zoom; persists; fluid type on top.
+- **Weaknesses / trade-offs:** `zoom` is non-standard (fine in WebView2/Chromium, the only target).
+- **Evidence:** `app-playlist.test.tsx` (Ctrl +/−/0 + Ctrl+wheel clamp, 2 tests), `responsive.spec.ts`
+  zoom matrix, `docs/benchmarks/img/zoom-{0.8,1,1.3,1.6}.png`.
+
+## 2026-12-13 - fix-ux-001 #3: a narrow window broke the layout (EQ screen "very ugly")
+- **Symptom:** Hoai's screenshot of the EQ screen in a narrow window: the title broke one word per
+  line ("Cò Lả / Remix / Yanbi ,…"), the chart was tiny, the 10 fader value labels overlapped
+  ("+3.0+2.5+1.5…"), frequency labels ran together, PREAMP and PRESET overlapped, the preset box was
+  cut off on the right, and a horizontal scrollbar appeared.
+- **Root cause:** the shell was a fixed `width: 1040px` grid that only ever snapped between two
+  widths; there were no responsive breakpoints and no title truncation, so at any other width content
+  overlapped, clipped and overflowed.
+- **Fix:** `styles.css` makes the shell fluid (`width: 100%`, flexible grid tracks) and adds
+  breakpoints: at narrow widths the playlist card stacks below the deck (vertical scroll, never
+  sideways); the EQ overlay shrinks its deck column, then stacks the deck above, then hides it so the
+  panel owns the window; PREAMP/PRESET stack; fader labels shrink with `clamp()`; the preset column
+  may shrink instead of clipping. Titles (`.title`, `.np-title`, `.eq-h1`, `.eq-np`) truncate to 2
+  lines with an ellipsis. At the default 1040×724 the layout is unchanged.
+- **Alternatives considered:** keeping the fixed two-width snap (rejected: that IS the bug once the
+  window is resizable); container queries (not needed — window-width media queries suffice).
+- **Strengths:** every size from 380 px up renders cleanly; default look preserved; proven by a
+  size-matrix e2e with screenshots.
+- **Weaknesses / trade-offs:** the responsive stacking is a visual change at off-default sizes and
+  should get Hoai's design sign-off before merge (design-approval rule).
+- **Evidence:** `responsive.spec.ts` (5 sizes × main+EQ, automatic no-overflow / no-overlap /
+  no-h-scroll / ≤2-line checks), `docs/benchmarks/img/{main,eq}-{min,default,1280x800,1440x900,1920x1080}.png`.
+
+## 2026-12-13 - fix-ux-001 #2: the volume knob was hard to drag
+- **Symptom:** "Dragging the volume knob is hard."
+- **Root cause:** the knob supported only a narrow vertical drag (a ±160 px clientY mapping) on a
+  small hit area, with no circular drag, no fine adjust and no feedback while dragging.
+- **Fix:** `Turntable.tsx` — the knob now takes vertical AND circular (rotary) drag, follows whichever
+  gesture the user makes, keeps mouse wheel and arrow keys, adds Shift = fine (5× slower drag / 0.01
+  steps), Home/End = 0/100, PageUp/Down = ±10, a bigger invisible hit area, and a value tooltip + live
+  % readout while dragging. Double-click still does nothing on purpose (no accidental mute/max). The
+  bit-perfect lock still makes it a no-op.
+- **foobar2000 comparison:** foobar2000's volume is a horizontal slider (click-to-set + wheel);
+  pro audio knobs are usually vertical-drag + wheel (circular drag is often considered worse). Lyra
+  keeps vertical as the primary and adds circular as an option, so it matches the rotary look without
+  giving up the precise/predictable vertical gesture — a reasonable superset of both.
+- **Strengths:** easy to grab; multiple input methods; precise with Shift; honest feedback.
+- **Weaknesses / trade-offs:** circular drag needs the SVG matrix, so it is skipped in jsdom (covered
+  by the real browser e2e instead).
+- **Evidence:** `turntable-knob.test.tsx` (11 tests: vertical drag, wheel, arrows, Shift fine,
+  Home/End, tooltip, clamp, locked no-op), `ux.spec.ts` circular-drag interaction.
+
+## 2026-12-13 - fix-ux-001 #1: the window could not be resized or maximized
+- **Symptom:** "Interactions look odd — I can't make the window bigger/smaller."
+- **Root cause:** `tauri.conf.json` had `"resizable": false` at a fixed 1040×724, and the frameless
+  (`decorations: false`, `transparent: true`) window has no OS resize border.
+- **Fix:** `tauri.conf.json` sets `resizable: true`, `maximizable: true`, `minWidth: 380`,
+  `minHeight: 520`. `App.tsx` draws thin transparent resize grips on the window edges/corners that
+  hand off to Windows' own resize loop (`startResizeDragging`), adds a maximize/restore button, and
+  persists + restores the window size/position/maximized state (`tt.win`). The sidebar toggle now
+  resizes by a delta from the current width so it works at any size. Capabilities add the resize /
+  maximize / min-size / scale-factor permissions.
+- **Alternatives considered:** `tauri-plugin-window-state` (not present; manual persistence keeps the
+  dependency surface small and is enough); enabling native decorations (rejected — it would break the
+  frameless turntable aesthetic).
+- **Strengths:** the window resizes and maximizes; geometry is remembered; isolation-safe.
+- **Weaknesses / trade-offs:** the resize-grip UX and the full size range need Hoai's design sign-off
+  and real-window validation (driving the transparent WebView2 window over CDP was flaky in the
+  headless run); there is no `onMoved` event, so a pure title-drag move is saved on a short delay.
+- **Evidence:** `cargo check -p turntable` (config + capabilities compile), `app-playlist.test.tsx`
+  (geometry/maximize mock path + delta sidebar resize), real-app suite `tests/ui/real-app/ux.spec.ts`
+  (size matrix, to run on a desktop session).
+
+## 2026-12-13 - fix-ux-001 process gap: the UI gate ran at ONE fixed size with a mocked engine
+- **Symptom:** all five bugs above shipped past a green UI gate. Hoai hit them 10 minutes after
+  installing.
+- **Root cause:** the e2e gate ran the Vite build in Chromium at exactly 1040×724 with mocked Tauri
+  IPC and mocked devices. It never resized the window, never zoomed, and never touched a real audio
+  device — so resize, zoom, responsive-layout and missing-device bugs were invisible to it.
+- **Fix:** a real-app user-behaviour suite was added — `tests/ui/real-app/` drives the actual Tauri
+  exe over CDP (temp profiles via `LYRA_CONFIG_DIR`/`LYRA_E2E`, size+zoom matrix, real interactions,
+  device events), plus `tests/ui/e2e/responsive.spec.ts` (a deterministic browser matrix with the
+  same automatic layout checks). A `lyra-user-test` project skill documents how to run it, Anthropic's
+  `webapp-testing` skill was installed, and CLAUDE.md's UI "Definition of done" now requires the
+  real-app suite to pass before reporting done.
+- **Alternatives considered:** only adding more fixed-size screenshot tests (rejected — misses the
+  resize/zoom/device classes entirely).
+- **Strengths:** the exact bug classes Hoai hit are now automatically checked at many sizes/zooms.
+- **Weaknesses / trade-offs:** the real-app CDP layer can be flaky on a transparent window under
+  headless/GPU-limited sessions; the browser matrix is the deterministic fallback.
+- **Lessons:** a UI gate that tests one size with a mock is a smoke test, not a user test. Test the
+  real window, resized, zoomed, with real devices.
+- **Evidence:** `tests/ui/real-app/*`, `tests/ui/e2e/responsive.spec.ts`, `.claude/skills/lyra-user-test/`,
+  `.claude/skills/webapp-testing/`.
+
+## 2026-12-13 - fix-ux-001 tooling slips: a masked `cargo check` and APPDATA not redirecting Tauri
+- **Symptom:** (a) `cargo check -p app | tail` reported exit 0 twice while actually printing nothing
+  useful; (b) the first real-app device-missing test found no fallback toast.
+- **Root cause:** (a) the crate is named `turntable`, not `app`; cargo errored "package `app` did not
+  match", but the trailing `| tail` made the pipeline's exit code `tail`'s (0), so the failure was
+  masked and I briefly believed the Rust compiled. (b) the harness redirected `APPDATA` to a temp dir
+  to isolate settings, but Tauri's `app_config_dir()` on Windows reads the known-folder path, not the
+  `APPDATA` env var, so the app read Hoai's real settings (which had a valid device → no fallback).
+- **Fix:** (a) run cargo with the correct package name and capture the real exit code (`2>err; echo
+  $?`), never `cmd | tail` when the exit code matters. (b) the app now honors a `LYRA_CONFIG_DIR`
+  override for its config dir (settings + playlist DB), and the harness sets it to a temp dir — true
+  isolation from the real profile.
+- **Strengths:** the override is a small, generally-useful test hook; the exit-code lesson is cheap.
+- **Weaknesses / trade-offs:** none notable.
+- **Lessons:** never let a pipe swallow a command's exit code you depend on; don't assume an env var
+  redirects a platform path — verify where the app actually reads/writes.
+- **Evidence:** `settings.rs::config_dir`, `tests/ui/real-app/launch.ts`.
+
 ## 2026-12-13 - Controller review was ignored: resume.ps1 always says "the laptop rebooted"
 - **Symptom:** after reviewing design-004 the controller appended fixes to task.md and ran
   `tools\cc\resume.ps1`. Claude Code finished in 7 turns, changed nothing, and reported

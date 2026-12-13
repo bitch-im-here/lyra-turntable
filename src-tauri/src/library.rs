@@ -70,11 +70,11 @@ pub struct TagsDto {
 #[derive(Default)]
 pub struct LibraryState(Mutex<Option<Playlists>>);
 
-/// Path to the playlist database, creating the config dir if needed.
+/// Path to the playlist database, creating the config dir if needed. Shares the
+/// `LYRA_CONFIG_DIR`-aware config dir with settings so the real-app test harness
+/// isolates the playlist store from the installed app's real profile.
 fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("playlists.sqlite"))
+    Ok(crate::settings::config_dir(app)?.join("playlists.sqlite"))
 }
 
 /// Run `f` against the playlist store, opening it on first use. The store stays

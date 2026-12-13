@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { getCurrentWindow, LogicalSize, LogicalPosition } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -106,6 +106,44 @@ export default function App() {
     setTimeout(() => setToast((x) => (x === t ? "" : x)), 2600);
   };
 
+  // --- UI zoom (bug: "text should scale with the zoom level") -------------------
+  // Ctrl +/- / 0 and Ctrl+wheel zoom the whole UI; the factor is persisted and
+  // re-applied on start. We scale the shell with the CSS `zoom` property (native in
+  // WebView2/Chromium, exactly like the browser's own Ctrl+/-), on top of whatever
+  // scaling Windows display settings already apply. Clamped so it can never shrink
+  // or blow up past a usable range.
+  const ZOOM_KEY = "tt.zoom";
+  const ZMIN = 0.6, ZMAX = 2.0, ZSTEP = 0.1;
+  const clampZoom = (z: number) => Math.max(ZMIN, Math.min(ZMAX, Math.round(z * 100) / 100));
+  const [zoom, setZoom] = useState<number>(() => clampZoom(parseFloat(store.get(ZOOM_KEY, "1")) || 1));
+  useEffect(() => {
+    store.set(ZOOM_KEY, String(zoom));
+    const root = document.getElementById("root");
+    // `zoom` scales layout like the browser's own zoom; `--zoom` is exposed so
+    // individual rules can opt out (e.g. fixed overlays) if ever needed.
+    document.documentElement.style.setProperty("--zoom", String(zoom));
+    if (root) (root.style as CSSStyleDeclaration & { zoom: string }).zoom = String(zoom);
+  }, [zoom]);
+  const zoomBy = useCallback((d: number) => setZoom((z) => clampZoom(z + d)), []);
+  const zoomReset = useCallback(() => setZoom(1), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      // Ctrl and Ctrl+Shift both work for +/-, like every browser and editor.
+      if (e.key === "+" || e.key === "=" || (e.code === "NumpadAdd")) { e.preventDefault(); zoomBy(ZSTEP); }
+      else if (e.key === "-" || e.key === "_" || (e.code === "NumpadSubtract")) { e.preventDefault(); zoomBy(-ZSTEP); }
+      else if (e.key === "0" || e.code === "Numpad0") { e.preventDefault(); zoomReset(); }
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault(); // stop the WebView's own page zoom fighting ours
+      zoomBy(e.deltaY < 0 ? ZSTEP : -ZSTEP);
+    };
+    addEventListener("keydown", onKey);
+    addEventListener("wheel", onWheel, { passive: false });
+    return () => { removeEventListener("keydown", onKey); removeEventListener("wheel", onWheel); };
+  }, [zoomBy, zoomReset]);
+
   // Confirm the persisted backend choice from the Rust settings file (the initial
   // render used the localStorage mirror). A restart thus honours the saved choice.
   useEffect(() => {
@@ -162,27 +200,104 @@ export default function App() {
   }, [backend]);
 
   // Sidebar: the card slides out of a drawer tab on the turntable's right edge. Closed, the window shrinks
-  // to the turntable so no transparent strip covers the desktop.
+  // by the card's width so no transparent strip covers the desktop. The window is now user-resizable
+  // (bug: "I can't make the window bigger/smaller"), so the sidebar resize is a *delta* from the current
+  // width rather than a jump to a fixed width — it works at any size the user has chosen.
   const [showList, setShowList] = useState(() => store.get("tt.showList", "1") === "1");
   const [sliding, setSliding] = useState(false);
-  const WIDE = 1040, NARROW = 690, HEIGHT = 724; // must match the fixed grid in styles.css
+  const [maximized, setMaximized] = useState(false);
+  const WIDE = 1040, NARROW = 690, HEIGHT = 724; // default open / deck-only widths
+  const MINW = 380;                               // must match tauri.conf.json minWidth
+  const CARD_W = WIDE - NARROW;                    // width the playlist card + gap occupies
   useEffect(() => {
     store.set("tt.showList", showList ? "1" : "0");
   }, [showList]);
-  useEffect(() => {
-    if (!showList) void win?.setSize(new LogicalSize(NARROW, HEIGHT));
+
+  // Logical size/position of the window (DPI-independent), for persistence.
+  const winGeom = useCallback(async () => {
+    if (!win || typeof win.scaleFactor !== "function") return null;
+    try {
+      const sf = await win.scaleFactor();
+      const sz = await win.innerSize();
+      const pos = await win.outerPosition();
+      return { w: Math.round(sz.width / sf), h: Math.round(sz.height / sf), x: Math.round(pos.x / sf), y: Math.round(pos.y / sf) };
+    } catch {
+      return null;
+    }
   }, []);
+
+  // Restore the last window geometry on start (remember size + position + maximized).
+  // Falls back to the old deck-only width when there is nothing saved and the card is hidden.
+  useEffect(() => {
+    if (!win) return;
+    void (async () => {
+      let restored = false;
+      try {
+        const raw = store.get("tt.win", "");
+        if (raw) {
+          const g = JSON.parse(raw);
+          if (g && g.w >= MINW && g.h >= 400) {
+            await win.setSize(new LogicalSize(g.w, g.h));
+            if (typeof g.x === "number" && typeof g.y === "number") await win.setPosition(new LogicalPosition(g.x, g.y));
+            if (g.max) { await win.maximize(); setMaximized(true); }
+            restored = true;
+          }
+        }
+      } catch { /* ignore a corrupt saved geometry */ }
+      if (!restored && !showList) await win.setSize(new LogicalSize(NARROW, HEIGHT));
+    })();
+  }, []);
+
+  // Persist geometry whenever the window is resized/moved (debounced). There is no
+  // dedicated move event, so onResized covers resize and corner-drag moves; a pure
+  // title-drag move is saved when the window-move gesture ends (below).
+  const saveGeom = useCallback(async () => {
+    if (!win) return;
+    try {
+      const max = await win.isMaximized();
+      setMaximized(max);
+      const g = await winGeom();
+      if (g) store.set("tt.win", JSON.stringify({ ...g, max }));
+    } catch { /* window gone */ }
+  }, [winGeom]);
+  useEffect(() => {
+    if (!win || typeof win.onResized !== "function") return;
+    let t: number | undefined;
+    let un: (() => void) | undefined;
+    void win.onResized(() => { window.clearTimeout(t); t = window.setTimeout(() => void saveGeom(), 400); }).then((u) => (un = u)).catch(() => {});
+    return () => { window.clearTimeout(t); un?.(); };
+  }, [saveGeom]);
+
+  const toggleMaximize = async () => {
+    if (!win || typeof win.toggleMaximize !== "function") return;
+    try { await win.toggleMaximize(); await saveGeom(); } catch { /* window gone */ }
+  };
+  // Frameless windows have no OS resize border, so we draw thin edge/corner grips
+  // that hand off to Windows' own resize loop (works at every display scale).
+  type Dir = "North" | "South" | "East" | "West" | "NorthEast" | "NorthWest" | "SouthEast" | "SouthWest";
+  const startResize = (dir: Dir) => (e: React.PointerEvent) => {
+    if (e.button !== 0 || !win) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void win.startResizeDragging(dir);
+  };
+  const GRIPS: Dir[] = ["North", "South", "East", "West", "NorthEast", "NorthWest", "SouthEast", "SouthWest"];
+
   const toggleSidebar = async () => {
     if (sliding) return;
     setSliding(true);
+    const maxed = win && typeof win.isMaximized === "function" ? await win.isMaximized().catch(() => false) : false;
+    const g = await winGeom();
+    const curW = g?.w ?? WIDE, curH = g?.h ?? HEIGHT;
     if (showList) {
       setShowList(false);                       // slide the card out first…
       await new Promise((r) => setTimeout(r, 220));
-      await win?.setSize(new LogicalSize(NARROW, HEIGHT)); // …then shrink the window
+      if (win && !maxed) await win.setSize(new LogicalSize(Math.max(MINW, curW - CARD_W), curH)); // …then shrink
     } else {
-      await win?.setSize(new LogicalSize(WIDE, HEIGHT));   // grow the window first…
+      if (win && !maxed) await win.setSize(new LogicalSize(curW + CARD_W, curH));                  // grow first…
       setShowList(true);                        // …then slide the card in
     }
+    await saveGeom();
     setSliding(false);
   };
 
@@ -190,7 +305,8 @@ export default function App() {
   // A short press stays a normal click. Controls that drag on their own are left alone.
   useEffect(() => {
     if (!win) return;
-    const OWN_DRAG = "input,select,textarea,[role=slider],.menu,.dialog,.dd,.list";
+    // Resize grips (.grip) and controls that drag on their own are left alone.
+    const OWN_DRAG = "input,select,textarea,[role=slider],.menu,.dialog,.dd,.list,.grip";
     let start: { x: number; y: number } | null = null;
     const down = (e: PointerEvent) => {
       if (e.button !== 0 || (e.target as Element).closest(OWN_DRAG)) return;
@@ -201,6 +317,8 @@ export default function App() {
       if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 5) return;
       start = null;
       void win.startDragging(); // Windows' own move loop: follows the cursor at any display scale
+      // The OS owns the move loop; capture the new position once it has settled.
+      window.setTimeout(() => void saveGeom(), 350);
     };
     const up = () => (start = null);
     const noMenu = (e: MouseEvent) => e.preventDefault();
@@ -214,7 +332,7 @@ export default function App() {
       removeEventListener("pointerup", up);
       removeEventListener("contextmenu", noMenu);
     };
-  }, []);
+  }, [saveGeom]);
 
   // Startup: make sure "Default Playlist" exists and is empty (unless the user filled it, or it is playing).
   // Everything that opens files waits for this, so files opened via "Open with" land in a clean Default.
@@ -400,9 +518,14 @@ export default function App() {
     listRef.current?.querySelector<HTMLElement>("[data-current=true]")?.scrollIntoView({ block: "nearest" });
   }, [p.current]);
   // Playback errors (e.g. a format the engine cannot decode) show as a toast.
+  // The backend already strips raw endpoint ids from device errors.
   useEffect(() => {
     if (p.lastError) say(`Cannot play: ${p.lastError.message}`);
   }, [p.lastError?.seq]);
+  // Friendly, non-error notices (e.g. a missing device → fell back to the default).
+  useEffect(() => {
+    if (p.lastNotice) say(p.lastNotice.message);
+  }, [p.lastNotice?.seq]);
   // A different playlist or a changed list invalidates the selection.
   useEffect(() => { setSel(new Set()); anchor.current = -1; }, [p.selected, p.list.length]);
 
@@ -410,6 +533,9 @@ export default function App() {
 
   return (
     <div className={"shell " + (showList ? "open" : "closed")} onClick={() => setMenu(false)}>
+      {inTauri && GRIPS.map((d) => (
+        <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
+      ))}
       <section className="deck" aria-label="Turntable">
         <DeckColumn p={p} eqOn={eq.enabled} onEq={() => setEqOpen(true)} vuOn={vuMeters} />
       </section>
@@ -446,6 +572,7 @@ export default function App() {
             <button className={"wb " + (pinned ? "on" : "")} title={pinned ? "Unpin" : "Always on top"} aria-pressed={pinned}
               onClick={async () => { await win?.setAlwaysOnTop(!pinned); setPinned(!pinned); }}>⊤</button>
             <button className="wb" title="Minimize" onClick={() => win?.minimize()}>–</button>
+            <button className="wb" title={maximized ? "Restore" : "Maximize"} aria-label={maximized ? "Restore" : "Maximize"} aria-pressed={maximized} onClick={toggleMaximize}>{maximized ? "❐" : "▢"}</button>
             <button className="wb close" title="Close (also closes foobar2000 if the app started it)" onClick={() => win?.close()}>×</button>
           </div>
         </div>

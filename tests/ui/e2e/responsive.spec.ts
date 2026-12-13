@@ -1,0 +1,114 @@
+// fix-ux-001 — responsive matrix in the browser (Edge) against the Vite build with
+// mocked IPC. This is the runnable half of the real-app suite: Playwright CAN set the
+// viewport here, so it sweeps the window-size matrix and zoom levels and runs the
+// automatic layout checks + screenshots that the real-app CDP suite runs on the real
+// window. Together they would have caught every bug in fix-ux-001.
+import { test, expect, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  SIZE_MATRIX,
+  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, atMostLines,
+} from "../real-app/layout-checks";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const URL = "/tests/ui/e2e/index.html";
+const SHOTS = resolve(HERE, "../../../docs/benchmarks/img");
+mkdirSync(SHOTS, { recursive: true });
+
+type Emit = (p: unknown) => void;
+const emit = (page: Page, p: unknown) => page.evaluate((pp) => (window as unknown as { __emitEngine: Emit }).__emitEngine(pp), p);
+
+// The exact string Hoai hit: a long Vietnamese title that broke one word per line.
+const LONG_TITLE = "Cò Lả Remix Yanbi , Yến Lê , T Akayz , DJ DSmall 1";
+
+async function load(page: Page) {
+  await page.goto(URL, { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".list > li")).toHaveCount(3, { timeout: 20_000 });
+  // Feed a long-title track so truncation is exercised on every size.
+  await emit(page, { kind: "track", path: "co-la", title: LONG_TITLE, artist: "Yanbi · Yến Lê", album: "Remix", durationSeconds: 254, source: "FLAC" });
+  await emit(page, { kind: "format", sourceDesc: "24/96", deviceDesc: "24/96", bitPerfect: true, badge: "FLAC 24/96 → 24/96 ✓" });
+  await emit(page, { kind: "state", state: "playing" });
+}
+
+async function checkCommon(page: Page, where: string) {
+  await noHorizontalScroll(page, where);
+  await noOverflowBeyondWindow(page, ".card, .np-card, .eq-panel, .eq-faders, .eq-foot, .eq-filters, .dialog");
+  await noOverlap(page, ".eq-fv");
+  await noOverlap(page, ".eq-fl");
+  await noOverlap(page, ".eq-foot .eq-label");
+}
+
+test.describe("window-size matrix — layout never breaks (mocked engine)", () => {
+  for (const s of SIZE_MATRIX) {
+    test(`main + EQ at ${s.name} (${s.width}×${s.height})`, async ({ page }) => {
+      await page.setViewportSize({ width: s.width, height: s.height });
+      await load(page);
+
+      // Main screen: no overflow / overlap / h-scroll; title ≤ 2 lines (no one-word-per-line).
+      await checkCommon(page, `main @ ${s.name}`);
+      await atMostLines(page, ".title", 2);
+      await atMostLines(page, ".np-title", 2);
+      await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
+
+      // EQ screen (graphic): the screen Hoai screenshotted at a narrow width.
+      await page.getByRole("button", { name: /open the equalizer/i }).click();
+      await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
+      await page.getByLabel(/enable eq/i).check({ force: true });
+      await checkCommon(page, `EQ @ ${s.name}`);
+      await atMostLines(page, ".eq-np", 2);
+      // The preset box must not be clipped on the right (bug Hoai hit).
+      const presetClipped = await page.evaluate(() => {
+        const dd = document.querySelector(".eq-preset .dd-btn");
+        if (!dd) return false;
+        return dd.getBoundingClientRect().right > window.innerWidth + 1;
+      });
+      expect(presetClipped, "preset box clipped on the right").toBe(false);
+      await page.screenshot({ path: `${SHOTS}/eq-${s.name}.png` });
+      await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: /close/i }).click({ force: true });
+    });
+  }
+});
+
+test.describe("zoom matrix — type scales, no horizontal scroll", () => {
+  test("Ctrl +/- zoom at the default size", async ({ page }) => {
+    await page.setViewportSize({ width: 1040, height: 724 });
+    await load(page);
+    // The app's Ctrl zoom steps in 0.1 increments; sweep reachable levels (the
+    // 125/150% Windows display-scaling levels are an OS concern, swept visually by
+    // the real-app suite).
+    for (const z of [0.8, 1.0, 1.3, 1.6]) {
+      await page.keyboard.press("Control+0"); // reset to 1.0, then step to z
+      const steps = Math.round((z - 1) / 0.1);
+      for (let i = 0; i < Math.abs(steps); i++) await page.keyboard.press(steps > 0 ? "Control+=" : "Control+-");
+      await page.waitForTimeout(100);
+      const applied = await page.evaluate(() => parseFloat(document.documentElement.style.getPropertyValue("--zoom") || "1"));
+      expect(applied, `zoom ${z} applied`).toBeCloseTo(z, 2);
+      await noHorizontalScroll(page, `zoom ${z}`);
+      await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
+    }
+  });
+});
+
+test.describe("device-missing message (bug #5) — no raw endpoint id", () => {
+  test("a device-fallback notice shows a friendly, id-free toast", async ({ page }) => {
+    await page.setViewportSize({ width: 1040, height: 724 });
+    await load(page);
+    // The engine emits this when the saved endpoint is missing at start.
+    await emit(page, { kind: "deviceFallback", message: "Sony Audio isn’t connected — playing on Speakers (Senary Audio)." });
+    const toast = page.locator(".toast");
+    await expect(toast).toBeVisible();
+    const text = (await toast.textContent()) ?? "";
+    expect(text).toContain("Sony Audio");
+    expect(text).toMatch(/playing on/i);
+    expect(text).not.toContain("{0.0.0");
+    await page.screenshot({ path: `${SHOTS}/device-missing.png` });
+
+    // And a raw device error coming through is scrubbed to friendly text.
+    await emit(page, { kind: "error", message: "device error: no Render endpoint with id {0.0.0.00000000}.{f9ac}" });
+    const errText = (await page.locator(".toast").textContent()) ?? "";
+    expect(errText).not.toContain("{0.0.0");
+    expect(errText).toMatch(/no longer available/i);
+  });
+});

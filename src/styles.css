@@ -14,8 +14,12 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* Now playing card (approved design-left-column.md geometry) */
 .np-card { width: 100%; max-width: 480px; flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
 .np-kicker { margin: 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #9c2f22; }
-.np-title { margin: 4px 0 0; font-size: 22px; font-weight: 600; line-height: 1.12; overflow-wrap: anywhere; }
-.np-sub { margin: 2px 0 0; font-size: 14px; font-style: italic; color: #5a5147; overflow-wrap: anywhere; }
+/* Long titles (Vietnamese with diacritics) truncate to 2 lines with an ellipsis
+   rather than breaking one word per line (bug Hoai hit on the narrow EQ screen). */
+.np-title { margin: 4px 0 0; font-size: clamp(16px, 1.6vw + 10px, 22px); font-weight: 600; line-height: 1.12; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.np-sub { margin: 2px 0 0; font-size: 14px; font-style: italic; color: #5a5147; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .np-bar { margin-top: 12px; height: 6px; border-radius: 3px; background: #e4d7bd; position: relative; cursor: pointer; touch-action: none; }
 .np-bar.disabled { cursor: default; opacity: .7; }
 .np-bar:focus-visible { outline: 2px solid #9c2f22; outline-offset: 3px; }
@@ -51,7 +55,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .wb:focus-visible, .list button:focus-visible { outline: 2px solid #9c2f22; outline-offset: 1px; }
 
 .kicker { font: 12px "DM Mono", monospace; letter-spacing: .04em; color: #9c2f22; margin: 0; }
-.title { font-size: 26px; line-height: 1.1; font-weight: 600; margin: 6px 0 4px; overflow-wrap: anywhere; }
+.title { font-size: clamp(18px, 1.4vw + 14px, 26px); line-height: 1.1; font-weight: 600; margin: 6px 0 4px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .artist { margin: 0; font-size: 15px; font-style: italic; color: #5a5147; }
 .seekrow { margin-top: 12px; display: flex; align-items: center; gap: 8px; font: 12px "DM Mono", monospace; font-variant-numeric: tabular-nums; }
 .seekrow input { flex: 1; accent-color: #9c2f22; }
@@ -135,11 +140,35 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .list::-webkit-scrollbar-button { display: none; height: 0; }
 
 /* ---- sidebar drawer ----
-   Fixed columns so the turntable never changes size: 6 + 642 + 8 + 24 + 8 + 340 + 12 = 1040 (open window).
-   Closed, the window is 690 wide and simply cuts the card off after it has slid away. */
-.shell { width: 1040px; grid-template-columns: 642px 24px 340px; gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
+   Fluid, resizable window (the window can now be resized and maximized). The deck
+   column flexes; the card has a sensible min/max so text never clips. At the default
+   1040×724 this renders the same three-column layout as before (deck · drawer · card).
+   Closed, the card column collapses to 0 and the window is shrunk by the card width. */
+.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 1fr) 24px clamp(300px, 34vw, 380px); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
+.shell.closed { grid-template-columns: minmax(0, 1fr) 24px 0; }
 .shell > .card { align-self: center; }
 .shell > .drawer { align-self: center; }
+
+/* Narrow + open: stack the card below the deck instead of overlapping or clipping.
+   The whole shell scrolls vertically; it never scrolls sideways. */
+@media (max-width: 720px) {
+  .shell.open { grid-template-columns: minmax(0, 1fr) 24px 0; grid-auto-rows: min-content; align-content: start; overflow-y: auto; }
+  .shell.open > .card { grid-column: 1 / -1; align-self: start; width: 100%; height: auto; max-height: none; margin-top: 8px; }
+  .shell.open > .card.compact { height: auto; }
+}
+
+/* Window resize grips for the frameless window (bug: cannot resize). Transparent,
+   thin, along the window edges/corners; they hand off to the OS resize loop. */
+.grip { position: fixed; z-index: 90; }
+.grip-North, .grip-South { left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+.grip-East, .grip-West { top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+.grip-North { top: 0; } .grip-South { bottom: 0; }
+.grip-West { left: 0; } .grip-East { right: 0; }
+.grip-NorthWest, .grip-NorthEast, .grip-SouthWest, .grip-SouthEast { width: 12px; height: 12px; z-index: 91; }
+.grip-NorthWest { top: 0; left: 0; cursor: nwse-resize; }
+.grip-SouthEast { bottom: 0; right: 0; cursor: nwse-resize; }
+.grip-NorthEast { top: 0; right: 0; cursor: nesw-resize; }
+.grip-SouthWest { bottom: 0; left: 0; cursor: nesw-resize; }
 .card { transition: transform .22s cubic-bezier(.65,0,.35,1), opacity .22s, visibility 0s; }
 .shell.closed .card { transform: translateX(-40px); opacity: 0; visibility: hidden;
   transition: transform .2s cubic-bezier(.65,0,.35,1), opacity .2s, visibility 0s .2s; }
@@ -197,8 +226,10 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-win { display: flex; gap: 2px; flex: none; align-self: flex-start; }
 .eq-head { display: flex; align-items: flex-start; gap: 10px; }
 .eq-kicker { font: 12px "DM Mono", monospace; letter-spacing: .06em; color: #9c2f22; margin: 0; text-transform: uppercase; }
-.eq-h1 { font-size: 28px; font-weight: 600; margin: 2px 0 0; }
-.eq-np { font-size: 13px; font-style: italic; color: #5a5147; margin: 3px 0 0; }
+.eq-h1 { font-size: clamp(18px, 1.2vw + 14px, 28px); font-weight: 600; margin: 2px 0 0; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.eq-np { font-size: 13px; font-style: italic; color: #5a5147; margin: 3px 0 0; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .eq-head-sp { flex: 1; }
 .eq-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .eq-toggle { display: inline-flex; align-items: center; gap: 9px; font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; white-space: nowrap; flex: none; }
@@ -256,6 +287,36 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-hr-toggle input { width: auto; height: auto; accent-color: #9c6a1e; }
 .eq-hr-val { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
 .eq-mini-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ---- Equalizer responsive (bug: "when it shrinks the display is very ugly") ----
+   Never overlap, never clip, never horizontal-scroll. The panel always has room:
+   as the window narrows the deck column shrinks, then the deck stacks above (short),
+   then it hides entirely and the panel owns the window. */
+.eq-overlay { overflow: hidden; }
+.eq-panel { overflow-x: hidden; min-width: 0; }
+.eq-faders { gap: 2px; }
+.eq-fader { min-width: 0; }
+.eq-fv, .eq-fl { font-size: clamp(8px, 1.1vw, 10px); white-space: nowrap; }
+/* PREAMP + PRESET never overlap: the preset column may shrink instead of clipping. */
+.eq-foot { grid-template-columns: minmax(0, 1fr) minmax(0, 240px); }
+.eq-preamp, .eq-preset { min-width: 0; }
+.eq-tabs, .eq-controls { max-width: 100%; }
+
+@media (max-width: 920px) { .eq-overlay { grid-template-columns: 340px 1fr; } }
+@media (max-width: 760px) {
+  .eq-overlay { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .eq-overlay .eq-deck { grid-row: 1; grid-column: 1; border-right: 0; border-bottom: 1px solid #d8ccb6; max-height: 38vh; }
+  .eq-overlay > .eq-panel { grid-row: 2; grid-column: 1; }
+  .eq-statusstrip { grid-row: 3; grid-column: 1 / -1; }
+  .eq-foot { grid-template-columns: 1fr; }   /* preamp above preset, both full width */
+}
+@media (max-width: 520px) {
+  .eq-overlay { grid-template-rows: minmax(0, 1fr) auto; }
+  .eq-overlay .eq-deck { display: none; }    /* panel owns the whole window */
+  .eq-overlay > .eq-panel { grid-row: 1; }
+  .eq-statusstrip { grid-row: 2; }
+  .eq-head { flex-wrap: wrap; }
+}
 
 /* ---- Per-device DSD delivery + Test DoP flow (feat-ui-002, design-003) ---- */
 .dsd-radios { display: flex; flex-direction: column; gap: 9px; }

@@ -10,6 +10,8 @@
     "test:ui": "vitest run --config tests/ui/component/vitest.config.ts",
     "test:ui:smoke": "vitest run --config tests/parity/ui/vitest.config.ts",
     "test:e2e": "playwright test --config tests/ui/e2e/playwright.config.ts",
+    "test:responsive": "playwright test --config tests/ui/e2e/playwright.config.ts responsive",
+    "test:real-app": "playwright test --config tests/ui/real-app/playwright.config.ts",
     "test:app": "wdio run tests/ui/smoke/wdio.conf.ts"
   },
   "dependencies": {

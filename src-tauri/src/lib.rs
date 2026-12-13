@@ -267,7 +267,12 @@ pub fn run() {
             library::artwork_read,
         ])
         .setup(|app| {
-            thread::spawn(register_open_with);
+            // Under the real-app test harness (LYRA_E2E=1) skip the HKCU "Open with"
+            // registration so the suite never modifies the real machine's file
+            // associations. Everything else runs as normal (temp profiles isolate settings).
+            if std::env::var_os("LYRA_E2E").is_none() {
+                thread::spawn(register_open_with);
+            }
             // Open-with registration is backend-agnostic (it just launches Lyra). The
             // native engine is the default and only path a fresh user ever lands on
             // (P8.4): Lyra never starts or requires foobar2000. foobar2000 is launched

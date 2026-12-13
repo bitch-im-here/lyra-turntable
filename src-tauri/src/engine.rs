@@ -175,6 +175,14 @@ pub enum EnginePayload {
         /// Human-readable message.
         message: String,
     },
+    /// The saved output device was missing when the engine started, so it fell back
+    /// to the current default render device. The Windows default is **not** changed.
+    /// Shown to the user as a friendly, id-free info message (never an error).
+    DeviceFallback {
+        /// Friendly message, e.g. "Sony Audio isn't connected — playing on Speakers
+        /// (Senary Audio)."
+        message: String,
+    },
 }
 
 // --- Formatting helpers (shared with the badge builder) --------------------
@@ -317,8 +325,59 @@ fn to_payload(ev: EngineEvent, shared: &Shared) -> EnginePayload {
         EngineEvent::Meter { peak, rms } => {
             EnginePayload::Meter { peak_l: peak[0], peak_r: peak[1], rms_l: rms[0], rms_r: rms[1] }
         }
-        EngineEvent::Error(e) => EnginePayload::Error { message: e.to_string() },
+        EngineEvent::Error(e) => EnginePayload::Error { message: friendly_error(&e.to_string()) },
     }
+}
+
+/// Translate low-level device errors into user-facing text that never leaks a raw
+/// WASAPI endpoint id (e.g. `no Render endpoint with id {0.0.0.0...}`). Other errors
+/// pass through unchanged.
+fn friendly_error(raw: &str) -> String {
+    let lower = raw.to_lowercase();
+    if lower.contains("endpoint with id") || lower.contains("no render endpoint") {
+        "The selected audio device is no longer available.".to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
+/// Resolve the configured output device against the devices actually present.
+///
+/// If a specific saved endpoint is selected but is **not** currently connected, fall
+/// back to the system default render device (the Windows default itself is never
+/// changed) and return a friendly, id-free message naming the fallback. A `Default`
+/// device, a present endpoint, or an enumeration failure all pass through unchanged
+/// (let the open attempt proceed and report its own result).
+fn resolve_device(dev: &DeviceId, saved_name: &str) -> (DeviceId, Option<String>) {
+    let DeviceId::Endpoint(id) = dev else {
+        return (dev.clone(), None);
+    };
+    match lyra_output::devices() {
+        Ok(list) if !list.iter().any(|d| &d.id == id) => {
+            let def_name = list.iter().find(|d| d.is_default).map(|d| d.name.clone());
+            let saved = if saved_name.is_empty() { "The selected audio device".to_string() } else { saved_name.to_string() };
+            let msg = match def_name {
+                Some(dn) => format!("{saved} isn’t connected — playing on {dn}."),
+                None => format!("{saved} isn’t connected — playing on the default device."),
+            };
+            (DeviceId::Default, Some(msg))
+        }
+        _ => (dev.clone(), None),
+    }
+}
+
+/// Start the engine with `config`, but first swap a missing saved endpoint for the
+/// default device; emit a friendly fallback notice to the webview when that happens.
+/// Used by the normal (non-DoP-test) start paths. The DoP test path deliberately does
+/// NOT fall back: a DoP stream must never be re-routed to an unverified default DAC.
+fn start_resolved(app: &AppHandle, state: &EngineState, mut config: lyra_engine::EngineConfig, saved_name: &str) -> Result<(), String> {
+    let (device, notice) = resolve_device(&config.device, saved_name);
+    config.device = device;
+    start(app, state, config)?;
+    if let Some(message) = notice {
+        let _ = app.emit(EVENT_CHANNEL, EnginePayload::DeviceFallback { message });
+    }
+    Ok(())
 }
 
 // --- Lifecycle --------------------------------------------------------------
@@ -389,7 +448,8 @@ fn ensure_started(app: &AppHandle, state: &EngineState) -> Result<bool, String> 
     if state.0.lock().unwrap().is_some() {
         return Ok(false);
     }
-    start(app, state, settings::load(app).to_engine_config())?;
+    let s = settings::load(app);
+    start_resolved(app, state, s.to_engine_config(), &s.device_name)?;
     Ok(true)
 }
 
@@ -412,7 +472,10 @@ pub struct EngineConfigDto {
 #[tauri::command]
 pub fn engine_start(app: AppHandle, state: State<'_, EngineState>, config: EngineConfigDto) -> Result<(), String> {
     let cfg = settings::engine_config(&config.device_id, &config.mode, &config.dsd_mode);
-    start(&app, &state, cfg)
+    // Name the device for the fallback message when we know it (saved settings).
+    let s = settings::load(&app);
+    let saved_name = if s.device_id == config.device_id { s.device_name } else { String::new() };
+    start_resolved(&app, &state, cfg, &saved_name)
 }
 
 /// Shut the native engine down and release its device. Call when switching away
@@ -583,5 +646,43 @@ mod payload_field_names {
         let j = serde_json::to_value(&fmt).unwrap();
         assert_eq!(j["bitPerfect"], false);
         assert_eq!(j["sourceDesc"], "DSD64");
+    }
+}
+
+#[cfg(test)]
+mod device_fallback {
+    use super::{friendly_error, resolve_device, EnginePayload};
+    use lyra_output::DeviceId;
+
+    #[test]
+    fn raw_endpoint_ids_never_reach_the_user() {
+        // The exact shape Hoai saw in the toast must be scrubbed to friendly text.
+        let raw = "device error: no Render endpoint with id {0.0.0.00000000}.{f9acaf4a-1234}";
+        let friendly = friendly_error(raw);
+        assert!(!friendly.contains("0.0.0"), "endpoint id leaked: {friendly}");
+        assert!(!friendly.contains('{'), "raw id braces leaked: {friendly}");
+        assert_eq!(friendly, "The selected audio device is no longer available.");
+    }
+
+    #[test]
+    fn non_device_errors_pass_through() {
+        let raw = "unsupported format: DSD output (DoP / native) is a P5 feature";
+        assert_eq!(friendly_error(raw), raw);
+    }
+
+    #[test]
+    fn default_device_is_never_overridden() {
+        // Default resolves without enumerating (no COM call) and never falls back.
+        let (dev, notice) = resolve_device(&DeviceId::Default, "");
+        assert!(matches!(dev, DeviceId::Default));
+        assert!(notice.is_none());
+    }
+
+    #[test]
+    fn fallback_payload_tag_is_camel_case() {
+        let p = EnginePayload::DeviceFallback { message: "x isn’t connected — playing on y.".into() };
+        let j = serde_json::to_value(&p).unwrap();
+        assert_eq!(j["kind"], "deviceFallback");
+        assert_eq!(j["message"], "x isn’t connected — playing on y.");
     }
 }

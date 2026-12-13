@@ -50,6 +50,10 @@ pub struct AppSettings {
     /// Selected render endpoint id (the `IMMDevice::GetId` string from
     /// [`crate::engine::devices`]). Empty string means the system default.
     pub device_id: String,
+    /// Friendly name of the selected device at the time it was chosen, used only
+    /// to name it in the "… isn't connected — playing on <default>" message when
+    /// the saved endpoint is missing. Never shown as an id. Empty = unknown.
+    pub device_name: String,
     /// Output mode: `"exclusive"` (bit-perfect, default), `"shared"`, or `"asio"`.
     pub mode: String,
     /// DSD handling: `"auto"` (default), `"dop"`, `"native"` (ASIO native DSD) or
@@ -79,6 +83,7 @@ impl Default for AppSettings {
         Self {
             backend: "native".into(),
             device_id: String::new(),
+            device_name: String::new(),
             mode: "exclusive".into(),
             dsd_mode: "auto".into(),
             foobar_migrated: false,
@@ -136,11 +141,22 @@ pub fn engine_config(device_id: &str, mode: &str, dsd_mode: &str) -> EngineConfi
     EngineConfig { device, mode: output_mode, ..EngineConfig::default() }
 }
 
+/// The app config dir (created if needed). Honors a `LYRA_CONFIG_DIR` override so
+/// the real-app test harness can isolate settings + the playlist DB from the
+/// installed app's real profile (`app_config_dir()` on Windows ignores the APPDATA
+/// env var, as it reads the known-folder path). Shared with [`crate::library`].
+pub fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = match std::env::var_os("LYRA_CONFIG_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => app.path().app_config_dir().map_err(|e| e.to_string())?,
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
 /// Path to the settings file, creating the config dir if needed.
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("settings.json"))
+    Ok(config_dir(app)?.join("settings.json"))
 }
 
 /// Load persisted settings, falling back to defaults when the file is missing or

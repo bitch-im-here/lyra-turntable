@@ -99,6 +99,39 @@ describe("Turntable volume knob — drives endpoint volume (0.4.1 fix)", () => {
     expect(setVolume.mock.calls[0][0]).toBe(1);
   });
 
+  it("Shift makes the wheel a fine step (0.01 instead of 0.04)", () => {
+    const setVolume = vi.fn();
+    render(<Turntable p={view({ volume: 0.5, setVolume })} />);
+    fireEvent.wheel(knob(), { deltaY: -100, shiftKey: true });
+    expect(setVolume.mock.calls[0][0]).toBeCloseTo(0.51, 5);
+  });
+
+  it("Shift makes the arrow keys a fine step (0.01 instead of 0.05)", () => {
+    const setVolume = vi.fn();
+    render(<Turntable p={view({ volume: 0.5, setVolume })} />);
+    fireEvent.keyDown(knob(), { key: "ArrowUp", shiftKey: true });
+    expect(setVolume.mock.calls[0][0]).toBeCloseTo(0.51, 5);
+  });
+
+  it("Home / End jump to 0 and 1", () => {
+    const setVolume = vi.fn();
+    render(<Turntable p={view({ volume: 0.5, setVolume })} />);
+    fireEvent.keyDown(knob(), { key: "Home" });
+    expect(setVolume.mock.calls[0][0]).toBe(0);
+    fireEvent.keyDown(knob(), { key: "End" });
+    expect(setVolume.mock.calls[1][0]).toBe(1);
+  });
+
+  it("shows a value tooltip while dragging and hides it on release", () => {
+    render(<Turntable p={view({ volume: 0.5 })} />);
+    const k = knob();
+    expect(screen.queryByText("50%")).toBeNull();
+    fireEvent.pointerDown(k, { clientY: 300, pointerId: 1, button: 0 });
+    expect(screen.getByText("50%")).toBeTruthy(); // readout appears
+    fireEvent.pointerUp(k, { pointerId: 1 });
+    expect(screen.queryByText("50%")).toBeNull(); // and is gone after release
+  });
+
   it("is a no-op and marked disabled when the bit-perfect lock is forced", () => {
     const setVolume = vi.fn();
     render(<Turntable p={view({ setVolume })} volumeLocked />);

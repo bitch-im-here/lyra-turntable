@@ -49,7 +49,11 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); max-height: calc((var(--frameh, 760px) - 56px) * 0.18); aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
 
 /* Now playing card (approved design-left-column.md geometry) */
-.np-card { width: 100%; max-width: min(580px, max(480px, 44vw)); flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
+/* The Now-playing card FILLS the deck column (up to the 580px cap) so the deck content
+   reaches the column's right edge — the drawer tab stays flush on the card's left edge
+   (R1 #4) with no wide empty band between the deck content and the card (review-6
+   noWideColumnGap). The VU + turntable above stay centred/aspect-capped. */
+.np-card { width: 100%; max-width: 580px; flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
 .np-kicker { margin: 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #9c2f22; }
 /* Long titles (Vietnamese with diacritics) truncate to 2 lines with an ellipsis
    rather than breaking one word per line (bug Hoai hit on the narrow EQ screen). */
@@ -195,13 +199,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    The DECK column HUGS its content (capped ~580 px — the deck/VU/Now-playing max width);
    the PLAYLIST card takes the remaining width (1fr) so it FILLS the extra space on a wide
    window instead of leaving a big empty band between the (capped) deck and the card
-   (controller review-6). The DECK column uses `fit-content(580px)` so it HUGS its content
-   (no empty slack between the capped deck/VU and the card at ~1040 wide — review-3 #1's
-   wide-column-gap check), and the card keeps a real MINIMUM (320 px) so it never collapses
-   to a sliver with one-character-per-line text; below the narrow logical width the layout
-   switches to a single column (`.appframe.narrow`, R13) so it is never squeezed (review-7).
+   (controller review-6). The card keeps a real MINIMUM (320 px) so it never collapses to a
+   sliver with one-character-per-line text; below the narrow logical width the layout switches
+   to a single column (`.appframe.narrow`, R13) so it is never squeezed (review-7). The deck's
+   Now-playing card fills the deck column so the deck content reaches the column edge (no wide
+   gap before the card — review-6 noWideColumnGap; the deck column stays `minmax(0,580)` so the
+   turntable keeps its full height and the left column never has a big empty band — review-3).
    Tight inter-column gap at any size. */
-.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: fit-content(580px) 24px minmax(320px, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
+.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 580px) 24px minmax(320px, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
 .shell.closed { grid-template-columns: minmax(0, 1fr) 24px 0; }
 .shell > .card { align-self: center; }
 .shell > .drawer { align-self: center; }

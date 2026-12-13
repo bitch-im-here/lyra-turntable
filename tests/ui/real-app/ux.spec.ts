@@ -12,7 +12,7 @@ import { launchRealApp, setWindowSize, findAppExe, type RealApp } from "./launch
 import {
   SIZE_MATRIX, ZOOM_MATRIX,
   noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
-  noViewportOverflow, titleControlsHittable, noWideColumnGap, noBrokenWords, cardWidthAtLeast,
+  noViewportOverflow, titleControlsHittable, noWideColumnGap, noBrokenWords, cardWidthAtLeast, noPanelScroll,
 } from "./layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -123,13 +123,16 @@ test.describe("window-size matrix — layout never breaks", () => {
         await page.getByRole("option", { name: "Bass boost" }).click().catch(() => {});
         await page.waitForTimeout(150);
         await checkLayout(`EQ @ ${s.name}`);
-        // R21 (controller review-6): the scaled EQ must FIT — no document overflow, and the
-        // EQUALIZER kicker + the EQ window controls reachable at the panel's top (not cut at y=0).
+        // R21 (review-6) + review-3 #1: the scaled EQ must FIT below the 40px title bar —
+        // no document overflow, and (at >= 1280x800) the EQ panel must NOT scroll internally
+        // (its header + Graphic/Parametric tabs stay visible). The EQ's own window controls
+        // were removed (R19) — the kicker + title + tabs are the chrome that must stay in view.
         await noViewportOverflow(page, `EQ @ ${s.name}`);
+        if (s.width >= 1280 && s.height >= 800) await noPanelScroll(page, ".eq-overlay > .eq-panel", `EQ @ ${s.name}`);
         await page.evaluate(() => document.querySelector(".eq-panel")?.scrollTo(0, 0));
         const eqHeadIn = await page.evaluate(() => {
           const out: string[] = [];
-          for (const sel of [".eq-kicker", ".eq-h1", ".eq-win .wb"]) {
+          for (const sel of [".eq-kicker", ".eq-h1", ".eq-tabs"]) {
             for (const el of document.querySelectorAll(sel)) {
               const r = el.getBoundingClientRect();
               if (r.width < 1 || r.height < 1) continue;

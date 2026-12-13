@@ -28,4 +28,28 @@ processed badge, DSD, Vietnamese title, empty playlist, long playlist). See CLAU
 | R17 | 2026-12-13 | Parametric EQ table: Q column cut off, ON column missing | no table column clipped (header right edge ≤ table right edge) |
 | R18 | 2026-12-13 | EQ panel lost its header/tabs; chart tiny in a big empty box | design match check (header, tabs, chart ≥ 50 % of its card height) |
 
+| R19 | 2026-12-13 | Window buttons (hide panel / minimize / maximize / close) move with the panel; in the narrow layout they get pushed down the left side | window controls live in ONE fixed title bar at the top-right of the app at every size and layout; never inside a scrolling area; never move below content |
+
 Add a row for every new bug, the same day it is found, with its check.
+
+## Basic UI rules checked proactively (do not wait for Hoai to find them)
+Hoai (2026-12-13): "I cannot screenshot bug after bug — these are basic and must not happen again."
+Every UI run must also pass a **heuristic audit** before reporting done, not just the R-rows:
+- **App shell:** one title bar (drag area + window controls top-right) and one app frame at every
+  size; transport/now-playing controls stay in a predictable top or bottom bar; nothing moves into a
+  different region when the window shrinks except by a defined breakpoint rule.
+- **Layout grid:** one spacing scale (e.g. 4/8 px), shared margins, aligned left/right edges, equal
+  gutters, consistent card radii; alignment checked automatically (edge positions of siblings).
+- **Text:** no overflow, no clipping, ellipsis + tooltip for long text, ≤ 2 lines for titles,
+  min 11 px at 100 %, Vietnamese/long-title fixtures.
+- **Controls:** hit targets ≥ 24 px (≥ 32 px for primary), visible hover/focus/active/disabled
+  states, keyboard reachable, consistent button styles; destructive actions confirmed.
+- **Feedback:** every change shows its state (Apply/unsaved, toast, badge); every long action shows
+  progress and can be cancelled; errors are human-readable.
+- **Responsiveness:** behaviour defined for every breakpoint; no horizontal scroll; one scroll
+  container per region; images/SVG scale with aspect kept.
+- **Accessibility:** axe-core run on every screen (contrast, labels, roles), 0 serious/critical.
+- **Visual regression:** approved baseline screenshots (Playwright `toHaveScreenshot`) for every
+  screen × breakpoint; any diff must be reviewed, never auto-accepted.
+- **External guideline audit:** run the Web Interface Guidelines review (vercel-labs
+  web-interface-guidelines, via the `web-design-guidelines` skill) on the UI code; fix violations.

@@ -20,6 +20,53 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-14 - menu-002 R2: Quality verdict contradicted itself ("full-bandwidth to 6.2 kHz / verified lossless")
+- **Symptom:** the per-track Quality panel for Joe Hisaishi "Summer" (FLAC 16/44.1) showed verdict
+  **Verified lossless** + detected **"matches tags / real content fills the container"**, yet the
+  bandwidth ruler said real content only to **6.2 kHz of 22.1 kHz** and "How we know" read
+  **"Full-bandwidth content to ~6.2 kHz (Nyquist 22.1 kHz)"**. 6.2 kHz is not full bandwidth —
+  pill, detected card, ruler and explanation disagreed.
+- **Root cause (how found):** two compounding causes, separated with data. (1) **Real measurement
+  limit:** the analyzer reads the **first 30 s** (max-hold), and "Summer" opens with a quiet,
+  HF-light piano/strings intro. `ffmpeg … highpass=f=6000,volumedetect` on the first 30 s: full-band
+  mean −22 dB, >6 kHz mean −62 dB (max −30), >12 kHz mean −76 dB (max −44) — real HF exists but is
+  ~40 dB down, so `detect_cutoff` put the content edge at ~6.2 kHz. The clip is genuinely HF-light,
+  not brick-walled. (2) **Verdict bug:** `verdict::classify` had no branch for "content stops far
+  below Nyquist but is neither a clean upsample nor a lossy brick-wall", so it fell through to
+  **Genuine** with the hard-coded reason *"Full-bandwidth content to ~X kHz"* — self-contradictory
+  and overconfident for X = 6.2 kHz.
+- **Fix:** added a **band-limited / inconclusive** branch to `classify` (cutoff < 12 kHz — below any
+  full-range music and below the 12–21 kHz lossy codec band): verdict `Unknown`, **low confidence**
+  (≤ 0.5), and an honest reason ("Content only to ~X kHz of Y kHz — well below full bandwidth… a
+  band-limited or lossy source, or just a quiet/HF-light passage; analyse the full track to
+  confirm."). Changed the Genuine wording "Full-bandwidth" → "Full-range". UI now agrees: the
+  Declared-vs-Detected card has a third **neutral "inconclusive"** state ("content to ~6.2 kHz /
+  below full bandwidth — not verified from this clip") instead of the green "matches tags", and the
+  verdict label `unknown` reads **"Inconclusive"** (pill + donut legend). Separately fixed the
+  **low-frequency spectrum spikes**: at low freq the log chart rows are denser than the linear FFT
+  bins, so empty rows dropped to −120 dB (downward spikes) — `log_rows_from_bins` now interpolates
+  across empty rows (display only; does not touch cutoff/verdict).
+- **Alternatives considered:** (a) make the default window longer / whole-track — slower, and the
+  honest-verdict fix is needed regardless; the "Analyse full track" button already covers a fuller
+  read. (b) Loosen `detect_cutoff` so faint HF isn't called an edge — risks the validated lossy/
+  upsample detection (FIX-LOG 2026-12-13); rejected. (c) A dedicated `BandLimited` verdict variant —
+  more honest-looking but ripples the enum/donut/serde; reused `Unknown` ("inconclusive") whose
+  meaning already fits "not enough signal to tell", with the specifics in the reason text.
+- **Strengths:** the four surfaces (verdict, pill, detected card, reason) now agree and never
+  over-claim; a truly band-limited or low-bitrate-lossy file is flagged inconclusive instead of
+  "verified"; the spectrum chart is continuous. New tests pin it: `verdict::classify` 6.2 kHz FLAC →
+  Unknown/low-confidence/no "full-bandwidth"; a genuine 18 kHz CD stays Genuine; a synthetic 6 kHz
+  low-passed lossless signal measures a ~6 kHz cutoff and is not a lossy fingerprint.
+- **Weaknesses / trade-offs:** a genuinely HF-light-but-authentic recording (e.g. a close-mic solo
+  cello) now reads "inconclusive" rather than "verified" from a short clip — the honest, lower-
+  confidence answer, resolvable with "Analyse full track". The 12 kHz floor is a heuristic.
+- **Lessons:** a verdict string must be derived from the same numbers it's shown next to — a
+  hard-coded "Full-bandwidth" adjective outlived the branch that earned it. Separate "what we
+  measured" (6.2 kHz is real for this clip) from "what it means" (inconclusive, not fake) and don't
+  let the UI upgrade an inconclusive measurement to a confident pass.
+- **Evidence:** `cargo test -p lyra-analysis` 40 pass (3 new); ffmpeg band-energy numbers above;
+  `verdict.rs`, `spectral.rs`, `src/quality/{charts,types}.tsx`.
+
 ## 2026-12-14 - menu-002 R2: EQ overlay covered the fixed title bar + grew its own window controls (R19 regression)
 - **Symptom:** in the Equalizer view (every `eq-*` real-app shot), the one fixed title bar (File +
   the menu) was ghosted/faded BEHIND the EQ panel, and a second set of window controls (gear ⚙, pin

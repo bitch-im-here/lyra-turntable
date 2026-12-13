@@ -59,7 +59,7 @@ export const VERDICTS: { key: Verdict; label: string; color: string }[] = [
   { key: "upsampled", label: "Upsampled", color: "#9c6a1e" },
   { key: "lossyTranscode", label: "Lossy transcode", color: "#9c2f22" },
   { key: "bitPadded", label: "Bit-padded", color: "#b08400" },
-  { key: "unknown", label: "Unknown", color: "#8a7f72" },
+  { key: "unknown", label: "Inconclusive", color: "#8a7f72" },
 ];
 
 export function verdictMeta(v: string): { key: Verdict; label: string; color: string } {

@@ -621,10 +621,12 @@ body.moving, body.moving * { cursor: move !important; }
 .q-decldet-card { display: flex; flex-direction: column; gap: 2px; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 9px 11px; min-width: 0; }
 .q-decldet-card.det.ok { border-color: #bcd6bb; background: #eef4ec; }
 .q-decldet-card.det.warn { border-color: #e0b06a; background: #fbeede; }
+.q-decldet-card.det.unsure { border-color: #c3bdb0; background: #f1eee7; } /* inconclusive: neutral, not green/amber */
 .q-decldet-k { font: 9.5px "DM Mono", monospace; text-transform: uppercase; color: #8a7f72; }
 .q-decldet-v { font: 600 15px "Newsreader", serif; color: #2a2622; }
 .q-decldet-card.det.warn .q-decldet-v { color: #9c6a1e; }
-.q-decldet-sub { font: 11px "DM Mono", monospace; color: #7a6f62; }
+.q-decldet-card.det.unsure .q-decldet-v { color: #6b6258; }
+.q-decldet-sub { font: 11px "DM Mono", monospace; color: #5f564b; }
 @media (max-width: 420px) { .q-decldet { grid-template-columns: 1fr; } }
 
 /* colored rulers */

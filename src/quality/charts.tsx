@@ -84,7 +84,19 @@ export function DeclaredVsDetected({ a }: { a: Analysis }) {
   const origin =
     realK <= 46000 ? "44.1 kHz" : realK <= 50000 ? "48 kHz" : realK <= 92000 ? "88.2 kHz" : realK <= 100000 ? "96 kHz" : `${Math.round(realK / 1000)} kHz`;
   const detected = `${effBits} / ${origin} origin`;
+  // Three honest states that must agree with the verdict (review-2 #2): genuine (ok),
+  // a positive problem — upsampled / lossy / bit-padded (warn), and inconclusive —
+  // band-limited / low-HF content we could not verify (neutral). We must NOT show
+  // "matches tags / full content" for an inconclusive read.
   const genuine = a.verdict === "genuine";
+  const inconclusive = a.verdict === "unknown";
+  const mod = genuine ? " ok" : inconclusive ? " unsure" : " warn";
+  const detectedVal = genuine ? "matches tags" : inconclusive ? `content to ~${khz(a.cutoffHz)}Hz` : detected;
+  const detectedSub = genuine
+    ? "real content fills the container"
+    : inconclusive
+    ? "below full bandwidth — not verified from this clip"
+    : "less real data than the tags claim";
   return (
     <div className="q-decldet">
       <div className="q-decldet-card">
@@ -92,10 +104,10 @@ export function DeclaredVsDetected({ a }: { a: Analysis }) {
         <span className="q-decldet-v">{declared}</span>
         <span className="q-decldet-sub">{a.codec.toUpperCase()} · {a.lossy.detected ? "lossy" : "lossless"} container</span>
       </div>
-      <div className={"q-decldet-card det" + (genuine ? " ok" : " warn")}>
+      <div className={"q-decldet-card det" + mod}>
         <span className="q-decldet-k">Detected (signal)</span>
-        <span className="q-decldet-v">{genuine ? "matches tags" : detected}</span>
-        <span className="q-decldet-sub">{genuine ? "real content fills the container" : "less real data than the tags claim"}</span>
+        <span className="q-decldet-v">{detectedVal}</span>
+        <span className="q-decldet-sub">{detectedSub}</span>
       </div>
     </div>
   );

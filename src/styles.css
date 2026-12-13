@@ -6,12 +6,17 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .shell { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 10px 14px 14px 6px; align-items: center; }
 /* Left deck column (feat-ui-002): VU meters + deck + Now playing, stacked. */
-.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 6px 10px; overflow: hidden; }
+/* `safe center`: centre the left column when it fits, but TOP-align it if it is taller
+   than the space (so the VU meters are never cropped at the top when the window shrinks
+   — Round 2 bug #3); the deck items also scale down with the window height (above). */
+.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 6px 10px; overflow: hidden; }
 /* Explicit aspect-ratio so the SVG does not collapse to 0 height as a flex item.
    The max-width grows on large windows (so the deck column is not a sea of empty
-   space when maximized) but never below the approved default size. */
-.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
-.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
+   space when maximized) but never below the approved default size. The max-height
+   (vh) makes the whole left column SCALE DOWN to fit a short window instead of being
+   cropped at the top (keeps aspect — height caps width via aspect-ratio). */
+.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); max-height: 46vh; aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
+.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); max-height: 16vh; aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
 
 /* Now playing card (approved design-left-column.md geometry) */
 .np-card { width: 100%; max-width: min(580px, max(480px, 44vw)); flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
@@ -102,7 +107,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .list .row .d { margin-right: 4px; }
 .empty p { margin: 6px 0; font-size: 14px; color: #6b6258; }
 
-.toast { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); padding: 8px 14px; border-radius: 4px; background: #2a2622; color: #f3ead9; font: 12px "DM Mono", monospace; white-space: nowrap; }
+/* Toasts (incl. long device messages like "Sony Audio isn't connected — playing on
+   Speakers (Senary Audio)") wrap and stay within the card instead of being cut off at
+   the edge (visual-review find, Round 2). */
+.toast { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 14px; border-radius: 4px; background: #2a2622; color: #f3ead9; font: 12px "DM Mono", monospace; white-space: normal; text-align: center; line-height: 1.4; }
 .card { position: relative; }
 .dropzone { position: fixed; inset: 10px; border: 3px dashed #e2b56a; border-radius: 14px; background: rgba(27,20,16,.55); color: #f3ead9; display: grid; place-items: center; font: 600 20px "Newsreader", serif; pointer-events: none; }
 .modal { position: fixed; inset: 0; background: rgba(20,15,12,.45); display: grid; place-items: center; }
@@ -158,6 +166,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 @media (min-width: 1400px) {
   .shell:not(.closed) { grid-template-columns: minmax(0, 680px) 24px clamp(320px, 28vw, 400px); justify-content: center; }
 }
+
+/* Short windows: drop the redundant "Up next" line and tighten the card so the whole
+   left column (VU + deck + card) fits without clipping the card bottom (Round 2 bug #3). */
+@media (max-height: 640px) { .np-next { display: none; } .np-card { padding: 9px 16px; } .np-bar { margin-top: 8px; } }
 
 /* Narrow + open: stack the card below the deck instead of overlapping or clipping.
    The whole shell scrolls vertically; it never scrolls sideways. */
@@ -226,13 +238,16 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-panel { overflow: auto; display: flex; flex-direction: column; gap: 10px;
   background: repeating-linear-gradient(180deg, transparent 0 27px, rgba(80,110,160,.10) 27px 28px), #f3ead9;
   border-radius: 10px; box-shadow: 0 26px 60px rgba(0,0,0,.35); padding: 16px 22px 16px; }
-/* Full-width status strip along the bottom (design-002). */
-.eq-statusstrip { grid-row: 2; grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px;
+/* Full-width status strip along the bottom (design-002). Everything is shrinkable and
+   may wrap to a second row, so the chips never run past the window edge (Round 2 bug #2):
+   the now-playing text (redundant with the deck card) gives way first, then the chips
+   ellipsize, then they wrap. `height:auto` + grid-row:auto lets the strip grow a row. */
+.eq-statusstrip { grid-row: 2; grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 44px; height: auto; padding: 7px 16px;
   border-top: 1px solid #d8ccb6; background: #efe6d4; font: 11px "DM Mono", monospace; color: #6b6258; overflow: hidden; }
 .eq-statusstrip .dot { width: 9px; height: 9px; border-radius: 50%; background: #2f6b3a; flex: none; }
-.eq-statusstrip .sp { flex: 1; }
-.eq-statusstrip .chip { padding: 4px 9px; border-radius: 12px; border: 1px solid #c9bda7; background: #fffaf0; white-space: nowrap; }
-.eq-statusstrip .eq-status-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.eq-statusstrip .sp { flex: 1 1 0; min-width: 0; }
+.eq-statusstrip .chip { padding: 4px 9px; border-radius: 12px; border: 1px solid #c9bda7; background: #fffaf0; white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.eq-statusstrip .eq-status-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; max-width: 55%; }
 .eq-win { display: flex; gap: 2px; flex: none; align-self: flex-start; }
 .eq-head { display: flex; align-items: flex-start; gap: 10px; }
 .eq-kicker { font: 12px "DM Mono", monospace; letter-spacing: .06em; color: #9c2f22; margin: 0; text-transform: uppercase; }
@@ -316,11 +331,11 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-preamp, .eq-preset { min-width: 0; }
 .eq-tabs, .eq-controls { max-width: 100%; }
 
-/* Tall windows: centre the panel content so the spare height is balanced breathing
-   room, not an empty band under the preamp row. `safe` keeps the top reachable when
-   the content overflows (small windows scroll from the top). Only ≥ 860 px tall, so
-   the verified default EQ (724/800) stays top-aligned. */
-@media (min-height: 860px) { .eq-panel { justify-content: safe center; } }
+/* The EQ panel is TOP-ALIGNED (never centre the flex column): centring could push the
+   tabs under the chart card / crop the top when the content is near the panel height
+   (Round 2 bug #1). Spare height on a tall window sits under the preamp as harmless
+   breathing room — far better than clipped tabs. */
+.eq-panel { justify-content: flex-start; }
 
 @media (max-width: 920px) { .eq-overlay { grid-template-columns: 340px 1fr; } }
 @media (max-width: 760px) {

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { launchRealApp, setWindowSize, findAppExe, type RealApp } from "./launch";
 import {
   SIZE_MATRIX, ZOOM_MATRIX,
-  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, atMostLines,
+  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, atMostLines,
 } from "./layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -52,17 +52,25 @@ test.describe("window-size matrix — layout never breaks", () => {
       await page.waitForTimeout(300);
       await resetZoom();
 
-      // Main screen
+      // Main screen — the left column (VU + deck + card) must scale, never crop the top.
       await checkLayout(`main @ ${s.name}`);
       if (await page.locator(".title").count()) await atMostLines(page, ".title", 2);
+      await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
-      // EQ screen
+      // EQ screen with EQ ON + a preset (so the processed + auto-headroom chips show).
       const eqKey = page.getByRole("button", { name: /open the equalizer/i });
       if (await eqKey.count()) {
         await eqKey.first().click();
         await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
+        await page.getByLabel(/enable eq/i).check({ force: true }).catch(() => {});
+        await page.getByRole("button", { name: "Preset" }).click().catch(() => {});
+        await page.getByRole("option", { name: "Bass boost" }).click().catch(() => {});
+        await page.waitForTimeout(150);
         await checkLayout(`EQ @ ${s.name}`);
+        await noOverlapBetween(page, ".eq-tabs", ".eq-curve");      // tabs not under the chart (R2 #1)
+        await noTextClip(page, ".eq-statusstrip .chip, .eq-statusstrip .eq-status-now"); // chips don't overflow (R2 #2)
+        await fullyVisible(page, ".eq-tabs, .eq-controls, .eq-track, .eq-fl, .eq-fv, .eq-statusstrip .chip, .eq-preset .dd-btn");
         await page.screenshot({ path: `${SHOTS}/eq-${s.name}.png` });
         await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: /close/i }).click({ force: true });
       }

@@ -9,7 +9,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   SIZE_MATRIX,
-  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, fullyVisible, atMostLines,
+  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, atMostLines,
 } from "../real-app/layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -53,20 +53,31 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       await checkCommon(page, `main @ ${s.name}`);
       await atMostLines(page, ".title", 2);
       await atMostLines(page, ".np-title", 2);
+      // The left column (VU + deck + card) must scale to fit, never be cropped at the
+      // top when the window is short (Round 2 bug #3).
+      await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
-      // EQ screen (graphic): the screen Hoai screenshotted at a narrow width.
+      // EQ screen in Hoai's real state: EQ ON, a preset with boost (so the processed +
+      // auto-headroom chips show), playing a long DSD title.
       await page.getByRole("button", { name: /open the equalizer/i }).click();
       await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
       await page.getByLabel(/enable eq/i).check({ force: true });
+      await page.getByRole("button", { name: "Preset" }).click();
+      await page.getByRole("option", { name: "Bass boost" }).click().catch(() => {});
+      await emit(page, { kind: "format", sourceDesc: "DSD64", deviceDesc: "24/176.4", bitPerfect: false, badge: "Processed · EQ · DSD64 → PCM 176.4 kHz" });
+      await page.waitForTimeout(150);
+
       await checkCommon(page, `EQ @ ${s.name}`);
       await atMostLines(page, ".eq-np", 2);
-      // Vertical clipping (bug Round 1 #2): no EQ fader/label is cut off by a
-      // NON-scrolling ancestor. At min size the panel scrolls, so the faders stay
-      // reachable; a spill onto the fixed bottom status strip (panel not scrolling)
-      // would be flagged here.
-      await fullyVisible(page, ".eq-track, .eq-fl, .eq-fv");
-      // The preset box must not be clipped on the right (bug Hoai hit).
+      // Round 2 #1: the Graphic/Parametric tabs must not be overlapped by the chart card.
+      await noOverlapBetween(page, ".eq-tabs", ".eq-curve");
+      // Round 2 #2: status-strip chips never overflow; text never clipped without ellipsis.
+      await noTextClip(page, ".eq-statusstrip .chip, .eq-statusstrip .eq-status-now, .np-title, .np-sub");
+      // Round 1 #2 + Round 2 #1: tabs, controls, faders, chips, preset — all reachable
+      // (not clipped by a non-scrolling ancestor, top not above the viewport).
+      await fullyVisible(page, ".eq-tabs, .eq-controls, .eq-track, .eq-fl, .eq-fv, .eq-statusstrip .chip, .eq-preset .dd-btn");
+      // The preset box must not be clipped on the right (earlier Hoai bug).
       const presetClipped = await page.evaluate(() => {
         const dd = document.querySelector(".eq-preset .dd-btn");
         if (!dd) return false;

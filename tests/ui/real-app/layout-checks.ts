@@ -74,31 +74,55 @@ export async function noOverlapBetween(page: Page, aSel: string, bSel: string): 
   expect(hits, `"${aSel}" overlaps "${bSel}" (vertical clipping): ${JSON.stringify(hits.slice(0, 4))}`).toEqual([]);
 }
 
-/** Every element matching `sel` is reachable: it is not clipped by an ancestor that
- *  CLIPS WITHOUT SCROLLING (overflow hidden, or auto/scroll but not actually
- *  scrollable). Content inside a scrollable panel is fine — it can be scrolled to. */
+/** Every element matching `sel` is reachable: it is not clipped (top OR bottom) by an
+ *  ancestor that CLIPS WITHOUT SCROLLING (overflow hidden, or auto/scroll but not
+ *  actually scrollable), and its top is not above the viewport. Content inside a
+ *  scrollable panel is fine — it can be scrolled to. */
 export async function fullyVisible(page: Page, sel: string): Promise<void> {
   const clipped = await page.evaluate((sel) => {
     const out: string[] = [];
     for (const el of document.querySelectorAll(sel)) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
+      const label = () => (el.className && typeof el.className === "string" ? el.className : el.tagName);
       for (let p = el.parentElement; p; p = p.parentElement) {
         const cs = getComputedStyle(p);
         const clipsY = /(hidden|clip|auto|scroll)/.test(cs.overflowY);
         if (!clipsY) continue;
         const scrolls = /(auto|scroll)/.test(cs.overflowY) && p.scrollHeight > p.clientHeight + 1;
         if (scrolls) break; // reachable by scrolling this ancestor
+        // A non-scrolling clipping ancestor (e.g. the left column's overflow:hidden
+        // `.deck`) that cuts the element's top OR bottom is a real crop.
         const pr = p.getBoundingClientRect();
         if (r.bottom > pr.bottom + 2 || r.top < pr.top - 2) {
-          out.push(`${el.className && typeof el.className === "string" ? el.className : el.tagName} clipped by ${p.className || p.tagName}`);
+          out.push(`${label()} clipped (top/bottom) by ${p.className || p.tagName}`);
           break;
         }
       }
     }
     return out;
   }, sel);
-  expect(clipped, `elements clipped by a non-scrolling ancestor: ${JSON.stringify(clipped.slice(0, 5))}`).toEqual([]);
+  expect(clipped, `elements clipped or above the viewport: ${JSON.stringify(clipped.slice(0, 6))}`).toEqual([]);
+}
+
+/** No single-line text node matching `sel` overflows its own box without an ellipsis
+ *  (scrollWidth > clientWidth and `text-overflow` is not `ellipsis` = clipped text). */
+export async function noTextClip(page: Page, sel: string): Promise<void> {
+  const bad = await page.evaluate((sel) => {
+    return [...document.querySelectorAll(sel)]
+      .filter((e) => {
+        const cs = getComputedStyle(e);
+        if ((e.textContent ?? "").trim().length === 0) return false;
+        const overflows = e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1;
+        if (!overflows) return false;
+        // OK if it ellipsizes (single line) or wraps (multi-line box tall enough).
+        const ellipsizes = cs.textOverflow === "ellipsis" && cs.whiteSpace.includes("nowrap");
+        const wraps = !cs.whiteSpace.includes("nowrap") && e.scrollWidth <= e.clientWidth + 1;
+        return !ellipsizes && !wraps;
+      })
+      .map((e) => `${(e.textContent ?? "").trim().slice(0, 24)} [${(e.className && typeof e.className === "string" ? e.className : e.tagName)}]`);
+  }, sel);
+  expect(bad, `text overflowing its box without ellipsis/wrap: ${JSON.stringify(bad.slice(0, 6))}`).toEqual([]);
 }
 
 /** A title/heading element spans at most `maxLines` lines (default 2). */
@@ -127,9 +151,11 @@ export async function minFontSize(page: Page, selector: string, minPx = 11): Pro
 /** The window size matrix the suite sweeps (logical px). "min" is the config min. */
 export const SIZE_MATRIX = [
   { name: "min", width: 440, height: 560 },
+  { name: "short", width: 1040, height: 600 },      // short window — left column must scale, not crop
   { name: "default", width: 1040, height: 724 },
   { name: "1280x800", width: 1280, height: 800 },
   { name: "1440x900", width: 1440, height: 900 },
+  { name: "1520x1080", width: 1520, height: 1080 }, // Hoai's enlarged EQ case
   { name: "1920x1080", width: 1920, height: 1080 },
 ] as const;
 

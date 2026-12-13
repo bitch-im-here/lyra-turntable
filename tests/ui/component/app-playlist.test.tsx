@@ -284,10 +284,13 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
 
   it("the whole rendered app contains no Vietnamese (fix #1)", async () => {
     await renderApp();
-    // open the File menu and Settings so their text is in the scan too
+    // open the File menu and the Settings panel so their text is in the scan too
     fireEvent.click(screen.getByRole("button", { name: /File/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    await screen.findByRole("dialog", { name: "Settings" });
+    // menu-001: Settings is now a right panel; several controls are named
+    // "Settings" (title-bar ⚙ + menu entry), so click the first and wait for the
+    // panel (a region labelled "Settings").
+    fireEvent.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+    await screen.findByRole("region", { name: "Settings" });
     const text = document.body.textContent ?? "";
     const offenders = [...text].filter((ch) => VIET.test(ch));
     expect(offenders, `Vietnamese chars in UI: ${JSON.stringify(offenders)}`).toEqual([]);

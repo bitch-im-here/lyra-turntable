@@ -20,7 +20,60 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
-## 2026-12-13 - R20: Test DoP leaves the DAC turned down if the app closes/crashes mid-test
+## 2026-12-14 - R21: a big/maximized window showed the app as a small floating panel (cap REJECTED → scale-to-fit)
+- **Symptom:** the controller (and Hoai) rejected Round 4's R8 fix. At 1920×1080 / 2560×1440 the app
+  frame was capped to 1120×800 and centred, so the window showed a small panel floating in empty
+  transparent desktop — "scale theo chứ" (scale it up), text must scale with the window, no large empty
+  areas.
+- **Root cause:** the cap traded "empty area inside the frame" for "empty desktop around the frame" —
+  still a small UI in a big window, which is not what a maximized app should look like.
+- **Fix:** removed the frame cap; the frame now always fills the window. Above the design size
+  (1280×720) the WHOLE UI scales UP via the root `zoom` property (`App.tsx`: `zoom = userZoom ×
+  autoFit`, `autoFit = max(1, min(winW/1280, winH/720))`). Because it is a uniform zoom and the
+  responsive layout then runs at a logical size ≥ the design size, the window is filled with no
+  letterbox and text + hit targets grow with it. The EQ overlay fills the window too; its deck column
+  widens with `--frameh` so the deck fills a taller logical layout. `--frameh` is now computed as
+  `windowHeight / appliedZoom` (the frame's logical height). Commit <this round>.
+- **Alternatives considered:** the cap (rejected); scaling by width only (a very short wide window
+  would get too little logical height); a fixed-aspect letterboxed stage (leaves visible margins — the
+  controller wants it filled).
+- **Strengths:** a maximized window is fully used; the layout below the design size is unchanged; the
+  deck, text and controls all grow together; automated R21 check (frame fills ≥ 95 %, zoom > 1 above the
+  design size) at 1520/1920/2560.
+- **Weaknesses / trade-offs:** `zoom` is a non-standard (but Chromium/WebView2-native) property; the
+  line-count check had to be made zoom-aware (rect height is visual, line-height logical).
+- **Lessons:** "fill the window, scale the UI" beats "cap + centre" for a desktop app; test big-screen
+  sizes (2560×1440) explicitly.
+- **Evidence:** `responsive.spec.ts` 12/12 (adds 2560×1440 + R21 fill/zoom checks), `docs/benchmarks/img/{main,eq}-{1920x1080,2560x1440,…}.png`.
+
+## 2026-12-14 - R5 data-loss: added tracks could be wiped on restart (Default-Playlist "keep" flag was in localStorage)
+- **Symptom:** (controller High) add tracks → restart → the tracks are gone. A real-app test added via
+  IPC, quit, relaunched on the same config dir, and the playlist was empty.
+- **Root cause (found by a layered repro):** the store layer persists fine (new `items_persist_across_reopen`
+  cargo test passes), and the rows WERE committed to `playlists.sqlite` (read the file directly: present).
+  The loss happened in `App.tsx` startup: the Default Playlist is a scratch list that startup CLEARS
+  unless it was "touched" — and that "keep it" flag lived in the webview's **localStorage**
+  (`tt.defaultTouched`). The flag can desync from the DB: a fresh/cleared webview profile has no flag,
+  so startup wiped a real, committed playlist. (A normal user's persistent profile keeps the flag, so
+  normal use was safe — but clearing the webview cache, or any profile reset, would lose the playlist.)
+- **Fix:** persist the "keep the Default Playlist" flag in `settings.json` (new `AppSettings.default_touched`
+  + `default_touched_get/set` commands), which lives in the SAME config dir as `playlists.sqlite`, so the
+  intent can never desync from the data. `App.tsx` reads it on startup (localStorage is only a fast
+  mirror) and sets it when the user adds to the Default by hand; the transient "Open with" flow still does
+  not set it, so the scratch behaviour is preserved. Commit <this round>.
+- **Alternatives considered:** removing the startup clear entirely (changes the approved foobar-parity
+  scratch behaviour); storing a per-playlist flag in the DB (heavier; settings.json is enough and already
+  colocated).
+- **Strengths:** the keep-flag now travels with the data; a cache/profile reset no longer loses a
+  playlist; scratch "Open with" behaviour preserved.
+- **Weaknesses / trade-offs:** the distinction between "manual add (keep)" and "Open with (scratch)"
+  still depends on the UI calling the right path; a raw `playlists_add` without the keep flag is treated
+  as scratch (by design).
+- **Lessons:** state that governs whether to DELETE user data must live with the data, never in a
+  separate volatile store. Test the real restart path (quit → relaunch), and read the DB file directly to
+  localise "store vs app-layer".
+- **Evidence:** cargo `playlists::tests::items_persist_across_reopen` + `settings` default_touched test;
+  real-app `persistence.spec.ts` (manual add survives a restart; untouched scratch is still cleared).
 - **Symptom:** (found on hw-002) the per-device Test DoP flow lowers the endpoint (device) volume to
   ~12 % for an ear-safe near-silent test. If the app is closed or crashes while the test is running, the
   volume is never put back — the DAC stays quiet, surviving a reboot (the user hears nothing and has no

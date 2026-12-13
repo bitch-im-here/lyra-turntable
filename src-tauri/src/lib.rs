@@ -300,6 +300,8 @@ pub fn run() {
             // app settings
             settings::settings_get,
             settings::settings_set,
+            settings::default_touched_get,
+            settings::default_touched_set,
             // equalizer (ADR-018)
             eq::eq_get,
             eq::eq_set,

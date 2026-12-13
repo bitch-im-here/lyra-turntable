@@ -1123,6 +1123,34 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[test]
+    fn items_persist_across_reopen() {
+        // Add tracks, drop the store (closes the connection), re-open the SAME file:
+        // the tracks must still be there (the user adds tracks, restarts the app, and
+        // the playlist is unchanged). Guards against a data-loss regression (R20/hw-002
+        // flagged the symptom; this proves the store layer persists).
+        let dir = std::env::temp_dir().join(format!("lyra_persist_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("playlists.sqlite");
+
+        let id = {
+            let mut pl = Playlists::open(&db).unwrap();
+            let id = pl.create("Default Playlist", false).unwrap();
+            pl.add_items(id, &refs(&["a.flac", "b.flac", "c.flac"])).unwrap();
+            assert_eq!(pl.items(id).unwrap().len(), 3);
+            id
+        }; // store dropped here → connection closed
+
+        let pl2 = Playlists::open(&db).unwrap();
+        assert_eq!(pl2.list().unwrap().len(), 1, "the playlist survives a reopen");
+        assert_eq!(
+            pl2.items(id).unwrap().iter().map(|t| t.path.clone()).collect::<Vec<_>>(),
+            ["a.flac", "b.flac", "c.flac"],
+            "the added tracks survive a reopen (no data loss on restart)"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     fn paths(pl: &Playlists, id: i64) -> Vec<String> {
         pl.items(id).unwrap().into_iter().map(|t| t.path).collect()
     }

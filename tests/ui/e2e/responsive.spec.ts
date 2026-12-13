@@ -36,8 +36,13 @@ async function load(page: Page) {
     await pick.click();
     await page.locator(".plhead .dd .dd-list li", { hasText: "Evening Set" }).click().catch(() => {});
     await expect(page.locator(".list > li")).toHaveCount(12).catch(() => {});
+    // Play the FIRST Evening Set track so the queue loads and that row is marked current
+    // (fixture consistency, Round 5): the same track shows in the list (highlighted), the
+    // Now-playing card and on the deck. Row 0 is the long Vietnamese title.
+    await page.locator(".list > li").first().dblclick().catch(() => {});
   }
-  // Feed a long-title track so truncation is exercised on every size.
+  // Now-playing = the first Evening Set track (path "co-la" matches that row's key), so
+  // the card/deck/list agree. It is the long Vietnamese title → truncation is exercised.
   await emit(page, { kind: "track", path: "co-la", title: LONG_TITLE, artist: "Yanbi · Yến Lê", album: "Remix", durationSeconds: 254, source: "FLAC" });
   await emit(page, { kind: "format", sourceDesc: "24/96", deviceDesc: "24/96", bitPerfect: true, badge: "FLAC 24/96 → 24/96 ✓" });
   await emit(page, { kind: "state", state: "playing" });
@@ -57,6 +62,14 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       await page.setViewportSize({ width: s.width, height: s.height });
       await load(page);
 
+      // Fixture consistency (Round 5): the playing track is IN the list, marked current,
+      // and the Now-playing card (right) + deck card (left) show that SAME track.
+      const cur = page.locator(".list li[data-current=true]");
+      await expect(cur, "exactly one row is marked as currently playing").toHaveCount(1);
+      await expect(cur, "the current row is the playing track").toContainText("Cò Lả Remix");
+      await expect(page.locator(".card .title").first(), "right card title = playing track").toContainText("Cò Lả Remix");
+      await expect(page.locator(".np-card .np-title").first(), "deck card title = playing track").toContainText("Cò Lả Remix");
+
       // Main screen: no overflow / overlap / h-scroll; title ≤ 2 lines (no one-word-per-line).
       await checkCommon(page, `main @ ${s.name}`);
       await atMostLines(page, ".title", 2);
@@ -65,26 +78,27 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       // top when the window is short (Round 2 bug #3).
       await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
       // R8 (no large empty areas): the deck column must not leave a big empty band
-      // around its content at any size (the app frame is capped + centred so large
-      // windows put the empty space OUTSIDE the frame, not in the deck column).
+      // around its content at any size.
       await noLargeEmptyBands(page, ".shell > .deck");
       // R12 (app frame) + R19 (window controls in ONE fixed title bar at the top-right):
       // the frame encloses the app with visible top/bottom edges, and the controls stay
       // in the title bar (top) at every size — never pushed down with the panel.
+      // R21 (scale-to-fit): above the design size the whole UI scales UP (root `zoom`) so
+      // the frame FILLS the window — no small panel floating in empty desktop.
       const shell = await page.evaluate(() => {
         const frame = document.querySelector(".appframe")?.getBoundingClientRect();
         const bar = document.querySelector(".titlebar")?.getBoundingClientRect();
         const btns = document.querySelector(".titlebar .winbtns")?.getBoundingClientRect();
         const close = document.querySelector(".titlebar .wb.close")?.getBoundingClientRect();
+        const rootZoom = parseFloat(getComputedStyle(document.getElementById("root")!).zoom) || 1;
         return {
           hasFrame: !!frame, frameTop: Math.round(frame?.top ?? -1), frameRight: Math.round(frame?.right ?? -1),
           frameBottom: Math.round(frame?.bottom ?? -1),
-          // title bar / controls measured relative to the FRAME (the frame is capped +
-          // centred on large windows, so it is not always at window-top).
+          frameW: Math.round(frame?.width ?? 0), frameH: Math.round(frame?.height ?? 0),
           barFromFrameTop: Math.round((bar?.top ?? 0) - (frame?.top ?? 0)),
           btnsFromFrameTop: Math.round((btns?.top ?? 0) - (frame?.top ?? 0)),
           closeToFrameRight: Math.round((frame?.right ?? 0) - (close?.right ?? 0)),
-          W: window.innerWidth, H: window.innerHeight,
+          rootZoom, W: window.innerWidth, H: window.innerHeight,
         };
       });
       expect(shell.hasFrame, "R12: app frame present").toBe(true);
@@ -93,7 +107,14 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       expect(shell.frameRight, "R12: frame right edge inside the window").toBeLessThanOrEqual(shell.W + 1);
       expect(shell.barFromFrameTop, "R19: title bar at the top of the frame").toBeLessThanOrEqual(2);
       expect(shell.btnsFromFrameTop, "R19: window controls in the title bar (top), not below content").toBeLessThan(48);
-      expect(shell.closeToFrameRight, "R19: close button at the frame's top-right").toBeLessThan(60);
+      expect(shell.closeToFrameRight, "R19: close button at the frame's top-right").toBeLessThan(72);
+      // R21: the frame fills >= 95% of the window width OR height (no floating panel), and
+      // above the design size the whole UI has scaled UP (text + hit targets grow with it).
+      const fillW = shell.frameW / shell.W, fillH = shell.frameH / shell.H;
+      expect(Math.max(fillW, fillH), `R21: frame fills the window (w=${(fillW * 100).toFixed(0)}% h=${(fillH * 100).toFixed(0)}%)`).toBeGreaterThanOrEqual(0.95);
+      if (s.width >= 1520 && s.height >= 1080) {
+        expect(shell.rootZoom, "R21: UI scales up above the design size (bigger text/controls)").toBeGreaterThan(1.05);
+      }
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen in Hoai's real state: EQ ON, a preset with boost (so the processed +

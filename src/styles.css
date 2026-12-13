@@ -1,16 +1,18 @@
 /* Transparent frameless window: only the turntable and the index card are visible. */
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
 html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
-/* Centre the app frame in the window so that on a large/maximized window the app is a
-   healthy, bounded panel (not infinite parchment) — the empty space becomes transparent
-   desktop OUTSIDE the frame, not an empty area inside it (R8). */
-#root { display: grid; place-items: center; }
 
 /* R12: one opaque, rounded app frame around the WHOLE app (title bar + content), with a
    visible border/shadow on all four edges, so the app never looks "cut off" or like
    floating parts on the desktop. The transparent window shows the rounded corners.
-   Capped so it does not stretch to a huge empty window (R8); fills smaller windows. */
-.appframe { width: 100%; height: 100%; max-width: 1120px; max-height: 800px; display: flex; flex-direction: column; overflow: hidden;
+
+   R21 (scale-to-fit): the frame ALWAYS fills the window (width/height 100%). Above the
+   design size (1280×720), App.tsx scales the whole UI up via the root `zoom` (= user zoom
+   × an auto-fit factor), so a big/maximized window shows the app filling it — bigger deck,
+   text and hit targets — instead of a small panel floating in empty desktop. Because the
+   fit factor is the min of the width/height ratios, the responsive layout runs at a logical
+   size ≥ the design size and the uniform zoom fills the window with no letterbox. */
+.appframe { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden;
   background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
   box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
 /* R19: ONE fixed title bar at the top — File menu (left), status, window controls
@@ -269,11 +271,15 @@ body.moving, body.moving * { cursor: move !important; }
 
 /* ---- Equalizer overlay (ADR-018) — two-column (deck left, EQ panel right) with a
    full-width status strip at the bottom, matching design-002. ---- */
-/* Capped + centred to the SAME bounds as the app frame (R8), so the EQ opens as a
-   bounded panel aligned over the frame, not a full-bleed sheet with an empty deck
-   column on a huge window. Rounded edge + border to read as the app panel. */
-.eq-overlay { position: fixed; inset: 0; width: min(1120px, 100vw); height: min(800px, 100vh); margin: auto; z-index: 60; display: grid; grid-template-columns: 430px 1fr; grid-template-rows: minmax(0,1fr) auto;
-  border: 1px solid #b4a78c; border-radius: 12px;
+/* R21 (scale-to-fit): the EQ overlay fills the window (inset:0). It sits inside the
+   `zoom`-scaled app tree, so on a big window it scales up with everything else and fills
+   — never a small panel with empty desktop around it. The left deck column fills its
+   height; the EQ panel fills the right. */
+/* The deck column widens with the frame height (`--frameh`) so on a tall logical layout
+   (e.g. 1520×1080 → logical ~1280×909) the width-limited deck/VU grow to FILL the taller
+   column instead of leaving a big empty band above/below (R8/R21). It stays 430 px at the
+   design height and never eats more than ~560 px of the EQ panel. */
+.eq-overlay { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: clamp(430px, calc(var(--frameh, 720px) * 0.54), 560px) 1fr; grid-template-rows: minmax(0,1fr) auto;
   background: radial-gradient(1200px 700px at 30% -10%, rgba(239,231,212,.98) 0%, rgba(227,216,192,.98) 60%, rgba(217,204,178,.99) 100%); }
 .eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; }
 .eq-overlay > .eq-panel { grid-row: 1; grid-column: 2; align-self: stretch; justify-self: stretch; width: auto; height: 100%; max-height: none; border-radius: 0; box-shadow: none; }

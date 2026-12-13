@@ -125,14 +125,19 @@ export async function noTextClip(page: Page, sel: string): Promise<void> {
   expect(bad, `text overflowing its box without ellipsis/wrap: ${JSON.stringify(bad.slice(0, 6))}`).toEqual([]);
 }
 
-/** A title/heading element spans at most `maxLines` lines (default 2). */
+/** A title/heading element spans at most `maxLines` lines (default 2). Counts the actual
+ *  rendered text lines via Range client rects (distinct line tops), which is independent of
+ *  CSS `zoom` — unlike height/line-height, where the rect height is visual (zoomed) but the
+ *  computed line-height is logical, which over-counts lines under the scale-to-fit zoom. */
 export async function atMostLines(page: Page, selector: string, maxLines = 2): Promise<void> {
   const lines = await page.evaluate((sel) => {
     const el = document.querySelector(sel);
-    if (!el) return 0;
-    const cs = getComputedStyle(el);
-    const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
-    return Math.round(el.getBoundingClientRect().height / lh);
+    if (!el || (el.textContent ?? "").trim().length === 0) return 0;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const tops = new Set<number>();
+    for (const r of range.getClientRects()) if (r.height > 0 && r.width > 0) tops.add(Math.round(r.top));
+    return tops.size || 1;
   }, selector);
   expect(lines, `${selector} spans ${lines} lines (> ${maxLines})`).toBeLessThanOrEqual(maxLines);
 }
@@ -213,6 +218,7 @@ export const SIZE_MATRIX = [
   { name: "1440x900", width: 1440, height: 900 },
   { name: "1520x1080", width: 1520, height: 1080 }, // Hoai's enlarged EQ case
   { name: "1920x1080", width: 1920, height: 1080 },
+  { name: "2560x1440", width: 2560, height: 1440 }, // R21: scale-to-fit, big screen
 ] as const;
 
 /** The zoom levels the suite sweeps (applied via the app's Ctrl+/- or `--zoom`). */

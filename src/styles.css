@@ -281,7 +281,11 @@ body.moving, body.moving * { cursor: move !important; }
    design height and never eats more than ~560 px of the EQ panel. */
 .eq-overlay { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: clamp(430px, calc(var(--frameh, 720px) * 0.54), 560px) 1fr; grid-template-rows: minmax(0,1fr) auto;
   background: radial-gradient(1200px 700px at 30% -10%, rgba(239,231,212,.98) 0%, rgba(227,216,192,.98) 60%, rgba(217,204,178,.99) 100%); }
-.eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; }
+/* Distribute the VU + deck + Now-playing to FILL the column height (no big empty band
+   above/below) at any window aspect — `safe` falls back to top-align (no crop) when the
+   column is short. Combined with the height-responsive column width above, the deck is
+   both a sensible size and spread to fill (R8/R21). */
+.eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; justify-content: safe space-between; }
 .eq-overlay > .eq-panel { grid-row: 1; grid-column: 2; align-self: stretch; justify-self: stretch; width: auto; height: 100%; max-height: none; border-radius: 0; box-shadow: none; }
 /* When no deck is supplied (back-compat) the panel is a centered card. */
 .eq-overlay:not(:has(.eq-deck)) { place-items: center; grid-template-columns: 1fr; grid-template-rows: 1fr; }

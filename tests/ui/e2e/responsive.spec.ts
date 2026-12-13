@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   SIZE_MATRIX,
   noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
+  noViewportOverflow, titleControlsHittable, noWideColumnGap, noPanelScroll,
 } from "../real-app/layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -115,6 +116,11 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       if (s.width >= 1520 && s.height >= 1080) {
         expect(shell.rootZoom, "R21: UI scales up above the design size (bigger text/controls)").toBeGreaterThan(1.05);
       }
+      // R21 (controller review-6): scaling must never overflow the viewport or push the
+      // title bar / window controls off-screen, and the deck↔card gap stays tight.
+      await noViewportOverflow(page, `main @ ${s.name}`);
+      await titleControlsHittable(page, `main @ ${s.name}`);
+      await noWideColumnGap(page, ".shell > .deck", ".shell > .card", 48);
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen in Hoai's real state: EQ ON, a preset with boost (so the processed +
@@ -128,6 +134,29 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       await page.waitForTimeout(150);
 
       await checkCommon(page, `EQ @ ${s.name}`);
+      // R21 (review-6) + review-3 #1: the scaled EQ view must FIT below the 40px title bar.
+      // The DOCUMENT never overflows, AND — at every matrix size >= 1280×800 — the EQ panel
+      // itself must NOT scroll internally (review-3: its header + Graphic/Parametric tabs
+      // were scrolled out of view, scrollbar on the right, because the EQ now sits below the
+      // title bar and had less height than the R21 fit assumed). The EQ's window controls
+      // were removed (R19 — they live in the one title bar), so the kicker + title + tabs are
+      // the chrome that must stay visible at the panel top.
+      await noViewportOverflow(page, `EQ @ ${s.name}`);
+      if (s.width >= 1280 && s.height >= 800) await noPanelScroll(page, ".eq-overlay > .eq-panel", `EQ @ ${s.name}`);
+      await page.evaluate(() => document.querySelector(".eq-panel")?.scrollTo(0, 0));
+      const eqHeadIn = await page.evaluate(() => {
+        const out: string[] = [];
+        for (const sel of [".eq-kicker", ".eq-h1", ".eq-tabs"]) {
+          for (const el of document.querySelectorAll(sel)) {
+            const r = el.getBoundingClientRect();
+            if (r.width < 1 || r.height < 1) continue;
+            if (r.top < -1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.right > window.innerWidth + 1)
+              out.push(`${sel} outside viewport (top ${Math.round(r.top)}, right ${Math.round(r.right)}/${window.innerWidth}, bottom ${Math.round(r.bottom)}/${window.innerHeight})`);
+          }
+        }
+        return out;
+      });
+      expect(eqHeadIn, `EQ header/tabs cut off ${s.name}`).toEqual([]);
       await atMostLines(page, ".eq-np", 2);
       // Round 2 #1: the Graphic/Parametric tabs must not be overlapped by the chart card.
       await noOverlapBetween(page, ".eq-tabs", ".eq-curve");

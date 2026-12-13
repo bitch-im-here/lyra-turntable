@@ -160,19 +160,27 @@ export default function App() {
   // R21 (scale-to-fit): above the design size the whole UI scales UP so a big/maximized
   // window is filled by the app (bigger deck, text and hit targets) instead of a small
   // panel floating in empty desktop. The fit factor is the min of the width/height ratios
-  // to the design size, clamped to >= 1 (below the design size the responsive layout is
-  // used unchanged). Because it is a uniform zoom and the layout then runs at a logical
-  // size >= the design size, the window is filled with no letterbox.
-  const DESIGN_W = 1280, DESIGN_H = 720;
-  const fitFor = () => Math.max(1, Math.min(window.innerWidth / DESIGN_W, window.innerHeight / DESIGN_H));
-  const [fit, setFit] = useState<number>(() => (typeof window === "undefined" ? 1 : fitFor()));
-  const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? DESIGN_H : window.innerHeight));
+  // to the ACTIVE VIEW's design size, clamped to >= 1 (below the design size the responsive
+  // layout is used unchanged). Because it is a uniform zoom and the layout then runs at a
+  // logical size >= the design size, the window is filled with no letterbox.
+  //
+  // The EQ view's content is TALLER than the main view (kicker + title + toggle + tabs +
+  // chart + 10 faders + preamp + preset + status strip), so it uses a taller design height.
+  // Using 720 for the EQ scaled it up past the window and clipped the header / window
+  // controls at the top (controller review-6); the per-view height keeps every view inside
+  // the window. Recomputed whenever the active panel (eqOpen) or the window changes, and the
+  // R21 overflow/hit-test check guards it for every view × size.
+  const DESIGN_W = 1280, DESIGN_H_MAIN = 720, DESIGN_H_EQ = 900;
+  const fitFor = (eq: boolean) =>
+    Math.max(1, Math.min(window.innerWidth / DESIGN_W, window.innerHeight / (eq ? DESIGN_H_EQ : DESIGN_H_MAIN)));
+  const [fit, setFit] = useState<number>(() => (typeof window === "undefined" ? 1 : fitFor(false)));
+  const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? DESIGN_H_MAIN : window.innerHeight));
   useEffect(() => {
-    const onResize = () => { setFit(fitFor()); setWinH(window.innerHeight); };
+    const onResize = () => { setFit(fitFor(eqOpen)); setWinH(window.innerHeight); };
     onResize();
     addEventListener("resize", onResize);
     return () => removeEventListener("resize", onResize);
-  }, []);
+  }, [eqOpen]);
   useEffect(() => {
     store.set(ZOOM_KEY, String(zoom));
     const root = document.getElementById("root");

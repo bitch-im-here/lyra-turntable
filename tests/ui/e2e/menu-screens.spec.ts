@@ -7,6 +7,7 @@ import { test, expect, type Page } from "@playwright/test";
 import {
   SIZE_MATRIX,
   noHorizontalScroll, noOverflowBeyondWindow, fullyVisible, atMostLines, noLargeEmptyBands,
+  noPanelScroll, headerVisible,
 } from "../real-app/layout-checks";
 
 const URL = "/tests/ui/e2e/index.html";
@@ -84,6 +85,12 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       if (s.width >= 1180) await noWideDeckGap(page, "settings");
       // R8 (review-2 #4): the deck column fills its height in every feature view too.
       if (s.width >= 1040) await noLargeEmptyBands(page, ".shell.feature > .deck");
+      // review-3 #1: the panel header (and Apply footer) stay visible at >= 1280x800.
+      // Settings' long form scrolls in its BODY with a fixed header + Apply bar — both visible.
+      if (s.width >= 1280 && s.height >= 800) {
+        await headerVisible(page, ".set-head", `settings @ ${s.name}`);
+        await expect(page.locator(".set-applybar")).toBeVisible();
+      }
 
       // --- Quality panel (real charts from the mocked analysis) ---
       await page.getByRole("button", { name: /Quality/ }).click();
@@ -98,6 +105,11 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       await atMostLines(page, ".featpanel-title", 2);
       if (s.width >= 1180) await noWideDeckGap(page, "quality");
       if (s.width >= 1040) await noLargeEmptyBands(page, ".shell.feature > .deck");
+      // review-3 #1: Quality panel header visible + no internal scroll at >= 1280x800.
+      if (s.width >= 1280 && s.height >= 800) {
+        await headerVisible(page, ".q-track-head", `quality @ ${s.name}`);
+        await noPanelScroll(page, ".q-track", `quality @ ${s.name}`);
+      }
 
       // --- Library panel (empty-state layout) ---
       await page.getByRole("button", { name: /Library/ }).click();
@@ -107,6 +119,11 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       await noOverflowBeyondWindow(page, ".featpanel, .q-scanbar, .q-empty");
       if (s.width >= 1180) await noWideDeckGap(page, "library");
       if (s.width >= 1040) await noLargeEmptyBands(page, ".shell.feature > .deck");
+      // review-3 #1: Library panel header visible + no internal scroll at >= 1280x800.
+      if (s.width >= 1280 && s.height >= 800) {
+        await headerVisible(page, ".q-library .featpanel-head", `library @ ${s.name}`);
+        await noPanelScroll(page, ".q-library", `library @ ${s.name}`);
+      }
     });
   }
 

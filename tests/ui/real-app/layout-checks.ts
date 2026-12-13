@@ -20,6 +20,130 @@ export async function noHorizontalScroll(page: Page, where = ""): Promise<void> 
   expect(r.sw, `horizontal scrollbar ${where} (scrollWidth ${r.sw} > clientWidth ${r.cw})`).toBeLessThanOrEqual(r.cw + 1);
 }
 
+/** The document does not overflow the viewport in EITHER axis (R21): scaling a view up
+ *  must never push its content (or the title bar / window controls) off the top or side.
+ *  The real bug (controller review-6): the scaled EQ view was taller than the window, so
+ *  the page scrolled and clipped the "EQUALIZER" kicker + window controls at y=0. */
+/** Review-3 #1: no panel/region SCROLLS internally (its content fits its own box) —
+ *  the EQ used to scroll its header + Graphic/Parametric tabs out of view once it sat
+ *  below the 40px title bar. Pass the scroll containers to assert; a 1px tolerance
+ *  absorbs sub-pixel rounding. Note: a panel with a FIXED header + a separately
+ *  scrolling body (e.g. Settings' long form) keeps its header visible and should pass
+ *  its own `.*-body` out of this list on purpose. */
+export async function noPanelScroll(page: Page, sel: string, where = ""): Promise<void> {
+  const bad = await page.evaluate((sel) => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const e = el as HTMLElement;
+      const name = (e.className && typeof e.className === "string" ? e.className : e.tagName).toString().slice(0, 30);
+      if (e.scrollHeight > e.clientHeight + 1) out.push(`${name}: scrolls vertically (${e.scrollHeight} > ${e.clientHeight})`);
+      if (e.scrollWidth > e.clientWidth + 1) out.push(`${name}: scrolls horizontally (${e.scrollWidth} > ${e.clientWidth})`);
+    }
+    return out;
+  }, sel);
+  expect(bad, `panel/region scrolls ${where}: ${JSON.stringify(bad)}`).toEqual([]);
+}
+
+/** Review-3 #1: a panel's HEADER must stay visible (inside the viewport, not scrolled
+ *  off or clipped). For a panel with a fixed header + a scrolling body (Settings) this
+ *  passes; for the EQ it fails if the whole panel has scrolled the header out of view. */
+export async function headerVisible(page: Page, sel: string, where = ""): Promise<void> {
+  const bad = await page.evaluate((sel) => {
+    const el = document.querySelector(sel) as HTMLElement | null;
+    if (!el) return `header ${sel} not found`;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return `header ${sel} zero-size`;
+    if (r.top < -1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.right > window.innerWidth + 1)
+      return `header ${sel} outside viewport (top ${Math.round(r.top)}, bottom ${Math.round(r.bottom)}/${window.innerHeight})`;
+    return null;
+  }, sel);
+  expect(bad, `header not visible ${where}`).toBeNull();
+}
+
+export async function noViewportOverflow(page: Page, where = ""): Promise<void> {
+  const r = await page.evaluate(() => {
+    const el = document.scrollingElement || document.documentElement;
+    return { sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight };
+  });
+  expect(r.sw, `horizontal overflow ${where} (scrollWidth ${r.sw} > clientWidth ${r.cw})`).toBeLessThanOrEqual(r.cw + 1);
+  expect(r.sh, `vertical overflow ${where} (scrollHeight ${r.sh} > clientHeight ${r.ch})`).toBeLessThanOrEqual(r.ch + 1);
+}
+
+/** The title bar and EVERY window control (settings, pin, minimize, maximize, close) are
+ *  fully inside the viewport AND hit-testable (R19/R21): scaling must never push a control
+ *  off-screen or under another element. `elementFromPoint` at the control's centre must
+ *  return the control (or a descendant of it). */
+export async function titleControlsHittable(page: Page, where = ""): Promise<void> {
+  const bad = await page.evaluate(() => {
+    const out: string[] = [];
+    const W = window.innerWidth, H = window.innerHeight;
+    const targets = [".titlebar", ".titlebar .filebtn", ...[...document.querySelectorAll(".titlebar .winbtns .wb")].map((_, i) => `.titlebar .winbtns .wb:nth-child(${i + 1})`)];
+    for (const sel of targets) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      const name = (el.getAttribute("aria-label") || el.getAttribute("title") || el.className || sel).toString().slice(0, 24);
+      if (r.top < -1 || r.left < -1 || r.right > W + 1 || r.bottom > H + 1) {
+        out.push(`${name}: outside viewport (top ${Math.round(r.top)}, right ${Math.round(r.right)}/${W}, bottom ${Math.round(r.bottom)}/${H})`);
+        continue;
+      }
+      // The title bar itself (a big drag region) only needs to be in-viewport; its buttons
+      // must also be hit-testable at their centre.
+      if (sel === ".titlebar") continue;
+      const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+      const hit = document.elementFromPoint(cx, cy);
+      if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) {
+        out.push(`${name}: not hit-testable at centre (got ${(hit?.className || hit?.tagName || "null").toString().slice(0, 20)})`);
+      }
+    }
+    return out;
+  });
+  expect(bad, `title bar / window controls off-screen or not clickable ${where}: ${JSON.stringify(bad)}`).toEqual([]);
+}
+
+/** No big EMPTY horizontal band between two adjacent columns (e.g. the deck column and the
+ *  playlist card) on a wide window (controller review-6). Looks at the region between the
+ *  left column's right content edge and the right column's left edge, treats any control
+ *  that sits in that region (the drawer toggle) as content, and fails if the largest truly
+ *  EMPTY sub-span exceeds `maxLogicalPx` (measured in design/logical px, i.e. divided by the
+ *  root zoom, so a scaled-up window is judged by the same yardstick as the design size). */
+export async function noWideColumnGap(page: Page, leftSel: string, rightSel: string, maxLogicalPx = 48): Promise<void> {
+  const g = await page.evaluate(({ leftSel, rightSel }) => {
+    const left = document.querySelector(leftSel), right = document.querySelector(rightSel);
+    if (!left || !right) return null;
+    const rootZoom = parseFloat(getComputedStyle(document.getElementById("root")!).zoom) || 1;
+    // Right-most visible content edge inside the left column.
+    let rightEdge = -Infinity, widest = "";
+    for (const d of left.querySelectorAll("*")) {
+      const dr = d.getBoundingClientRect();
+      if (dr.width < 8 || dr.height < 8) continue;
+      const cs = getComputedStyle(d);
+      if (cs.visibility === "hidden" || cs.display === "none") continue;
+      if (dr.right > rightEdge) { rightEdge = dr.right; widest = (d.className && typeof d.className === "string" ? d.className : d.tagName); }
+    }
+    if (rightEdge === -Infinity) return null;
+    const cardLeft = right.getBoundingClientRect().left;
+    // Occupied x-spans of controls between the two columns (e.g. the `.drawer` toggle).
+    const shell = left.parentElement!;
+    const occ: Array<[number, number]> = [];
+    for (const d of shell.children) {
+      if (d === left || d === right || d.contains(left) || d.contains(right)) continue;
+      const dr = d.getBoundingClientRect();
+      if (dr.width < 2 || dr.height < 2) continue;
+      if (dr.left >= rightEdge - 1 && dr.right <= cardLeft + 1) occ.push([dr.left, dr.right]);
+    }
+    occ.sort((a, b) => a[0] - b[0]);
+    // Largest empty sub-span in [rightEdge, cardLeft] once the occupied spans are removed.
+    let cursor = rightEdge, empty = 0;
+    for (const [l, r] of occ) { empty = Math.max(empty, l - cursor); cursor = Math.max(cursor, r); }
+    empty = Math.max(empty, cardLeft - cursor);
+    return { emptyLogical: empty / rootZoom, rightEdge: Math.round(rightEdge), widest, cardLeft: Math.round(cardLeft), occ: occ.length, rootZoom };
+  }, { leftSel, rightSel });
+  if (!g) return; // a column is absent (e.g. single-column layout)
+  expect(Math.round(g.emptyLogical), `empty band ${leftSel}→${rightSel} ${Math.round(g.emptyLogical)}px logical (>${maxLogicalPx}); content-right=${g.rightEdge}(${g.widest}) cardLeft=${g.cardLeft} controls=${g.occ}`).toBeLessThanOrEqual(maxLogicalPx);
+}
+
 /** No element matching `selector` is clipped HORIZONTALLY by the window (the real
  *  bug: the preset box cut off on the right, a panel wider than the window). Vertical
  *  overflow is allowed where the container scrolls vertically by design (tiny sizes). */

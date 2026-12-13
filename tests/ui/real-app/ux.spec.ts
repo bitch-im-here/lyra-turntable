@@ -12,6 +12,7 @@ import { launchRealApp, setWindowSize, findAppExe, type RealApp } from "./launch
 import {
   SIZE_MATRIX, ZOOM_MATRIX,
   noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
+  noViewportOverflow, titleControlsHittable, noWideColumnGap,
 } from "./layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -105,6 +106,11 @@ test.describe("window-size matrix — layout never breaks", () => {
       await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
       // R8 (no large empty areas): the deck column fills its box at every size.
       await noLargeEmptyBands(page, ".shell > .deck");
+      // R21 (controller review-6): scaling must never overflow the viewport or push the
+      // title bar / window controls off-screen, and the deck↔card gap stays tight.
+      await noViewportOverflow(page, `main @ ${s.name}`);
+      await titleControlsHittable(page, `main @ ${s.name}`);
+      await noWideColumnGap(page, ".shell > .deck", ".shell > .card", 48);
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen with EQ ON + a preset (so the processed + auto-headroom chips show).
@@ -117,6 +123,23 @@ test.describe("window-size matrix — layout never breaks", () => {
         await page.getByRole("option", { name: "Bass boost" }).click().catch(() => {});
         await page.waitForTimeout(150);
         await checkLayout(`EQ @ ${s.name}`);
+        // R21 (controller review-6): the scaled EQ must FIT — no document overflow, and the
+        // EQUALIZER kicker + the EQ window controls reachable at the panel's top (not cut at y=0).
+        await noViewportOverflow(page, `EQ @ ${s.name}`);
+        await page.evaluate(() => document.querySelector(".eq-panel")?.scrollTo(0, 0));
+        const eqHeadIn = await page.evaluate(() => {
+          const out: string[] = [];
+          for (const sel of [".eq-kicker", ".eq-h1", ".eq-win .wb"]) {
+            for (const el of document.querySelectorAll(sel)) {
+              const r = el.getBoundingClientRect();
+              if (r.width < 1 || r.height < 1) continue;
+              if (r.top < -1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.right > window.innerWidth + 1)
+                out.push(`${sel} outside viewport (top ${Math.round(r.top)}, right ${Math.round(r.right)}/${window.innerWidth})`);
+            }
+          }
+          return out;
+        });
+        expect(eqHeadIn, `EQ header/controls cut off ${s.name}`).toEqual([]);
         await noOverlapBetween(page, ".eq-tabs", ".eq-curve");      // tabs not under the chart (R2 #1)
         await noLargeEmptyBands(page, ".eq-overlay .eq-deck");      // R8: EQ left column fills its height
         await noTextClip(page, ".eq-statusstrip .chip, .eq-statusstrip .eq-status-now"); // chips don't overflow (R2 #2)

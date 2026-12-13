@@ -40,6 +40,7 @@ type EngineEvent =
   | { kind: "underrun"; count: number }
   | { kind: "meter"; peakL: number; peakR: number; rmsL: number; rmsR: number }
   | { kind: "deviceFallback"; message: string }
+  | { kind: "deviceReturned"; message: string }
   | { kind: "error"; message: string };
 
 // DTOs returned by the Rust playlist/tag commands (src-tauri/src/library.rs).
@@ -142,6 +143,8 @@ export function useNativeBackend(): PlayerBackend {
   const queueOwner = useRef<string | null>(null); // playlist id those paths came from
   const stateRef = useRef<EngineState>("stopped");
   stateRef.current = state;
+  const posRef = useRef(0); // latest position (seconds), for resume-after-device-switch
+  posRef.current = pos;
   const trackPath = useRef<string>(""); // current track path, for artwork fetches
 
   const send = useCallback((cmd: UiCommand) => {
@@ -253,6 +256,27 @@ export function useNativeBackend(): PlayerBackend {
     [pathsOf, play],
   );
 
+  // The hot-plug watcher says the saved device is back: restart the engine on it
+  // (resolve_device now finds it present) and resume the current track where it was.
+  // The Windows default is never changed.
+  const resumeOnSavedDevice = useCallback(async () => {
+    if (!inTauri) return;
+    let cfg = { deviceId: "", mode: "exclusive", dsdMode: "auto" };
+    try {
+      const s = JSON.parse(localStorage.getItem("tt.settings") || "{}");
+      cfg = { deviceId: s.deviceId || "", mode: s.mode || "exclusive", dsdMode: s.dsdMode || "auto" };
+    } catch { /* use defaults */ }
+    await invoke("engine_start", { config: cfg }).catch(() => {});
+    const id = queueOwner.current ?? selRef.current;
+    const idx = Math.max(0, playingIdxRef.current);
+    const wasPlaying = stateRef.current !== "stopped";
+    if (id && wasPlaying) {
+      const at = posRef.current;
+      await play(id, idx);
+      if (at > 0.5) send({ type: "seek", seconds: at });
+    }
+  }, [play, send]);
+
   // Subscribe to the engine event stream and map events onto React state.
   useEffect(() => {
     if (!inTauri) {
@@ -295,10 +319,16 @@ export function useNativeBackend(): PlayerBackend {
           setLevel({ peakL: ev.peakL, peakR: ev.peakR, rmsL: ev.rmsL, rmsR: ev.rmsR });
           break;
         case "deviceFallback":
-          // Not an error: the engine fell back to the default device. Show it as a
-          // friendly info toast and reflect it in the status line.
+          // Not an error: the engine fell back to the default device (missing at start)
+          // or the saved device was lost during playback. Friendly info toast + status.
           setStatus(ev.message);
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
+          break;
+        case "deviceReturned":
+          // The saved device is back: switch playback back to it automatically.
+          setStatus(ev.message);
+          setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
+          void resumeOnSavedDevice();
           break;
         case "error": {
           const msg = friendlyEngineError(ev.message);
@@ -329,7 +359,7 @@ export function useNativeBackend(): PlayerBackend {
       alive = false;
       if (unlisten) unlisten();
     };
-  }, [loadArt, refresh]);
+  }, [loadArt, refresh, resumeOnSavedDevice]);
 
   return {
     connected,

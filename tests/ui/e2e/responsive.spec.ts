@@ -134,4 +134,19 @@ test.describe("device-missing message (bug #5) — no raw endpoint id", () => {
     expect(errText).not.toContain("{0.0.0");
     expect(errText).toMatch(/no longer available/i);
   });
+
+  test("saved device returning auto-switches back (engine_start) with a friendly toast", async ({ page }) => {
+    await page.setViewportSize({ width: 1040, height: 724 });
+    await load(page);
+    await page.evaluate(() => ((window as unknown as { __ipc: { cmd: string }[] }).__ipc.length = 0));
+    // The hot-plug watcher emits this when the saved device becomes active again.
+    await emit(page, { kind: "deviceReturned", message: "Sony Audio is back — switching to it." });
+    const toast = page.locator(".toast");
+    await expect(toast).toBeVisible();
+    expect((await toast.textContent()) ?? "").toMatch(/is back/i);
+    // The frontend restarts the engine (switch back) — an engine_start IPC call fires.
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __ipc: { cmd: string }[] }).__ipc.some((c) => c.cmd === "engine_start")))
+      .toBe(true);
+  });
 });

@@ -57,6 +57,14 @@ struct EngineRuntime {
 #[derive(Default)]
 pub struct EngineState(Mutex<Option<EngineRuntime>>);
 
+impl EngineState {
+    /// `true` when an engine is currently running. Used by the device watcher.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+}
+
 // --- Transport commands from the webview -----------------------------------
 
 /// A transport command from the webview, mirroring [`EngineCommand`].
@@ -177,10 +185,17 @@ pub enum EnginePayload {
     },
     /// The saved output device was missing when the engine started, so it fell back
     /// to the current default render device. The Windows default is **not** changed.
-    /// Shown to the user as a friendly, id-free info message (never an error).
+    /// Shown to the user as a friendly, id-free info message (never an error). Also
+    /// used by the hot-plug watcher when the saved device is lost during playback.
     DeviceFallback {
         /// Friendly message, e.g. "Sony Audio isn't connected — playing on Speakers
         /// (Senary Audio)."
+        message: String,
+    },
+    /// The saved output device became available again (hot-plug watcher). The webview
+    /// switches playback back to it. The Windows default is **not** changed.
+    DeviceReturned {
+        /// Friendly message, e.g. "Sony Audio is back — switching to it."
         message: String,
     },
 }

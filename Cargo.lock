@@ -5437,6 +5437,7 @@ dependencies = [
  "tauri-plugin-http",
  "tauri-plugin-single-instance",
  "windows 0.57.0",
+ "windows-core 0.57.0",
  "windows-sys 0.59.0",
 ]
 

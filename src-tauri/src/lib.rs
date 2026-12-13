@@ -22,6 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
 // Native playback engine surface (P4): engine control + events, device
 // enumeration, app settings, and the playlist/tag/artwork command stubs.
+mod devicewatch;
 mod dsd_test;
 mod engine;
 mod eq;
@@ -273,6 +274,10 @@ pub fn run() {
             if std::env::var_os("LYRA_E2E").is_none() {
                 thread::spawn(register_open_with);
             }
+            // Watch for the saved output device being unplugged / replugged (hot-plug)
+            // so playback pauses with a friendly message and switches back when it
+            // returns — without ever changing a Windows audio setting.
+            devicewatch::start(app.handle().clone());
             // Open-with registration is backend-agnostic (it just launches Lyra). The
             // native engine is the default and only path a fresh user ever lands on
             // (P8.4): Lyra never starts or requires foobar2000. foobar2000 is launched

@@ -85,6 +85,18 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 1.0.2 — unreleased
 
 ### Fixed
+- **Responsive UI overhaul (fix-ux-001).** The window can be resized, maximized and zoomed
+  without the layout breaking. One opaque rounded app frame with a fixed title bar (File menu,
+  status, window controls top-right) at every size; a tidy single column on narrow windows.
+  - **Uses large windows (R8).** The app frame is capped and centred, so on a big or maximized
+    window the empty space is transparent desktop *outside* the frame, not a tiny deck floating
+    in a sea of parchment. VU + deck + Now-playing scale to the frame's real height (so the EQ
+    left column fills), and the playlist scrolls inside its card instead of stretching the layout.
+  - A per-column empty-area check, a window-size + zoom matrix (min → 1920×1080), real-drag
+    tests (volume knob, EQ faders, seek) and a device-unplug path run against the real window.
+  - **Crash-safe Test DoP volume (R20).** The per-device DSD "Test DoP" lowers the DAC volume
+    for an ear-safe test; it now persists the pre-test volume to disk and restores it on the next
+    start or on exit, so closing or crashing mid-test can no longer leave the DAC turned down.
 - **The underrun counter no longer counts silence while paused or stopped.** In WASAPI
   exclusive mode the device keeps running even when playback is paused or stopped, and Lyra
   was scoring every empty buffer as an underrun — a single 5-second pause-then-stop booked

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { launchRealApp, setWindowSize, findAppExe, type RealApp } from "./launch";
 import {
   SIZE_MATRIX, ZOOM_MATRIX,
-  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, atMostLines,
+  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
 } from "./layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -23,6 +23,17 @@ test.skip(!findAppExe(), "app exe not built — run `npm run tauri build` (relea
 
 let app: RealApp;
 let page: Page;
+
+// NOTE (controller Round 4, item 4 — realistic playlist for the matrix): the realistic
+// 12-track fixture lives in the DETERMINISTIC browser matrix (tests/ui/e2e/responsive.spec.ts
+// + docs/benchmarks/img/{main,eq}-*.png), which can mock the engine/library. The real-app
+// CDP suite here drives the production exe against a REAL, necessarily-empty temp profile
+// (no mock), so its shots show the genuine empty-library state — which also serves as the
+// "keep one empty-state shot" the controller asked for. Seeding the real store via IPC was
+// tried (add commits to playlists.sqlite) but the seeded rows do not surface through the
+// app's startup on a second instance — tracked as a follow-up to investigate; it does not
+// affect the layout checks below, which run at every size either way.
+
 test.beforeAll(async () => { app = await launchRealApp(); page = app.page; });
 test.afterAll(async () => { await app?.close(); });
 
@@ -56,6 +67,8 @@ test.describe("window-size matrix — layout never breaks", () => {
       await checkLayout(`main @ ${s.name}`);
       if (await page.locator(".title").count()) await atMostLines(page, ".title", 2);
       await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
+      // R8 (no large empty areas): the deck column fills its box at every size.
+      await noLargeEmptyBands(page, ".shell > .deck");
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen with EQ ON + a preset (so the processed + auto-headroom chips show).
@@ -69,6 +82,7 @@ test.describe("window-size matrix — layout never breaks", () => {
         await page.waitForTimeout(150);
         await checkLayout(`EQ @ ${s.name}`);
         await noOverlapBetween(page, ".eq-tabs", ".eq-curve");      // tabs not under the chart (R2 #1)
+        await noLargeEmptyBands(page, ".eq-overlay .eq-deck");      // R8: EQ left column fills its height
         await noTextClip(page, ".eq-statusstrip .chip, .eq-statusstrip .eq-status-now"); // chips don't overflow (R2 #2)
         await fullyVisible(page, ".eq-tabs, .eq-controls, .eq-track, .eq-fl, .eq-fv, .eq-statusstrip .chip, .eq-preset .dd-btn");
         await page.screenshot({ path: `${SHOTS}/eq-${s.name}.png` });

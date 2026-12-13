@@ -20,6 +20,68 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - R20: Test DoP leaves the DAC turned down if the app closes/crashes mid-test
+- **Symptom:** (found on hw-002) the per-device Test DoP flow lowers the endpoint (device) volume to
+  ~12 % for an ear-safe near-silent test. If the app is closed or crashes while the test is running, the
+  volume is never put back — the DAC stays quiet, surviving a reboot (the user hears nothing and has no
+  idea why).
+- **Root cause:** the restore was **in-memory only** — the webview kept the pre-test volume in a React
+  ref and restored it on finish / on component unmount. A process kill or window close never runs that
+  code, so the lowered volume persists. Happy-path-only restore.
+- **Fix:** a disk-persisted "armed restore" (`src-tauri/src/dop_restore.rs`). The webview ARMS a restore
+  (writes `{device_id, level}` to the app config dir) right BEFORE it lowers the volume, and DISARMS it
+  after a clean restore. App startup and `RunEvent::Exit` both call `restore_if_armed`, which sets the
+  endpoint volume back and clears the record — so a crash recovers on next start and an abrupt close
+  recovers on exit (`DsdDelivery.tsx`, `lib.rs`). Commit f1f9bf3.
+- **Alternatives considered:** a Windows exit/panic signal handler that restores synchronously (fragile
+  under a hard kill, and still misses a power loss); not lowering the volume at all (unsafe — the test
+  must be near-silent). The persist-and-reconcile approach covers crash, kill AND reboot.
+- **Strengths:** survives process kill and reboot (the record is on disk); idempotent (re-running
+  restore to an already-correct volume is harmless); device-agnostic; isolated per profile via
+  `LYRA_CONFIG_DIR`.
+- **Weaknesses / trade-offs:** if the DAC is unplugged before the next start, the record is cleared
+  without restoring (nothing to restore to); a *different* app lowering the same endpoint between crash
+  and restart is not accounted for (we restore to the value we lowered from, which is the right intent).
+- **Lessons:** any operation that changes a persistent device/system setting must persist enough to undo
+  it crash-safely, not rely on an in-memory restore. "Happy-path-only restore is a fail."
+- **Evidence:** `dop_restore::tests` (arm→persist→read-back→clear, default-endpoint id, corrupt record
+  ignored) — `cargo test` green; `settings.test.tsx` asserts arm-before-lower + disarm-after-restore;
+  `docs/UI-REGRESSIONS.md` R20.
+
+## 2026-12-13 - R8: big windows wasted space; a realistic playlist clipped the deck's card on short windows
+- **Symptom:** at 1520×1080 / 1920×1080 the deck column sat tiny in the middle of a big empty parchment
+  area and the EQ left column ended at ~55–60 % height with an empty block below it (controller Round 4
+  review of the contact sheet). Separately, once the screenshot matrix used a realistic 12-track
+  playlist, the deck column's "Now playing" card was clipped off the bottom on the short (1040×620)
+  window.
+- **Root cause (two findings):** (1) the app stretched to fill any window, so a large window was mostly
+  empty; the prior round's CSS already switched the deck/VU scaling to a `--frameh` custom property but
+  **the ResizeObserver that sets `--frameh` was never added to `App.tsx`**, so it fell back to a fixed
+  760 px and did not adapt. (2) the real bug behind the short-window clip was NOT the deck size: the
+  shell grid row was **auto-sized**, so a tall (12-track) playlist card grew the row past the frame,
+  stretching the deck column below the window and pushing its card off-screen — the empty-playlist
+  fixture had hidden this.
+- **Fix:** cap + centre the app frame (`#root{place-items:center}`, `.appframe{max-width/height}`, EQ
+  overlay capped to the same bounds) so a big window's empty space is transparent desktop OUTSIDE the
+  frame; add the `--frameh` ResizeObserver in `App.tsx` so VU/deck scale to the frame's real height and
+  the EQ left column fills; give the shell a **definite** row (`grid-template-rows: minmax(0,1fr)`) so the
+  playlist scrolls inside its card instead of growing the row; scale the deck/VU down a touch more on
+  short (≤640 px) windows. Commit 07730a8.
+- **Alternatives considered:** keep stretching and just enlarge the deck on big windows (still leaves big
+  empty bands and an unbounded "parchment"); container-query / `vh` units for scaling (did not constrain
+  across the capped, centred frame — that is why `--frameh` exists); clamping the playlist height with a
+  magic px value (brittle vs the definite grid row).
+- **Strengths:** one bounded, centred app panel at every size; the deck/EQ fill their columns; the
+  playlist always scrolls internally; the per-column empty-area check (`noLargeEmptyBands`) now fails the
+  build if any column leaves a >120 px / >25 % empty band.
+- **Weaknesses / trade-offs:** the frame cap (1120×800) is a product choice — on a 4K display the app is
+  a centred panel, not full-bleed; Hoai should confirm the cap size. The short-window deck is noticeably
+  smaller (acceptable — the whole column must fit).
+- **Lessons:** when a CSS var drives layout, grep that it is actually SET somewhere; test the realistic
+  (full) fixture, not just the empty state — the empty playlist masked a real overflow bug.
+- **Evidence:** `responsive.spec.ts` 11/11 (adds `noLargeEmptyBands` on the deck + EQ deck at every
+  size), regenerated `docs/benchmarks/img/{main,eq}-*.png`, visual-regression baselines.
+
 ## 2026-12-13 - R3: app had no frame; window controls moved with the panel; messy single column (R12/R13/R19)
 - **Symptom:** Hoai on the installer: the app looked "cut off" — VU/deck/card floated on the desktop
   with no frame (VU cut at the top, card at the bottom); the window buttons (hide/min/max/close) sat in

@@ -6,6 +6,22 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 1.1.0 — unreleased
 
 ### Added
+- **Feature menu + Quality UI + Settings-as-a-panel (menu-001, design-005).** A user-selectable
+  **feature menu** reaches Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library,
+  Playlists and Settings; its style is chosen in Settings → Appearance — **M1 header icon bar**
+  (default), **M2 bottom dock** or **M3 side rail** — and switches instantly. Opening a feature
+  swaps the right panel while the deck column stays; an amber dot marks a feature that is on (EQ);
+  keyboard shortcuts `1`–`7` and `,` work when no text field is focused, `Esc` returns to the
+  playlist. The window controls now live in **one fixed title bar** shared with the menu (R19).
+  **Settings** moved from a modal to a right **panel** with a pending-until-**Apply** flow (R14):
+  an unsaved badge, Apply disabled until something changes, a confirmation toast, and a guard
+  when leaving with unsaved changes; Appearance (menu + chart styles) applies instantly. The
+  **Quality UI** is wired to the `quality_*` commands — a per-track panel (A3 frequency+bit ruler
+  summary over a selectable A1 spectrogram / A2 average-spectrum hero) and a Library mode (B1
+  verdict donut + B3 worst-first list, selectable B2 scatter) with scan progress + cancel, cached
+  results and **read-only** on the files. Crossfeed / ReplayGain / Signal path open a "coming
+  soon" panel until their engine merges.
+
 - **Audio-quality analysis engine (ADR-019, Phase B part 1 — no UI yet).** A new
   `lyra-analysis` crate decodes a track off the audio thread and measures, in one streaming
   read-only pass: a spectrogram matrix and average spectrum, the content **cutoff** vs the

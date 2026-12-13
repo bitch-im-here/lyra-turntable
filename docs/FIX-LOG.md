@@ -20,6 +20,53 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - menu-001: merging two independent title bars silently dropped the app frame
+- **Symptom:** `git merge fix/ux-001` reported only a trivial FIX-LOG conflict and "Auto-merging
+  src/App.tsx / src/styles.css" with no markers — yet the merged app had my fixed-position title bar
+  and **no** `.appframe` frame, no in-flow shared title bar. tsc, build and 91 component tests all
+  passed, so the loss was invisible to every automated gate.
+- **Root cause (how found):** both branches independently added a title bar (R19) over the same App
+  return / styles region. git's `ort` strategy took "our" side for the overlapping hunk (my version)
+  and "their" side for non-overlapping additions elsewhere (fix/ux-001's `.appframe` CSS, Turntable
+  changes), producing a self-consistent but wrong Frankenstein. Found by grepping the merged tree for
+  `appframe` (0 hits) and diffing fix/ux-001's return against the merge result.
+- **Fix:** reconciled by hand to keep both intents — adopted fix/ux-001's superior `.appframe` flex
+  frame + in-flow title bar, and moved my M1 feature menu into that one shared bar (File · M1 · status
+  · window controls). Dropped the card's old `.bar`. Commit 14e7d2f.
+- **Alternatives considered:** (a) keep my fixed-position title bar + `padding-top` reserve — simpler
+  but loses their R12 frame and duplicates intent; (b) re-do the merge with `-X theirs` — would drop
+  my feature work instead. Hand reconciliation was the only option that keeps both.
+- **Strengths:** one title bar, one frame; R19 + the "M1 shares the bar" addendum both satisfied; the
+  deck/left-column scaling stays fix/ux-001's.
+- **Weaknesses / trade-offs:** hand reconciliation is easy to get subtly wrong; relied on the
+  responsive + component gates to confirm.
+- **Lessons:** a clean `git merge` is not a correct merge when two branches rewrite the same UI
+  region. After any cross-branch UI merge, grep for the other side's landmark classes/components and
+  eyeball the merged render, don't trust "0 conflicts" + green tsc.
+- **Evidence:** commit 14e7d2f; `grep appframe src/App.tsx` before/after; responsive size-matrix green.
+
+## 2026-12-13 - menu-001: now-playing card cropped by the deck at short height (R11 + the title bar)
+- **Symptom:** the responsive gate failed at 1040×600: `fullyVisible` reported `np-card clipped
+  (top/bottom) by deck`. Consistent, not flaky.
+- **Root cause (how found):** a Playwright measurement (emit the long playing title + format badge,
+  then read bounding boxes) showed `np-card` bottom 590 vs the deck's 585 — a ~5 px overflow. The
+  left-column art uses viewport-relative maxes (`.deck-svg 46vh`, `.vu-panel 16vh`); R19's 40 px title
+  bar eats height the `vh` maths did not account for, so at 600 px the VU + deck + now-playing stack
+  was ~5 px too tall for the `overflow:hidden` deck column.
+- **Fix:** an isolated `@media (max-height: 640px)` rule (source-order after fix/ux-001's existing
+  short-window rule) trimming `.deck-svg` to 42vh and `.vu-panel` to 14vh so the column scales to fit.
+  Commit 14e7d2f / styles.css.
+- **Alternatives considered:** (a) edit fix/ux-001's existing `max-height:640` rule in place — higher
+  merge-conflict risk with their active R11 work; (b) make the title bar shorter — hurts hit targets.
+  An additive, same-condition rule wins on source order and stays out of their way.
+- **Strengths:** tiny, additive, reversible; the deck stays prominent at normal heights (rule only
+  bites ≤ 640 px tall).
+- **Weaknesses / trade-offs:** another `vh` constant to keep in sync if the title bar height changes;
+  a container-query-based scale would be more robust but is fix/ux-001's domain.
+- **Lessons:** viewport-relative sizing for a column inside a chrome (title bar / frame) must subtract
+  the chrome; when two sessions own the same layer, prefer an additive rule over editing theirs.
+- **Evidence:** the clipped-element measurement; responsive size-matrix "short (1040×600)" green after.
+
 ## 2026-12-13 - R1 #1: the "WebView2 crash under automation" was the dev-server URL, not a crash
 - **Symptom:** driving the real Tauri window over CDP, the page intermittently showed
   `chrome-error://chromewebdata/` instead of the app. First read as a transparent-window/GPU crash.

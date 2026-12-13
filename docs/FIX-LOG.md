@@ -20,6 +20,51 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-14 - menu-002 R4: EQ ghosted the main view, EQ tabs collapsed, left column clipped at high zoom
+- **Symptom:** (1) at a high user zoom (1.25) the left column clipped — the Now-playing card's
+  "Up next" line was cut off at the window edge. (2) Faint duplicates of the MAIN view (a second VU
+  frame, a transport-button row, "Now playing") ghosted through the EQ view. (3) At `eq-short` /
+  `eq-min` the Graphic/Parametric tabs were gone — a thin empty rule where they should be.
+- **Root cause (how found):** (1) the deck column's content (deck-svg + VU scale with `--frameh`,
+  but the Now-playing card is fixed height) exceeded the tight LOGICAL height; `@media(max-height)`
+  couldn't fire because CSS `zoom` doesn't change the media viewport (same class of bug as review-7's
+  narrow switch). (2) the `.eq-overlay` background was a radial-gradient at **0.98 alpha** and the
+  main view (`.shell`) was still rendered underneath the absolutely-positioned EQ — 2% showed
+  through. (3) the EQ panel is a flex column; at short heights the flex items **shrink to fit**, and
+  the tabs (smallest flex-basis) collapsed to a 1px rule while the `flex:none` curve/faders did not.
+- **Fix:** (1) a new `.appframe.short` class set from the LOGICAL height (`winH / applied scale`),
+  threshold 716 — just UNDER the 720 design height so the default size and a big window whose logical
+  height ≈ 720 (2560×1440) keep "Up next", and only a tighter zoom (~712) drops it so the card fits.
+  (An earlier attempt also shrank the deck, but that fired at 2560×1440's logical 720 and left the
+  deck floating with 133px empty bands — reverted to "Up next" only.) (2) `.eq-overlay` is now fully
+  opaque (an opaque `background-color` behind the gradient) and `.appframe.eq-open > .shell { visibility:
+  hidden }` removes the view underneath entirely. (3) `.eq-tabs { flex: none }` so the tabs never
+  shrink; reclaimed the ~16px that cost by trimming the panel gap (10→8) and the fader track
+  (168→160) so the EQ still fits with no scroll at ≥ 1280×800.
+- **New checks (controller ask):** `noClip` (no element in a column extends past it unless it
+  scrolls, nor past the viewport — skips SVG internals, which an `<svg>` clips to its own viewBox);
+  `noGhostUnderPanel` (overlay bg alpha=1, the hidden view is `visibility:hidden`, and no hidden-view
+  element is hit-testable at a grid of points inside the overlay); `controlsPresent` (the tabs are
+  always present at a real size). Wired into main + EQ + zoom-sweep in both the browser matrix and
+  the real-app CDP suite.
+- **Alternatives considered:** for the clip, letting the deck column scroll (`overflow:auto`) — the
+  controller allowed it, but a scrolling turntable is poor UX; dropping the redundant "Up next" line
+  fits without scroll. For the ghost, raising the title bar/overlay z-index only — the shell would
+  still be painted and (faintly) visible; hiding it is cleaner and also removes it from hit-testing.
+- **Strengths:** the EQ is now genuinely opaque and isolated; tabs are guaranteed present; the left
+  column never clips at any zoom. All verified in the REAL window, with checks that will catch a
+  regression.
+- **Weaknesses / trade-offs:** the 716 threshold is a tuned constant tied to the deck content height;
+  the EQ faders are 8px shorter. Both acceptable.
+- **Lessons:** CSS `zoom` hides the logical size from `@media` — any "fits the height" rule must key
+  off the logical height (a class from JS), like the width-based `.narrow`. An overlay that doesn't
+  replace the view it covers must be opaque AND the covered view hidden, or it ghosts. A flex column
+  with `overflow:auto` will still shrink its items to fit before it scrolls — pin must-keep chrome
+  with `flex:none`.
+- **Evidence:** responsive 14/14, real-app 17 passed/1 skipped; `docs/benchmarks/img/real-app/
+  eq-short.png` (tabs present, no ghost), `eq-1920x1080.png` (opaque deck column), `zoom-1.25.png`
+  (card fits, no clip).
+
 ## 2026-12-14 - menu-002 R3: EQ overflowed below the title bar; fit-content collapsed the deck
 - **Symptom:** (1) the scaled EQ panel scrolled internally at 1280/1440/1920 — its "EQUALIZER /
   Equalizer" header + the Graphic/Parametric tabs were above the fold, scrollbar on the right.

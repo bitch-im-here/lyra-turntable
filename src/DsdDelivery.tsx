@@ -37,6 +37,9 @@ export function DsdDelivery({
     volSet: (d: string, v: number) => Promise<void>;
     testPlay: (d: string) => Promise<void>;
     testStop: () => Promise<void>;
+    // R20: persist/clear the crash-safe endpoint-volume restore (optional in tests).
+    armRestore?: (d: string, v: number) => Promise<void>;
+    disarmRestore?: () => Promise<void>;
   };
 }) {
   const [phase, setPhase] = useState<Phase>("idle");
@@ -49,6 +52,9 @@ export function DsdDelivery({
     volSet: (d: string, v: number) => invoke<void>("endpoint_volume_set", { deviceId: d, level: v }).catch(() => undefined),
     testPlay: (d: string) => invoke<string>("dsd_test_play", { deviceId: d }).then(() => undefined),
     testStop: () => invoke<void>("dsd_test_stop").catch(() => undefined),
+    // R20: crash-safe restore — persisted on disk, honored on next start / exit.
+    armRestore: (d: string, v: number) => invoke<void>("dsd_test_arm_restore", { deviceId: d, level: v }).catch(() => undefined),
+    disarmRestore: () => invoke<void>("dsd_test_disarm_restore").catch(() => undefined),
   };
 
   // The selected delivery actually in force. DoP is only honoured once tested; a
@@ -104,6 +110,9 @@ export function DsdDelivery({
     setElapsed(0);
     setPhase("testing");
     prevVolume.current = await io.volGet(deviceId);
+    // R20: persist the pre-test volume BEFORE lowering it, so a close/crash mid-test
+    // cannot leave the DAC turned down — the next start / app exit restores it.
+    await io.armRestore?.(deviceId, prevVolume.current);
     await io.volSet(deviceId, TEST_VOLUME);
     await io.testPlay(deviceId);
     const t0 = Date.now();
@@ -120,6 +129,8 @@ export function DsdDelivery({
     window.clearTimeout(timer.current);
     try {
       await io.volSet(deviceId, prevVolume.current);
+      // R20: volume is back — drop the persisted restore so the next start does nothing.
+      await io.disarmRestore?.();
     } finally {
       await io.testStop();
     }

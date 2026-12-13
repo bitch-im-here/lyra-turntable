@@ -222,10 +222,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .card { transition: transform .22s cubic-bezier(.65,0,.35,1), opacity .22s, visibility 0s; }
 .shell.closed .card { transform: translateX(-40px); opacity: 0; visibility: hidden;
   transition: transform .2s cubic-bezier(.65,0,.35,1), opacity .2s, visibility 0s .2s; }
+/* Drawer handle: a pull-tab ATTACHED to the now-playing card's left edge, not a
+   button floating in the middle of the deck↔card gap (R1 #4). Rounded on the left,
+   flush against the card; "‹" tucks the card away, "›" pulls it back out. */
 .drawer {
-  align-self: center; height: 92px; width: 24px; margin-left: -14px; padding-left: 4px;
-  background: #2a2622; color: #f3ead9; border-radius: 0 10px 10px 0;
-  box-shadow: 3px 4px 10px rgba(0,0,0,.35); font: 600 20px "DM Mono", monospace; line-height: 1;
+  align-self: center; justify-self: end; height: 92px; width: 18px; margin-right: -1px; padding-right: 2px;
+  background: #2a2622; color: #f3ead9; border-radius: 10px 0 0 10px;
+  box-shadow: -3px 4px 10px rgba(0,0,0,.28); font: 600 18px "DM Mono", monospace; line-height: 1;
   display: grid; place-items: center;
 }
 .drawer:hover { background: #9c2f22; }

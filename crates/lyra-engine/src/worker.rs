@@ -23,7 +23,8 @@
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
-use lyra_core::{LyraError, PcmSpec, StreamSpec, TrackInfo, TrackRef};
+use lyra_core::{EqConfig, LyraError, PcmSpec, StreamSpec, TrackInfo, TrackRef};
+use lyra_eq::EqProcessor;
 use lyra_output::pad_frames;
 
 use crate::clock::PositionClock;
@@ -72,6 +73,8 @@ pub(crate) enum WorkerCmd {
     Stop,
     /// Seek the current (virtual) track to this frame, relative to its start.
     Seek(u64),
+    /// Replace the equalizer configuration (ADR-018). Applied live.
+    SetEq(EqConfig),
     /// Tear down and exit.
     Shutdown,
 }
@@ -115,6 +118,20 @@ pub(crate) enum WorkerEvt {
     Underrun { counted: u64, raw: u64, suppressed: u64 },
     /// The device was lost mid-stream.
     DeviceLost,
+    /// The format/bit-perfect state changed without a new track — the EQ was toggled
+    /// or re-tuned live. Control re-emits [`lyra_core::EngineEvent::Format`] so the
+    /// badge updates at once.
+    FormatChanged {
+        /// The native source format (unchanged).
+        source: StreamSpec,
+        /// The negotiated device format (unchanged).
+        device: StreamSpec,
+        /// Recomputed bit-perfect flag (EQ on ⇒ `false`).
+        bit_perfect: bool,
+    },
+    /// An EQ change altered DSD routing (DoP ↔ PCM), which is fixed at track open, so
+    /// the current track must be reloaded to take effect. Control re-issues the load.
+    ReloadRequested,
     /// A recoverable error occurred during playback.
     Error(LyraError),
 }
@@ -170,6 +187,14 @@ struct Worker {
     current_device_spec: Option<StreamSpec>,
     dev_pcm: Option<PcmSpec>,
 
+    /// The active EQ configuration. When `enabled`, `eq_processor` carries the built
+    /// stage for the current segment (ADR-018).
+    eq_config: EqConfig,
+    /// The EQ stage for the current segment, built from `eq_config`, the segment's
+    /// produced-PCM spec and the device format. `None` when EQ is off or no segment
+    /// is loaded. Replaces `pad_frames` on the producer thread while present.
+    eq_processor: Option<EqProcessor>,
+
     // Current segment (flat, to keep delivery mutation and scratch buffers from
     // fighting the borrow checker).
     decoder: Option<Box<dyn lyra_core::Decoder>>,
@@ -224,6 +249,7 @@ pub(crate) fn run(
     sink_factory: SinkFactory,
     source: SourceBox,
     preroll: Duration,
+    eq: EqConfig,
 ) {
     // Raise the decode worker above normal priority (MMCSS "Audio", ADR-017 fix 4) so
     // a CPU-stress load cannot starve the expensive DSD→PCM first fill. Kept below the
@@ -241,6 +267,8 @@ pub(crate) fn run(
         sink: None,
         current_device_spec: None,
         dev_pcm: None,
+        eq_config: eq,
+        eq_processor: None,
         decoder: None,
         delivery: None,
         produced_pcm: None,
@@ -278,6 +306,7 @@ pub(crate) fn run(
     worker.sink = None;
     worker.decoder = None;
     worker.delivery = None;
+    worker.eq_processor = None;
 }
 
 impl Worker {
@@ -356,6 +385,7 @@ impl Worker {
                     diag::set_intent(diag::INTENT_PLAYING);
                 }
             }
+            WorkerCmd::SetEq(cfg) => self.set_eq(cfg),
             WorkerCmd::Shutdown => return false,
         }
         true
@@ -426,7 +456,7 @@ impl Worker {
                 return;
             }
         };
-        let bit_perfect = sink.is_bit_perfect() && !resolved.processed;
+        let bit_perfect = sink.is_bit_perfect() && !resolved.processed && !self.eq_config.enabled;
         // A fresh device restarts the append point; a reused device appends after
         // whatever is still queued.
         if !reuse {
@@ -481,6 +511,60 @@ impl Worker {
         }
         self.device_lost_reported = false;
         self.last_position_at = Instant::now();
+        self.rebuild_eq();
+    }
+
+    /// (Re)build the EQ stage for the current segment from `eq_config`, the segment's
+    /// produced-PCM spec and the device format. Clears to `None` when EQ is disabled
+    /// or no PCM-producing segment is loaded. Runs on the worker thread (off the RT
+    /// feeder), so the trig-heavy coefficient design never touches the render path.
+    fn rebuild_eq(&mut self) {
+        self.eq_processor = match (self.eq_config.enabled, self.produced_pcm, self.dev_pcm) {
+            (true, Some(src), Some(dev)) => {
+                Some(EqProcessor::new(&self.eq_config, src, dev.format, dev.bits_valid))
+            }
+            _ => None,
+        };
+    }
+
+    /// `true` when the current delivery alters samples before the device (DSD→PCM).
+    fn segment_processed(&self) -> bool {
+        matches!(self.delivery, Some(Delivery::DsdToPcm(_)))
+    }
+
+    /// Apply a live EQ change (ADR-018). Updates the config and the source's DSD
+    /// routing flag, then either rebuilds the stage in place (PCM, or DSD already on
+    /// the PCM path — no gap) or asks control to reload the current track (a DSD
+    /// enable/disable flip, whose DoP↔PCM routing is fixed at open).
+    fn set_eq(&mut self, cfg: EqConfig) {
+        let was_enabled = self.eq_config.enabled;
+        self.eq_config = cfg;
+        self.source.set_eq_enabled(self.eq_config.enabled);
+
+        // No segment loaded: just store; the next load builds the stage.
+        if self.source_spec.is_none() || self.sink.is_none() {
+            self.eq_processor = None;
+            return;
+        }
+        let is_pcm = matches!(self.source_spec, Some(StreamSpec::Pcm(_)));
+        if !is_pcm && was_enabled != self.eq_config.enabled {
+            // Toggling EQ on a DSD track changes its DoP↔PCM routing, decided at open.
+            self.evt(WorkerEvt::ReloadRequested);
+            return;
+        }
+        // PCM (live, gapless), or DSD already on the EQ'd PCM path (re-tune coeffs).
+        self.rebuild_eq();
+        self.emit_format_changed();
+    }
+
+    /// Re-emit the format with the current bit-perfect state after a live EQ change.
+    fn emit_format_changed(&mut self) {
+        let (Some(source), Some(sink)) = (self.source_spec, self.sink.as_ref()) else {
+            return;
+        };
+        let device = sink.negotiated();
+        let bit_perfect = sink.is_bit_perfect() && !self.segment_processed() && !self.eq_config.enabled;
+        self.evt(WorkerEvt::FormatChanged { source, device, bit_perfect });
     }
 
     fn arm_preload(&mut self, next: Option<TrackRef>) {
@@ -547,6 +631,9 @@ impl Worker {
         };
         if let Some(d) = self.delivery.as_mut() {
             d.reset();
+        }
+        if let Some(eq) = self.eq_processor.as_mut() {
+            eq.reset(); // clear filter history + reseed dither at the discontinuity
         }
         self.carry.clear();
         self.pending.clear();
@@ -811,7 +898,14 @@ impl Worker {
                 };
                 let use_frames = frames_in.min(allowed);
                 let use_bytes = use_frames * bpf;
-                pad_frames(src, dev_format, &self.in_buf[..use_bytes], &mut self.dev_buf);
+                // EQ on: 64-bit float filter + dither replaces the lossless pad
+                // (processed path). EQ off: identical `pad_frames` as before, so the
+                // bit-perfect output stays byte-for-byte unchanged.
+                if let Some(eq) = self.eq_processor.as_mut() {
+                    eq.process(&self.in_buf[..use_bytes], &mut self.dev_buf);
+                } else {
+                    pad_frames(src, dev_format, &self.in_buf[..use_bytes], &mut self.dev_buf);
+                }
                 self.src_pos += use_frames as u64;
                 if use_frames < frames_in {
                     overflow = Some(self.in_buf[use_bytes..].to_vec());
@@ -826,7 +920,13 @@ impl Worker {
                 self.conv_buf.clear();
                 conv.process(&self.in_buf, &mut self.conv_buf);
                 let src = conv.out_spec();
-                pad_frames(src, dev_format, &self.conv_buf, &mut self.dev_buf);
+                // DSD→PCM is already a processed path; with EQ on, the decimated PCM
+                // additionally runs through the filter bank (same `eq_processor`).
+                if let Some(eq) = self.eq_processor.as_mut() {
+                    eq.process(&self.conv_buf, &mut self.dev_buf);
+                } else {
+                    pad_frames(src, dev_format, &self.conv_buf, &mut self.dev_buf);
+                }
             }
             Delivery::Dop { packer, word_spec } => {
                 self.conv_buf.clear();
@@ -923,11 +1023,12 @@ impl Worker {
         self.clock.rebase(0, self.ring_end_dev);
         self.eos = false;
         self.last_position_at = Instant::now();
+        self.rebuild_eq();
     }
 
     fn emit_advanced(&mut self, resolved: &Resolved, spec_changed: bool) {
         let sink = self.sink.as_ref().expect("sink present at advance");
-        let bit_perfect = sink.is_bit_perfect() && !resolved.processed;
+        let bit_perfect = sink.is_bit_perfect() && !resolved.processed && !self.eq_config.enabled;
         let device = sink.negotiated();
         self.evt(WorkerEvt::Advanced {
             info: resolved.info.clone(),

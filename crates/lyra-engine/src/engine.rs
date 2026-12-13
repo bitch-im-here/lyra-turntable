@@ -45,12 +45,12 @@ impl Engine {
             tap_path: config.tap_path.clone(),
             allow_poll_fallback: config.allow_poll_fallback,
         };
-        let source = real_source(config.device.clone(), config.mode, config.force_dop);
+        let source = real_source(config.device.clone(), config.mode, config.force_dop, config.eq.enabled);
         let sink = match &config.offline {
             Some(path) => offline_sink_factory(path.clone())?,
             None => wasapi_sink_factory(config.device.clone(), config.mode, opts),
         };
-        Ok(Self::spawn(source, sink, config.gapless_preroll))
+        Ok(Self::spawn(source, sink, config.gapless_preroll, config.eq))
     }
 
     /// Construct with injected source/sink factories (used by tests to drive the
@@ -61,7 +61,7 @@ impl Engine {
         sink: SinkFactory,
         preroll: Duration,
     ) -> (EngineHandle, Receiver<EngineEvent>) {
-        Self::spawn(source, sink, preroll)
+        Self::spawn(source, sink, preroll, lyra_core::EqConfig::default())
     }
 
     /// Shared spawn path: create the channels and the two threads.
@@ -69,6 +69,7 @@ impl Engine {
         source: SourceBox,
         sink: SinkFactory,
         preroll: Duration,
+        eq: lyra_core::EqConfig,
     ) -> (EngineHandle, Receiver<EngineEvent>) {
         let (event_tx, event_rx) = crossbeam_channel::unbounded::<EngineEvent>();
         let (control_tx, control_rx) = crossbeam_channel::unbounded::<ControlMsg>();
@@ -77,7 +78,7 @@ impl Engine {
 
         let worker_join = std::thread::Builder::new()
             .name("lyra-decode-worker".into())
-            .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, preroll))
+            .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, preroll, eq))
             .expect("spawn decode worker");
 
         let control_join = std::thread::Builder::new()

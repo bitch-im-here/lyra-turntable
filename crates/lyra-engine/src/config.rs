@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use lyra_core::OutputMode;
+use lyra_core::{EqConfig, OutputMode};
 use lyra_output::DeviceId;
 
 /// Default gapless pre-roll: open the next decoder this long before the current
@@ -48,6 +48,11 @@ pub struct EngineConfig {
     /// 0x05/0xFA-marked words as loud noise. Native-ASIO DSD still wins when it is
     /// both requested and supported.
     pub force_dop: bool,
+    /// The equalizer configuration (ADR-018). When [`EqConfig::enabled`] is `false`
+    /// (the default) the engine takes the bit-perfect path, byte-identical to no EQ.
+    /// When enabled, the decode worker inserts the 64-bit float EQ stage before the
+    /// output feeder and reports `bit_perfect = false`.
+    pub eq: EqConfig,
 }
 
 impl Default for EngineConfig {
@@ -60,6 +65,7 @@ impl Default for EngineConfig {
             gapless_preroll: DEFAULT_PREROLL,
             offline: None,
             force_dop: false,
+            eq: EqConfig::default(),
         }
     }
 }

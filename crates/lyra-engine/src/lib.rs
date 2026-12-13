@@ -56,7 +56,7 @@ pub use handle::EngineHandle;
 // Re-exported for callers so a single `use lyra_engine::…` covers the command and
 // event vocabulary. These are the `lyra-core` (S01) contract types, unchanged.
 pub use lyra_core::{
-    DeviceCaps, EngineCommand, EngineEvent, LyraError, OutputMode, PlayState, Result, StreamSpec,
-    TrackInfo, TrackRef,
+    DeviceCaps, EngineCommand, EngineEvent, EqConfig, EqFilter, EqMode, FilterType, LyraError,
+    OutputMode, PlayState, Result, StreamSpec, TrackInfo, TrackRef,
 };
 pub use lyra_output::DeviceId;

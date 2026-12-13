@@ -45,7 +45,7 @@ impl Engine {
             tap_path: config.tap_path.clone(),
             allow_poll_fallback: config.allow_poll_fallback,
         };
-        let source = real_source(config.device.clone(), config.mode);
+        let source = real_source(config.device.clone(), config.mode, config.force_dop);
         let sink = match &config.offline {
             Some(path) => offline_sink_factory(path.clone())?,
             None => wasapi_sink_factory(config.device.clone(), config.mode, opts),

@@ -57,8 +57,10 @@ enum Commands {
     Compare(CompareArgs),
     /// [P2] Cross-correlation alignment of two captures.
     Align,
-    /// [P2] Capture device-boundary bytes via the S04 helper.
-    Capture,
+    /// Capture a WASAPI-exclusive input endpoint to a raw PCM file (loopback A/B,
+    /// TEST-STRATEGY §5). Used with a virtual cable: render to "CABLE Input" and
+    /// capture "CABLE Output".
+    Capture(CaptureArgs),
     /// Dump a file's foobar2000-parity metadata (TEST-STRATEGY §6) as text/JSON.
     Meta(MetaArgs),
     /// Control the endpoint mute flag for the Sound rule (does not touch samples).
@@ -144,6 +146,33 @@ impl From<MuteActionArg> for MuteAction {
             MuteActionArg::Report => MuteAction::Report,
         }
     }
+}
+
+/// Arguments for `capture`.
+#[derive(Parser)]
+struct CaptureArgs {
+    /// Capture endpoint id (from `lyra-play --probe`). Omit for the default capture
+    /// endpoint. For the loopback test this is the "CABLE Output" endpoint id.
+    #[arg(long)]
+    device: Option<String>,
+    /// Where raw interleaved frames are written.
+    #[arg(long)]
+    out: PathBuf,
+    /// Exclusive capture sample rate in Hz.
+    #[arg(long)]
+    rate: u32,
+    /// Channel count.
+    #[arg(long, default_value_t = 2)]
+    channels: u16,
+    /// Valid bits per sample.
+    #[arg(long, default_value_t = 24)]
+    bits: u8,
+    /// Container sample format to request.
+    #[arg(long, value_enum, default_value_t = RawFormat::S24)]
+    format: RawFormat,
+    /// Stop after this many frames (bounds the unattended run).
+    #[arg(long)]
+    frames: u64,
 }
 
 /// Output container for `decode`.
@@ -244,7 +273,7 @@ fn main() -> ExitCode {
         Commands::Decode(a) => cmd_decode(&a),
         Commands::Compare(a) => cmd_compare(&a),
         Commands::Align => stub("align", "P2"),
-        Commands::Capture => stub("capture", "P2"),
+        Commands::Capture(a) => cmd_capture(&a),
         Commands::Meta(a) => meta::run(&a.input, a.json),
         Commands::Mute(a) => mute::run(a.action.into(), a.device.as_deref()),
         Commands::Dsd(a) => cmd_dsd(&a),
@@ -272,6 +301,34 @@ fn cmd_dsd(args: &DsdArgs) -> Result<ExitCode> {
         }
         DsdCommands::Hash(h) => dsd_hash::run_hash(&h.input),
     }
+}
+
+/// `capture`: open a capture endpoint in WASAPI exclusive and write raw frames.
+fn cmd_capture(a: &CaptureArgs) -> Result<ExitCode> {
+    let dev = match &a.device {
+        Some(id) => lyra_output::DeviceId::Endpoint(id.clone()),
+        None => lyra_output::DeviceId::Default,
+    };
+    let spec = PcmSpec {
+        rate: a.rate,
+        channels: a.channels,
+        bits_valid: a.bits,
+        format: a.format.to_sample_format(),
+    };
+    let cfg = lyra_output::CaptureConfig { dev, spec, out: a.out.clone(), max_frames: a.frames };
+    let got = lyra_output::capture_exclusive(&cfg).context("capture_exclusive")?;
+    let report = serde_json::json!({
+        "op": "capture",
+        "out": a.out.to_string_lossy(),
+        "requestedRate": a.rate,
+        "channels": a.channels,
+        "bits": a.bits,
+        "format": format!("{:?}", a.format.to_sample_format()),
+        "framesCaptured": got,
+        "bytes": got * u64::from(spec.bytes_per_frame() as u32),
+    });
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(ExitCode::SUCCESS)
 }
 
 fn stub(name: &str, phase: &str) -> Result<ExitCode> {

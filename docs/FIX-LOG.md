@@ -20,6 +20,58 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - CPU loaders never started (Start-Process didn't quote `node -e`) — the stress wasn't stressing
+- **Symptom:** during the overnight `long-tests-001` CPU-stress run, a check showed **0**
+  `node` busy-loop processes even though the script logged "15 loaders" — so the "under CPU
+  load" playback test was running with no load at all.
+- **Root cause:** `Start-Process -FilePath node -ArgumentList @('-e', "const e=…while(…){…}")`.
+  Windows PowerShell 5.1 Start-Process does not quote array args that contain spaces (the same
+  bug the file-path call sites in `p8_perf.ps1`/`p8_soak.ps1` already worked around). The JS
+  string has spaces, so node received `-e const` + the rest as separate argv, hit a syntax
+  error, and exited in milliseconds. Found by `Get-CimInstance Win32_Process` filtering node
+  command lines for `Math.sqrt` → 0 matches. The same broken pattern was in `p8_soak.ps1`.
+- **Fix:** moved the loop to a script file `tools/cc/cpu_loader.js` run as
+  `node <space-free-path> <seconds>` (both args space-free, so no quoting needed). Patched
+  `tests/parity/p83_cpu_stress.ps1` and `tests/parity/p8_soak.ps1`. Verified: 3 loaders
+  consumed ~10 CPU-seconds in 3 wall-seconds before restart; the real run then showed 15
+  `cpu_loader` processes live.
+- **Alternatives considered:** embed the script with escaped quotes in `-ArgumentList` (fragile
+  across PS quoting); use `Start-Job` (heavier, and its children are harder to kill by PID).
+- **Strengths:** space-free file + numeric arg sidesteps the quoting bug entirely; one shared
+  loader for both scripts; self-terminating (takes a seconds arg) so no orphan loaders.
+- **Weaknesses / trade-offs:** needs Node on PATH (already a project dep). Does not retro-fix the
+  earlier ADR-017 "15-hog" runs, which used the `-e` form — those load figures may have been
+  lighter than intended (flagged for the controller).
+- **Lessons:** never pass a space-containing string through PS 5.1 Start-Process -ArgumentList;
+  always verify a background "stressor" actually consumes CPU before trusting the measurement.
+- **Evidence:** `tools/cc/cpu_loader.js`, `target/cc-runs/long-tests-001/logs/cpu_stress.log`.
+
+## 2026-12-13 - Small tooling slips during long-tests-001 (one entry)
+- **Symptom / Root cause / Fix (each a one-liner, all found and fixed the same night):**
+  1. **p8_soak underrun regex broke by ADR-017.** The summary line became
+     `Done. underruns: N (raw R, suppressed S), errors: E`; the old regex
+     `underruns:\s*(\d+),\s*errors` no longer matched, so soak underruns parsed as null.
+     Fixed the regex + the `Underrun: counted N …` event regex; now reports raw/suppressed too.
+  2. **Beefweb server wouldn't start (BOM).** Writing the portable foobar2000 `beefweb/config.json`
+     with PowerShell `Out-File -Encoding utf8` prepended a UTF-8 BOM; Beefweb's JSON parser
+     rejected it and never bound :8880. Fixed by writing clean UTF-8 (no BOM) and, when that
+     path proved unsupported for `musicDirs`, dropping the config entirely and enqueuing files
+     via the foobar2000 command line (`/add`), which is not subject to Beefweb's music-dir
+     restriction. Also learned a corrupted portable profile wedges Beefweb — a fresh profile fixed it.
+  3. **PowerShell StrictMode + single-element array unwrap.** `p83_fb2k_cpu.ps1` did
+     `$x = Pick {…}; if ($x.Count)`, but a function returning a 1-element array is unwrapped to a
+     scalar on assignment, so `.Count` threw under `Set-StrictMode -Version Latest`. Fixed with
+     `if ($null -ne $x)` and `.property` directly.
+  4. **Background jobs capped at 2 h / default 10 min.** The first drift and fuzz runs were killed
+     at the 10-min background default (no explicit `timeout`). Re-ran with explicit timeouts; the
+     4 h soak uses a **detached `Start-Process`** (verified a detached child survives the launcher
+     exiting) because even the 2 h max background-job cap is < 4 h.
+- **Lessons:** validate parser-facing regexes after any output-format change; write JSON configs
+  with the Write tool (no BOM); don't trust `.Count` under StrictMode after a function return;
+  set explicit background `timeout`s and detach anything longer than 2 h.
+- **Evidence:** `tests/parity/{p8_soak,p83_fb2k_cpu}.ps1`, `tools/cc/soak_launch.ps1`,
+  `target/cc-runs/long-tests-001/`.
+
 ## 2026-12-12 - Underruns: the root-cause fix (fix-underrun-001, ADR-017)
 - **Symptom:** the two underrun classes from the diagnosis entry below — "460 over 823
   transitions" (really idle silence) and the DSD→PCM start tick.

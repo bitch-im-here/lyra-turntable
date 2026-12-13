@@ -40,6 +40,14 @@ pub struct EngineConfig {
     /// tap would record. Mutually exclusive with real-device playback; `tap_path`
     /// and `device`/`mode` are ignored while it is set.
     pub offline: Option<PathBuf>,
+    /// Force DoP (DSD-over-PCM) delivery for DSD sources even when the device does
+    /// not advertise DoP capability (ADR-009 / H-DoP). Treats the device as
+    /// DoP-capable: DSD is packed into 24-bit PCM instead of decimated to PCM. An
+    /// **advanced, default-off** switch — use it only with a DAC known to accept
+    /// DoP (e.g. the Sony NW-A55 over USB), because a non-DoP DAC would receive the
+    /// 0x05/0xFA-marked words as loud noise. Native-ASIO DSD still wins when it is
+    /// both requested and supported.
+    pub force_dop: bool,
 }
 
 impl Default for EngineConfig {
@@ -51,6 +59,7 @@ impl Default for EngineConfig {
             allow_poll_fallback: false,
             gapless_preroll: DEFAULT_PREROLL,
             offline: None,
+            force_dop: false,
         }
     }
 }

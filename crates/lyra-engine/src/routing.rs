@@ -27,11 +27,18 @@ pub(crate) enum DsdDelivery {
 /// **and** the device reports it; DoP only when the device is explicitly marked
 /// DoP-capable (never assumed for an unknown device). Everything else decimates to
 /// PCM, the only path that works on a plain WASAPI codec.
-pub(crate) fn choose_dsd_delivery(caps: &DeviceCaps, mode: OutputMode) -> DsdDelivery {
+pub(crate) fn choose_dsd_delivery(
+    caps: &DeviceCaps,
+    mode: OutputMode,
+    force_dop: bool,
+) -> DsdDelivery {
     let asio_native_requested = matches!(mode, OutputMode::Asio { native_dsd: true });
     if asio_native_requested && caps.asio && caps.native_dsd {
         DsdDelivery::Native
-    } else if caps.dop {
+    } else if caps.dop || force_dop {
+        // `force_dop` (H-DoP) treats an unadvertised device as DoP-capable so the
+        // packer path can be exercised and so a known-DoP DAC the probe cannot
+        // detect (USB Sony) still gets a bit-exact DSD stream.
         DsdDelivery::Dop
     } else {
         DsdDelivery::ToPcm
@@ -58,7 +65,7 @@ mod tests {
         // The dev laptop codec: no DoP, no native DSD.
         let c = caps(false, false, false);
         assert_eq!(
-            choose_dsd_delivery(&c, OutputMode::WasapiExclusive),
+            choose_dsd_delivery(&c, OutputMode::WasapiExclusive, false),
             DsdDelivery::ToPcm
         );
     }
@@ -67,7 +74,7 @@ mod tests {
     fn dop_capable_device_uses_dop() {
         let c = caps(true, false, false);
         assert_eq!(
-            choose_dsd_delivery(&c, OutputMode::WasapiExclusive),
+            choose_dsd_delivery(&c, OutputMode::WasapiExclusive, false),
             DsdDelivery::Dop
         );
     }
@@ -76,7 +83,7 @@ mod tests {
     fn native_preferred_when_asio_native_requested_and_supported() {
         let c = caps(true, true, true);
         assert_eq!(
-            choose_dsd_delivery(&c, OutputMode::Asio { native_dsd: true }),
+            choose_dsd_delivery(&c, OutputMode::Asio { native_dsd: true }, false),
             DsdDelivery::Native
         );
     }
@@ -86,12 +93,12 @@ mod tests {
         let c = caps(true, true, true);
         // PCM-oriented mode: a native-capable device still gets DoP, not native.
         assert_eq!(
-            choose_dsd_delivery(&c, OutputMode::WasapiExclusive),
+            choose_dsd_delivery(&c, OutputMode::WasapiExclusive, false),
             DsdDelivery::Dop
         );
         // ASIO but native not requested → DoP.
         assert_eq!(
-            choose_dsd_delivery(&c, OutputMode::Asio { native_dsd: false }),
+            choose_dsd_delivery(&c, OutputMode::Asio { native_dsd: false }, false),
             DsdDelivery::Dop
         );
     }
@@ -100,8 +107,39 @@ mod tests {
     fn native_requested_but_device_lacks_it_falls_through() {
         let c = caps(false, false, true);
         assert_eq!(
-            choose_dsd_delivery(&c, OutputMode::Asio { native_dsd: true }),
+            choose_dsd_delivery(&c, OutputMode::Asio { native_dsd: true }, false),
             DsdDelivery::ToPcm
+        );
+    }
+
+    #[test]
+    fn force_dop_overrides_non_dop_device() {
+        // The dev laptop codec reports no DoP; force_dop makes it use DoP anyway
+        // (H-DoP) instead of decimating to PCM.
+        let c = caps(false, false, false);
+        assert_eq!(
+            choose_dsd_delivery(&c, OutputMode::WasapiExclusive, true),
+            DsdDelivery::Dop
+        );
+    }
+
+    #[test]
+    fn force_dop_does_not_override_requested_native() {
+        // When ASIO native DSD is both requested and supported it still wins:
+        // force_dop only promotes the DoP-capability gate, it is not "prefer DoP".
+        let c = caps(false, true, true);
+        assert_eq!(
+            choose_dsd_delivery(&c, OutputMode::Asio { native_dsd: true }, true),
+            DsdDelivery::Native
+        );
+    }
+
+    #[test]
+    fn force_dop_is_dop_when_native_not_requested() {
+        let c = caps(false, true, true);
+        assert_eq!(
+            choose_dsd_delivery(&c, OutputMode::WasapiExclusive, true),
+            DsdDelivery::Dop
         );
     }
 }

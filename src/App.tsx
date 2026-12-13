@@ -566,7 +566,7 @@ export default function App() {
         <span className={"status " + (p.connected ? "ok" : "")} title={p.status}>{p.connected ? (backend === "native" ? "Lyra" : "foobar2000") : "waiting…"}</span>
         <div className="winbtns">
           <button className="wb" title={S.settingsBtn} aria-label={S.settingsBtn} onClick={() => setSettingsOpen(true)}>⚙</button>
-          <button className={"wb " + (pinned ? "on" : "")} title={pinned ? "Unpin" : "Always on top"} aria-pressed={pinned}
+          <button className={"wb " + (pinned ? "on" : "")} title={pinned ? "Unpin" : "Always on top"} aria-label={pinned ? "Unpin" : "Always on top"} aria-pressed={pinned}
             onClick={async () => { await win?.setAlwaysOnTop(!pinned); setPinned(!pinned); }}>⊤</button>
           <button className="wb" title="Minimize" aria-label="Minimize" onClick={() => win?.minimize()}>–</button>
           <button className="wb" title={maximized ? "Restore" : "Maximize"} aria-label={maximized ? "Restore" : "Maximize"} aria-pressed={maximized} onClick={toggleMaximize}>{maximized ? "❐" : "▢"}</button>
@@ -579,7 +579,7 @@ export default function App() {
       </section>
 
       <button className="drawer" onClick={toggleSidebar} aria-expanded={showList} aria-controls="sidebar"
-        title={showList ? "Hide playlist" : "Show playlist"}>
+        aria-label={showList ? "Hide playlist" : "Show playlist"} title={showList ? "Hide playlist" : "Show playlist"}>
         <span aria-hidden>{showList ? "‹" : "›"}</span>
       </button>
 
@@ -605,7 +605,7 @@ export default function App() {
             onChange={(v) => { setConfirmClear(false); void p.selectPlaylist(v); }}
             options={p.playlists.map((pl) => ({ value: pl.id, label: `${pl.title} · ${pl.itemCount}` }))}
           />
-          <button className="mini" title="New playlist (Ctrl+N)" onClick={actions.newPlaylist}>＋</button>
+          <button className="mini" title="New playlist (Ctrl+N)" aria-label="New playlist" onClick={actions.newPlaylist}>＋</button>
           {p.deletePlaylist && (
             <button className={"mini " + (confirmDelete ? "danger" : "")} aria-label="Delete this playlist"
               title={selIsDefault ? "The Default Playlist cannot be deleted" : "Delete this playlist"} disabled={!p.selected || selIsDefault}

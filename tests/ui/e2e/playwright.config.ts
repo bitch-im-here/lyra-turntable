@@ -7,7 +7,10 @@ import { defineConfig } from "@playwright/test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PORT = 5199;
+// Unique port + no server reuse: parallel worktrees (feat/menu-001, hw-002) run their
+// own Vite on the common ports, and `reuseExistingServer` would otherwise serve THEIR
+// code into our tests (seen as "stale"/foreign elements). This isolates our matrix.
+const PORT = 5273;
 // Vite must run from the repo root so /src/** and /tests/ui/e2e/** resolve.
 // Playwright defaults a webServer's cwd to the config directory, which is wrong here.
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -39,7 +42,7 @@ export default defineConfig({
     command: `npx vite --port ${PORT} --strictPort`,
     cwd: REPO_ROOT,
     url: `http://localhost:${PORT}/tests/ui/e2e/index.html`,
-    reuseExistingServer: true,
+    reuseExistingServer: false,
     timeout: 60_000,
   },
 });

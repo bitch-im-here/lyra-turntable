@@ -27,6 +27,7 @@ mod dsd_test;
 mod engine;
 mod eq;
 mod library;
+mod quality;
 mod settings;
 mod volume;
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
@@ -268,6 +269,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(engine::EngineState::default())
         .manage(library::LibraryState::default())
+        .manage(quality::QualityState::default())
         .invoke_handler(tauri::generate_handler![
             // foobar2000 backend (unchanged)
             fb_add,
@@ -305,6 +307,11 @@ pub fn run() {
             library::playlists_export_m3u,
             library::tags_read,
             library::artwork_read,
+            // audio-quality analysis (ADR-019)
+            quality::quality_analyze_track,
+            quality::quality_scan_library,
+            quality::quality_cancel,
+            quality::quality_scanning,
         ])
         .setup(|app| {
             // Under the real-app test harness (LYRA_E2E=1) skip the HKCU "Open with"

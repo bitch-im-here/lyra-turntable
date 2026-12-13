@@ -138,6 +138,21 @@ the plan folder `learning_code/lyra-engine` LOG/STATUS/DECISIONS as relevant) an
 The controller verifies and **pushes to GitHub** (`git push` is denied to the executor on purpose,
 so a human-facing check happens before anything leaves the laptop).
 
+### UI regression catalog — every reported bug is a test for every feature (Hoai, 2026-12-13)
+Every UI bug Hoai or the controller finds is added the same day to `docs/UI-REGRESSIONS.md` with
+an automated check, and **all** catalog checks run for **every screen and feature** (done, in
+progress and future) at every size/zoom/state in the matrix. A feature whose screens fail any
+catalog check is not done and cannot be released. Settings and any panel where the user changes
+something must show the unsaved state and have Apply (and Cancel/Reset) with clear feedback.
+
+### User journeys after the features are complete (Hoai, 2026-12-13)
+When the current feature set (menu, quality UI, ReplayGain, signal path, crossfeed, album library,
+settings panel) is implemented, **design the user journeys before any more features**: first run,
+play music, build a playlist, tune sound (EQ/crossfeed/ReplayGain), check quality, change device /
+DSD, find music in the library. Map each journey step by step (screens, clicks, what the user sees),
+find confusing or cluttered steps, redesign them as artifacts for Hoai's approval, then implement
+and test them with the real-app suite as journeys (end-to-end, as a normal user).
+
 ### The user's audio files are never changed by default (decision 2026-12-13)
 Every change Lyra makes happens **inside the app by default**: library database, settings,
 playlists, caches. Lyra never modifies a user's original music/audio file (tags, ReplayGain,

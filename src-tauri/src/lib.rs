@@ -212,6 +212,45 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// Defense-in-depth renderer-crash recovery (controller Round 1 #1). If the WebView2
+/// render process dies (OOM, GPU-driver crash, …) the page would otherwise go blank;
+/// this logs the `ProcessFailedKind` and reloads the page so the app recovers instead
+/// of showing a dead window. (The `chrome-error://` seen under the test harness was a
+/// *different* thing — a `cargo` build loads the dev-server URL, which 404s without
+/// Vite running; a real installed build embeds the frontend and never hits that.)
+#[cfg(windows)]
+fn install_webview_crash_recovery(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.with_webview(|wv| {
+        use webview2_com::ProcessFailedEventHandler;
+        // SAFETY: with_webview runs this on the webview's own (UI) thread.
+        unsafe {
+            let controller = wv.controller();
+            let core = match controller.CoreWebView2() {
+                Ok(c) => c,
+                Err(_) => return,
+            };
+            let core_for_reload = core.clone();
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_sender, args| {
+                let kind = args.as_ref().and_then(|a| {
+                    let mut k = Default::default();
+                    a.ProcessFailedKind(&mut k).ok().map(|_| k)
+                });
+                eprintln!("webview ProcessFailed (kind={kind:?}) — reloading to recover");
+                let _ = core_for_reload.Reload();
+                Ok(())
+            }));
+            let mut token = Default::default();
+            let _ = core.add_ProcessFailed(&handler, &mut token);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn install_webview_crash_recovery(_app: &AppHandle) {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     *PENDING.lock().unwrap() = files_from(std::env::args().skip(1));
@@ -278,6 +317,8 @@ pub fn run() {
             // so playback pauses with a friendly message and switches back when it
             // returns — without ever changing a Windows audio setting.
             devicewatch::start(app.handle().clone());
+            // Recover automatically if the WebView2 render process ever crashes.
+            install_webview_crash_recovery(app.handle());
             // Open-with registration is backend-agnostic (it just launches Lyra). The
             // native engine is the default and only path a fresh user ever lands on
             // (P8.4): Lyra never starts or requires foobar2000. foobar2000 is launched

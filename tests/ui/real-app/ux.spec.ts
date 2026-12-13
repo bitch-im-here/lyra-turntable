@@ -93,21 +93,35 @@ test.describe("real interactions — like a normal user", () => {
     const box = await knob.boundingBox();
     if (!box) test.skip(true, "knob not laid out");
     const cx = box!.x + box!.width / 2, cy = box!.y + box!.height / 2;
-    // vertical drag up
-    await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx, cy - 40, { steps: 6 }); await page.mouse.up();
-    const after = Number(await knob.getAttribute("aria-valuenow"));
-    expect(after).toBeGreaterThan(0);
-    // circular drag around the centre
-    await page.mouse.move(cx, cy); await page.mouse.down();
-    for (let a = 0; a <= 180; a += 30) {
-      const rad = (a * Math.PI) / 180;
-      await page.mouse.move(cx + Math.cos(rad) * 22, cy + Math.sin(rad) * 22);
+    // The knob drives the real endpoint (device) volume — a system audio setting.
+    // Capture it and restore it afterwards so the test changes nothing net (CLAUDE.md
+    // "never change system audio settings").
+    // Use Tauri's internal invoke (bare module specifiers don't resolve inside
+    // page.evaluate the way they do in the vite-transformed app).
+    const getVol = () => page.evaluate(() => {
+      const inv = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (c: string, a: unknown) => Promise<number> } }).__TAURI_INTERNALS__?.invoke;
+      return inv ? inv("endpoint_volume_get", { deviceId: null }).catch(() => null) : null;
+    });
+    const v0 = await getVol();
+    try {
+      // vertical drag up
+      await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx, cy - 40, { steps: 6 }); await page.mouse.up();
+      const after = Number(await knob.getAttribute("aria-valuenow"));
+      expect(after).toBeGreaterThan(0);
+      // circular drag around the centre
+      await page.mouse.move(cx, cy); await page.mouse.down();
+      for (let a = 0; a <= 180; a += 30) { const rad = (a * Math.PI) / 180; await page.mouse.move(cx + Math.cos(rad) * 22, cy + Math.sin(rad) * 22); }
+      await page.mouse.up();
+      // wheel
+      await knob.hover();
+      await page.mouse.wheel(0, -120);
+      expect(Number(await knob.getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(0);
+    } finally {
+      if (v0 != null) await page.evaluate((v) => {
+        const inv = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (c: string, a: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__?.invoke;
+        return inv ? inv("endpoint_volume_set", { deviceId: null, level: v }).catch(() => {}) : undefined;
+      }, v0);
     }
-    await page.mouse.up();
-    // wheel
-    await knob.hover();
-    await page.mouse.wheel(0, -120);
-    expect(Number(await knob.getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(0);
   });
 
   test("seek, double-click a track, rapid next/prev, switch playlist", async () => {

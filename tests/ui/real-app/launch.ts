@@ -42,9 +42,33 @@ export type RealApp = {
   browser: Browser;
   page: Page;
   proc: ChildProcess;
+  vite: ChildProcess | null;
   appData: string;
   close: () => Promise<void>;
 };
+
+/** The exe loads its frontend from the dev URL (http://localhost:1420) in a
+ *  `cargo`/`cargo --release` build (only `tauri build` embeds the frontend). So the
+ *  real-app harness serves the frontend on 1420 first; otherwise the webview shows a
+ *  `chrome-error://` ERR_CONNECTION_REFUSED page (THIS was the "WebView2 crash" — it
+ *  was never a crash or a transparency issue). Returns the Vite process (or null if a
+ *  server is already answering on 1420). */
+async function ensureFrontend(port = 1420): Promise<ChildProcess | null> {
+  const ok = async () => {
+    try { const r = await fetch(`http://localhost:${port}/`); return r.ok; } catch { return false; }
+  };
+  if (await ok()) return null;
+  const vite = spawn(process.platform === "win32" ? "npx.cmd" : "npx", ["vite", "--port", String(port), "--strictPort"], {
+    cwd: ROOT, stdio: "ignore", shell: process.platform === "win32",
+  });
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (await ok()) return vite;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  try { vite.kill(); } catch { /* ignore */ }
+  throw new Error("Vite dev server did not come up on :1420 for the real-app suite.");
+}
 
 /**
  * Launch the app over CDP. `seedSettings`, if given, is written to the temp app
@@ -61,6 +85,8 @@ export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSe
         "  debug:    cargo build -p turntable   (then target/debug/turntable.exe)",
     );
   }
+  // Serve the frontend (dev URL) so the webview can load it over CDP.
+  const vite = await ensureFrontend(1420);
   const userData = mkdtempSync(join(tmpdir(), "lyra-webview-"));
   const appData = mkdtempSync(join(tmpdir(), "lyra-appdata-"));
   const localData = mkdtempSync(join(tmpdir(), "lyra-localappdata-"));
@@ -116,21 +142,22 @@ export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSe
   const close = async () => {
     try { await browser!.close(); } catch { /* ignore */ }
     try { proc.kill(); } catch { /* ignore */ }
+    try { vite?.kill(); } catch { /* ignore */ }
   };
-  return { browser, page, proc, appData, close };
+  return { browser, page, proc, vite, appData, close };
 }
 
-/** Resize the real OS window from a test via the Tauri window plugin IPC. Returns
- *  false if the IPC is unavailable (then the browser e2e covers the size matrix). */
+/** Resize the real OS window from a test via Tauri's internal window IPC (bare module
+ *  specifiers don't resolve inside page.evaluate). Returns false if unavailable (then
+ *  the browser e2e covers the size matrix). */
 export async function setWindowSize(page: Page, width: number, height: number): Promise<boolean> {
-  return page.evaluate(async ({ width, height }) => {
-    try {
-      const api = await import("@tauri-apps/api/window");
-      const { getCurrentWindow, LogicalSize } = api as typeof import("@tauri-apps/api/window");
-      await getCurrentWindow().setSize(new LogicalSize(width, height));
-      return true;
-    } catch {
-      return false;
-    }
+  const ok = await page.evaluate(({ width, height }) => {
+    const inv = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (c: string, a: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__?.invoke;
+    if (!inv) return Promise.resolve(false);
+    // Size enum serializes as { Logical: { width, height } }; label is the window label.
+    return inv("plugin:window|set_size", { label: "main", value: { Logical: { width, height } } })
+      .then(() => true)
+      .catch(() => false);
   }, { width, height });
+  return ok;
 }

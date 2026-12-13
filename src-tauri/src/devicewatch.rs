@@ -22,15 +22,6 @@ pub enum DeviceEvent {
     Gone(String),
 }
 
-/// What the webview should be told (never contains a raw endpoint id).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NoticeKind {
-    /// The saved device went away while playing → pause + message.
-    Lost,
-    /// The saved device returned → switch back to it.
-    Returned,
-}
-
 /// The friendly notice the policy decides to raise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WatchNotice {

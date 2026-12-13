@@ -1,0 +1,10 @@
+[package]
+name = "lyra-crossfeed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "S10 — Lyra Engine crossfeed DSP stage (Bauer / bs2b-style, ADR-020)."
+
+[dependencies]
+lyra-core = { path = "../lyra-core" }

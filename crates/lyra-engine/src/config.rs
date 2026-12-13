@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use lyra_core::{EqConfig, OutputMode};
+use lyra_core::{CrossfeedConfig, EqConfig, OutputMode};
 use lyra_output::DeviceId;
 
 /// Default gapless pre-roll: open the next decoder this long before the current
@@ -59,6 +59,13 @@ pub struct EngineConfig {
     /// When enabled, the decode worker inserts the 64-bit float EQ stage before the
     /// output feeder and reports `bit_perfect = false`.
     pub eq: EqConfig,
+    /// The crossfeed configuration (ADR-020). Default disabled (bit-perfect). When
+    /// enabled it runs in the DSP stage after the EQ and marks the path processed.
+    pub crossfeed: CrossfeedConfig,
+    /// The initial **digital** ReplayGain gain in dB (ADR-021). `0.0` (the default)
+    /// leaves samples untouched; the device-volume path also keeps this at `0.0`.
+    /// A non-zero value inserts a digital gain in the DSP stage (processed).
+    pub gain_db: f64,
 }
 
 impl Default for EngineConfig {
@@ -73,6 +80,8 @@ impl Default for EngineConfig {
             force_dop: false,
             force_pcm: false,
             eq: EqConfig::default(),
+            crossfeed: CrossfeedConfig::default(),
+            gain_db: 0.0,
         }
     }
 }

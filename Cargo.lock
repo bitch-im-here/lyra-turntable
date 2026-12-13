@@ -2587,6 +2587,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lyra-crossfeed"
+version = "0.1.0"
+dependencies = [
+ "lyra-core",
+]
+
+[[package]]
 name = "lyra-decode"
 version = "0.1.0"
 dependencies = [
@@ -2607,6 +2614,7 @@ version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "lyra-core",
+ "lyra-crossfeed",
  "lyra-decode",
  "lyra-dsd",
  "lyra-eq",

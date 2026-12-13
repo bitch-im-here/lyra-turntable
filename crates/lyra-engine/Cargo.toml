@@ -8,6 +8,7 @@ description = "S05 — Lyra playback engine: transport, queue, position clock an
 
 [dependencies]
 lyra-core = { path = "../lyra-core" }
+lyra-crossfeed = { path = "../lyra-crossfeed" }
 lyra-decode = { path = "../lyra-decode" }
 lyra-dsd = { path = "../lyra-dsd" }
 lyra-eq = { path = "../lyra-eq" }

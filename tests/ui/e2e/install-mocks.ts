@@ -104,6 +104,8 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "endpoint_volume_set": endpointVolume = args.level as number; return null;
     case "dsd_test_play": return "C:/tmp/dop-test-dsd64.dsf";
     case "dsd_test_stop": return null;
+    case "dsd_test_arm_restore": return null; // R20: crash-safe restore (persisted on disk)
+    case "dsd_test_disarm_restore": return null;
     case "eq_get": return null;
     // Audio-quality analyzer (menu-001). A deterministic fake Analysis so the Quality
     // panel renders its ruler + chart + verdict + metrics for the layout matrix.

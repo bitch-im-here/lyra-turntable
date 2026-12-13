@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use lyra_analysis::{Analysis, AnalysisCache, AnalyzeOptions};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 /// Progress event channel for library scans.
 pub const SCAN_CHANNEL: &str = "quality://progress";
@@ -39,11 +39,11 @@ pub struct QualityState {
     scanning: Arc<AtomicBool>,
 }
 
-/// Path to the analysis cache DB, creating the config dir if needed.
+/// Path to the analysis cache DB, creating the config dir if needed. Shares the
+/// `LYRA_CONFIG_DIR`-aware config dir with settings so the test harness isolates the
+/// analysis cache from the installed app's real profile (reconciled with test/hw-002).
 fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("analysis.sqlite"))
+    Ok(crate::settings::config_dir(app)?.join("analysis.sqlite"))
 }
 
 /// Run `f` against the cache, opening it on first use.

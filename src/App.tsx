@@ -104,6 +104,11 @@ export default function App() {
   const [eq, setEq] = useState<EqConfig>(flatConfig);
   const eqTimer = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLOListElement>(null);
+  // R8: the app frame is capped + centred (styles.css). The VU + deck scale to a
+  // fraction of the frame's REAL height, which we publish as `--frameh` via a
+  // ResizeObserver — reliable across the capped frame at any window size, where
+  // container-query / vh units did not constrain (Round 4).
+  const frameRef = useRef<HTMLDivElement>(null);
   // Playlist card selection + drag-to-reorder (foobar2000-style: click selects, double-click plays).
   const [sel, setSel] = useState<Set<number>>(new Set());
   const anchor = useRef(-1);
@@ -241,7 +246,7 @@ export default function App() {
   const [showList, setShowList] = useState(() => store.get("tt.showList", "1") === "1");
   const [sliding, setSliding] = useState(false);
   const [maximized, setMaximized] = useState(false);
-  const WIDE = 1040, NARROW = 690, HEIGHT = 724; // default open / deck-only widths
+  const WIDE = 1040, NARROW = 690, HEIGHT = 764; // default open / deck-only widths
   // Minimum window width. Below ~720 px the layout switches to a single column (the
   // deck stacked above the playlist card, vertically scrollable); 440×560 keeps that
   // single-column mode usable (deck + controls + card all legible). Must match
@@ -576,6 +581,19 @@ export default function App() {
   // A different playlist or a changed list invalidates the selection.
   useEffect(() => { setSel(new Set()); anchor.current = -1; }, [p.selected, p.list.length]);
 
+  // Publish the app frame's real height to CSS (`--frameh`) so the VU + deck scale
+  // to fit the capped/centred frame at any window size (R8 + Round 2 bug #3).
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const apply = () => el.style.setProperty("--frameh", `${Math.round(el.getBoundingClientRect().height)}px`);
+    apply();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const frac = p.duration ? p.position / p.duration : 0;
 
   // The current file path (native backend exposes it as the track key), for the
@@ -610,7 +628,7 @@ export default function App() {
     "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
 
   return (
-    <div className="appframe">
+    <div className="appframe" ref={frameRef}>
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}

@@ -9,7 +9,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   SIZE_MATRIX,
-  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, atMostLines,
+  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
 } from "../real-app/layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -29,6 +29,14 @@ async function load(page: Page) {
   // Wait for the bundled Vietnamese fonts to load before asserting/screenshotting,
   // so we don't capture the font-display:swap fallback (which lacks Vietnamese glyphs).
   await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
+  // Seed a realistic (full) playlist so the panel is not dominated by the empty state
+  // (Round 4): select the 12-track "Evening Set" from the mocked store.
+  const pick = page.locator(".plhead .dd .dd-btn");
+  if (await pick.count()) {
+    await pick.click();
+    await page.locator(".plhead .dd .dd-list li", { hasText: "Evening Set" }).click().catch(() => {});
+    await expect(page.locator(".list > li")).toHaveCount(12).catch(() => {});
+  }
   // Feed a long-title track so truncation is exercised on every size.
   await emit(page, { kind: "track", path: "co-la", title: LONG_TITLE, artist: "Yanbi · Yến Lê", album: "Remix", durationSeconds: 254, source: "FLAC" });
   await emit(page, { kind: "format", sourceDesc: "24/96", deviceDesc: "24/96", bitPerfect: true, badge: "FLAC 24/96 → 24/96 ✓" });
@@ -56,6 +64,10 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       // The left column (VU + deck + card) must scale to fit, never be cropped at the
       // top when the window is short (Round 2 bug #3).
       await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
+      // R8 (no large empty areas): the deck column must not leave a big empty band
+      // around its content at any size (the app frame is capped + centred so large
+      // windows put the empty space OUTSIDE the frame, not in the deck column).
+      await noLargeEmptyBands(page, ".shell > .deck");
       // R12 (app frame) + R19 (window controls in ONE fixed title bar at the top-right):
       // the frame encloses the app with visible top/bottom edges, and the controls stay
       // in the title bar (top) at every size — never pushed down with the panel.
@@ -65,17 +77,23 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
         const btns = document.querySelector(".titlebar .winbtns")?.getBoundingClientRect();
         const close = document.querySelector(".titlebar .wb.close")?.getBoundingClientRect();
         return {
-          hasFrame: !!frame, frameTop: Math.round(frame?.top ?? -1), frameBottom: Math.round(frame?.bottom ?? -1),
-          barTop: Math.round(bar?.top ?? -1), btnsTop: Math.round(btns?.top ?? -1),
-          closeRight: Math.round(close?.right ?? -1), W: window.innerWidth, H: window.innerHeight,
+          hasFrame: !!frame, frameTop: Math.round(frame?.top ?? -1), frameRight: Math.round(frame?.right ?? -1),
+          frameBottom: Math.round(frame?.bottom ?? -1),
+          // title bar / controls measured relative to the FRAME (the frame is capped +
+          // centred on large windows, so it is not always at window-top).
+          barFromFrameTop: Math.round((bar?.top ?? 0) - (frame?.top ?? 0)),
+          btnsFromFrameTop: Math.round((btns?.top ?? 0) - (frame?.top ?? 0)),
+          closeToFrameRight: Math.round((frame?.right ?? 0) - (close?.right ?? 0)),
+          W: window.innerWidth, H: window.innerHeight,
         };
       });
       expect(shell.hasFrame, "R12: app frame present").toBe(true);
       expect(shell.frameTop, "R12: frame top edge inside the window").toBeGreaterThanOrEqual(0);
       expect(shell.frameBottom, "R12: frame bottom edge inside the window").toBeLessThanOrEqual(shell.H + 1);
-      expect(shell.barTop, "R19: title bar at the very top").toBeLessThanOrEqual(2);
-      expect(shell.btnsTop, "R19: window controls in the title bar (top), not below content").toBeLessThan(48);
-      expect(shell.closeRight, "R19: close button top-right, inside the window").toBeLessThanOrEqual(shell.W);
+      expect(shell.frameRight, "R12: frame right edge inside the window").toBeLessThanOrEqual(shell.W + 1);
+      expect(shell.barFromFrameTop, "R19: title bar at the top of the frame").toBeLessThanOrEqual(2);
+      expect(shell.btnsFromFrameTop, "R19: window controls in the title bar (top), not below content").toBeLessThan(48);
+      expect(shell.closeToFrameRight, "R19: close button at the frame's top-right").toBeLessThan(60);
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen in Hoai's real state: EQ ON, a preset with boost (so the processed +
@@ -92,6 +110,8 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       await atMostLines(page, ".eq-np", 2);
       // Round 2 #1: the Graphic/Parametric tabs must not be overlapped by the chart card.
       await noOverlapBetween(page, ".eq-tabs", ".eq-curve");
+      // R8: the EQ left (deck) column must fill its height — no big empty band below it.
+      await noLargeEmptyBands(page, ".eq-overlay .eq-deck");
       // Round 2 #2: status-strip chips never overflow; text never clipped without ellipsis.
       await noTextClip(page, ".eq-statusstrip .chip, .eq-statusstrip .eq-status-now, .np-title, .np-sub");
       // Round 1 #2 + Round 2 #1: tabs, controls, faders, chips, preset — all reachable

@@ -25,6 +25,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 mod albums;
 mod crossfeed;
 mod devicewatch;
+mod dop_restore;
 mod dsd_test;
 mod engine;
 mod eq;
@@ -293,6 +294,9 @@ pub fn run() {
             // per-device DSD Test DoP flow (feat-ui-002)
             dsd_test::dsd_test_play,
             dsd_test::dsd_test_stop,
+            // R20: crash-safe endpoint-volume restore around Test DoP
+            dop_restore::dsd_test_arm_restore,
+            dop_restore::dsd_test_disarm_restore,
             // app settings
             settings::settings_get,
             settings::settings_set,
@@ -346,6 +350,9 @@ pub fn run() {
             if std::env::var_os("LYRA_E2E").is_none() {
                 thread::spawn(register_open_with);
             }
+            // R20: if a previous run was closed/crashed mid Test-DoP, the DAC may be
+            // left turned down. Honor any armed restore now (and clear it).
+            dop_restore::restore_if_armed(app.handle());
             // Watch for the saved output device being unplugged / replugged (hot-plug)
             // so playback pauses with a friendly message and switches back when it
             // returns — without ever changing a Windows audio setting.
@@ -420,6 +427,9 @@ pub fn run() {
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
+            // R20: if the app is exiting mid Test-DoP (abrupt close), put the DAC's
+            // endpoint volume back before we go, in case the webview could not.
+            dop_restore::restore_if_armed(app);
             // Release the audio device and join the event thread before we go.
             engine::shutdown_on_exit(app);
             if STARTED_BY_APP.load(Ordering::SeqCst) {

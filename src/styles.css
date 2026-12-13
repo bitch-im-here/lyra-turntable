@@ -1,11 +1,16 @@
 /* Transparent frameless window: only the turntable and the index card are visible. */
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
 html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+/* Centre the app frame in the window so that on a large/maximized window the app is a
+   healthy, bounded panel (not infinite parchment) — the empty space becomes transparent
+   desktop OUTSIDE the frame, not an empty area inside it (R8). */
+#root { display: grid; place-items: center; }
 
 /* R12: one opaque, rounded app frame around the WHOLE app (title bar + content), with a
    visible border/shadow on all four edges, so the app never looks "cut off" or like
-   floating parts on the desktop. The transparent window shows the rounded corners. */
-.appframe { height: 100%; display: flex; flex-direction: column; overflow: hidden;
+   floating parts on the desktop. The transparent window shows the rounded corners.
+   Capped so it does not stretch to a huge empty window (R8); fills smaller windows. */
+.appframe { width: 100%; height: 100%; max-width: 1120px; max-height: 800px; display: flex; flex-direction: column; overflow: hidden;
   background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
   box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
 /* R19: ONE fixed title bar at the top — File menu (left), status, window controls
@@ -22,17 +27,20 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* `safe center`: centre the left column when it fits, but TOP-align it if it is taller
    than the space (so the VU meters are never cropped at the top when the window shrinks
    — Round 2 bug #3); the deck items also scale down with the window height (above). */
-.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 6px 10px; overflow: hidden; container-type: size; }
+.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 6px 10px; overflow: hidden; }
 /* Explicit aspect-ratio so the SVG does not collapse to 0 height as a flex item.
    The max-width grows on large windows (so the deck column is not a sea of empty
    space when maximized) but never below the approved default size. The max-height
    (vh) makes the whole left column SCALE DOWN to fit a short window instead of being
    cropped at the top (keeps aspect — height caps width via aspect-ratio). */
-/* max-height in `cqh` (query units of the `.deck` section, which already excludes the
-   title bar) scales the deck/VU down to fit a short window WITHOUT shrinking them at
-   the default size — unlike `vh`, which the title bar would have thrown off. */
-.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); max-height: 50cqh; aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
-.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); max-height: 18cqh; aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
+/* The VU + deck scale to fit the deck column's height: their max-height is a fraction
+   of `--frameh` (the app frame's real height, set by a ResizeObserver in App.tsx — this
+   is reliable across the capped frame at any window size, where container-query/vh units
+   did not constrain). max-height + aspect-ratio shrinks BOTH dimensions, so the whole
+   left column fits WITHOUT cropping the Now-playing card below. When there is room the
+   max-width caps them instead. */
+.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); max-height: calc((var(--frameh, 760px) - 56px) * 0.50); aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
+.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); max-height: calc((var(--frameh, 760px) - 56px) * 0.18); aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
 
 /* Now playing card (approved design-left-column.md geometry) */
 .np-card { width: 100%; max-width: min(580px, max(480px, 44vw)); flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
@@ -173,22 +181,27 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    column flexes; the card has a sensible min/max so text never clips. At the default
    1040×724 this renders the same three-column layout as before (deck · drawer · card).
    Closed, the card column collapses to 0 and the window is shrunk by the card width. */
-.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 1fr) 24px clamp(300px, 34vw, 380px); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
+/* `grid-template-rows: minmax(0,1fr)` makes the single row fill the shell's (definite,
+   flex) height, so the playlist card has a DEFINITE height and its `.list` scrolls
+   INTERNALLY instead of growing the row past the frame and shoving the deck column's
+   Now-playing card off the bottom on short windows (Round 4, realistic-playlist fixture). */
+.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 1fr) 24px clamp(300px, 34vw, 380px); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
 .shell.closed { grid-template-columns: minmax(0, 1fr) 24px 0; }
 .shell > .card { align-self: center; }
 .shell > .drawer { align-self: center; }
 
-/* Wide + open: cap the content and centre it so the deck and card stay a tight
-   group with balanced breathing room, instead of the deck floating in a big empty
-   gap with the card pinned to the far right (the "no large empty areas" rule). Only
-   affects windows >= 1400 px, so the default/1280 layout is unchanged. */
-@media (min-width: 1400px) {
-  .shell:not(.closed) { grid-template-columns: minmax(0, 680px) 24px clamp(320px, 28vw, 400px); justify-content: center; }
-}
+/* (The old ≥1400px content-centring is no longer needed: the app frame is now capped
+   and centred in the window — R8 — so the shell always fills a bounded frame.) */
 
-/* Short windows: drop the redundant "Up next" line and tighten the card so the whole
-   left column (VU + deck + card) fits without clipping the card bottom (Round 2 bug #3). */
-@media (max-height: 640px) { .np-next { display: none; } .np-card { padding: 9px 16px; } .np-bar { margin-top: 8px; } }
+/* Short windows: drop the redundant "Up next" line, tighten the card, and scale the
+   VU + deck down further so the whole left column (VU + deck + card) fits without
+   clipping the card bottom (Round 2 bug #3 / Round 4 short-height clip). */
+@media (max-height: 640px) {
+  .np-next { display: none; } .np-card { padding: 9px 16px; } .np-bar { margin-top: 8px; }
+  .shell > .deck { gap: 7px; }
+  .deck-svg { max-height: calc((var(--frameh, 620px) - 56px) * 0.38); }
+  .vu-panel { max-height: calc((var(--frameh, 620px) - 56px) * 0.14); }
+}
 
 /* R13: narrow single-column — one shared margin, one column width, aligned edges,
    consistent gaps, no drawer, ONE scroll container (the shell). The deck and the card
@@ -196,8 +209,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    or overlapping. Applies whether "open" or "closed" (the card always shows here). */
 @media (max-width: 720px) {
   .shell { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; overflow-x: hidden; align-items: stretch; }
-  .shell > .deck { height: auto; width: 100%; padding: 0; overflow: visible; justify-content: flex-start; container-type: normal; }
-  .shell > .deck .deck-svg, .shell > .deck .vu-panel { max-height: none; } /* width-capped; the shell scrolls */
+  .shell > .deck { height: auto; width: 100%; padding: 0; overflow: visible; justify-content: flex-start; }
+  .shell > .deck .deck-svg, .shell > .deck .vu-panel { flex: none; } /* single column scrolls; keep natural size */
   .shell > .drawer { display: none; }
   .shell > .card { width: 100%; height: auto; max-height: none; align-self: stretch; position: static;
     transform: none !important; opacity: 1 !important; visibility: visible !important; transition: none; }
@@ -259,7 +272,11 @@ body.moving, body.moving * { cursor: move !important; }
 
 /* ---- Equalizer overlay (ADR-018) — two-column (deck left, EQ panel right) with a
    full-width status strip at the bottom, matching design-002. ---- */
-.eq-overlay { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: 430px 1fr; grid-template-rows: minmax(0,1fr) auto;
+/* Capped + centred to the SAME bounds as the app frame (R8), so the EQ opens as a
+   bounded panel aligned over the frame, not a full-bleed sheet with an empty deck
+   column on a huge window. Rounded edge + border to read as the app panel. */
+.eq-overlay { position: fixed; inset: 0; width: min(1120px, 100vw); height: min(800px, 100vh); margin: auto; z-index: 60; display: grid; grid-template-columns: 430px 1fr; grid-template-rows: minmax(0,1fr) auto;
+  border: 1px solid #b4a78c; border-radius: 12px;
   background: radial-gradient(1200px 700px at 30% -10%, rgba(239,231,212,.98) 0%, rgba(227,216,192,.98) 60%, rgba(217,204,178,.99) 100%); }
 .eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; }
 .eq-overlay > .eq-panel { grid-row: 1; grid-column: 2; align-self: stretch; justify-self: stretch; width: auto; height: 100%; max-height: none; border-radius: 0; box-shadow: none; }

@@ -167,8 +167,10 @@ pub fn engine_config(device_id: &str, mode: &str, dsd_mode: &str) -> EngineConfi
 /// env var, as it reads the known-folder path). Shared with [`crate::library`].
 pub fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = match std::env::var_os("LYRA_CONFIG_DIR") {
-        Some(d) => PathBuf::from(d),
-        None => app.path().app_config_dir().map_err(|e| e.to_string())?,
+        // A set-but-empty override must NOT resolve to the process cwd: fall back to the
+        // real app config dir (reconciled with test/hw-002, 24e1c9b).
+        Some(d) if !d.is_empty() => PathBuf::from(d),
+        _ => app.path().app_config_dir().map_err(|e| e.to_string())?,
     };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)

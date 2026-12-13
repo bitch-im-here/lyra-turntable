@@ -1,5 +1,14 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { S } from "./strings";
+
+// Window chrome shown in the docked EQ panel header (matches design-002). Guarded
+// + lazy so the browser/e2e/jsdom build (no Tauri) never calls the API at import.
+const inTauri = "__TAURI_INTERNALS__" in window;
+const withWin = (fn: (w: ReturnType<typeof getCurrentWindow>) => void) => {
+  if (!inTauri) return;
+  try { fn(getCurrentWindow()); } catch { /* no window in this context */ }
+};
 import { Dropdown } from "./Dropdown";
 import {
   type EqConfig,
@@ -52,6 +61,8 @@ export function Equalizer({
   nowPlaying,
   importDialog,
   deck,
+  onSettings,
+  statusInfo,
 }: {
   config: EqConfig;
   onChange: (next: EqConfig) => void;
@@ -62,7 +73,12 @@ export function Equalizer({
   // The shared left deck column (VU + deck + Now playing), shown beside the EQ
   // panel so the EQ screen matches design-002 (deck on the left).
   deck?: ReactNode;
+  // Opens Settings from the EQ panel's ⚙ icon (optional).
+  onSettings?: () => void;
+  // Bottom status strip info (design-002): now-playing summary + format.
+  statusInfo?: { title: string | null; artist: string | null; format: string | null };
 }) {
+  const [pinned, setPinned] = useState(false);
   const [abFlat, setAbFlat] = useState(false); // A/B: temporarily show flat (B)
   const [selFilter, setSelFilter] = useState(0);
   const [autoeqNote, setAutoeqNote] = useState<string | null>(null);
@@ -88,6 +104,11 @@ export function Equalizer({
     }
     return pts.join(" ");
   }, [shown]);
+  // Filled area under the curve, down to the plot baseline (design-002 look).
+  const curveArea = useMemo(
+    () => `${curvePath} L ${xOf(F_MAX).toFixed(1)} ${(CURVE_H - 4).toFixed(1)} L ${xOf(F_MIN).toFixed(1)} ${(CURVE_H - 4).toFixed(1)} Z`,
+    [curvePath],
+  );
 
   const set = (patch: Partial<EqConfig>) => onChange({ ...config, ...patch });
   const setGain = (i: number, db: number) => {
@@ -202,7 +223,13 @@ export function Equalizer({
             {nowPlaying && <p className="eq-np">{nowPlaying}</p>}
           </div>
           <div className="eq-head-sp" />
-          <button className="wb close" aria-label={S.close} onClick={onClose}>×</button>
+          <div className="eq-win">
+            <button className="wb" aria-label={S.settingsBtn} title={S.settingsBtn} onClick={() => onSettings?.()}>⚙</button>
+            <button className={"wb " + (pinned ? "on" : "")} aria-label="Always on top" aria-pressed={pinned} title="Always on top"
+              onClick={() => { withWin((w) => void w.setAlwaysOnTop(!pinned)); setPinned(!pinned); }}>⊤</button>
+            <button className="wb" aria-label="Minimize" title="Minimize" onClick={() => withWin((w) => void w.minimize())}>–</button>
+            <button className="wb close" aria-label={S.close} title={S.close} onClick={onClose}>×</button>
+          </div>
         </div>
 
         <div className="eq-controls">
@@ -235,7 +262,7 @@ export function Equalizer({
 
         {/* response curve */}
         <div className="eq-curve">
-          <svg ref={curveRef} viewBox={`0 0 ${CURVE_W} ${CURVE_H}`} width="100%" height={CURVE_H}
+          <svg ref={curveRef} viewBox={`0 0 ${CURVE_W} ${CURVE_H}`} width="100%"
             onDoubleClick={addFilterAt} aria-label={S.eqCurveAria} style={{ cursor: config.mode === "parametric" ? "crosshair" : "default" }}>
             {[MAX_BAND_DB, MAX_BAND_DB / 2, 0, -MAX_BAND_DB / 2, -MAX_BAND_DB].map((db) => (
               <g key={db}>
@@ -246,6 +273,7 @@ export function Equalizer({
             {[31, 100, 300, 1000, 3000, 10000].map((f) => (
               <text key={f} x={xOf(f)} y={CURVE_H - 2} textAnchor="middle" className="eq-gt">{f >= 1000 ? `${f / 1000}k` : f}</text>
             ))}
+            <path d={curveArea} className="eq-cf" />
             <path d={curvePath} fill="none" stroke="#9c2f22" strokeWidth="2.4" />
             {config.mode === "graphic"
               ? GRAPHIC_FREQS.map((f, i) => (
@@ -332,6 +360,23 @@ export function Equalizer({
           </div>
         </div>
       </div>
+
+      {/* Full-width status strip (design-002): now playing + EQ state chips. */}
+      {deck && (
+        <div className="eq-statusstrip">
+          <span className="dot" style={{ background: config.enabled ? "#9c6a1e" : "#2f6b3a" }} />
+          <span className="eq-status-now">
+            {statusInfo?.title ? (
+              <>Now playing — {[statusInfo.artist, statusInfo.title].filter(Boolean).join(" · ")}{statusInfo.format ? ` · ${statusInfo.format}` : ""}</>
+            ) : (
+              <>Nothing playing</>
+            )}
+          </span>
+          <span className="sp" />
+          <span className="chip">{config.enabled ? `Processed · EQ ${config.mode === "parametric" ? "Parametric" : "Graphic"}` : "Idle · EQ bypassed — bit-perfect"}</span>
+          {config.enabled && headroom < 0 && <span className="chip">{`Auto headroom ${headroom.toFixed(1)} dB`}</span>}
+        </div>
+      )}
     </div>
   );
 }

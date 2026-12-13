@@ -573,6 +573,8 @@ export default function App() {
           nowPlaying={p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null}
           importDialog={importEqFile}
           deck={<DeckColumn p={p} eqOn={eq.enabled} vuOn={vuMeters} />}
+          onSettings={() => { setEqOpen(false); setSettingsOpen(true); }}
+          statusInfo={{ title: p.track?.title ?? null, artist: p.track?.artist ?? null, format: p.format ?? null }}
         />
       )}
 

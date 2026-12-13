@@ -20,10 +20,27 @@ try { localStorage.setItem("tt.settings", JSON.stringify(settings)); } catch { /
 
 let playlists = [
   { id: "mix", title: "Mixtape", isCurrent: true, itemCount: 3 },
+  { id: "eve", title: "Evening Set", isCurrent: false, itemCount: 12 },
   { id: "def", title: "Default Playlist", isCurrent: false, itemCount: 0 },
 ];
+// A realistic 12-track playlist so the panel is not mostly empty in screenshots.
+const mkFull = (t: string, artist: string, len: number): Dto => ({ title: t, artist, album: "Evening Set", length: len, key: t });
 const items: Record<string, Dto[]> = {
   mix: [mk("Alpha Track"), mk("Bravo Song"), mk("Charlie Tune")],
+  eve: [
+    mkFull("Blue in Green", "Miles-style quartet", 327),
+    mkFull("Köln Concert, Pt. I", "Keith-style piano", 1543),
+    mkFull("So What", "Modal quintet", 562),
+    mkFull("Naima", "Coltrane-style", 268),
+    mkFull("Take Five", "West-coast combo", 324),
+    mkFull("A Love Supreme, Pt. 1", "Spiritual jazz", 445),
+    mkFull("My Favorite Things", "Soprano trio", 834),
+    mkFull("Round Midnight", "Late-night sextet", 371),
+    mkFull("Spain", "Fusion ensemble", 592),
+    mkFull("Chameleon", "Headhunters-style", 941),
+    mkFull("Birdland", "Big-band revival", 346),
+    mkFull("Cantaloupe Island", "Hard-bop quartet", 332),
+  ],
   def: [],
 };
 const devices = [

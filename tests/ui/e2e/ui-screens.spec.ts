@@ -24,12 +24,17 @@ async function load(page: Page) {
   await expect(page.locator(".list > li")).toHaveCount(3, { timeout: 20_000 });
 }
 
-// Start a track playing from the Mixtape and feed a VU level so the needles move.
+// Switch to the 12-track "Evening Set" so the playlist panel is full, start a
+// track playing, and feed a VU level so the needles move.
 async function playWithLevel(page: Page) {
+  // select the full playlist via the picker
+  await page.locator(".plhead .dd .dd-btn").click();
+  await page.locator(".plhead .dd .dd-list li", { hasText: "Evening Set" }).click();
+  await expect(page.locator(".list > li")).toHaveCount(12);
   await page.locator(".list > li").nth(0).locator("button.row").dblclick();
   const emit = await emitter(page);
   emit({ kind: "format", sourceDesc: "24/96", deviceDesc: "24/96", bitPerfect: true, badge: "FLAC 24/96 → 24/96 ✓" });
-  emit({ kind: "track", path: "Alpha Track", title: "Alpha Track", artist: "The Testers", album: "Reference LP", durationSeconds: 243, source: "FLAC" });
+  emit({ kind: "track", path: "Blue in Green", title: "Blue in Green", artist: "Miles-style quartet", album: "Evening Set", durationSeconds: 327, source: "FLAC" });
   emit({ kind: "state", state: "playing" });
   emit({ kind: "position", frame: 0, seconds: 61 });
   // a couple of meter frames so the ballistics settle at a visible reading
@@ -44,7 +49,7 @@ test.describe("feat-ui-002 screens", () => {
     await load(page);
     await playWithLevel(page);
     await expect(page.locator(".vu-panel")).toBeVisible();
-    await expect(page.locator(".np-card .np-title")).toHaveText(/Alpha Track/);
+    await expect(page.locator(".np-card .np-title")).toHaveText(/Blue in Green/);
     await page.screenshot({ path: `${SHOTS}/main-player-impl.png` });
   });
 
@@ -58,6 +63,23 @@ test.describe("feat-ui-002 screens", () => {
     await page.getByRole("option", { name: "Bass boost" }).click();
     await expect(page.locator(".eq-faders .eq-fader")).toHaveCount(10);
     await expect(page.locator(".eq-deck .vu-panel")).toBeVisible();
+    // geometry guards (visual regression): header + tabs + status strip present,
+    // the chart fills its card, nothing clipped above the window.
+    await expect(page.locator(".eq-kicker")).toBeVisible();
+    await expect(page.locator(".eq-h1")).toBeVisible();
+    await expect(page.getByRole("tablist")).toBeVisible();
+    await expect(page.locator(".eq-statusstrip")).toBeVisible();
+    const g = await page.evaluate(() => {
+      const card = document.querySelector(".eq-curve")!.getBoundingClientRect();
+      const svg = document.querySelector(".eq-curve svg")!.getBoundingClientRect();
+      const kicker = document.querySelector(".eq-kicker")!.getBoundingClientRect();
+      const panel = document.querySelector(".eq-panel")!.getBoundingClientRect();
+      return { chartRatio: svg.height / card.height, kickerTop: Math.round(kicker.top), panelRight: Math.round(panel.right), panelTop: Math.round(panel.top), W: window.innerWidth };
+    });
+    expect(g.chartRatio, "chart svg should fill ≥50% of its card").toBeGreaterThan(0.5);
+    expect(g.kickerTop, "panel header must not be clipped above the window").toBeGreaterThanOrEqual(0);
+    expect(g.panelTop).toBeGreaterThanOrEqual(0);
+    expect(g.panelRight).toBeLessThanOrEqual(g.W + 1);
     await page.screenshot({ path: `${SHOTS}/eq-graphic-impl.png` });
   });
 
@@ -94,6 +116,16 @@ test.describe("feat-ui-002 screens", () => {
     await expect(dialog.getByText(/Remembered for this device/)).toBeVisible();
     await expect(page.getByRole("radio", { name: /Convert to PCM/ })).toBeChecked();
     await expect(page.getByText(/needs test first/)).toBeVisible();
+    // geometry guards: radios are normal-sized (not full-width 38px boxes), the
+    // modal is within the window, and the delivery badges are not clipped.
+    const dsd = await page.evaluate(() => {
+      const radios = [...document.querySelectorAll(".dsd-opt input[type=radio]")].map((r) => r.getBoundingClientRect().width);
+      const chips = [...document.querySelectorAll(".dsd-chip")].map((c) => c.getBoundingClientRect());
+      const modal = document.querySelector(".dialog.wide")!.getBoundingClientRect();
+      return { maxRadio: Math.max(...radios), chipsBottom: Math.max(...chips.map((c) => c.bottom)), modalBottom: modal.bottom, H: window.innerHeight };
+    });
+    expect(dsd.maxRadio, "radios must be ≤20px, not stretched").toBeLessThanOrEqual(20);
+    expect(dsd.chipsBottom, "delivery badges must sit within the modal (not clipped)").toBeLessThanOrEqual(dsd.modalBottom + 1);
     await page.screenshot({ path: `${SHOTS}/dsd-settings-impl.png` });
   });
 

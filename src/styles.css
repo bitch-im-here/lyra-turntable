@@ -110,8 +110,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .dlgbtns .ghost { border: 1px solid #c9bda7; }
 
 /* ---- settings panel ---- */
-.dialog.wide { width: 440px; max-height: 88vh; overflow: auto; }
-.dialog .sfield { border: 0; margin: 0 0 14px; padding: 0; }
+.dialog.wide { width: 460px; max-height: 92vh; overflow: auto; }
+.dialog .sfield { border: 0; margin: 0 0 12px; padding: 0; }
 .dialog .sfield legend { padding: 0; font: 12px "DM Mono", monospace; color: #6b6258; margin-bottom: 6px; }
 .dialog .sfield legend label { display: inline; font: inherit; color: inherit; margin: 0; }
 .dialog .sfield select { width: 100%; height: 36px; padding: 0 8px; border: 1px solid #c9bda7; border-radius: 4px; background: #fffaf0; font: 13px "DM Mono", monospace; color: #2a2622; }
@@ -175,23 +175,33 @@ body.moving, body.moving * { cursor: move !important; }
 .list [data-over=above] { box-shadow: inset 0 2px 0 #9c2f22; }
 .list [data-over=below] { box-shadow: inset 0 -2px 0 #9c2f22; }
 
-/* ---- Equalizer overlay (ADR-018) — two-column: deck left, EQ panel right ---- */
-.eq-overlay { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: 560px 1fr; align-items: stretch;
+/* ---- Equalizer overlay (ADR-018) — two-column (deck left, EQ panel right) with a
+   full-width status strip at the bottom, matching design-002. ---- */
+.eq-overlay { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: 430px 1fr; grid-template-rows: minmax(0,1fr) auto;
   background: radial-gradient(1200px 700px at 30% -10%, rgba(239,231,212,.98) 0%, rgba(227,216,192,.98) 60%, rgba(217,204,178,.99) 100%); }
-.eq-overlay .eq-deck { height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; }
-.eq-overlay .eq-panel { align-self: center; }
-/* When no deck is supplied the EQ panel is centered (back-compat). */
-.eq-overlay:not(:has(.eq-deck)) { place-items: center; grid-template-columns: 1fr; }
-.eq-panel { justify-self: center; width: min(840px, 94%); max-height: 94vh; overflow: auto; display: flex; flex-direction: column; gap: 12px;
+.eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; }
+.eq-overlay > .eq-panel { grid-row: 1; grid-column: 2; align-self: stretch; justify-self: stretch; width: auto; height: 100%; max-height: none; border-radius: 0; box-shadow: none; }
+/* When no deck is supplied (back-compat) the panel is a centered card. */
+.eq-overlay:not(:has(.eq-deck)) { place-items: center; grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.eq-overlay:not(:has(.eq-deck)) > .eq-panel { justify-self: center; align-self: center; width: min(840px, 94%); height: auto; max-height: 94vh; border-radius: 10px; box-shadow: 0 26px 60px rgba(0,0,0,.35); }
+.eq-panel { overflow: auto; display: flex; flex-direction: column; gap: 10px;
   background: repeating-linear-gradient(180deg, transparent 0 27px, rgba(80,110,160,.10) 27px 28px), #f3ead9;
-  border-radius: 10px; box-shadow: 0 26px 60px rgba(0,0,0,.35); padding: 18px 24px 20px; }
+  border-radius: 10px; box-shadow: 0 26px 60px rgba(0,0,0,.35); padding: 16px 22px 16px; }
+/* Full-width status strip along the bottom (design-002). */
+.eq-statusstrip { grid-row: 2; grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px;
+  border-top: 1px solid #d8ccb6; background: #efe6d4; font: 11px "DM Mono", monospace; color: #6b6258; overflow: hidden; }
+.eq-statusstrip .dot { width: 9px; height: 9px; border-radius: 50%; background: #2f6b3a; flex: none; }
+.eq-statusstrip .sp { flex: 1; }
+.eq-statusstrip .chip { padding: 4px 9px; border-radius: 12px; border: 1px solid #c9bda7; background: #fffaf0; white-space: nowrap; }
+.eq-statusstrip .eq-status-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.eq-win { display: flex; gap: 2px; flex: none; align-self: flex-start; }
 .eq-head { display: flex; align-items: flex-start; gap: 10px; }
 .eq-kicker { font: 12px "DM Mono", monospace; letter-spacing: .06em; color: #9c2f22; margin: 0; text-transform: uppercase; }
 .eq-h1 { font-size: 28px; font-weight: 600; margin: 2px 0 0; }
 .eq-np { font-size: 13px; font-style: italic; color: #5a5147; margin: 3px 0 0; }
 .eq-head-sp { flex: 1; }
-.eq-controls { display: flex; align-items: center; gap: 12px; }
-.eq-toggle { display: inline-flex; align-items: center; gap: 9px; font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; }
+.eq-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.eq-toggle { display: inline-flex; align-items: center; gap: 9px; font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; white-space: nowrap; flex: none; }
 .eq-toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .eq-switch { width: 52px; height: 26px; border-radius: 14px; background: #cdbfa6; position: relative; border: 1px solid #bdad90; display: inline-block; transition: background .15s; }
 .eq-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #f3ead9; box-shadow: 0 1px 2px rgba(0,0,0,.4); transition: left .15s; }
@@ -205,7 +215,10 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-tabs button { height: 32px; padding: 0 20px; font: 12.5px "DM Mono", monospace; background: #fffaf0; border: 0; border-right: 1px solid #c9bda7; color: #6b6258; cursor: pointer; }
 .eq-tabs button:last-child { border-right: 0; }
 .eq-tabs button.on { background: #2a2622; color: #f3ead9; }
-.eq-curve { background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 10px; }
+.eq-curve { background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 8px; flex: none; }
+/* Size the SVG to its natural 720:210 aspect so there is no empty letterbox band. */
+.eq-curve svg { width: 100%; height: auto; display: block; }
+.eq-cf { fill: rgba(156, 47, 34, .10); stroke: none; }
 .eq-gt { font: 9.5px "DM Mono", monospace; fill: #6b6258; }
 .eq-node-n { font: 9px "DM Mono", monospace; fill: #fff; }
 .eq-faders { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 12px 6px 8px; }
@@ -231,18 +244,21 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-autoeq h3 { font: 12px "DM Mono", monospace; text-transform: uppercase; color: #6b6258; margin: 0 0 10px; }
 .eq-autoeq-note { margin-top: 10px; background: #eef3ea; border: 1px solid #cfe0c8; border-radius: 6px; padding: 9px 11px; font: 11.5px "DM Mono", monospace; color: #2f6b3a; }
 .eq-autoeq-note.err { background: #faeee8; border-color: #9c2f22; color: #9c2f22; }
-.eq-foot { display: grid; grid-template-columns: 1fr 300px; gap: 22px; align-items: start; margin-top: 2px; }
+.eq-foot { display: grid; grid-template-columns: 1fr 240px; gap: 18px; align-items: start; margin-top: 2px; flex: none; }
 .eq-label { font: 11px "DM Mono", monospace; color: #6b6258; margin: 0 0 7px; text-transform: uppercase; letter-spacing: .04em; }
 .eq-preamp input[type=range] { width: 100%; accent-color: #9c2f22; }
-.eq-headroom { margin-top: 9px; display: flex; align-items: center; gap: 8px; font: 11px "DM Mono", monospace; color: #855715; }
-.eq-hr-toggle input { accent-color: #9c6a1e; }
-.eq-hr-val { margin-left: auto; }
+.eq-headroom { margin-top: 9px; display: flex; align-items: center; gap: 8px; font: 11px "DM Mono", monospace; color: #855715; white-space: nowrap; }
+.eq-hr-toggle { display: inline-flex; align-items: center; }
+.eq-hr-toggle input { width: auto; height: auto; accent-color: #9c6a1e; }
+.eq-hr-val { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
 .eq-mini-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* ---- Per-device DSD delivery + Test DoP flow (feat-ui-002, design-003) ---- */
 .dsd-radios { display: flex; flex-direction: column; gap: 9px; }
 .dsd-opt { display: flex; align-items: flex-start; gap: 9px; margin: 0; font: 14px "Newsreader", serif; color: #2a2622; cursor: pointer; }
-.dsd-opt input { margin-top: 3px; accent-color: #9c2f22; }
+/* Override the global `.dialog input { width:100%; height:38px }` — radios/checkboxes
+   must stay their natural small size, not stretch to a full-width 38px box. */
+.dsd-opt input, .dsd-field input[type="checkbox"] { width: auto; height: auto; max-width: 18px; margin-top: 3px; accent-color: #9c2f22; }
 .dsd-opt input:disabled { cursor: not-allowed; }
 .dsd-sub { font-size: 12px; color: #7a6f62; }
 .dsd-tag { font: 11px "DM Mono", monospace; color: #6b6258; margin-left: 2px; }
@@ -254,8 +270,8 @@ body.moving, body.moving * { cursor: move !important; }
 .dsd-testbtn { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 7px; background: #fffaf0; border: 1px solid #9c2f22; color: #9c2f22; font: 13px "DM Mono", monospace; cursor: pointer; }
 .dsd-testbtn:hover:not(:disabled) { background: #9c2f22; color: #fff; }
 .dsd-testbtn:disabled { opacity: .5; cursor: default; }
-.dsd-badges { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
-.dsd-chip { font: 11px "DM Mono", monospace; padding: 5px 11px; border-radius: 13px; color: #f6f1e6; white-space: nowrap; opacity: .4; }
+.dsd-badges { margin-top: 10px; display: flex; gap: 7px; flex-wrap: wrap; }
+.dsd-chip { font: 10px "DM Mono", monospace; padding: 4px 9px; border-radius: 12px; color: #f6f1e6; white-space: nowrap; opacity: .4; }
 .dsd-chip.on { opacity: 1; }
 
 /* Test DoP dialog */

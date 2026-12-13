@@ -21,6 +21,15 @@ const DESIGN = resolve(ROOT, "../../turntable-app/target/cc-runs");
 const EQ = resolve(DESIGN, "design-001/screens");
 const DSD = resolve(DESIGN, "design-003");
 const VU_SNIPPET = resolve(DESIGN, "design-004/vu-snippet.svg");
+const MAIN_ARTBOARD = resolve(DESIGN, "design-002/canvas/project/Main.dc.html");
+
+// The approved deck SVG from the design-002 Main artboard (first 520x470 svg).
+function deckSvg() {
+  if (!existsSync(MAIN_ARTBOARD)) return "<div>deck</div>";
+  const html = readFileSync(MAIN_ARTBOARD, "utf8");
+  const m = html.match(/<svg[^>]*viewBox="0 0 520 470"[\s\S]*?<\/svg>/);
+  return m ? m[0].replace(/width="100%"/, 'width="432"') : "<div>deck</div>";
+}
 
 // Inline images as base64 data URLs — browsers block file:// images on a
 // setContent (about:blank) page, so a plain file:// <img> renders broken.
@@ -31,8 +40,9 @@ const dataUrl = (p) => `data:image/png;base64,${readFileSync(p).toString("base64
 function leftColumnDesignHtml() {
   const vu = existsSync(VU_SNIPPET) ? readFileSync(VU_SNIPPET, "utf8") : "<div>VU</div>";
   return `<!doctype html><meta charset="utf-8">
-  <div style="width:520px;background:transparent;font-family:Newsreader,Georgia,serif;color:#2a2622;display:flex;flex-direction:column;gap:14px;align-items:center">
+  <div style="width:472px;background:transparent;font-family:Newsreader,Georgia,serif;color:#2a2622;display:flex;flex-direction:column;gap:12px;align-items:center">
     ${vu}
+    ${deckSvg()}
     <div style="width:100%;box-sizing:border-box;background:#fbf7ef;border:1px solid #c9bda7;border-radius:10px;padding:14px 18px">
       <p style="margin:0;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#9c2f22;font-family:'DM Mono',monospace">Now playing</p>
       <p style="margin:4px 0 0;font-size:24px;font-weight:600">Alpha Track</p>
@@ -49,7 +59,7 @@ function leftColumnDesignHtml() {
 
 // Each pair: title, design source (png path or inline html), impl screenshot.
 const PAIRS = [
-  { name: "main-player", title: "Main player — VU + deck + Now playing", designHtml: leftColumnDesignHtml(), impl: "main-player-impl.png", note: "Design ref = approved left-column spec (VU snippet + Now playing card)." },
+  { name: "main-player", title: "Main player — VU + deck + Now playing", designHtml: leftColumnDesignHtml(), impl: "main-player-impl.png", note: "Design ref = approved left column: VU panel (design-004) + deck (design-002 Main) + Now playing card (design-left-column.md), stacked, no gap." },
   { name: "eq-graphic", title: "Equalizer — Graphic", design: resolve(EQ, "eq-graphic.png"), impl: "eq-graphic-impl.png" },
   { name: "eq-parametric", title: "Equalizer — Parametric", design: resolve(EQ, "eq-parametric.png"), impl: "eq-parametric-impl.png" },
   { name: "eq-badge", title: "EQ badge states (deck)", design: resolve(EQ, "eq-badge-states.png"), impl: "eq-badge-impl.png" },

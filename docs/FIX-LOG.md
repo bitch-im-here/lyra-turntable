@@ -20,6 +20,43 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - feat-ui-002 Round 1: EQ panel clipped its header/preamp, DSD radios rendered as huge boxes
+- **Symptom:** controller review of the actual-vs-design composites. (a) The docked EQ panel's
+  "EQUALIZER/Equalizer" header and the PREAMP row were missing — clipped off the top and bottom.
+  (b) The response curve was tiny and floated in a big empty box. (c) The DSD-delivery radio
+  buttons rendered as ~40 px filled circles on their own lines with the label below.
+- **Root cause / how found:** reading the CSS against the screenshots. (a) `.eq-panel` in the
+  two-column dock used `align-self: center` + `overflow: auto`; when the content (graphic mode,
+  10 faders) was taller than the window the panel was vertically centered and clipped at **both**
+  ends. (b) the curve `<svg>` had a fixed `height={210}` attribute with the default
+  `preserveAspectRatio="xMidYMid meet"`, so at a narrow column width it scaled to fit the width
+  (~134 px tall) but sat inside a 210 px-tall SVG viewport → a letterbox band, curve looks tiny.
+  (c) the global `.dialog input { width:100%; height:38px }` rule (meant for text inputs) also
+  matched the radio `<input type=radio>` inside the DSD section, stretching each to a full-width
+  38 px box; `.dialog .radios input { width:auto }` only covered radios inside `.radios`, not the
+  new `.dsd-opt` labels.
+- **Fix:** (a) the overlay is a grid with a full-width bottom status-strip row; the panel is
+  `align-self: stretch` (header pinned at the top, scrolls internally), widened (deck column
+  560→430). (b) the curve SVG sizes to its natural 720:210 aspect (no height attr; CSS
+  `height:auto`) + a filled area path under it. (c) `.dsd-opt input { width:auto; height:auto;
+  max-width:18px }`. Also restored the EQ window icons + bottom status strip, fixed the preamp
+  row (`white-space:nowrap`), and added a geometry visual-regression guard to the e2e screen spec
+  (radios ≤20 px, header not clipped, chart ≥50 % of its card, nothing overflowing).
+- **Alternatives considered:** scope the global input rule to `.dialog input[type=text]` instead
+  of overriding per-component — rejected for now (riskier blast radius across existing dialogs;
+  the targeted override is safer). Making the window taller for the EQ screen — rejected (the
+  window size is shared; fitting + a top-pinned scroll is cleaner).
+- **Strengths:** the geometry guard will fail CI if any of these regress; the fixes are
+  CSS-only (plus the EQ header/strip markup), no engine/bit-perfect impact.
+- **Weaknesses / trade-offs:** the EQ deck column is a little smaller than the design; the
+  Settings modal still scrolls (EQ-mirror row below the fold). Both flagged (BACKLOG U4).
+- **Lessons:** always open the rendered screenshot and compare element-by-element before claiming
+  a UI matches — a global `.dialog input` style silently restyles radios/checkboxes; a fixed SVG
+  `height` + default `preserveAspectRatio` letterboxes in a flex column (same class of bug as the
+  VU/deck SVG collapse fixed earlier with `aspect-ratio`).
+- **Evidence:** `docs/design/*-actual-vs-design.png` (re-composed), `ui-screens.spec.ts`
+  geometry guards (6 passed), `docs/benchmarks/2026-12-13-ui-stress.md`.
+
 ## 2026-12-13 - feat-ui-002: "Convert to PCM" wasn't actually forced, and duplicate adds weren't de-duped
 - **Symptom:** two gaps surfaced while building the per-device DSD UI and the UI stress gate:
   (a) the approved default "Convert to PCM (safe, default)" could not be honoured on a DAC that

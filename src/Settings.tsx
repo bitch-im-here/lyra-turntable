@@ -227,8 +227,6 @@ export function Settings({ onClose, onBackendChange, onOpenEq, onVuChange, onToa
           </fieldset>
         )}
 
-        <p className="hint applynote">{S.applyNote}</p>
-
         <div className="dlgbtns">
           <button type="button" className="primary" onClick={onClose}>{S.close}</button>
         </div>

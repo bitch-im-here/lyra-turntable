@@ -6,6 +6,19 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 1.1.0 — unreleased
 
 ### Added
+- **Audio-quality analysis engine (ADR-019, Phase B part 1 — no UI yet).** A new
+  `lyra-analysis` crate decodes a track off the audio thread and measures, in one streaming
+  read-only pass: a spectrogram matrix and average spectrum, the content **cutoff** vs the
+  source Nyquist (upsampling), **effective bit depth** (bit-padding), a **lossy brick-wall
+  fingerprint** (transcodes), the **DR** crest, **EBU R128** integrated loudness, a 4× **true
+  peak**, the sample peak and clipped-sample count — then a **verdict** (Genuine / Upsampled /
+  Bit-padded / Lossy transcode / Unknown) with a plain-language reason. Exposed to the app as
+  `quality_analyze_track` (fast first-30-seconds pass or full track) and `quality_scan_library`
+  (background scan with progress events, cancellable), results cached in `analysis.sqlite` keyed
+  by path+size+mtime. **Never modifies the audio file** (proven by a byte-identity test).
+  Verdicts scored **18/18 (100 %)** on a labelled synthetic + real-transcode set; loudness and
+  true peak match ffmpeg within 0.2 LU / 0.1 dB. The quality UI (charts, library view) lands in
+  a later part once the chart style (design-005) is chosen.
 - **Stereo VU meters + a reworked deck column (feat-ui-002).** Every screen that shows the
   deck now has the shared left column, top to bottom: a **stereo VU meter panel** with live
   needles, the deck, and a **"Now playing" card** (title/artist, a real click-and-drag seek

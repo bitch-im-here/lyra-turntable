@@ -20,7 +20,12 @@ This project follows [Semantic Versioning](https://semver.org/).
   summary over a selectable A1 spectrogram / A2 average-spectrum hero) and a Library mode (B1
   verdict donut + B3 worst-first list, selectable B2 scatter) with scan progress + cancel, cached
   results and **read-only** on the files. Crossfeed / ReplayGain / Signal path open a "coming
-  soon" panel until their engine merges.
+  soon" panel until their engine merges. Empty states are **useful**, not blank: the Quality
+  panel with nothing playing explains what analysis finds and offers "Scan library"; the empty
+  playlist shows a drop zone + Add files / Add folder / Open playlist actions. The per-track
+  panel leads with a **Declared (tags) vs Detected (signal)** card and a verdict pill; the
+  library donut headlines the "% verified lossless". (menu-001 round 1: drawer handle attached
+  to the panel edge, VU never cropped when a panel is open, hint-text contrast meets WCAG AA.)
 - **Features engine: ReplayGain, Crossfeed, Signal path, Album library (ADR-020…023 — no UI
   yet).** The engine / library / command layer for the four design-004 features, so a later UI
   run wires them.

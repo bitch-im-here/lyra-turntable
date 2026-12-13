@@ -20,6 +20,52 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-14 - menu-002 R3: EQ overflowed below the title bar; fit-content collapsed the deck
+- **Symptom:** (1) the scaled EQ panel scrolled internally at 1280/1440/1920 — its "EQUALIZER /
+  Equalizer" header + the Graphic/Parametric tabs were above the fold, scrollbar on the right.
+  (2) After merging fix/ux-001 review-6/7, the real-app window-size matrix failed with `deck:
+  132px empty at TOP/BOTTOM` at every size ≥ 1280×800 (the left column's content vertically
+  centred in a much taller column).
+- **Root cause (how found):** (1) R19 put the EQ below the 40px title bar, so its available
+  height = window − title bar, but fix/ux-001's R21 fit math (`autoFit = min(w/1280, h/eqOpen?900:
+  720)`) assumed the EQ had the FULL window height — my pre-review-6 value (720) scaled it up past
+  the window; merging review-6 (per-view design height 900) gave enough headroom to clear the 40px
+  bar (browser measurement: EQ panel scrollHeight == clientHeight at every matrix size). (2) I had
+  "fixed" an earlier review-6 `noWideColumnGap` failure at 1040 with `grid-template-columns:
+  fit-content(580px) …`; a **real-window measurement** (temp spec) showed `fit-content` collapsed
+  the deck column to the SVG children's intrinsic max-content (~300px), so the turntable rendered
+  234px tall instead of ~372px → 132px empty each side. `fit-content` with `width:100%` SVG
+  children does NOT resolve to their `max-width`; it collapses.
+- **Fix:** (1) kept the R19 EQ placement (`absolute; inset:40px 0 0 0`) over review-6's `fixed;
+  inset:0` (which re-covered the title bar), adopted review-6's per-view design height, and trimmed
+  the EQ panel's vertical padding 16→12px so it clears the bar at 1280×800 by ~6px. New check
+  `noPanelScroll` asserts the EQ panel (and Quality/Library) do NOT scroll at ≥ 1280×800, with the
+  header/tabs visible; `headerVisible` asserts each panel's header stays in view (Settings' long
+  form scrolls its BODY with a fixed header — allowed). (2) Reverted to `minmax(0,580px)` so the
+  deck-svg keeps full height, and made the Now-playing card fill the deck column (`max-width:580px`)
+  so the deck content reaches the column edge — the drawer tab stays flush on the card (R1 #4) with
+  no wide gap before the card (review-6 `noWideColumnGap` passes at 1040 without `fit-content`).
+- **Alternatives considered:** for the gap, moving the drawer back toward the deck (fix/ux-001's
+  `margin-left:-14px`) also passes, but it undoes R1 #4 (drawer on the card edge); filling the card
+  keeps both. For the EQ fit, allowing the scale to drop below 1 so the EQ shrinks to fit short
+  windows — rejected (shrinks the common default size); the per-view height + padding trim fits
+  without shrinking at ≥ 1280×800 (below that the panel may scroll, by design).
+- **Strengths:** the EQ is fully visible with no scroll and all window controls (incl. maximize) in
+  the one title bar at every matrix size incl. 2560×1440; the deck column fills (large turntable);
+  the fixes are verified in the REAL window, not just the browser.
+- **Weaknesses / trade-offs:** `fit-content`'s collapse cost a long detour — the lesson is to
+  measure the real window early. The Now-playing card is now slightly wider than the VU/turntable
+  above it (it fills the column); acceptable.
+- **Lessons:** (a) when a global chrome (title bar) eats height, every scale-to-fit "design height"
+  must subtract it — reconcile per-view, don't inherit a sibling branch's full-window math. (b)
+  `fit-content` with percentage-width replaced/SVG children collapses to intrinsic size; measure in
+  the real window before trusting a width heuristic. (c) a browser check (`noWideColumnGap`) that a
+  real-window check (`noLargeEmptyBands` on the deck) does not mirror will let a column-sizing
+  regression through — run both.
+- **Evidence:** responsive 14/14, real-app 17 passed/1 skipped; `docs/benchmarks/img/real-app/
+  eq-1280x800.png` + `eq-1920x1080.png` (title bar + maximize visible, EQ fills, no scrollbar);
+  `menu-screens.spec`/`responsive.spec`/`ux.spec` `noPanelScroll`/`headerVisible` checks.
+
 ## 2026-12-14 - menu-002 R2: Quality verdict contradicted itself ("full-bandwidth to 6.2 kHz / verified lossless")
 - **Symptom:** the per-track Quality panel for Joe Hisaishi "Summer" (FLAC 16/44.1) showed verdict
   **Verified lossless** + detected **"matches tags / real content fills the container"**, yet the

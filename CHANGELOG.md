@@ -30,7 +30,10 @@ This project follows [Semantic Versioning](https://semver.org/).
   title bar, incl. maximize, for every panel); the Quality verdict is **honest when content stops
   far below full bandwidth** — a band-limited/HF-light clip reads **Inconclusive** with low
   confidence, not a false "Verified lossless", and the spectrum chart no longer spikes at low
-  frequencies; the EQ panel fills tall windows under the new scale-to-fit frame.)
+  frequencies; the EQ panel fills tall windows under the new scale-to-fit frame. Round 3: the EQ
+  now fits entirely below the one fixed title bar at every window size — its header and
+  Graphic/Parametric tabs stay visible, no internal scrollbar — and the main deck column fills
+  its height (large turntable, full-width Now-playing card) with the drawer tab on the card edge.)
 - **Features engine: ReplayGain, Crossfeed, Signal path, Album library (ADR-020…023 — no UI
   yet).** The engine / library / command layer for the four design-004 features, so a later UI
   run wires them.

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { isDefault, type MeterLevel, type PlayerBackend, type Playlist, type Track } from "./PlayerBackend";
+import { isDefault, nfc, type MeterLevel, type PlayerBackend, type Playlist, type Track } from "./PlayerBackend";
 
 // Outside Tauri (Playwright/jsdom) there is no engine: degrade to connected=false.
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -65,12 +65,18 @@ export function baseName(path: string): string {
 // the playlist list builds its own index-based keys, so here the key is the path.
 export function trackFromEvent(ev: Extract<EngineEvent, { kind: "track" }>): Track {
   return {
-    title: ev.title || baseName(ev.path) || STR.unknownTitle,
-    artist: ev.artist || "",
-    album: ev.album && ev.album !== ev.title ? ev.album : "",
+    title: nfc(ev.title || baseName(ev.path) || STR.unknownTitle),
+    artist: nfc(ev.artist || ""),
+    album: nfc(ev.album && ev.album !== ev.title ? ev.album : ""),
     length: ev.durationSeconds ?? 0,
     key: ev.path,
   };
+}
+
+// NFC-normalize a playlist-item DTO's display text (title/artist/album) before it
+// reaches the UI; the `key` (path) is left byte-exact so look-ups still match.
+function trackFromDto(it: TrackDto, key: string): Track {
+  return { title: nfc(it.title), artist: nfc(it.artist), album: nfc(it.album), length: it.length, key };
 }
 
 // Status line shown next to the transport: the format badge once negotiated.
@@ -162,7 +168,7 @@ export function useNativeBackend(): PlayerBackend {
     try {
       const items = (await invoke("playlists_items", { id })) as TrackDto[];
       // Index-composite keys keep React list keys unique even with duplicate paths.
-      setList(items.map((it, i) => ({ ...it, key: `${id}:${i}` })));
+      setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
       // Keep the picker's "title · N" count in step with the list just loaded.
       setPlaylists((pls) => pls.map((p) => (p.id === id ? { ...p, itemCount: items.length } : p)));
       if (id === queueOwner.current) queuePaths.current = items.map((it) => it.key);
@@ -176,7 +182,7 @@ export function useNativeBackend(): PlayerBackend {
     try {
       const pls = (await invoke("playlists_list", {})) as PlaylistDto[];
       const sel = selRef.current;
-      setPlaylists(pls.map((p) => ({ id: p.id, title: p.title, isCurrent: p.id === sel, itemCount: p.itemCount })));
+      setPlaylists(pls.map((p) => ({ id: p.id, title: nfc(p.title), isCurrent: p.id === sel, itemCount: p.itemCount })));
       if (!sel && pls.length) {
         setSelected(pls[0].id);
         selRef.current = pls[0].id;
@@ -418,7 +424,7 @@ export function useNativeBackend(): PlayerBackend {
           try {
             const items = (await invoke("playlists_items", { id })) as TrackDto[];
             if (items.length >= atLeast) {
-              setList(items.map((it, i) => ({ ...it, key: `${id}:${i}` })));
+              setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
               if (id === queueOwner.current) queuePaths.current = items.map((it) => it.key);
               return true;
             }

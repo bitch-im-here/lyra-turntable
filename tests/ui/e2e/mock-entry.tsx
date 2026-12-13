@@ -3,6 +3,7 @@
 import "./install-mocks";
 import { createRoot } from "react-dom/client";
 import App from "../../../src/App";
+import "../../../src/fonts.css"; // bundled Vietnamese fonts, like the real app (main.tsx)
 import "../../../src/styles.css";
 
 createRoot(document.getElementById("root")!).render(<App />);

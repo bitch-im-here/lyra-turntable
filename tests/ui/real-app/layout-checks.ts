@@ -56,6 +56,51 @@ export async function noOverlap(page: Page, selector: string): Promise<void> {
   expect(overlaps, `overlapping boxes (${selector}): ${JSON.stringify(overlaps)}`).toEqual([]);
 }
 
+/** No element matching `aSel` overlaps any element matching `bSel` (e.g. EQ faders
+ *  hidden under the bottom status strip — vertical clipping, not just horizontal). */
+export async function noOverlapBetween(page: Page, aSel: string, bSel: string): Promise<void> {
+  const hits = await page.evaluate(({ aSel, bSel }) => {
+    const as = [...document.querySelectorAll(aSel)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+    const bs = [...document.querySelectorAll(bSel)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+    const out: string[] = [];
+    for (const a of as)
+      for (const b of bs) {
+        const ix = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const iy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (ix > 1 && iy > 1) out.push(`${Math.round(a.top)}..${Math.round(a.bottom)} × ${Math.round(b.top)}..${Math.round(b.bottom)}`);
+      }
+    return out;
+  }, { aSel, bSel });
+  expect(hits, `"${aSel}" overlaps "${bSel}" (vertical clipping): ${JSON.stringify(hits.slice(0, 4))}`).toEqual([]);
+}
+
+/** Every element matching `sel` is reachable: it is not clipped by an ancestor that
+ *  CLIPS WITHOUT SCROLLING (overflow hidden, or auto/scroll but not actually
+ *  scrollable). Content inside a scrollable panel is fine — it can be scrolled to. */
+export async function fullyVisible(page: Page, sel: string): Promise<void> {
+  const clipped = await page.evaluate((sel) => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        const clipsY = /(hidden|clip|auto|scroll)/.test(cs.overflowY);
+        if (!clipsY) continue;
+        const scrolls = /(auto|scroll)/.test(cs.overflowY) && p.scrollHeight > p.clientHeight + 1;
+        if (scrolls) break; // reachable by scrolling this ancestor
+        const pr = p.getBoundingClientRect();
+        if (r.bottom > pr.bottom + 2 || r.top < pr.top - 2) {
+          out.push(`${el.className && typeof el.className === "string" ? el.className : el.tagName} clipped by ${p.className || p.tagName}`);
+          break;
+        }
+      }
+    }
+    return out;
+  }, sel);
+  expect(clipped, `elements clipped by a non-scrolling ancestor: ${JSON.stringify(clipped.slice(0, 5))}`).toEqual([]);
+}
+
 /** A title/heading element spans at most `maxLines` lines (default 2). */
 export async function atMostLines(page: Page, selector: string, maxLines = 2): Promise<void> {
   const lines = await page.evaluate((sel) => {
@@ -81,7 +126,7 @@ export async function minFontSize(page: Page, selector: string, minPx = 11): Pro
 
 /** The window size matrix the suite sweeps (logical px). "min" is the config min. */
 export const SIZE_MATRIX = [
-  { name: "min", width: 380, height: 520 },
+  { name: "min", width: 440, height: 560 },
   { name: "default", width: 1040, height: 724 },
   { name: "1280x800", width: 1280, height: 800 },
   { name: "1440x900", width: 1440, height: 900 },

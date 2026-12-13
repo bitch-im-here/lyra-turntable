@@ -1,7 +1,7 @@
 // foobar2000 via Beefweb. Inside Tauri the HTTP plugin makes the requests from Rust, so CORS never applies.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { BASE, isDefault, type PlayerBackend, type Playlist, type Track } from "./PlayerBackend";
+import { BASE, isDefault, nfc, type PlayerBackend, type Playlist, type Track } from "./PlayerBackend";
 
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const doFetch: typeof fetch = inTauri ? (tauriFetch as unknown as typeof fetch) : fetch;
@@ -12,7 +12,8 @@ const q = (cols: string[]) => "columns=" + cols.map(encodeURIComponent).join(","
 const toTrack = (c: string[], key: string): Track => {
   const title = c[1] || c[4] || "Unknown title";
   const album = c[2] && c[2] !== "?" && c[2] !== title ? c[2] : "";
-  return { artist: c[0] && c[0] !== "?" ? c[0] : "", title, album, length: +c[3] || 0, key };
+  // NFC-normalize display text so NFD tags render with precomposed glyphs.
+  return { artist: nfc(c[0] && c[0] !== "?" ? c[0] : ""), title: nfc(title), album: nfc(album), length: +c[3] || 0, key };
 };
 const dbToLin = (db: number) => Math.max(0, Math.min(1, Math.pow(10, db / 40)));
 const linToDb = (v: number, min: number) => (v <= 0.001 ? min : Math.max(min, 40 * Math.log10(v)));
@@ -54,7 +55,7 @@ export function useFoobarBackend(base = BASE): PlayerBackend {
 
   const loadPlaylists = useCallback(async () => {
     const r = await api("/playlists");
-    const pls = (r?.playlists || []) as Playlist[];
+    const pls = ((r?.playlists || []) as Playlist[]).map((p) => ({ ...p, title: nfc(p.title) }));
     setPlaylists(pls);
     const cur = pls.find((p) => p.isCurrent) || pls[0];
     if (cur) setSelected(cur.id);

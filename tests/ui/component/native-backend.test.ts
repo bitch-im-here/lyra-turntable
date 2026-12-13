@@ -3,6 +3,7 @@
 // must be recognised so the UI can pause + show a friendly message.
 import { describe, it, expect } from "vitest";
 import { friendlyEngineError, isDeviceError, statusFor, baseName, trackFromEvent } from "../../../src/backend/NativeBackend";
+import { nfc } from "../../../src/backend/PlayerBackend";
 
 describe("friendlyEngineError — never leak a raw endpoint id (bug #5)", () => {
   it("scrubs the exact message Hoai saw", () => {
@@ -48,5 +49,26 @@ describe("other pure helpers", () => {
     const t = trackFromEvent({ kind: "track", path: "C:/x/My Tune.flac", durationSeconds: 100 });
     expect(t.title).toBe("My Tune.flac");
     expect(t.length).toBe(100);
+  });
+});
+
+describe("Vietnamese NFC normalization (controller Round 1 #3)", () => {
+  const NFC = "Yến Lê";
+  const NFD = NFC.normalize("NFD"); // decomposed: base letters + combining marks
+  it("nfc() composes decomposed (NFD) text", () => {
+    expect(NFD).not.toBe(NFC); // the two forms differ by code points
+    expect(nfc(NFD)).toBe(NFC);
+    expect([...nfc(NFD)].length).toBeLessThan([...NFD].length); // combining marks gone
+  });
+  it("nfc() is a no-op for already-composed and ASCII text", () => {
+    expect(nfc(NFC)).toBe(NFC);
+    expect(nfc("Plain ASCII")).toBe("Plain ASCII");
+    expect(nfc(null)).toBe("");
+  });
+  it("trackFromEvent normalizes NFD title/artist/album to NFC", () => {
+    const t = trackFromEvent({ kind: "track", path: "x.flac", title: "Cò Lả".normalize("NFD"), artist: NFD, album: "Remix".normalize("NFD") });
+    expect(t.title).toBe("Cò Lả");
+    expect(t.artist).toBe(NFC);
+    expect(t.album).toBe("Remix");
   });
 });

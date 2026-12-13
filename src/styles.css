@@ -7,12 +7,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .shell { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 10px 14px 14px 6px; align-items: center; }
 /* Left deck column (feat-ui-002): VU meters + deck + Now playing, stacked. */
 .deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 6px 10px; overflow: hidden; }
-/* Explicit aspect-ratio so the SVG does not collapse to 0 height as a flex item. */
-.deck-svg { width: 100%; max-width: 432px; aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
-.vu-panel { width: 100%; max-width: 468px; aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
+/* Explicit aspect-ratio so the SVG does not collapse to 0 height as a flex item.
+   The max-width grows on large windows (so the deck column is not a sea of empty
+   space when maximized) but never below the approved default size. */
+.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
+.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
 
 /* Now playing card (approved design-left-column.md geometry) */
-.np-card { width: 100%; max-width: 480px; flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
+.np-card { width: 100%; max-width: min(580px, max(480px, 44vw)); flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
 .np-kicker { margin: 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #9c2f22; }
 /* Long titles (Vietnamese with diacritics) truncate to 2 lines with an ellipsis
    rather than breaking one word per line (bug Hoai hit on the narrow EQ screen). */
@@ -263,7 +265,7 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-faders { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 8px; padding: 12px 6px 8px; }
 .eq-fader { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .eq-fv { font: 10px "DM Mono", monospace; color: #9c2f22; font-variant-numeric: tabular-nums; }
-.eq-track { position: relative; width: 8px; height: 150px; border-radius: 5px; cursor: ns-resize; touch-action: none;
+.eq-track { position: relative; width: 8px; height: clamp(96px, 20vh, 168px); border-radius: 5px; cursor: ns-resize; touch-action: none;
   box-shadow: inset 0 0 3px rgba(0,0,0,.25); background-image: repeating-linear-gradient(180deg, rgba(0,0,0,.08) 0 1px, transparent 1px 25px), linear-gradient(180deg, #e7dcc6, #d7c9ad); }
 .eq-track:focus-visible { outline: 2px solid #9c2f22; outline-offset: 3px; }
 .eq-knob { position: absolute; left: 50%; transform: translate(-50%, -50%); width: 26px; height: 16px; border-radius: 4px; background: linear-gradient(180deg, #3a3632, #211e1b); box-shadow: 0 2px 3px rgba(0,0,0,.4); border-top: 1px solid #6b655d; pointer-events: none; }
@@ -301,7 +303,11 @@ body.moving, body.moving * { cursor: move !important; }
    as the window narrows the deck column shrinks, then the deck stacks above (short),
    then it hides entirely and the panel owns the window. */
 .eq-overlay { overflow: hidden; }
-.eq-panel { overflow-x: hidden; min-width: 0; }
+/* `min-height: 0` defeats the grid/flex default (`min-height: auto`) that would let
+   the panel grow to its content height and spill the faders under the bottom status
+   strip; with it bounded to its grid row, overflow-y:auto scrolls instead. */
+.eq-panel { overflow-x: hidden; overflow-y: auto; min-width: 0; min-height: 0; }
+.eq-overlay > .eq-panel { min-height: 0; }
 .eq-faders { gap: 2px; }
 .eq-fader { min-width: 0; }
 .eq-fv, .eq-fl { font-size: clamp(8px, 1.1vw, 10px); white-space: nowrap; }
@@ -309,6 +315,12 @@ body.moving, body.moving * { cursor: move !important; }
 .eq-foot { grid-template-columns: minmax(0, 1fr) minmax(0, 240px); }
 .eq-preamp, .eq-preset { min-width: 0; }
 .eq-tabs, .eq-controls { max-width: 100%; }
+
+/* Tall windows: centre the panel content so the spare height is balanced breathing
+   room, not an empty band under the preamp row. `safe` keeps the top reachable when
+   the content overflows (small windows scroll from the top). Only ≥ 860 px tall, so
+   the verified default EQ (724/800) stays top-aligned. */
+@media (min-height: 860px) { .eq-panel { justify-content: safe center; } }
 
 @media (max-width: 920px) { .eq-overlay { grid-template-columns: 340px 1fr; } }
 @media (max-width: 760px) {

@@ -207,7 +207,11 @@ export default function App() {
   const [sliding, setSliding] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const WIDE = 1040, NARROW = 690, HEIGHT = 724; // default open / deck-only widths
-  const MINW = 380;                               // must match tauri.conf.json minWidth
+  // Minimum window width. Below ~720 px the layout switches to a single column (the
+  // deck stacked above the playlist card, vertically scrollable); 440×560 keeps that
+  // single-column mode usable (deck + controls + card all legible). Must match
+  // tauri.conf.json minWidth.
+  const MINW = 440;
   const CARD_W = WIDE - NARROW;                    // width the playlist card + gap occupies
   useEffect(() => {
     store.set("tt.showList", showList ? "1" : "0");

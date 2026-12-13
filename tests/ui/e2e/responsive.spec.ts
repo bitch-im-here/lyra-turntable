@@ -9,7 +9,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   SIZE_MATRIX,
-  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, atMostLines,
+  noHorizontalScroll, noOverflowBeyondWindow, noOverlap, fullyVisible, atMostLines,
 } from "../real-app/layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -26,6 +26,9 @@ const LONG_TITLE = "Cò Lả Remix Yanbi , Yến Lê , T Akayz , DJ DSmall 1";
 async function load(page: Page) {
   await page.goto(URL, { waitUntil: "domcontentloaded" });
   await expect(page.locator(".list > li")).toHaveCount(3, { timeout: 20_000 });
+  // Wait for the bundled Vietnamese fonts to load before asserting/screenshotting,
+  // so we don't capture the font-display:swap fallback (which lacks Vietnamese glyphs).
+  await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
   // Feed a long-title track so truncation is exercised on every size.
   await emit(page, { kind: "track", path: "co-la", title: LONG_TITLE, artist: "Yanbi · Yến Lê", album: "Remix", durationSeconds: 254, source: "FLAC" });
   await emit(page, { kind: "format", sourceDesc: "24/96", deviceDesc: "24/96", bitPerfect: true, badge: "FLAC 24/96 → 24/96 ✓" });
@@ -58,6 +61,11 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       await page.getByLabel(/enable eq/i).check({ force: true });
       await checkCommon(page, `EQ @ ${s.name}`);
       await atMostLines(page, ".eq-np", 2);
+      // Vertical clipping (bug Round 1 #2): no EQ fader/label is cut off by a
+      // NON-scrolling ancestor. At min size the panel scrolls, so the faders stay
+      // reachable; a spill onto the fixed bottom status strip (panel not scrolling)
+      // would be flagged here.
+      await fullyVisible(page, ".eq-track, .eq-fl, .eq-fv");
       // The preset box must not be clipped on the right (bug Hoai hit).
       const presetClipped = await page.evaluate(() => {
         const dd = document.querySelector(".eq-preset .dd-btn");
@@ -69,6 +77,21 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: /close/i }).click({ force: true });
     });
   }
+});
+
+test.describe("bundled Vietnamese fonts (bug Round 1 #3)", () => {
+  test("the bundled fonts load and the title renders composed (NFC) Vietnamese", async ({ page }) => {
+    await page.setViewportSize({ width: 1040, height: 724 });
+    await load(page);
+    const info = await page.evaluate(() => {
+      let loaded = 0;
+      (document as unknown as { fonts: { forEach: (f: (x: { status: string }) => void) => void } }).fonts.forEach((f) => { if (f.status === "loaded") loaded++; });
+      const title = document.querySelector(".np-title")?.textContent ?? "";
+      return { loaded, hasComposed: title.includes("Yến"), notDecomposed: !title.normalize("NFD").includes("Yến") || title.includes("Yến") };
+    });
+    expect(info.loaded, "bundled woff2 fonts must load (not fall back)").toBeGreaterThan(0);
+    expect(info.hasComposed, "title must show precomposed Vietnamese (U+1EBF)").toBe(true);
+  });
 });
 
 test.describe("zoom matrix — type scales, no horizontal scroll", () => {

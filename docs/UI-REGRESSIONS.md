@@ -27,7 +27,6 @@ processed badge, DSD, Vietnamese title, empty playlist, long playlist). See CLAU
 | R16 | 2026-12-13 | DSD radios rendered ~40 px; badges clipped in Settings | form controls ≤ 20 px; nothing clipped in dialogs/panels |
 | R17 | 2026-12-13 | Parametric EQ table: Q column cut off, ON column missing | no table column clipped (header right edge ≤ table right edge) |
 | R18 | 2026-12-13 | EQ panel lost its header/tabs; chart tiny in a big empty box | design match check (header, tabs, chart ≥ 50 % of its card height) |
-
 | R19 | 2026-12-13 | Window buttons (hide panel / minimize / maximize / close) move with the panel; in the narrow layout they get pushed down the left side | window controls live in ONE fixed title bar at the top-right of the app at every size and layout; never inside a scrolling area; never move below content |
 
 Add a row for every new bug, the same day it is found, with its check.

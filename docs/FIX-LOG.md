@@ -20,6 +20,38 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - features-engine-001: DSP-chain refactor + crate-wiring slips (dither-once, Copy, lofty, serde)
+- **Symptom:** several compile/design issues while adding crossfeed + ReplayGain to the engine:
+  (a) adding crossfeed and digital ReplayGain gain as *separate* processors after the existing
+  EQ processor would have dithered the samples once per stage; (b) `DspConfig` derived `Copy`
+  but holds an `EqConfig` (a `Vec`), so it would not compile; (c) `TagExt::save_to_path` was not
+  in scope for writing ReplayGain tags (lofty needs `AudioFile::save_to_path` to preserve the
+  whole file); (d) `lyra-library` had `serde_json` but not `serde` derive, so the album DTOs'
+  `#[serde(...)]` failed; (e) a few unused imports under `-D warnings`.
+- **Root cause (how found):** `cargo build`/`clippy -D warnings` per crate as each piece landed.
+  The dither-once issue was a design call, not a compile error: three independent processors each
+  owning a `Quantizer` would stack three TPDF dithers on a processed path.
+- **Fix:** one unified `DspChain` (`crates/lyra-engine/src/dsp.rs`) reads the source once, applies
+  gain → EQ → crossfeed in `f64`, and dithers **once** into the device container; the worker uses
+  it in place of the old EQ-only processor and falls back to `pad_frames` when nothing is active
+  (so bit-perfect stays byte-identical). `DspConfig` is `Clone` not `Copy`; added
+  `use lofty::file::AudioFile`; added `serde` (derive) to `lyra-library`; removed the unused
+  imports.
+- **Alternatives considered:** keep three chained processors (rejected — multiple dithers, and
+  three read/convert round-trips); make crossfeed a method on the EQ bank (rejected — couples two
+  unrelated DSP stages and blocks independent testing).
+- **Strengths:** one honest dither on the processed path; the bit-perfect path is provably
+  unchanged (`pad_frames`, byte-identity tests); each stage still lives in its own crate and is
+  unit-tested in isolation.
+- **Weaknesses / trade-offs:** the DSP chain now owns a small per-frame scratch buffer; the
+  worker's `set_dsp_active` generalisation means any DSP stage (not just EQ) forces DSD→PCM — a
+  correct but broader rule to keep in mind.
+- **Lessons:** when adding a second/third DSP stage, extend the single chain (one dither, one
+  pass) rather than stacking processors; check a crate's own deps before using a derive.
+- **Evidence:** commits on `feat/engine-002` (unified DSP chain; ReplayGain; albums; Tauri
+  layer). Engine byte-identity tests (EQ/crossfeed/gain off = byte-identical);
+  `cargo clippy --workspace -- -D warnings` clean; `docs/benchmarks/2026-12-13-features-engine.md`.
+
 ## 2026-12-13 - Quality cutoff detection: global peak-relative threshold let transcodes read as "genuine"
 - **Symptom:** the first cutoff/upsampling detector (quality-engine-001) scored only ~70 % on the
   validation set. High-bitrate MP3/AAC/Vorbis transcodes re-wrapped as FLAC read a cutoff of ~22 kHz

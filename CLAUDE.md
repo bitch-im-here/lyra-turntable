@@ -68,6 +68,34 @@ Before any UI change reaches code:
 3. Implement, then run `lyra-ui-qa` (component tests + smoke + real-window when available)
    and attach before/after screenshots.
 
+Design rules:
+- **No large empty areas.** Every column/panel must be used: no block of empty space taller than
+  ~120 px or wider than ~25% of the artboard unless it is intentional breathing room around one
+  focal element. Fill with useful content (now playing, status, history, device info) or tighten
+  the layout. Check every artboard for this before showing it to Hoai.
+- Keep the shared Lyra layout: VU meters + deck + "Now playing" card on the left, the feature
+  panel on the right.
+
+### Definition of done for anything with UI (test the UI before reporting done)
+**Never report a UI feature as done before its UI has been tested.** A UI change passes only when
+all of these hold, with evidence in the report:
+1. **Matches the approved design.** Screenshot every screen/state in the real app (or the Vite
+   build at the app's window size) and put it next to the approved design artboard
+   (`docs/design/<feature>-actual-vs-design.png`). List every visible difference (layout, spacing,
+   colors, fonts, copy, states) and fix it; only differences Hoai approved may remain.
+2. **Works under stress (basic robustness tests)**, automated where possible (Playwright / component
+   tests / engine tests), for every feature that exists or is being built:
+   - volume up/down rapidly and continuously (no stuck value, no crash, device volume follows);
+   - next/prev/play-at rapidly and continuously (no wrong track, no stuck state, no stale audio);
+   - switch playlists rapidly; add/remove/reorder tracks while playing;
+   - **adding a track that is already in the playlist is de-duplicated** (no duplicate rows);
+   - seek repeatedly; pause/resume repeatedly; switch backend Lyra <-> foobar2000;
+   - change settings (device, mode, DSD delivery, EQ on/off/presets) while playing;
+   - feature-specific stress (e.g. drag EQ faders fast, scan a large library, cancel a scan).
+   Record pass/fail counts; any failure is a bug to fix (with a FIX-LOG entry) before "done".
+3. Component tests + smoke tests + `tsc` green, and the audio path still bit-perfect when no DSP
+   is active (offline parity check).
+
 ### Audio quality testing: per-format benchmark with evidence
 Every audio test or re-measurement produces a **benchmark table per format** plus screenshots:
 

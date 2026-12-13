@@ -6,7 +6,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
   SIZE_MATRIX,
-  noHorizontalScroll, noOverflowBeyondWindow, fullyVisible, atMostLines,
+  noHorizontalScroll, noOverflowBeyondWindow, fullyVisible, atMostLines, noLargeEmptyBands,
 } from "../real-app/layout-checks";
 
 const URL = "/tests/ui/e2e/index.html";
@@ -82,6 +82,8 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       // The left column (VU) must never crop when the panel scrolls (R11).
       await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
       if (s.width >= 1180) await noWideDeckGap(page, "settings");
+      // R8 (review-2 #4): the deck column fills its height in every feature view too.
+      if (s.width >= 1040) await noLargeEmptyBands(page, ".shell.feature > .deck");
 
       // --- Quality panel (real charts from the mocked analysis) ---
       await page.getByRole("button", { name: /Quality/ }).click();
@@ -95,6 +97,7 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       await fullyVisible(page, ".q-ruler, .vu-panel, .np-card");
       await atMostLines(page, ".featpanel-title", 2);
       if (s.width >= 1180) await noWideDeckGap(page, "quality");
+      if (s.width >= 1040) await noLargeEmptyBands(page, ".shell.feature > .deck");
 
       // --- Library panel (empty-state layout) ---
       await page.getByRole("button", { name: /Library/ }).click();
@@ -103,6 +106,7 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       await noHorizontalScroll(page, `library @ ${s.name}`);
       await noOverflowBeyondWindow(page, ".featpanel, .q-scanbar, .q-empty");
       if (s.width >= 1180) await noWideDeckGap(page, "library");
+      if (s.width >= 1040) await noLargeEmptyBands(page, ".shell.feature > .deck");
     });
   }
 
@@ -131,5 +135,67 @@ test.describe("menu-001 feature panels — layout matrix", () => {
     // back to M1 for a clean end state.
     await page.getByRole("radio", { name: "Header icon bar" }).check();
     await expect(page.locator(".titlebar .featmenu-m1")).toBeVisible();
+  });
+
+  // R19 (regression fix): the ONE fixed title bar — File, the menu, and ALL window
+  // controls (pin / minimize / maximize / close) — must stay fully visible and
+  // clickable (not covered/ghosted by a panel) for EVERY view, and the window
+  // controls must not move between views. The EQ used to be a full-window overlay
+  // that covered the title bar and grew its own window controls (review-2 #1).
+  test("title bar stays visible, unobscured and fixed across every panel (R19)", async ({ page }) => {
+    await page.setViewportSize({ width: 1040, height: 724 });
+    await load(page);
+
+    // Each control must be reachable by a real click at its own centre: the top
+    // element there is that control (or a child of it), i.e. nothing is painted over it.
+    // `.filebtn` = File menu; `.winbtns .wb` in DOM order = pin, minimize, maximize, close.
+    const CONTROLS = [".titlebar .filebtn", ".titlebar .winbtns .wb:nth-child(1)",
+      ".titlebar .winbtns .wb:nth-child(2)", ".titlebar .winbtns .wb:nth-child(3)",
+      ".titlebar .winbtns .wb.close"];
+
+    async function titleBarProbe(where: string) {
+      const r = await page.evaluate((sels) => {
+        return sels.map((sel) => {
+          const el = document.querySelector(sel) as HTMLElement | null;
+          if (!el) return { sel, ok: false, rect: null as null | { x: number; y: number; w: number; h: number } };
+          const b = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+          return {
+            sel,
+            // unobscured = the element at the control's centre IS the control or inside it
+            ok: !!hit && (hit === el || el.contains(hit)),
+            rect: { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) },
+          };
+        });
+      }, CONTROLS);
+      for (const c of r) {
+        expect(c.rect, `${c.sel} present in the title bar (${where})`).not.toBeNull();
+        expect(c.ok, `${c.sel} is unobscured/clickable in the title bar (${where})`).toBe(true);
+      }
+      // maximize is the 3rd window control — assert it exists (regression: it went missing in EQ).
+      expect(r[3].rect, `maximize control present (${where})`).not.toBeNull();
+      return r.map((c) => c.rect);
+    }
+
+    // Open each panel in turn; the EQ is the key regression (was an overlay).
+    const open = async (name: RegExp | string, region?: string) => {
+      await page.getByRole("button", { name }).first().click();
+      if (region) await expect(page.getByRole("region", { name: region })).toBeVisible();
+    };
+
+    const baseline = await titleBarProbe("playlists");
+    const panels: Array<[RegExp, string | undefined]> = [
+      [/Equalizer/, undefined], [/Crossfeed/, "Crossfeed"], [/ReplayGain/, "ReplayGain"],
+      [/Signal path/, "Signal path"], [/Quality/, "Audio quality"], [/Library/, "Library quality"],
+      [/Settings/, "Settings"], [/Playlists/, undefined],
+    ];
+    for (const [name, region] of panels) {
+      await open(name, region);
+      if (/Equalizer/.test(String(name))) await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
+      const rects = await titleBarProbe(`panel ${name}`);
+      // controls never move between views
+      expect(rects, `window controls fixed across views (panel ${name})`).toEqual(baseline);
+      await page.keyboard.press("Escape"); // back to playlists for the next open
+    }
   });
 });

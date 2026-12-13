@@ -72,7 +72,7 @@ test.describe("window-size matrix — layout never breaks", () => {
         await noTextClip(page, ".eq-statusstrip .chip, .eq-statusstrip .eq-status-now"); // chips don't overflow (R2 #2)
         await fullyVisible(page, ".eq-tabs, .eq-controls, .eq-track, .eq-fl, .eq-fv, .eq-statusstrip .chip, .eq-preset .dd-btn");
         await page.screenshot({ path: `${SHOTS}/eq-${s.name}.png` });
-        await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: /close/i }).click({ force: true });
+        await page.keyboard.press("Escape"); // close the EQ — window controls live in the fixed title bar (R19)
       }
     });
   }
@@ -152,6 +152,6 @@ test.describe("real interactions — like a normal user", () => {
     const b = await track.boundingBox();
     if (b) { await page.mouse.move(b.x + b.width / 2, b.y + 10); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2, b.y + b.height - 10, { steps: 5 }); await page.mouse.up(); }
     await noOverlap(page, ".eq-fv");
-    await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: /close/i }).click({ force: true });
+    await page.keyboard.press("Escape"); // close the EQ — window controls live in the fixed title bar (R19)
   });
 });

@@ -549,7 +549,10 @@ export default function App() {
         if (f) { e.preventDefault(); setMenu(false); void f(); }
         return;
       }
-      if (e.key === "Escape") { setMenu(false); if (!eqOpenRef.current && activePanelRef.current !== "playlists") selectRef.current("playlists"); }
+      // Esc closes any feature view back to the playlist — including the EQ overlay,
+      // which no longer has its own close button (window controls live only in the
+      // one fixed title bar; R19).
+      if (e.key === "Escape") { setMenu(false); if (eqOpenRef.current || activePanelRef.current !== "playlists") selectRef.current("playlists"); }
       // Feature-menu shortcuts (design notes 7): 1–7 + ',' Settings, only when no
       // text field is focused and the EQ overlay is not up. Checked before the
       // button/slider early-return so a focused menu button never swallows them.
@@ -827,11 +830,9 @@ export default function App() {
         <Equalizer
           config={eq}
           onChange={applyEq}
-          onClose={() => setEqOpen(false)}
           nowPlaying={p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null}
           importDialog={importEqFile}
           deck={<DeckColumn p={p} eqOn={eq.enabled} vuOn={vuMeters} />}
-          onSettings={() => { setEqOpen(false); setActivePanel("settings"); }}
           statusInfo={{ title: p.track?.title ?? null, artist: p.track?.artist ?? null, format: p.format ?? null }}
         />
       )}

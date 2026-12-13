@@ -10,7 +10,7 @@ html, body, #root { margin: 0; height: 100%; background: transparent; overflow: 
    visible border/shadow on all four edges, so the app never looks "cut off" or like
    floating parts on the desktop. The transparent window shows the rounded corners.
    Capped so it does not stretch to a huge empty window (R8); fills smaller windows. */
-.appframe { width: 100%; height: 100%; max-width: 1120px; max-height: 800px; display: flex; flex-direction: column; overflow: hidden;
+.appframe { position: relative; width: 100%; height: 100%; max-width: 1120px; max-height: 800px; display: flex; flex-direction: column; overflow: hidden;
   background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
   box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
 /* R19: ONE fixed title bar at the top — File menu (left), status, window controls
@@ -275,8 +275,11 @@ body.moving, body.moving * { cursor: move !important; }
 /* Capped + centred to the SAME bounds as the app frame (R8), so the EQ opens as a
    bounded panel aligned over the frame, not a full-bleed sheet with an empty deck
    column on a huge window. Rounded edge + border to read as the app panel. */
-.eq-overlay { position: fixed; inset: 0; width: min(1120px, 100vw); height: min(800px, 100vh); margin: auto; z-index: 60; display: grid; grid-template-columns: 430px 1fr; grid-template-rows: minmax(0,1fr) auto;
-  border: 1px solid #b4a78c; border-radius: 12px;
+/* R19: the EQ fills the app BELOW the one fixed title bar (40px) — it must NOT cover
+   File/menu/window controls. Absolute inside the (position:relative) .appframe so it
+   tracks the frame's real size at any width (robust to the frame model). z below the
+   title bar (z-30) so the File menu dropdown and the menu stay clickable above it. */
+.eq-overlay { position: absolute; inset: 40px 0 0 0; z-index: 20; display: grid; grid-template-columns: 430px 1fr; grid-template-rows: minmax(0,1fr) auto;
   background: radial-gradient(1200px 700px at 30% -10%, rgba(239,231,212,.98) 0%, rgba(227,216,192,.98) 60%, rgba(217,204,178,.99) 100%); }
 .eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; }
 .eq-overlay > .eq-panel { grid-row: 1; grid-column: 2; align-self: stretch; justify-self: stretch; width: auto; height: 100%; max-height: none; border-radius: 0; box-shadow: none; }

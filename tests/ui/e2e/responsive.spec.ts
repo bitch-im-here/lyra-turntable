@@ -110,8 +110,10 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       await atMostLines(page, ".eq-np", 2);
       // Round 2 #1: the Graphic/Parametric tabs must not be overlapped by the chart card.
       await noOverlapBetween(page, ".eq-tabs", ".eq-curve");
-      // R8: the EQ left (deck) column must fill its height — no big empty band below it.
+      // R8 (review-2 #4): BOTH EQ columns must fill their height — the left (deck) column
+      // AND the right EQ panel; no big empty band below either.
       await noLargeEmptyBands(page, ".eq-overlay .eq-deck");
+      await noLargeEmptyBands(page, ".eq-overlay > .eq-panel");
       // Round 2 #2: status-strip chips never overflow; text never clipped without ellipsis.
       await noTextClip(page, ".eq-statusstrip .chip, .eq-statusstrip .eq-status-now, .np-title, .np-sub");
       // Round 1 #2 + Round 2 #1: tabs, controls, faders, chips, preset — all reachable
@@ -125,7 +127,7 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       });
       expect(presetClipped, "preset box clipped on the right").toBe(false);
       await page.screenshot({ path: `${SHOTS}/eq-${s.name}.png` });
-      await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: /close/i }).click({ force: true });
+      await page.keyboard.press("Escape"); // close the EQ — window controls live in the fixed title bar (R19)
     });
   }
 });

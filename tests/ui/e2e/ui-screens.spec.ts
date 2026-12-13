@@ -133,7 +133,7 @@ test.describe("feat-ui-002 screens", () => {
     // The real engine re-emits the processed format on EQ enable; the mock does
     // not, so emit it here to make the badge honestly amber (not stale green).
     await emit(page, { kind: "format", sourceDesc: "24/96", deviceDesc: "24/96", bitPerfect: false, badge: "Processed · EQ (64-bit float)" });
-    await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: "Close" }).click({ force: true });
+    await page.keyboard.press("Escape"); // close the EQ — window controls live in the fixed title bar (R19)
     await expect(page.locator("text=OFF")).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS}/eq-badge-impl.png` });
   });

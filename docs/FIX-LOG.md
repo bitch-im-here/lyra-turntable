@@ -20,6 +20,44 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-14 - menu-002 R2: EQ overlay covered the fixed title bar + grew its own window controls (R19 regression)
+- **Symptom:** in the Equalizer view (every `eq-*` real-app shot), the one fixed title bar (File +
+  the menu) was ghosted/faded BEHIND the EQ panel, and a second set of window controls (gear ⚙, pin
+  ⊤, minimize –, close ×) sat in the EQ panel header — with **maximize missing**. So the window
+  controls both duplicated and disagreed with the title bar, and File/menu were unclickable in EQ.
+- **Root cause (how found):** the Equalizer is the one feature kept as a **full-window overlay**
+  (`.eq-overlay { position: fixed; inset: 0; z-index: 60 }`) from design-002, predating the R19
+  single fixed title bar. `position:fixed; inset:0` made it cover the whole frame including the 40px
+  title bar (title bar is z-30, overlay z-60), and its header carried the pre-R19 window chrome. The
+  controller caught it in review-2 by looking at `real-app/eq-1280x800.png`.
+- **Fix:** the overlay now fills the frame **below** the title bar — `position:absolute; inset:40px
+  0 0 0; z-index:20` inside a `position:relative` `.appframe`, so it tracks the frame's real size and
+  never covers File/menu/min/max/close (robust to the frame model, which R21 is changing). Removed the
+  entire window-control cluster from the EQ header (and the now-dead `getCurrentWindow`/`withWin`/
+  `pinned`/`onClose`/`onSettings` code); the EQ closes with **Esc** or by picking another menu entry,
+  exactly like Settings/Quality/Library. New R19 test asserts, for EVERY panel (EQ, Settings, Quality,
+  Library, Playlists, Crossfeed, ReplayGain, Signal path), that `elementFromPoint` at the centre of
+  File and of each window control (incl. maximize) returns that control (unobscured) and that the
+  controls never move between views. Updated 5 e2e/real-app close-the-EQ call sites to press Esc and
+  the EQ visual-regression baseline (header no longer has window buttons).
+- **Alternatives considered:** (a) raise the title bar's z-index above the overlay and keep it
+  full-window — the overlay would still visually cover File/menu, only stacking the controls on top;
+  rejected. (b) Render EQ in the right column like the other panels (drop the overlay) — cleaner
+  long-term but a big refactor that breaks the `role="dialog"` + deck-on-left design-002 shape and
+  many tests; deferred. Offsetting the overlay below the bar keeps design-002 while fixing R19.
+- **Strengths:** one title bar, fully visible and clickable in every view; no duplicate/disagreeing
+  window controls; the fix is frame-size-agnostic (absolute within the frame), so it survives the
+  coming R21 scale-to-fit change.
+- **Weaknesses / trade-offs:** the 40px offset is a magic number tied to `.titlebar height:40px` (a
+  comment flags it); the EQ loses its in-panel close button, relying on Esc/menu (now consistent with
+  the other panels, and covered by tests).
+- **Lessons:** when a design introduces a single global chrome element (the R19 title bar), audit
+  every pre-existing full-window surface (overlays/modals) for z-index/coverage and duplicated chrome
+  — a "feature kept as-is" can silently re-break a solved regression. Assert chrome is *unobscured*
+  (elementFromPoint), not merely present in the DOM.
+- **Evidence:** `menu-screens.spec` R19 test (6/6); `responsive`/`eq-screens`/`ui-screens`/`ux` green;
+  `docs/benchmarks/img/eq-1280x800.png` (title bar visible, EQ below it).
+
 ## 2026-12-13 - menu-002: real-app harness silently served another worktree's frontend
 - **Symptom:** the real-app suite "passed" (12 tests) and `menu-shots.spec` captured
   `01-main-m1.png` — but the real window showed the **old** UI: a standalone gear in the title bar,

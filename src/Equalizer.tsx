@@ -1,14 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { S } from "./strings";
-
-// Window chrome shown in the docked EQ panel header (matches design-002). Guarded
-// + lazy so the browser/e2e/jsdom build (no Tauri) never calls the API at import.
-const inTauri = "__TAURI_INTERNALS__" in window;
-const withWin = (fn: (w: ReturnType<typeof getCurrentWindow>) => void) => {
-  if (!inTauri) return;
-  try { fn(getCurrentWindow()); } catch { /* no window in this context */ }
-};
 import { Dropdown } from "./Dropdown";
 import {
   type EqConfig,
@@ -65,28 +56,22 @@ const FILTER_TYPES: { value: FilterType; label: string }[] = [
 export function Equalizer({
   config,
   onChange,
-  onClose,
   nowPlaying,
   importDialog,
   deck,
-  onSettings,
   statusInfo,
 }: {
   config: EqConfig;
   onChange: (next: EqConfig) => void;
-  onClose: () => void;
   nowPlaying?: string | null;
   // Injected so tests can stub the file dialog; returns the chosen file's text or null.
   importDialog?: () => Promise<string | null>;
   // The shared left deck column (VU + deck + Now playing), shown beside the EQ
   // panel so the EQ screen matches design-002 (deck on the left).
   deck?: ReactNode;
-  // Opens Settings from the EQ panel's ⚙ icon (optional).
-  onSettings?: () => void;
   // Bottom status strip info (design-002): now-playing summary + format.
   statusInfo?: { title: string | null; artist: string | null; format: string | null };
 }) {
-  const [pinned, setPinned] = useState(false);
   const [abFlat, setAbFlat] = useState(false); // A/B: temporarily show flat (B)
   const [selFilter, setSelFilter] = useState(0);
   const [autoeqNote, setAutoeqNote] = useState<string | null>(null);
@@ -221,7 +206,7 @@ export function Equalizer({
   const presetOptions = isKnown ? basePresetOptions : [{ value: "custom", label: S.eqCustom }, ...basePresetOptions];
 
   return (
-    <div className="eq-overlay" role="dialog" aria-modal="true" aria-label={S.eqTitle}>
+    <div className="eq-overlay" role="dialog" aria-label={S.eqTitle}>
       {deck && <section className="deck eq-deck" aria-label="Turntable">{deck}</section>}
       <div className="eq-panel">
         <div className="eq-head">
@@ -230,14 +215,8 @@ export function Equalizer({
             <h1 className="eq-h1">{config.mode === "parametric" ? S.eqParametricTitle : S.eqTitle}</h1>
             {nowPlaying && <p className="eq-np">{nowPlaying}</p>}
           </div>
-          <div className="eq-head-sp" />
-          <div className="eq-win">
-            <button className="wb" aria-label={S.settingsBtn} title={S.settingsBtn} onClick={() => onSettings?.()}>⚙</button>
-            <button className={"wb " + (pinned ? "on" : "")} aria-label="Always on top" aria-pressed={pinned} title="Always on top"
-              onClick={() => { withWin((w) => void w.setAlwaysOnTop(!pinned)); setPinned(!pinned); }}>⊤</button>
-            <button className="wb" aria-label="Minimize" title="Minimize" onClick={() => withWin((w) => void w.minimize())}>–</button>
-            <button className="wb close" aria-label={S.close} title={S.close} onClick={onClose}>×</button>
-          </div>
+          {/* No window controls here (R19): the one fixed title bar owns File · menu ·
+              minimize/maximize/close. Close the EQ with Esc or another menu entry. */}
         </div>
 
         <div className="eq-controls">

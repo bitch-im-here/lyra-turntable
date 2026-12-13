@@ -8,9 +8,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, within, act } from "@testing-library/react";
 
 const h = vi.hoisted(() => {
-  type S = { backend: string; deviceId: string; mode: string; dsdMode: string };
+  type S = { backend: string; deviceId: string; mode: string; dsdMode: string; dsdDevices: Record<string, unknown>; vuMeters: boolean };
   const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
-  let settings: S = { backend: "foobar", deviceId: "", mode: "exclusive", dsdMode: "auto" };
+  let endpointVolume = 0.5;
+  let settings: S = { backend: "foobar", deviceId: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true };
   const devices = [
     {
       id: "dev-xmos",
@@ -26,17 +27,25 @@ const h = vi.hoisted(() => {
     if (cmd === "settings_get") return settings;
     if (cmd === "settings_set") { settings = args.settings as S; return null; }
     if (cmd === "devices") return devices;
+    if (cmd === "endpoint_volume_get") return endpointVolume;
+    if (cmd === "endpoint_volume_set") { endpointVolume = args.level as number; return null; }
+    if (cmd === "dsd_test_play") return "C:/tmp/dop-test.dsf";
+    if (cmd === "dsd_test_stop") return null;
     return null;
   });
   const reset = () => {
     calls.length = 0;
-    settings = { backend: "foobar", deviceId: "", mode: "exclusive", dsdMode: "auto" };
+    endpointVolume = 0.5;
+    settings = { backend: "foobar", deviceId: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true };
     try { localStorage.clear(); } catch { /* ignore */ }
   };
   return { calls, invoke, reset };
 });
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
+// The Test DoP flow subscribes to engine events while testing; stub it so jsdom
+// (which has no real Tauri IPC transformCallback) does not throw.
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
 import { Settings } from "../../../src/Settings";
 
@@ -70,15 +79,17 @@ describe("Settings panel — English UI, working dropdowns, persistence (0.4.1)"
     expect(screen.getByRole("radio", { name: /Lyra \(bit-perfect\)/ })).toBeTruthy();
     expect(within(dialog).getByText("Output device")).toBeTruthy();
     expect(within(dialog).getByText("Mode")).toBeTruthy();
-    expect(within(dialog).getByText("DSD")).toBeTruthy();
+    expect(within(dialog).getByText("DSD delivery")).toBeTruthy();
+    expect(within(dialog).getByText("VU meters")).toBeTruthy();
   });
 
   it("contains no Vietnamese text anywhere in the panel", async () => {
     render(<Settings onClose={() => {}} />);
     await screen.findByRole("dialog", { name: "Settings" });
     await waitFor(() => expect(h.calls.some((c) => c.cmd === "devices")).toBe(true));
-    // open every dropdown so its option text is included in the scan
-    for (const lbl of ["Output device", "Mode", "DSD"]) {
+    // open every dropdown so its option text is included in the scan (DSD is now
+    // radios + a Test flow, not a dropdown, so it is already in the DOM text)
+    for (const lbl of ["Output device", "Mode"]) {
       openDropdownFor(lbl);
     }
     const text = document.querySelector(".dialog")?.textContent ?? "";
@@ -105,12 +116,57 @@ describe("Settings panel — English UI, working dropdowns, persistence (0.4.1)"
     await waitFor(() => expect(lastSet()?.mode).toBe("shared"));
   });
 
-  it("the DSD dropdown persists the pick", async () => {
+  it("DSD delivery: Convert-to-PCM is the default; DoP opens the safe Test flow and keeps PCM on 'No'", async () => {
     render(<Settings onClose={() => {}} />);
     await screen.findByRole("dialog", { name: "Settings" });
-    const field = openDropdownFor("DSD");
-    fireEvent.click(within(field).getByRole("option", { name: "PCM (convert)" }));
-    await waitFor(() => expect(lastSet()?.dsdMode).toBe("pcm"));
+    await waitFor(() => expect(h.calls.some((c) => c.cmd === "devices")).toBe(true));
+    // Pick a specific device so per-device DSD applies.
+    const devField = openDropdownFor("Output device");
+    fireEvent.click(within(devField).getByRole("option", { name: /XMOS USB DAC/ }));
+    await waitFor(() => expect(lastSet()?.deviceId).toBe("dev-xmos"));
+
+    // Two delivery radios; "Convert to PCM" is selected by default (safe).
+    const pcm = screen.getByRole("radio", { name: /Convert to PCM/ });
+    const dop = screen.getByRole("radio", { name: /DoP/ });
+    expect((pcm as HTMLInputElement).checked).toBe(true);
+    expect((dop as HTMLInputElement).checked).toBe(false);
+    // DoP is not enabled until a test passes.
+    expect(screen.getByText(/needs test first/)).toBeTruthy();
+
+    // Start the Test DoP flow: it lowers the endpoint volume and plays the signal.
+    fireEvent.click(screen.getByRole("button", { name: /Test DoP/ }));
+    await screen.findByRole("dialog", { name: /Test DoP on this device/ });
+    await waitFor(() => expect(h.calls.some((c) => c.cmd === "dsd_test_play")).toBe(true));
+    const vols = h.calls.filter((c) => c.cmd === "endpoint_volume_set");
+    expect((vols.at(-1)!.args.level as number)).toBeLessThan(0.5); // lowered for the test
+
+    // Answer "No": stays on PCM, restores the volume, stops the test engine.
+    fireEvent.click(screen.getByRole("button", { name: /No — keep PCM/ }));
+    await waitFor(() => expect(h.calls.some((c) => c.cmd === "dsd_test_stop")).toBe(true));
+    await waitFor(() => {
+      const pref = (lastSet()?.dsdDevices as Record<string, { delivery: string }>)["dev-xmos"];
+      expect(pref?.delivery).toBe("pcm");
+    });
+    const restored = h.calls.filter((c) => c.cmd === "endpoint_volume_set").at(-1);
+    expect(restored!.args.level).toBe(0.5); // original volume restored
+  });
+
+  it("DSD delivery: 'Yes' enables DoP for this device and marks it tested", async () => {
+    render(<Settings onClose={() => {}} />);
+    await screen.findByRole("dialog", { name: "Settings" });
+    await waitFor(() => expect(h.calls.some((c) => c.cmd === "devices")).toBe(true));
+    const devField = openDropdownFor("Output device");
+    fireEvent.click(within(devField).getByRole("option", { name: /XMOS USB DAC/ }));
+    await waitFor(() => expect(lastSet()?.deviceId).toBe("dev-xmos"));
+
+    fireEvent.click(screen.getByRole("button", { name: /Test DoP/ }));
+    await screen.findByRole("dialog", { name: /Test DoP on this device/ });
+    fireEvent.click(screen.getByRole("button", { name: /Yes — enable DoP/ }));
+    await waitFor(() => {
+      const pref = (lastSet()?.dsdDevices as Record<string, { delivery: string; dopTested: boolean }>)["dev-xmos"];
+      expect(pref?.delivery).toBe("dop");
+      expect(pref?.dopTested).toBe(true);
+    });
   });
 
   it("the Output-device dropdown lists probed devices and persists the pick", async () => {

@@ -63,12 +63,11 @@ test.describe("Lyra Turntable UI — browser e2e (mocked IPC)", () => {
       const calls = await ipc(page);
       return calls.filter((c) => c.cmd === "settings_set").at(-1)?.args.settings;
     }).toMatchObject({ mode: "shared" });
-    // DSD dropdown: pick PCM
-    const dsdField = dialog.locator("fieldset", { hasText: "DSD" });
-    await dsdField.getByRole("button").click();
-    await page.getByRole("option", { name: "PCM (convert)" }).click();
-    await expect.poll(async () => (await ipc(page)).filter((c) => c.cmd === "settings_set").at(-1)?.args.settings)
-      .toMatchObject({ dsdMode: "pcm" });
+    // DSD delivery is now per-device radios (feat-ui-002): Convert to PCM is the
+    // safe default, and DoP needs a test first.
+    await expect(dialog.getByText("DSD delivery")).toBeVisible();
+    await expect(page.getByRole("radio", { name: /Convert to PCM/ })).toBeChecked();
+    await expect(dialog.getByText(/needs test first/)).toBeVisible();
   });
 
   test("backend radio switches and persists", async ({ page }) => {

@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as pick, save as pickSave } from "@tauri-apps/plugin-dialog";
-import { Turntable } from "./Turntable";
+import { DeckColumn } from "./DeckColumn";
 import { Settings } from "./Settings";
 import { Equalizer } from "./Equalizer";
 import { Dropdown } from "./Dropdown";
@@ -88,6 +88,7 @@ export default function App() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
+  const [vuMeters, setVuMeters] = useState(true);
   const [eq, setEq] = useState<EqConfig>(flatConfig);
   const eqTimer = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLOListElement>(null);
@@ -109,8 +110,11 @@ export default function App() {
   // render used the localStorage mirror). A restart thus honours the saved choice.
   useEffect(() => {
     if (!inTauri) return;
-    void invoke<{ backend?: string }>("settings_get")
-      .then((s) => setBackend(s?.backend === "foobar" ? "foobar" : "native"))
+    void invoke<{ backend?: string; vuMeters?: boolean }>("settings_get")
+      .then((s) => {
+        setBackend(s?.backend === "foobar" ? "foobar" : "native");
+        if (s && typeof s.vuMeters === "boolean") setVuMeters(s.vuMeters);
+      })
       .catch(() => {});
   }, []);
 
@@ -161,7 +165,7 @@ export default function App() {
   // to the turntable so no transparent strip covers the desktop.
   const [showList, setShowList] = useState(() => store.get("tt.showList", "1") === "1");
   const [sliding, setSliding] = useState(false);
-  const WIDE = 1040, NARROW = 690, HEIGHT = 560; // must match the fixed grid in styles.css
+  const WIDE = 1040, NARROW = 690, HEIGHT = 724; // must match the fixed grid in styles.css
   useEffect(() => {
     store.set("tt.showList", showList ? "1" : "0");
   }, [showList]);
@@ -407,7 +411,7 @@ export default function App() {
   return (
     <div className={"shell " + (showList ? "open" : "closed")} onClick={() => setMenu(false)}>
       <section className="deck" aria-label="Turntable">
-        <Turntable p={p} eqOn={eq.enabled} onEq={() => setEqOpen(true)} />
+        <DeckColumn p={p} eqOn={eq.enabled} onEq={() => setEqOpen(true)} vuOn={vuMeters} />
       </section>
 
       <button className="drawer" onClick={toggleSidebar} aria-expanded={showList} aria-controls="sidebar"
@@ -556,6 +560,8 @@ export default function App() {
           onClose={() => setSettingsOpen(false)}
           onBackendChange={setBackend}
           onOpenEq={() => { setSettingsOpen(false); setEqOpen(true); }}
+          onVuChange={setVuMeters}
+          onToast={say}
         />
       )}
 
@@ -566,6 +572,7 @@ export default function App() {
           onClose={() => setEqOpen(false)}
           nowPlaying={p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null}
           importDialog={importEqFile}
+          deck={<DeckColumn p={p} eqOn={eq.enabled} vuOn={vuMeters} />}
         />
       )}
 

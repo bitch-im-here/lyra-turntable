@@ -6,6 +6,23 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 1.1.0 — unreleased
 
 ### Added
+- **Stereo VU meters + a reworked deck column (feat-ui-002).** Every screen that shows the
+  deck now has the shared left column, top to bottom: a **stereo VU meter panel** with live
+  needles, the deck, and a **"Now playing" card** (title/artist, a real click-and-drag seek
+  bar, elapsed · format · total, and **Up next**). The needles follow the real playback
+  level per channel with VU ballistics (~300 ms). Metering only **reads** the PCM going to
+  the device, so the bit-perfect path is untouched; the needles rest when paused/stopped and
+  for native/DoP DSD. Turn the meters off in **Settings → VU meters**.
+- **Per-device DSD delivery with a safe Test DoP flow (design-003).** The DSD setting is now
+  per output device (**Convert to PCM**, the safe default, or **DoP**; the ASIO row is hidden
+  until ASIO ships). DoP is only ever enabled after a **Test DoP** that lowers the endpoint
+  volume, plays a near-silent DSD64 signal with DoP on the device, and asks you to confirm the
+  DAC showed "DSD". A failed or cancelled test (or an unplugged DAC) keeps PCM; changing the
+  DAC or driver prompts a re-test. Badges read **Native DSD · DSD64 via DoP ✓** or
+  **DSD64 → PCM 176.4 kHz**. "Convert to PCM" is now genuinely forced even on a DoP-capable
+  DAC (new `force_pcm` engine path).
+- **Duplicate adds are de-duplicated.** Adding a track already in a playlist (or dropping the
+  same folder twice) no longer creates duplicate rows.
 - **Equalizer (ADR-018).** A 64-bit float equalizer with a **Graphic** 10-band mode
   (31 Hz … 16 kHz) and a **Parametric** mode (peak, low/high shelf, low/high pass, each
   with its own Q and a draggable curve node). Opens from the engraved **E Q** key on the

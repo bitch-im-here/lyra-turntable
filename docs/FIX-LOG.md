@@ -20,6 +20,42 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-13 - feat-ui-002: "Convert to PCM" wasn't actually forced, and duplicate adds weren't de-duped
+- **Symptom:** two gaps surfaced while building the per-device DSD UI and the UI stress gate:
+  (a) the approved default "Convert to PCM (safe, default)" could not be honoured on a DAC that
+  *advertises* DoP — the engine's `choose_dsd_delivery` auto-picks DoP the moment `caps.dop` is
+  true, so a user who chose PCM would still get DoP; (b) CLAUDE.md's robustness rule requires
+  "adding a track already in the playlist is de-duplicated", but `playlists_add` appended
+  unconditionally, so re-adding a file (or dropping the same folder twice) made duplicate rows.
+- **Root cause / how found:** (a) reading `crates/lyra-engine/src/routing.rs` — DoP is chosen
+  whenever `caps.dop || force_dop`, with no way to say "always PCM". The existing `eq_enabled`
+  branch already forced PCM, which showed the right shape to follow. (b) reading
+  `src-tauri/src/library.rs::playlists_add` — it mapped paths straight to `add_items` with no
+  existence check; confirmed by adding the same location twice in the e2e harness → two rows.
+- **Fix:** (a) added `EngineConfig::force_pcm` (mirrors `force_dop`); `RealSource::dsd_delivery`
+  now returns `ToPcm` when `eq_enabled || force_pcm`, and PCM wins if both force flags are set
+  (the safe path). `AppSettings::dsd_flags()` resolves `(force_dop, force_pcm)` per device from
+  the new `dsdDevices` map: DoP only when the device's DoP test has passed, else PCM.
+  (b) `playlists_add` now de-dups via a testable `dedup_new_items` helper (skips paths already in
+  the playlist and repeats within the batch, order preserved).
+- **Alternatives considered:** (a) a tri-state `dsd_delivery` enum on the engine (bigger contract
+  change; `force_pcm` is additive and matches the existing `force_dop`/`eq_enabled` pattern).
+  (b) de-dup inside the SQLite store (`add_items`) — rejected because other callers (m3u import)
+  may legitimately want to preserve a file's repeats; de-dup belongs at the "user adds a track"
+  command boundary.
+- **Strengths:** both changes are additive and unit-tested (`dsd_flags_*`, `dedup_*`,
+  `force_dop`/`force_pcm` routing); the bit-perfect path is untouched (PCM forcing only affects
+  DSD routing; metering is read-only).
+- **Weaknesses / trade-offs:** de-dup keys on `(path, subtrack)` only — two different library
+  entries pointing at the same file are still treated as the same track (intended). The real
+  per-device DoP enable still needs a hardware Test DoP pass, which an unattended run can't verify.
+- **Lessons:** an "always safe" default must be *forceable*, not just the fallback of an
+  auto-chooser; a product robustness rule (de-dup) needs its own test even when the underlying
+  store "could" allow duplicates.
+- **Evidence:** `cargo test -p turntable` (17 passed incl. `dsd_flags_*`, `vu_meters_*`,
+  `dedup_*`), `cargo test -p lyra-engine` (44), component/smoke suites green; see the UI stress
+  table `docs/benchmarks/2026-12-13-ui-stress.md`.
+
 ## 2026-12-13 - EQ worker integration: byte-identity when off, and clippy/toolchain lints (feat-eq-quality-001)
 - **Symptom:** several small things surfaced while wiring the EQ DSP stage into the engine and
   the Tauri/UI layers: (a) needing to prove EQ **off** stays byte-for-byte bit-perfect; (b)
@@ -108,9 +144,15 @@ from it (see CLAUDE.md, "Log every error").
   across PS quoting); use `Start-Job` (heavier, and its children are harder to kill by PID).
 - **Strengths:** space-free file + numeric arg sidesteps the quoting bug entirely; one shared
   loader for both scripts; self-terminating (takes a seconds arg) so no orphan loaders.
-- **Weaknesses / trade-offs:** needs Node on PATH (already a project dep). Does not retro-fix the
-  earlier ADR-017 "15-hog" runs, which used the `-e` form — those load figures may have been
-  lighter than intended (flagged for the controller).
+- **Weaknesses / trade-offs:** needs Node on PATH (already a project dep).
+- **Correction (2026-12-13, feat-ui-002):** an earlier version of this entry claimed the ADR-017
+  "15-hog" runs used the broken `node -e` form and so may have run light. **That is wrong.** The
+  ADR-017 CPU-stress suites `fix-underrun-001/suite.sh` and `diag-underrun-001/suite.sh` used
+  **bash busy loops** (`while :; do :; done &`), which work — those load figures are valid. The
+  broken `Start-Process … node -e` form only affected the **PowerShell** stressors `p8_soak.ps1`
+  (including the original 2026-11-27 P8 soak, whose "15 loaders" were therefore **not** running)
+  and `p83_cpu_stress.ps1`, both fixed here. So: the bash-suite 15-hog numbers stand; only the
+  two PowerShell-soak load figures predating this fix are suspect.
 - **Lessons:** never pass a space-containing string through PS 5.1 Start-Process -ArgumentList;
   always verify a background "stressor" actually consumes CPU before trusting the measurement.
 - **Evidence:** `tools/cc/cpu_loader.js`, `target/cc-runs/long-tests-001/logs/cpu_stress.log`.

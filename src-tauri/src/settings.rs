@@ -6,6 +6,7 @@
 //! storage and the `settings_get` / `settings_set` commands, plus the mapping
 //! from stored settings to an [`EngineConfig`] the native engine opens with.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use lyra_core::OutputMode;
@@ -13,6 +14,28 @@ use lyra_engine::EngineConfig;
 use lyra_output::DeviceId;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+
+/// Per-device DSD delivery preference (feat-ui-002, design-003). Remembered per
+/// endpoint id. `"pcm"` (the safe default) always plays; `"dop"` is honoured only
+/// once `dop_tested` is `true` (a Test DoP on this device passed), so a DoP stream
+/// never reaches a DAC that was not confirmed to accept it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DsdDevicePref {
+    /// `"pcm"` (default) or `"dop"`.
+    pub delivery: String,
+    /// `true` once a Test DoP passed on this device; DoP is ignored until then.
+    pub dop_tested: bool,
+    /// Device signature at the last successful test (name + max rate). A changed
+    /// signature (new DAC/driver) prompts a re-test and clears `dop_tested`.
+    pub signature: String,
+}
+
+impl Default for DsdDevicePref {
+    fn default() -> Self {
+        Self { delivery: "pcm".into(), dop_tested: false, signature: String::new() }
+    }
+}
 
 /// Persisted app settings. Kept small and flat so the JSON file is easy to read
 /// and forward-compatible (`#[serde(default)]` fills in any field a future
@@ -43,6 +66,12 @@ pub struct AppSettings {
     /// Equalizer configuration (ADR-018). Defaults to disabled/flat, so an existing
     /// settings file without this block loads as bit-perfect (no EQ).
     pub eq: crate::eq::EqSettings,
+    /// Per-device DSD delivery (feat-ui-002, design-003), keyed by endpoint id. A
+    /// missing entry means the safe default (Convert to PCM).
+    pub dsd_devices: BTreeMap<String, DsdDevicePref>,
+    /// Whether the stereo VU meters show in the deck column (feat-ui-002). Default
+    /// on; metering only reads samples, so the bit-perfect path is untouched.
+    pub vu_meters: bool,
 }
 
 impl Default for AppSettings {
@@ -54,6 +83,8 @@ impl Default for AppSettings {
             dsd_mode: "auto".into(),
             foobar_migrated: false,
             eq: crate::eq::EqSettings::default(),
+            dsd_devices: BTreeMap::new(),
+            vu_meters: true,
         }
     }
 }
@@ -63,7 +94,28 @@ impl AppSettings {
     /// never taps or runs offline, so those fields stay `None`.
     #[must_use]
     pub fn to_engine_config(&self) -> EngineConfig {
-        EngineConfig { eq: self.eq.to_core(), ..engine_config(&self.device_id, &self.mode, &self.dsd_mode) }
+        let (force_dop, force_pcm) = self.dsd_flags();
+        EngineConfig {
+            eq: self.eq.to_core(),
+            force_dop,
+            force_pcm,
+            ..engine_config(&self.device_id, &self.mode, &self.dsd_mode)
+        }
+    }
+
+    /// Resolve `(force_dop, force_pcm)` for the selected device from its per-device
+    /// DSD preference (feat-ui-002). The hidden ASIO/native path is left untouched.
+    /// Everything else defaults to Convert-to-PCM (the safe path), and only switches
+    /// to DoP for a device whose DoP test has passed.
+    #[must_use]
+    pub fn dsd_flags(&self) -> (bool, bool) {
+        if self.dsd_mode == "native" {
+            return (false, false); // hidden ASIO native-DSD path, unchanged
+        }
+        match self.dsd_devices.get(&self.device_id) {
+            Some(p) if p.delivery == "dop" && p.dop_tested => (true, false),
+            _ => (false, true),
+        }
     }
 }
 
@@ -142,6 +194,60 @@ mod tests {
         let s: AppSettings = serde_json::from_str(old).unwrap();
         assert_eq!(s.backend, "native");
         assert!(!s.foobar_migrated);
+    }
+
+    #[test]
+    fn dsd_flags_default_to_convert_to_pcm() {
+        // A device with no per-device DSD preference converts DSD to PCM (the safe
+        // default): force_pcm set, force_dop clear.
+        let s = AppSettings { device_id: "dev-1".into(), ..AppSettings::default() };
+        assert_eq!(s.dsd_flags(), (false, true));
+    }
+
+    #[test]
+    fn dsd_flags_dop_only_after_tested() {
+        let mut s = AppSettings { device_id: "dev-1".into(), ..AppSettings::default() };
+        // DoP picked but not yet tested → still PCM (safe).
+        s.dsd_devices.insert(
+            "dev-1".into(),
+            DsdDevicePref { delivery: "dop".into(), dop_tested: false, signature: "x".into() },
+        );
+        assert_eq!(s.dsd_flags(), (false, true));
+        // DoP picked AND tested → force_dop.
+        s.dsd_devices.get_mut("dev-1").unwrap().dop_tested = true;
+        assert_eq!(s.dsd_flags(), (true, false));
+    }
+
+    #[test]
+    fn dsd_flags_per_device() {
+        // The preference is keyed by device id: a passing test on one device does
+        // not enable DoP on another.
+        let mut s = AppSettings { device_id: "dev-2".into(), ..AppSettings::default() };
+        s.dsd_devices.insert(
+            "dev-1".into(),
+            DsdDevicePref { delivery: "dop".into(), dop_tested: true, signature: "x".into() },
+        );
+        assert_eq!(s.dsd_flags(), (false, true), "dev-2 has no pref → PCM");
+    }
+
+    #[test]
+    fn native_asio_path_untouched_by_dsd_flags() {
+        let s = AppSettings { dsd_mode: "native".into(), device_id: "dev-1".into(), ..AppSettings::default() };
+        assert_eq!(s.dsd_flags(), (false, false), "hidden ASIO native path is left alone");
+    }
+
+    #[test]
+    fn vu_meters_defaults_on_and_round_trips() {
+        assert!(AppSettings::default().vu_meters);
+        let s = AppSettings { vu_meters: false, ..AppSettings::default() };
+        let json = serde_json::to_string(&s).unwrap();
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert!(!back.vu_meters);
+        // An old settings file without the field loads as VU on.
+        let old = r#"{"backend":"native","deviceId":"","mode":"exclusive","dsdMode":"auto"}"#;
+        let s: AppSettings = serde_json::from_str(old).unwrap();
+        assert!(s.vu_meters);
+        assert!(s.dsd_devices.is_empty());
     }
 
     #[test]

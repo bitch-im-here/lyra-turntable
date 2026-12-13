@@ -12,7 +12,10 @@ import { emit } from "@tauri-apps/api/event";
 type Dto = { title: string; artist: string; album: string; length: number; key: string };
 const mk = (t: string): Dto => ({ title: t, artist: "", album: "", length: 123, key: t });
 
-const settings = { backend: "native", deviceId: "", mode: "exclusive", dsdMode: "auto" };
+// A specific DoP-capable device is pre-selected so the per-device DSD section is
+// exercised deterministically (the async device-dropdown pick is covered by the
+// jsdom settings.test.tsx instead).
+const settings = { backend: "native", deviceId: "dev-xmos", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true };
 try { localStorage.setItem("tt.settings", JSON.stringify(settings)); } catch { /* ignore */ }
 
 let playlists = [
@@ -68,9 +71,23 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
       items[args.id as string] = items[args.id as string].filter((_, i) => !idx.has(i));
       return null;
     }
+    case "playlists_add": {
+      // Mirror the Rust de-dup (feat-ui-002): skip paths already in the playlist
+      // and repeats within the batch, so a duplicate add never adds a row.
+      const id = args.id as string;
+      const list = items[id] ?? (items[id] = []);
+      const seen = new Set(list.map((t) => t.key));
+      for (const p of (args.paths as string[]) ?? []) {
+        if (!seen.has(p)) { seen.add(p); list.push(mk(p)); }
+      }
+      return null;
+    }
     case "playlists_clear": items[args.id as string] = []; return null;
     case "endpoint_volume_get": return endpointVolume;
     case "endpoint_volume_set": endpointVolume = args.level as number; return null;
+    case "dsd_test_play": return "C:/tmp/dop-test-dsd64.dsf";
+    case "dsd_test_stop": return null;
+    case "eq_get": return null;
     default: return null; // engine_send, engine_shutdown, plugin:* window/webview/dialog/http, ...
   }
 }, { shouldMockEvents: true });

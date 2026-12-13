@@ -14,6 +14,16 @@ Small finishing touches, parked on purpose. None of them blocks the engine work 
 | 7 | Bit-perfect indicator | Show the real output format and lock the volume at 0 dB (planned as part of the native engine, see the plan) |
 | 8 | Long test suite (run when there is time) | Phase gates use short tests (ADR-012, speed first). Run the long versions later with `tests\parity\run.ps1 -Long` (laptop on charger, sleep off, headphones plugged in, not listening): device-tap parity on **every** lossless file (30 s each, speakers + headphones), 1 h CPU-stress underrun run, **8 h overnight soak** (0 underruns, no memory growth), 30 min fuzzing per parser, 10-min clock-drift track. Details: `lyra-engine/DECISIONS.md` ADR-012 |
 
+## feat-ui-002 follow-ups (VU meters + per-device DSD, 2026-12-13)
+
+| # | Item | Notes |
+|---|---|---|
+| U1 | **Real-hardware DoP test verification** | The per-device Test DoP flow (lower volume → near-silent DSD64 with `force_dop` → Yes/No) is fully built and tested with mocked IPC, but a real pass needs a DoP-capable DAC plugged in and watched (the Walkman NW-A55). Verify on a device run: the DAC shows DSD during the test, "Yes" enables DoP, playback is bit-perfect DSD, and badge is green. |
+| U2 | **VU needles on real playback** | Needles are driven by the engine's read-only `Meter` event (peak/RMS per channel, ~20 Hz) and verified with injected levels + unit tests. Confirm on a device run that the needles track real music and rest correctly at pause/stop and for native/DoP DSD (metering is skipped for DoP, needles rest). |
+| U3 | **ASIO / native DSD delivery row** | Hidden on purpose (Hoai deferred ASIO). Unhide the third DSD radio and wire `OutputMode::Asio { native_dsd }` when ASIO lands. |
+| U4 | **Settings as a modal vs docked** | The DSD device settings live in the Settings **modal** (deck behind it). design-003 shows the deck beside the panel; the EQ screen is already docked two-column. If Hoai wants Settings docked too, lift it into the same two-column shell as the EQ. |
+| U5 | **Now-playing card format text** | The card's middle slot shows a short source format derived from the engine badge; once Phase B's richer format/signal-path data exists, show that instead. |
+
 ## P1+P2 reviewer follow-ups (non-blocking, 2026-11-26)
 
 `lyra-reviewer` PASSed the P1+P2 gate with no blocking findings. These hardening nits were

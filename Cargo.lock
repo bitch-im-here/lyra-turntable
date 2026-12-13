@@ -5425,6 +5425,7 @@ version = "1.0.1"
 dependencies = [
  "base64 0.22.1",
  "lyra-core",
+ "lyra-dsd",
  "lyra-engine",
  "lyra-library",
  "lyra-output",

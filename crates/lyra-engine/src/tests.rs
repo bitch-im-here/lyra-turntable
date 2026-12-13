@@ -2110,3 +2110,65 @@ fn set_eq_live_emits_format_changed() {
     wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
     join.join().unwrap();
 }
+
+// --- VU metering ----------------------------------------------------------
+
+/// Build an interleaved S16 stereo buffer where every left sample is `l` and every
+/// right sample is `r`, `frames` long.
+fn s16_stereo_const(l: i16, r: i16, frames: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(frames * 4);
+    for _ in 0..frames {
+        out.extend_from_slice(&l.to_le_bytes());
+        out.extend_from_slice(&r.to_le_bytes());
+    }
+    out
+}
+
+/// A full-scale constant per channel: peak and RMS both ≈ the channel's magnitude.
+/// Left at negative full scale (exactly 1.0), right at half scale (0.5).
+#[test]
+fn meter_full_scale_peak_and_rms() {
+    use crate::worker::meter_accumulate;
+    let spec = PcmSpec { rate: 48_000, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
+    let buf = s16_stereo_const(i16::MIN, -16_384, 200); // L = -1.0, R = -0.5
+    let mut peak = [0.0f32; 2];
+    let mut sumsq = [0.0f64; 2];
+    let frames = meter_accumulate(&buf, spec, &mut peak, &mut sumsq);
+    assert_eq!(frames, 200);
+    assert!((peak[0] - 1.0).abs() < 0.01, "L peak {} ~ 1.0", peak[0]);
+    assert!((peak[1] - 0.5).abs() < 0.01, "R peak {} ~ 0.5", peak[1]);
+    let rms = [(sumsq[0] / frames as f64).sqrt(), (sumsq[1] / frames as f64).sqrt()];
+    assert!((rms[0] - 1.0).abs() < 0.01, "L rms {} ~ 1.0", rms[0]);
+    assert!((rms[1] - 0.5).abs() < 0.01, "R rms {} ~ 0.5", rms[1]);
+}
+
+/// Silence meters to exactly zero peak and RMS on both channels.
+#[test]
+fn meter_silence_is_zero() {
+    use crate::worker::meter_accumulate;
+    let spec = PcmSpec { rate: 48_000, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
+    let buf = s16_stereo_const(0, 0, 128);
+    let mut peak = [0.0f32; 2];
+    let mut sumsq = [0.0f64; 2];
+    let frames = meter_accumulate(&buf, spec, &mut peak, &mut sumsq);
+    assert_eq!(frames, 128);
+    assert_eq!(peak, [0.0, 0.0]);
+    assert_eq!(sumsq, [0.0, 0.0]);
+}
+
+/// Mono fans its single channel into both meter lanes.
+#[test]
+fn meter_mono_duplicates_into_both_lanes() {
+    use crate::worker::meter_accumulate;
+    let spec = PcmSpec { rate: 44_100, channels: 1, bits_valid: 16, format: SampleFormat::S16 };
+    let mut buf = Vec::new();
+    for _ in 0..64 {
+        buf.extend_from_slice(&i16::MIN.to_le_bytes()); // -1.0
+    }
+    let mut peak = [0.0f32; 2];
+    let mut sumsq = [0.0f64; 2];
+    let frames = meter_accumulate(&buf, spec, &mut peak, &mut sumsq);
+    assert_eq!(frames, 64);
+    assert!((peak[0] - 1.0).abs() < 0.01 && (peak[1] - 1.0).abs() < 0.01, "mono → both lanes");
+    assert!((sumsq[0] - sumsq[1]).abs() < 1e-9, "both lanes equal for mono");
+}

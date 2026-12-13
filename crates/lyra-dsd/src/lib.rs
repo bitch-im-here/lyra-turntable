@@ -56,7 +56,7 @@ mod dsf;
 mod topcm;
 mod util;
 
-pub use convert::{dff_to_dsf, write_dsf};
+pub use convert::{dff_to_dsf, write_dsf, write_silent_dsf};
 pub use decoder::DsdDecoder;
 pub use dop::DopPacker;
 pub use topcm::{DsdToPcm, TargetRate};

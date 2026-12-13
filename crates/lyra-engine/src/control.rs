@@ -172,6 +172,7 @@ impl Control {
                     self.start_index(self.index);
                 }
             }
+            WorkerEvt::Meter { peak, rms } => self.emit(EngineEvent::Meter { peak, rms }),
             WorkerEvt::Error(err) => self.emit(EngineEvent::Error(err)),
         }
     }

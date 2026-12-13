@@ -156,6 +156,20 @@ pub enum EnginePayload {
         /// Cumulative underrun count.
         count: u64,
     },
+    /// Live stereo output level for the VU meters (feat-ui-002). Linear 0..1,
+    /// read non-destructively from the PCM going to the device, so the
+    /// bit-perfect path is untouched (ADR-004). Emitted ~20 Hz while playing
+    /// PCM/DSD→PCM; not emitted for DoP (the UI rests the needles).
+    Meter {
+        /// Left-channel peak this window, linear 0..=1.
+        peak_l: f32,
+        /// Right-channel peak this window, linear 0..=1.
+        peak_r: f32,
+        /// Left-channel RMS this window, linear 0..=1.
+        rms_l: f32,
+        /// Right-channel RMS this window, linear 0..=1.
+        rms_r: f32,
+    },
     /// A recoverable or fatal error occurred.
     Error {
         /// Human-readable message.
@@ -300,6 +314,9 @@ fn to_payload(ev: EngineEvent, shared: &Shared) -> EnginePayload {
         // The UI shows the honest, audible-glitch count (idle pause/stop silence does
         // not reach here — the engine fires this only when `counted` rises, ADR-017).
         EngineEvent::Underrun { counted, .. } => EnginePayload::Underrun { count: counted },
+        EngineEvent::Meter { peak, rms } => {
+            EnginePayload::Meter { peak_l: peak[0], peak_r: peak[1], rms_l: rms[0], rms_r: rms[1] }
+        }
         EngineEvent::Error(e) => EnginePayload::Error { message: e.to_string() },
     }
 }
@@ -333,6 +350,23 @@ fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig
 
     *state.0.lock().unwrap() = Some(EngineRuntime { handle: Some(handle), event_thread: Some(event_thread), shared });
     Ok(())
+}
+
+/// Start (or restart) the engine with an explicit [`EngineConfig`]. Used by the
+/// Test DoP flow (feat-ui-002) to bring the engine up with `force_dop` on the
+/// device under test, without going through persisted settings.
+pub(crate) fn start_config(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig) -> Result<(), String> {
+    start(app, state, config)
+}
+
+/// Send one [`EngineCommand`] to the running engine, if any. No-op when stopped.
+pub(crate) fn send_to_engine(state: &EngineState, cmd: EngineCommand) {
+    let guard = state.0.lock().unwrap();
+    if let Some(rt) = guard.as_ref() {
+        if let Some(h) = rt.handle.as_ref() {
+            h.send(cmd);
+        }
+    }
 }
 
 /// Shut the running engine down and join its event thread. No-op if not running.

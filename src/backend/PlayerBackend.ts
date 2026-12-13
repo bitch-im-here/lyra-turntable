@@ -44,7 +44,14 @@ export type PlayerBackend = {
   format?: string | null;    // e.g. "FLAC 24/96 → 24/96"
   bitPerfect?: boolean;
   underruns?: number;
+  // Live stereo output level for the VU meters (feat-ui-002). Linear 0..1,
+  // read non-destructively from the PCM going to the device (bit-perfect kept).
+  // Unset on the foobar backend; null between meter events (needles rest).
+  level?: MeterLevel | null;
 };
+
+// One VU metering sample: per-channel peak + RMS, linear 0..1 [L, R].
+export type MeterLevel = { peakL: number; peakR: number; rmsL: number; rmsR: number };
 
 // Backward-compat alias so older `import type { PlayerView }` keeps working.
 export type PlayerView = PlayerBackend;

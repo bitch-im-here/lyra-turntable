@@ -126,9 +126,10 @@ pub(crate) fn real_source(
     device: DeviceId,
     mode: OutputMode,
     force_dop: bool,
+    force_pcm: bool,
     eq_enabled: bool,
 ) -> SourceBox {
-    Box::new(RealSource { device, mode, force_dop, eq_enabled, caps: None })
+    Box::new(RealSource { device, mode, force_dop, force_pcm, eq_enabled, caps: None })
 }
 
 /// The real [`Source`]: `lyra_decode` for PCM, `lyra_dsd` for DSD, `lyra_library`
@@ -139,6 +140,10 @@ struct RealSource {
     /// Force DoP delivery for DSD even when the device does not advertise it
     /// (EngineConfig::force_dop, H-DoP). Default false.
     force_dop: bool,
+    /// Force the DSD→PCM path even when the device advertises DoP
+    /// (EngineConfig::force_pcm, the per-device "Convert to PCM" default). Default
+    /// false. Takes precedence over `force_dop` when both are set (the safe path).
+    force_pcm: bool,
     /// When `true` the EQ stage is active, so DSD is forced to the DSD→PCM path
     /// regardless of device caps (ADR-018). Updated live via [`Source::set_eq_enabled`].
     eq_enabled: bool,
@@ -297,7 +302,9 @@ impl RealSource {
     /// the decimated-PCM path (ADR-018) because DoP/native carry bit-exact DSD that
     /// an EQ cannot process.
     fn dsd_delivery(&self, caps: &lyra_core::DeviceCaps) -> DsdDelivery {
-        if self.eq_enabled {
+        // EQ or the per-device "Convert to PCM" setting force the decimated-PCM
+        // path; PCM wins over force_dop when both are somehow set (the safe path).
+        if self.eq_enabled || self.force_pcm {
             DsdDelivery::ToPcm
         } else {
             choose_dsd_delivery(caps, self.mode, self.force_dop)

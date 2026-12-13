@@ -9,3 +9,4 @@ src-tauri/target/
 .idea/
 Thumbs.db
 .DS_Store
+docs/design/impl/

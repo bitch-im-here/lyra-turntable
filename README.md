@@ -23,7 +23,9 @@
 - 💿 Album art is printed on the record label; the record spins at 33⅓ while playing and stops on pause
 - 🟢 A **bit-perfect badge** on the turntable shows the exact path, e.g. `FLAC 24/96 → 24/96 ✓`. The volume knob locks at 0 dB while bit-perfect, with a tooltip saying why
 - 🎛️ **Equalizer** (the **E Q** key on the deck): a 64-bit float graphic (10-band) and parametric EQ with presets, auto-headroom and AutoEQ import. EQ **off** stays bit-perfect (green badge, bytes untouched); EQ **on** turns the badge amber and says `Processed · EQ` — honest about every change. One click bypasses it back to bit-perfect
-- 📂 *Open with* for FLAC, WAV and DSD (`.dsf`/`.dff`), drag & drop, playlists, and a **File** menu modeled on foobar2000
+- 📟 **Stereo VU meters** above the deck, with live needles that follow the real playback level (metering only **reads** the samples, so the bit-perfect path is untouched). A **"Now playing"** card below the deck shows the title, a click-and-drag seek bar and **Up next**. Turn the meters off in **Settings → VU meters**
+- 🎚️ **Per-device DSD**: choose **Convert to PCM** (safe default) or **DoP** per output device. DoP only turns on after a safe **Test DoP** (lowers the volume, plays a near-silent DSD64 signal, asks you to confirm the DAC showed "DSD")
+- 📂 *Open with* for FLAC, WAV and DSD (`.dsf`/`.dff`), drag & drop, playlists (duplicate adds are de-duplicated), and a **File** menu modeled on foobar2000
 - 🪶 Frameless window you drag with the left mouse button, plus a ‹ › playlist drawer that slides away
 
 ---
@@ -102,7 +104,8 @@ Open **Settings** (the ⚙ button):
   - **Exclusive** (WASAPI exclusive): built into Windows, works with any DAC, bit-perfect.
   - **ASIO**: needs the manufacturer's ASIO driver. Usually more stable, and the only way to play **native DSD**.
   - **Shared**: goes through the Windows mixer (not bit-perfect) — only for troubleshooting.
-- **DSD routing**: **Auto** picks native DSD / DoP / PCM from what the device supports (see 3.4).
+- **DSD delivery** (per output device): **Convert to PCM** (the safe default, always plays) or
+  **DoP** (bit-perfect DSD to a DoP-capable DAC). DoP only turns on after a **Test DoP** — see 3.4.
 
 ### 3.2 Volume
 The volume knob controls the **device (endpoint) volume** through Windows. Windows applies
@@ -127,17 +130,22 @@ for faithful playback.
 exclusive or ASIO the DAC switches to each track's native sample rate; its display or
 indicator light should change accordingly, e.g. 44.1 → 96 → 192 kHz.
 
-**DSD (`.dsf`, `.dff` — uncompressed DSD):** Lyra picks the route automatically from the
-device:
+**DSD (`.dsf`, `.dff` — uncompressed DSD):** the delivery is chosen **per output device** in
+Settings, and remembered for that device:
 
-| Route | When it is used | Output |
-|---|---|---|
-| **Native DSD** | DAC has an ASIO driver with DSD support | ASIO, raw DSD |
-| **DSD (DoP)** | DAC supports DoP over WASAPI exclusive | WASAPI exclusive, 24-bit |
-| **DSD → PCM** | DAC has no DSD support | DSD converted to high-rate PCM |
+| Delivery | When to use it | Output | Badge |
+|---|---|---|---|
+| **Convert to PCM** (default) | Any DAC — always works | DSD decoded to high-rate PCM | `DSD64 → PCM 176.4 kHz` |
+| **DoP** | A DoP-capable DAC, after a passing **Test DoP** | WASAPI exclusive, bit-perfect DSD in 24-bit | `Native DSD · DSD64 via DoP ✓` |
 
-Check: while a DSD file plays, a DSD-capable DAC should show **DSD64**, **DSD128** and so
-on. On a DAC with no DSD support, Lyra converts to PCM and the badge says so.
+**Test DoP** protects your ears: Windows can't tell whether a DAC accepts DoP, and a DoP
+stream on a DAC that doesn't would play as loud noise. The test lowers the endpoint volume,
+plays a ~5 s near-silent DSD64 signal with DoP on the device, and asks you to confirm the DAC
+showed **DSD**. Lyra stays on PCM until you answer **Yes**; it re-asks after you change the DAC
+or its driver. (Native DSD over ASIO is deferred until ASIO ships, so that row is hidden.)
+
+Check: while a DSD file plays over DoP, the DAC should show **DSD64**, **DSD128** and so on.
+With **Convert to PCM**, Lyra decodes to PCM and the badge says so.
 
 ### 3.5 Quick checklist
 - [ ] Output mode = Exclusive or ASIO (not Shared)

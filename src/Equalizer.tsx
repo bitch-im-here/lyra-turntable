@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { S } from "./strings";
 import { Dropdown } from "./Dropdown";
 import {
@@ -51,6 +51,7 @@ export function Equalizer({
   onClose,
   nowPlaying,
   importDialog,
+  deck,
 }: {
   config: EqConfig;
   onChange: (next: EqConfig) => void;
@@ -58,6 +59,9 @@ export function Equalizer({
   nowPlaying?: string | null;
   // Injected so tests can stub the file dialog; returns the chosen file's text or null.
   importDialog?: () => Promise<string | null>;
+  // The shared left deck column (VU + deck + Now playing), shown beside the EQ
+  // panel so the EQ screen matches design-002 (deck on the left).
+  deck?: ReactNode;
 }) {
   const [abFlat, setAbFlat] = useState(false); // A/B: temporarily show flat (B)
   const [selFilter, setSelFilter] = useState(0);
@@ -189,6 +193,7 @@ export function Equalizer({
 
   return (
     <div className="eq-overlay" role="dialog" aria-modal="true" aria-label={S.eqTitle}>
+      {deck && <section className="deck eq-deck" aria-label="Turntable">{deck}</section>}
       <div className="eq-panel">
         <div className="eq-head">
           <div>

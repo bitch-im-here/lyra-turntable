@@ -173,10 +173,13 @@ export default function App() {
   const DESIGN_W = 1280, DESIGN_H_MAIN = 720, DESIGN_H_EQ = 900;
   const fitFor = (eq: boolean) =>
     Math.max(1, Math.min(window.innerWidth / DESIGN_W, window.innerHeight / (eq ? DESIGN_H_EQ : DESIGN_H_MAIN)));
+  // The logical width below which the layout switches to a clean single column (R13).
+  const NARROW_LOGICAL = 720;
   const [fit, setFit] = useState<number>(() => (typeof window === "undefined" ? 1 : fitFor(false)));
   const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? DESIGN_H_MAIN : window.innerHeight));
+  const [winW, setWinW] = useState<number>(() => (typeof window === "undefined" ? DESIGN_W : window.innerWidth));
   useEffect(() => {
-    const onResize = () => { setFit(fitFor(eqOpen)); setWinH(window.innerHeight); };
+    const onResize = () => { setFit(fitFor(eqOpen)); setWinH(window.innerHeight); setWinW(window.innerWidth); };
     onResize();
     addEventListener("resize", onResize);
     return () => removeEventListener("resize", onResize);
@@ -190,12 +193,18 @@ export default function App() {
     const applied = Math.round(zoom * fit * 1000) / 1000;
     document.documentElement.style.setProperty("--zoom", String(zoom));
     document.documentElement.style.setProperty("--ui-scale", String(applied));
-    // The app frame fills the window and is scaled by `applied`, so its LOGICAL height
-    // (the coordinate space the deck/VU are laid out in) is the window height / applied.
-    // The VU + deck scale to a fraction of this (styles.css), reliably at any size/zoom.
+    // The app frame fills the window and is scaled by `applied`, so its LOGICAL size (the
+    // coordinate space the layout runs in) is the window size / applied. The VU + deck scale
+    // to a fraction of `--frameh`; and when the LOGICAL width is narrow we switch to the
+    // single-column layout (R13) — a plain `@media (max-width)` can't see this because CSS
+    // `zoom` does not change the media viewport, so a high user zoom would otherwise squeeze
+    // the playlist card to a sliver with one-character-per-line text (controller review-7).
     document.documentElement.style.setProperty("--frameh", `${Math.round(winH / applied)}px`);
     if (root) (root.style as CSSStyleDeclaration & { zoom: string }).zoom = String(applied);
-  }, [zoom, fit, winH]);
+  }, [zoom, fit, winH, winW]);
+  // The single-column switch keys off the LOGICAL width (window / applied scale), computed
+  // reactively here so it is right at first paint and updates on resize/zoom.
+  const narrow = winW / Math.max(0.001, zoom * fit) < NARROW_LOGICAL;
   const zoomBy = useCallback((d: number) => setZoom((z) => clampZoom(z + d)), []);
   const zoomReset = useCallback(() => setZoom(1), []);
   useEffect(() => {
@@ -657,7 +666,7 @@ export default function App() {
     "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
 
   return (
-    <div className="appframe">
+    <div className={"appframe" + (narrow ? " narrow" : "")}>
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}

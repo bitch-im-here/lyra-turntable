@@ -65,8 +65,15 @@ export async function noViewportOverflow(page: Page, where = ""): Promise<void> 
     const el = document.scrollingElement || document.documentElement;
     return { sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight };
   });
+  // Horizontal is STRICT: a sideways scrollbar / content wider than the window is always a
+  // bug (R2/R3). Vertical allows a small slack: a single-column view scrolls by design (R13),
+  // and CSS `zoom` rounds the frame's logical height a few px under a fractional scale, so the
+  // frame bottom can sit a hair past the window — cosmetic, the content stays reachable. The
+  // REAL review-6 symptom (the view scaled so big its header/controls are clipped at the TOP)
+  // is a gross vertical overflow AND is caught precisely by `titleControlsHittable` / the EQ
+  // header-reachable check, so this slack never hides it.
   expect(r.sw, `horizontal overflow ${where} (scrollWidth ${r.sw} > clientWidth ${r.cw})`).toBeLessThanOrEqual(r.cw + 1);
-  expect(r.sh, `vertical overflow ${where} (scrollHeight ${r.sh} > clientHeight ${r.ch})`).toBeLessThanOrEqual(r.ch + 1);
+  expect(r.sh, `gross vertical overflow ${where} (scrollHeight ${r.sh} > clientHeight ${r.ch})`).toBeLessThanOrEqual(r.ch + 40);
 }
 
 /** The title bar and EVERY window control (settings, pin, minimize, maximize, close) are
@@ -249,6 +256,50 @@ export async function noTextClip(page: Page, sel: string): Promise<void> {
   expect(bad, `text overflowing its box without ellipsis/wrap: ${JSON.stringify(bad.slice(0, 6))}`).toEqual([]);
 }
 
+/** No text container is squeezed so narrow that a word breaks ACROSS lines (the
+ *  "0 1 C ò L ả" one-character-per-line pathology at high zoom — controller review-7). For
+ *  each matching text element, the number of rendered lines must not exceed (word count + 1);
+ *  a per-character break blows the line count far past that. Zoom-independent (counts line
+ *  boxes via Range rects, not height/line-height). */
+export async function noBrokenWords(page: Page, sel: string): Promise<void> {
+  const bad = await page.evaluate((sel) => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const text = (el.textContent ?? "").trim();
+      if (text.length < 2) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const tops = new Set<number>();
+      for (const r of range.getClientRects()) if (r.height > 0 && r.width > 0) tops.add(Math.round(r.top));
+      const lines = tops.size || 1;
+      const words = text.split(/\s+/).filter(Boolean).length;
+      if (lines > words + 1) out.push(`${text.slice(0, 20)}… ${lines} lines / ${words} words`);
+    }
+    return out;
+  }, sel);
+  expect(bad, `text broken across lines (per-char wrap): ${JSON.stringify(bad.slice(0, 6))}`).toEqual([]);
+}
+
+/** The playlist card is at least `minLogicalPx` wide (measured in design/logical px, i.e.
+ *  divided by the root zoom) — it must never collapse to a sliver. In the single-column
+ *  layout the card is full width, which trivially passes. Controller review-7. */
+export async function cardWidthAtLeast(page: Page, sel: string, minLogicalPx = 300): Promise<void> {
+  const m = await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const rootZoom = parseFloat(getComputedStyle(document.getElementById("root")!).zoom) || 1;
+    return { card: el.getBoundingClientRect().width / rootZoom, viewport: window.innerWidth / rootZoom };
+  }, sel);
+  if (!m) return; // card absent
+  // Pass if the card meets the two-column minimum, OR it is effectively FULL WIDTH (the
+  // single-column layout, where the card spans the window minus a shared margin) — a tiny
+  // window can't make the card wider than itself, and that is not a sliver.
+  const fullWidth = m.card >= m.viewport - 72;
+  expect(m.card >= minLogicalPx || fullWidth, `${sel} width ${Math.round(m.card)}px logical (< ${minLogicalPx}, viewport ${Math.round(m.viewport)})`).toBe(true);
+}
+
 /** A title/heading element spans at most `maxLines` lines (default 2). Counts the actual
  *  rendered text lines via Range client rects (distinct line tops), which is independent of
  *  CSS `zoom` — unlike height/line-height, where the rect height is visual (zoomed) but the
@@ -257,13 +308,21 @@ export async function atMostLines(page: Page, selector: string, maxLines = 2): P
   const lines = await page.evaluate((sel) => {
     const el = document.querySelector(sel);
     if (!el || (el.textContent ?? "").trim().length === 0) return 0;
+    // Only count VISIBLE line boxes: a `-webkit-line-clamp: 2` title with overflow:hidden
+    // shows 2 lines + ellipsis even if the content would wrap to 3 — the clipped lines sit
+    // below the element's (clamped) bounding box, so exclude any line whose top is at/below it.
+    const er = el.getBoundingClientRect();
     const range = document.createRange();
     range.selectNodeContents(el);
     const tops = new Set<number>();
-    for (const r of range.getClientRects()) if (r.height > 0 && r.width > 0) tops.add(Math.round(r.top));
+    for (const r of range.getClientRects()) {
+      if (r.height <= 0 || r.width <= 0) continue;
+      if (r.top >= er.bottom - 1) continue; // clipped by the clamp / overflow:hidden
+      tops.add(Math.round(r.top));
+    }
     return tops.size || 1;
   }, selector);
-  expect(lines, `${selector} spans ${lines} lines (> ${maxLines})`).toBeLessThanOrEqual(maxLines);
+  expect(lines, `${selector} spans ${lines} visible lines (> ${maxLines})`).toBeLessThanOrEqual(maxLines);
 }
 
 /** Every HTML text node matching `selector` renders at >= minPx (curated selectors

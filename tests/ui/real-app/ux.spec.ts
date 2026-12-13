@@ -12,7 +12,7 @@ import { launchRealApp, setWindowSize, findAppExe, type RealApp } from "./launch
 import {
   SIZE_MATRIX, ZOOM_MATRIX,
   noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
-  noViewportOverflow, titleControlsHittable, noWideColumnGap,
+  noViewportOverflow, titleControlsHittable, noWideColumnGap, noBrokenWords, cardWidthAtLeast,
 } from "./layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -151,20 +151,31 @@ test.describe("window-size matrix — layout never breaks", () => {
   }
 });
 
-test.describe("zoom matrix — type scales, layout holds", () => {
-  test("Ctrl +/- zoom across levels keeps the layout intact", async () => {
-    await setWindowSize(page, 1040, 724);
-    await resetZoom();
-    for (const z of ZOOM_MATRIX) {
+test.describe("zoom matrix — type scales, no sliver card / broken words (review-7)", () => {
+  // The exact regression review-7 caught: at a high user zoom the playlist card collapsed to
+  // a sliver and titles wrapped one character per line. Sweep zoom 0.8/1/1.25/1.5 at the
+  // default AND the min window and assert, at each: no per-character word breaks, the card
+  // keeps its minimum (or goes single-column), no gross overflow, titles ≤ 2 visible lines.
+  for (const sz of [{ w: 1040, h: 724 }, { w: 440, h: 600 }]) {
+    test(`Ctrl +/- zoom at ${sz.w}×${sz.h} keeps the layout intact`, async () => {
+      const ok = await setWindowSize(page, sz.w, sz.h);
+      test.skip(!ok, "could not resize the real window — covered by the browser matrix");
       await resetZoom();
-      const steps = Math.round((z - 1) / 0.1);
-      for (let i = 0; i < Math.abs(steps); i++) await page.keyboard.press(steps > 0 ? "Control+=" : "Control+-");
-      await page.waitForTimeout(150);
-      await noHorizontalScroll(page, `zoom ${z}`);
-      await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
-    }
-    await resetZoom();
-  });
+      for (const z of ZOOM_MATRIX) {
+        await resetZoom();
+        const steps = Math.round((z - 1) / 0.1);
+        for (let i = 0; i < Math.abs(steps); i++) await page.keyboard.press(steps > 0 ? "Control+=" : "Control+-");
+        await page.waitForTimeout(150);
+        const where = `${sz.w}×${sz.h} @ zoom ${z}`;
+        await noViewportOverflow(page, where);
+        await noBrokenWords(page, ".card .title, .card .artist, .list .t, .list .t em, .np-title, .np-sub, .plhead .dd-btn");
+        await cardWidthAtLeast(page, ".shell > .card", 300);
+        await atMostLines(page, ".card .title", 2);
+        if (sz.w === 1040) await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
+      }
+      await resetZoom();
+    });
+  }
 });
 
 test.describe("real interactions — like a normal user", () => {

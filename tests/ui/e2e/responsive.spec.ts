@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   SIZE_MATRIX,
   noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
-  noViewportOverflow, titleControlsHittable, noWideColumnGap, noPanelScroll,
+  noViewportOverflow, titleControlsHittable, noWideColumnGap, noPanelScroll, noBrokenWords, cardWidthAtLeast,
 } from "../real-app/layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -197,24 +197,35 @@ test.describe("bundled Vietnamese fonts (bug Round 1 #3)", () => {
   });
 });
 
-test.describe("zoom matrix — type scales, no horizontal scroll", () => {
-  test("Ctrl +/- zoom at the default size", async ({ page }) => {
-    await page.setViewportSize({ width: 1040, height: 724 });
-    await load(page);
-    // The app's Ctrl zoom steps in 0.1 increments; sweep reachable levels (the
-    // 125/150% Windows display-scaling levels are an OS concern, swept visually by
-    // the real-app suite).
-    for (const z of [0.8, 1.0, 1.3, 1.6]) {
-      await page.keyboard.press("Control+0"); // reset to 1.0, then step to z
-      const steps = Math.round((z - 1) / 0.1);
-      for (let i = 0; i < Math.abs(steps); i++) await page.keyboard.press(steps > 0 ? "Control+=" : "Control+-");
-      await page.waitForTimeout(100);
-      const applied = await page.evaluate(() => parseFloat(document.documentElement.style.getPropertyValue("--zoom") || "1"));
-      expect(applied, `zoom ${z} applied`).toBeCloseTo(z, 2);
-      await noHorizontalScroll(page, `zoom ${z}`);
-      await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
-    }
-  });
+test.describe("zoom × size matrix — no broken words / sliver card at any zoom (review-7)", () => {
+  // The exact regression review-7 caught: at a high USER zoom the playlist card collapsed to
+  // a sliver and track titles wrapped one character per line. The user zoom (Ctrl+/-) composes
+  // with the auto-fit scale, so sweep representative sizes × zoom 0.8/1/1.25/1.5 and assert, at
+  // each: no per-character word breaks, the card keeps its minimum (or goes single-column), no
+  // element overflows the viewport, titles ≤ 2 lines.
+  for (const size of [
+    { name: "default", width: 1040, height: 764 },
+    { name: "wide", width: 1520, height: 1080 },
+    { name: "min", width: 440, height: 600 },
+  ]) {
+    test(`zoom sweep @ ${size.name} (${size.width}×${size.height})`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await load(page);
+      for (const z of [0.8, 1.0, 1.25, 1.5]) {
+        await page.keyboard.press("Control+0"); // reset to 1.0, then step to z
+        const steps = Math.round((z - 1) / 0.1);
+        for (let i = 0; i < Math.abs(steps); i++) await page.keyboard.press(steps > 0 ? "Control+=" : "Control+-");
+        await page.waitForTimeout(100);
+        const where = `${size.name} @ zoom ${z}`;
+        await noViewportOverflow(page, where);
+        await noBrokenWords(page, ".card .title, .card .artist, .list .t, .list .t em, .np-title, .np-sub, .plhead .dd-btn, .eq-np");
+        await cardWidthAtLeast(page, ".shell > .card", 300);
+        await atMostLines(page, ".card .title", 2);
+        if (size.name === "default") await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
+      }
+      await page.keyboard.press("Control+0");
+    });
+  }
 });
 
 test.describe("device-missing message (bug #5) — no raw endpoint id", () => {

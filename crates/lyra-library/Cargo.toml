@@ -10,6 +10,9 @@ lofty = "0.25.5"
 lyra-core = { path = "../lyra-core" }
 lyra-decode = { path = "../lyra-decode" }
 lyra-dsd = { path = "../lyra-dsd" }
+# ReplayGain scan reuses the analyzer's EBU R128 loudness (ADR-021). No cycle:
+# lyra-analysis does not depend on lyra-library.
+lyra-analysis = { path = "../lyra-analysis" }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde_json = "1"
 # Optional folder watcher (P6.4). Gated behind the `watch` feature so the default

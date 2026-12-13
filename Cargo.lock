@@ -2645,6 +2645,7 @@ name = "lyra-library"
 version = "0.1.0"
 dependencies = [
  "lofty",
+ "lyra-analysis",
  "lyra-core",
  "lyra-decode",
  "lyra-dsd",

@@ -155,3 +155,10 @@ for the same observation so the orchestrator can relay it.
 
 ## Open: release the audio device on Stop (ADR-017 §next, UX decision)
 - [ ] **Release the WASAPI exclusive device on Stop / end-of-queue** (like foobar2000), so other apps regain the endpoint and the idle stream stops clocking silence entirely (raw idle underruns -> 0, not just suppressed). Deferred from the 1.0.2 underrun fix because it needs a UX call on the re-open cost (~70-130 ms open + possible DAC relock click on the next play); mask with a short silence pre-roll (Roon uses ~500 ms). Keep the device open on **pause** (seamless resume), which the active-flag fix already stops counting. [lyra-engine, lyra-output, lyra-app]
+## Decision 2026-12-13: ASIO deferred (Hoai)
+- [ ] **Real ASIO backend** - deferred. hw-001 proved that forced **DoP over WASAPI exclusive** gives native
+  DSD64 on the Sony NW-A55 (Sony driver 8.0.5.3526; screen showed "USB DAC - DSD 2.8 MHz"), so ASIO is not
+  needed for native DSD on that DAC. ASIO would add raw native DSD and higher DSD rates; effort ~2-4 days,
+  needs LLVM/libclang and the Steinberg ASIO SDK (licence). Plan: `docs/benchmarks/2026-12-13-hardware.md` Part 4.
+- [ ] **Per-device DSD delivery setting** (Convert to PCM / DoP / ASIO later) with a safe "Test DoP" flow -
+  design `design-003` waiting for approval; needed because Windows cannot detect DoP support.

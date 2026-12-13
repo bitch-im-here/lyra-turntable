@@ -570,7 +570,7 @@ export default function App() {
             onClick={async () => { await win?.setAlwaysOnTop(!pinned); setPinned(!pinned); }}>⊤</button>
           <button className="wb" title="Minimize" aria-label="Minimize" onClick={() => win?.minimize()}>–</button>
           <button className="wb" title={maximized ? "Restore" : "Maximize"} aria-label={maximized ? "Restore" : "Maximize"} aria-pressed={maximized} onClick={toggleMaximize}>{maximized ? "❐" : "▢"}</button>
-          <button className="wb close" title="Close" aria-label="Close" onClick={() => win?.close()}>×</button>
+          <button className="wb close" title="Close window" aria-label="Close window" onClick={() => win?.close()}>×</button>
         </div>
       </header>
       <div className={"shell " + (showList ? "open" : "closed")} onClick={() => setMenu(false)}>

@@ -75,15 +75,26 @@ test("manually-added tracks persist to disk and survive an app restart", async (
   expect(afterRestart, "item count after a fresh restart (same config dir)").toBe(paths.length);
 });
 
-/** Read the largest playlist item count the running app reports. */
+/** Read the largest playlist item count the running app reports. The scratch-clear on
+ *  a fresh start is async (a startup effect reads default_touched then clears), so read
+ *  AFTER the count has settled — poll until two reads 600 ms apart agree — otherwise we
+ *  can read the persisted rows before the clear runs (flaky under full-suite load). */
 async function maxItemCount(app: RealApp): Promise<number> {
   await app.page.waitForSelector(".plhead .dd-btn", { timeout: 15_000 }).catch(() => {});
-  return app.page.evaluate(async () => {
+  const read = () => app.page.evaluate(async () => {
     const inv = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__?.invoke;
     if (!inv) return -1;
     const lists = (await inv("playlists_list")) as Array<{ itemCount: number }>;
     return lists.reduce((m, l) => Math.max(m, l.itemCount), 0);
   });
+  let prev = await read();
+  for (let i = 0; i < 12; i++) {
+    await app.page.waitForTimeout(600);
+    const cur = await read();
+    if (cur === prev) return cur; // settled
+    prev = cur;
+  }
+  return prev;
 }
 
 test("a transient (untouched) Default Playlist is still cleared on the next start", async () => {

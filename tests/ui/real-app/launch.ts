@@ -179,7 +179,27 @@ export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSe
 
   const close = async () => {
     try { await browser!.close(); } catch { /* ignore */ }
-    try { proc.kill(); } catch { /* ignore */ }
+    // FULLY tear down the app before returning. The app is single-instance, so a
+    // restart test (persistence) that launches the next instance on the same config
+    // dir before this one is gone would forward-and-attach to the OLD instance — the
+    // "fresh start" never happens and the test reads stale state (flaky). A bare
+    // proc.kill() kills only turntable.exe, not its WebView2 child tree, and a lingering
+    // child can keep the --remote-debugging-port alive so the next instance's CDP attaches
+    // to the old window. On Windows kill the whole PROCESS TREE and wait for exit.
+    await new Promise<void>((resolve) => {
+      if (proc.exitCode !== null || proc.signalCode !== null) return resolve();
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      proc.once("exit", finish);
+      try {
+        if (process.platform === "win32" && proc.pid) {
+          execFileSync("taskkill", ["/T", "/F", "/PID", String(proc.pid)], { stdio: "ignore" });
+        } else {
+          proc.kill();
+        }
+      } catch { /* already gone / race with exit event */ }
+      setTimeout(finish, 8000); // fallback: never hang the suite
+    });
     try { vite?.kill(); } catch { /* ignore */ }
   };
   return { browser, page, proc, vite, appData, configDir, close };

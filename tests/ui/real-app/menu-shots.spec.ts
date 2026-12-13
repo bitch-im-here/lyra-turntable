@@ -63,8 +63,10 @@ test("capture the menu-001 screens with real data", async () => {
   await inv(page, "playlists_add", { id: def.id, paths: files });
   await page.waitForTimeout(400);
   // Mark the Default playlist "touched" so the startup pass does not clear our added
-  // files on reload; then reload to let the UI pick them up.
-  await page.evaluate(() => localStorage.setItem("tt.defaultTouched", "1"));
+  // files on reload. fix/ux-001 R5 moved this flag from localStorage to settings.json
+  // via the `default_touched_set` command — use that (the old localStorage flag is now
+  // ignored, so without this the seeded files are cleared and nothing plays).
+  await inv(page, "default_touched_set", { touched: true });
   await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
   await page.waitForTimeout(1200);
   // play the first row
@@ -100,23 +102,28 @@ test("capture the menu-001 screens with real data", async () => {
   // restore A2
   await setChart(page, "Average spectrum");
 
-  // Library — scan the corpus files, then B1 + B3. Drive the Rust scan directly and
-  // let the open Library panel's hook accumulate the progress ticks.
+  // Start (or wait for) a library scan of the corpus. The open Library panel may
+  // auto-scan on mount, so a second explicit start races with "a scan is already in
+  // progress" — start only when idle, and tolerate the race either way.
+  const scanLibrary = async () => {
+    const scanning = async () => (await inv(page, "quality_scanning", {})) === true;
+    if (!(await scanning())) await inv(page, "quality_scan_library", { roots: files }).catch(() => {});
+    await expect.poll(scanning, { timeout: 180_000, intervals: [1500] }).toBe(false);
+  };
+
+  // Library — B1 donut + B3 worst-first.
   await page.getByRole("button", { name: /Library/ }).click();
   await expect(page.getByRole("region", { name: "Library quality" })).toBeVisible();
-  await inv(page, "quality_scan_library", { roots: files });
-  // The open panel's hook accumulates progress ticks; wait for the donut to carry
-  // real data, then let it finish (or most of it) before the shot.
+  await scanLibrary();
   await expect(page.locator(".q-donut")).toBeVisible({ timeout: 120_000 });
-  await expect.poll(async () => await inv(page, "quality_scanning", {}), { timeout: 150_000, intervals: [2000] }).toBe(false).catch(() => {});
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${SHOTS}/04-library-b1.png` });
 
-  // Library B2 scatter. Switching chart style re-mounts the panel (fresh scan
-  // state), so re-run the scan — the cache makes it near-instant — to repopulate.
+  // Library B2 scatter. Switching chart style re-mounts the panel (fresh scan state);
+  // the cache makes a re-scan near-instant (scanLibrary tolerates the auto-scan race).
   await setChart(page, "Declared-vs-real scatter");
   await page.getByRole("button", { name: /Library/ }).click();
-  await inv(page, "quality_scan_library", { roots: files });
+  await scanLibrary();
   await expect(page.locator(".q-scatter")).toBeVisible({ timeout: 60_000 });
   await page.waitForTimeout(3500); // lazily fetches per-file detail (cached)
   await page.screenshot({ path: `${SHOTS}/04b-library-b2.png` });

@@ -105,6 +105,24 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "dsd_test_play": return "C:/tmp/dop-test-dsd64.dsf";
     case "dsd_test_stop": return null;
     case "eq_get": return null;
+    // Audio-quality analyzer (menu-001). A deterministic fake Analysis so the Quality
+    // panel renders its ruler + chart + verdict + metrics for the layout matrix.
+    case "quality_scanning": return false;
+    case "quality_cancel": return null;
+    case "quality_scan_library": return 0;
+    case "quality_analyze_track":
+      return {
+        path: args.path, fileSize: 1000, mtime: 0, codec: "flac", containerExt: "flac",
+        sampleRate: 96000, channels: 2, declaredBits: 24, effectiveBits: 16,
+        durationSeconds: 254, analyzedSeconds: 30, fullTrack: false,
+        spectrogram: { timesSec: [0, 1, 2], freqsHz: [100, 1000, 10000], db: [[-10, -20, -80], [-12, -22, -82], [-11, -21, -81]], dbMin: -90, dbMax: 0 },
+        avgSpectrum: { freqsHz: [100, 1000, 10000, 22050], db: [-10, -20, -40, -75] },
+        cutoffHz: 22050, cutoffConfidence: 0.9, nyquistHz: 48000, rolloffDbPerKhz: -40,
+        lossy: { detected: false, shelfHz: null, kind: null, score: 0 },
+        dr: 12.3, integratedLufs: -14.2, truePeakDbtp: -1.1, samplePeakDbfs: -1.5, clippedSamples: 0,
+        verdict: "upsampled", verdictConfidence: 0.88, reason: "Content ends near 22 kHz but the file is declared 96 kHz — upsampled.",
+        analysisMs: 42,
+      };
     default: return null; // engine_send, engine_shutdown, plugin:* window/webview/dialog/http, ...
   }
 }, { shouldMockEvents: true });

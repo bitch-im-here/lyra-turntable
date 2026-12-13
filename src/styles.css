@@ -1,22 +1,38 @@
 /* Transparent frameless window: only the turntable and the index card are visible. */
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
 html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+
+/* R12: one opaque, rounded app frame around the WHOLE app (title bar + content), with a
+   visible border/shadow on all four edges, so the app never looks "cut off" or like
+   floating parts on the desktop. The transparent window shows the rounded corners. */
+.appframe { height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
+/* R19: ONE fixed title bar at the top — File menu (left), status, window controls
+   (top-right) — at every size/layout; the whole bar is the window drag region. */
+.titlebar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 12px;
+  background: linear-gradient(#f3ead9, #e8ddc7); border-bottom: 1px solid #cdbfa6; border-radius: 11px 11px 0 0; cursor: grab; position: relative; z-index: 30; }
+.titlebar .status { flex: 1; min-width: 0; }
+.titlebar .winbtns { margin-left: auto; }
 body { font-family: "Newsreader", Georgia, serif; color: #2a2622; -webkit-user-select: none; user-select: none; }
 button { font: inherit; border: 0; background: none; cursor: pointer; color: inherit; }
 
-.shell { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 10px 14px 14px 6px; align-items: center; }
+.shell { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 10px 14px 14px 6px; align-items: center; }
 /* Left deck column (feat-ui-002): VU meters + deck + Now playing, stacked. */
 /* `safe center`: centre the left column when it fits, but TOP-align it if it is taller
    than the space (so the VU meters are never cropped at the top when the window shrinks
    — Round 2 bug #3); the deck items also scale down with the window height (above). */
-.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 6px 10px; overflow: hidden; }
+.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 6px 10px; overflow: hidden; container-type: size; }
 /* Explicit aspect-ratio so the SVG does not collapse to 0 height as a flex item.
    The max-width grows on large windows (so the deck column is not a sea of empty
    space when maximized) but never below the approved default size. The max-height
    (vh) makes the whole left column SCALE DOWN to fit a short window instead of being
    cropped at the top (keeps aspect — height caps width via aspect-ratio). */
-.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); max-height: 46vh; aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
-.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); max-height: 16vh; aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
+/* max-height in `cqh` (query units of the `.deck` section, which already excludes the
+   title bar) scales the deck/VU down to fit a short window WITHOUT shrinking them at
+   the default size — unlike `vh`, which the title bar would have thrown off. */
+.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); max-height: 50cqh; aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
+.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); max-height: 18cqh; aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
 
 /* Now playing card (approved design-left-column.md geometry) */
 .np-card { width: 100%; max-width: min(580px, max(480px, 44vw)); flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
@@ -171,12 +187,21 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    left column (VU + deck + card) fits without clipping the card bottom (Round 2 bug #3). */
 @media (max-height: 640px) { .np-next { display: none; } .np-card { padding: 9px 16px; } .np-bar { margin-top: 8px; } }
 
-/* Narrow + open: stack the card below the deck instead of overlapping or clipping.
-   The whole shell scrolls vertically; it never scrolls sideways. */
+/* R13: narrow single-column — one shared margin, one column width, aligned edges,
+   consistent gaps, no drawer, ONE scroll container (the shell). The deck and the card
+   are full-width siblings with the same horizontal padding, so nothing is misaligned
+   or overlapping. Applies whether "open" or "closed" (the card always shows here). */
 @media (max-width: 720px) {
-  .shell.open { grid-template-columns: minmax(0, 1fr) 24px 0; grid-auto-rows: min-content; align-content: start; overflow-y: auto; }
-  .shell.open > .card { grid-column: 1 / -1; align-self: start; width: 100%; height: auto; max-height: none; margin-top: 8px; }
-  .shell.open > .card.compact { height: auto; }
+  .shell { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; overflow-x: hidden; align-items: stretch; }
+  .shell > .deck { height: auto; width: 100%; padding: 0; overflow: visible; justify-content: flex-start; container-type: normal; }
+  .shell > .deck .deck-svg, .shell > .deck .vu-panel { max-height: none; } /* width-capped; the shell scrolls */
+  .shell > .drawer { display: none; }
+  .shell > .card { width: 100%; height: auto; max-height: none; align-self: stretch; position: static;
+    transform: none !important; opacity: 1 !important; visibility: visible !important; transition: none; }
+  /* The deck's own "Now playing" card duplicates the playlist panel's header in the
+     single column, so hide it here (the deck keeps VU + turntable). */
+  .shell > .deck .np-card { display: none; }
+  .shell > .deck { gap: 8px; }
 }
 
 /* Window resize grips for the frameless window (bug: cannot resize). Transparent,

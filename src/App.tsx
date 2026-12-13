@@ -536,10 +536,44 @@ export default function App() {
   const frac = p.duration ? p.position / p.duration : 0;
 
   return (
-    <div className={"shell " + (showList ? "open" : "closed")} onClick={() => setMenu(false)}>
+    <div className="appframe">
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}
+      {/* One fixed app title bar (R19): File menu left, status centre, window controls
+          top-right — stays at the top at every size, never moves with the panel. The
+          whole bar is the window drag region. */}
+      <header className="titlebar" data-tauri-drag-region onClick={() => setMenu(false)}>
+        <div className="menuwrap" onClick={(e) => e.stopPropagation()}>
+          <button className={"filebtn " + (menu ? "on" : "")} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>File ▾</button>
+          {menu && (
+            <ul className="menu" role="menu">
+              {items.map((it, i) =>
+                it ? (
+                  <li key={i} role="none">
+                    <button role="menuitem" onClick={() => { setMenu(false); void it.run(); }}>
+                      <span>{it.label}</span>
+                      {it.key && <kbd>{it.key}</kbd>}
+                    </button>
+                  </li>
+                ) : (
+                  <li key={i} className="sep" role="separator" />
+                ),
+              )}
+            </ul>
+          )}
+        </div>
+        <span className={"status " + (p.connected ? "ok" : "")} title={p.status}>{p.connected ? (backend === "native" ? "Lyra" : "foobar2000") : "waiting…"}</span>
+        <div className="winbtns">
+          <button className="wb" title={S.settingsBtn} aria-label={S.settingsBtn} onClick={() => setSettingsOpen(true)}>⚙</button>
+          <button className={"wb " + (pinned ? "on" : "")} title={pinned ? "Unpin" : "Always on top"} aria-pressed={pinned}
+            onClick={async () => { await win?.setAlwaysOnTop(!pinned); setPinned(!pinned); }}>⊤</button>
+          <button className="wb" title="Minimize" aria-label="Minimize" onClick={() => win?.minimize()}>–</button>
+          <button className="wb" title={maximized ? "Restore" : "Maximize"} aria-label={maximized ? "Restore" : "Maximize"} aria-pressed={maximized} onClick={toggleMaximize}>{maximized ? "❐" : "▢"}</button>
+          <button className="wb close" title="Close" aria-label="Close" onClick={() => win?.close()}>×</button>
+        </div>
+      </header>
+      <div className={"shell " + (showList ? "open" : "closed")} onClick={() => setMenu(false)}>
       <section className="deck" aria-label="Turntable">
         <DeckColumn p={p} eqOn={eq.enabled} onEq={() => setEqOpen(true)} vuOn={vuMeters} />
       </section>
@@ -550,37 +584,6 @@ export default function App() {
       </button>
 
       <aside id="sidebar" className="card" aria-label="Playlist">
-        <div className="bar" data-tauri-drag-region>
-          <div className="menuwrap" onClick={(e) => e.stopPropagation()}>
-            <button className={"filebtn " + (menu ? "on" : "")} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>File ▾</button>
-            {menu && (
-              <ul className="menu" role="menu">
-                {items.map((it, i) =>
-                  it ? (
-                    <li key={i} role="none">
-                      <button role="menuitem" onClick={() => { setMenu(false); void it.run(); }}>
-                        <span>{it.label}</span>
-                        {it.key && <kbd>{it.key}</kbd>}
-                      </button>
-                    </li>
-                  ) : (
-                    <li key={i} className="sep" role="separator" />
-                  ),
-                )}
-              </ul>
-            )}
-          </div>
-          <span className={"status " + (p.connected ? "ok" : "")} data-tauri-drag-region title={p.status}>{p.connected ? (backend === "native" ? "Lyra" : "foobar2000") : "waiting…"}</span>
-          <div className="winbtns">
-            <button className="wb" title={S.settingsBtn} aria-label={S.settingsBtn} onClick={() => setSettingsOpen(true)}>⚙</button>
-            <button className={"wb " + (pinned ? "on" : "")} title={pinned ? "Unpin" : "Always on top"} aria-pressed={pinned}
-              onClick={async () => { await win?.setAlwaysOnTop(!pinned); setPinned(!pinned); }}>⊤</button>
-            <button className="wb" title="Minimize" onClick={() => win?.minimize()}>–</button>
-            <button className="wb" title={maximized ? "Restore" : "Maximize"} aria-label={maximized ? "Restore" : "Maximize"} aria-pressed={maximized} onClick={toggleMaximize}>{maximized ? "❐" : "▢"}</button>
-            <button className="wb close" title="Close (also closes foobar2000 if the app started it)" onClick={() => win?.close()}>×</button>
-          </div>
-        </div>
-
         <p className="kicker">{p.state === "playing" ? "Now playing" : p.state === "paused" ? "Paused" : "Stopped"}</p>
         <h1 className="title">{p.track?.title || (p.connected ? "Nothing playing" : backend === "native" ? S.engineStarting : "Starting foobar2000…")}</h1>
         {p.track && (p.track.artist || p.track.album) && <p className="artist">{[p.track.artist, p.track.album].filter(Boolean).join(" — ")}</p>}
@@ -722,6 +725,7 @@ export default function App() {
           </form>
         </div>
       )}
+      </div>
     </div>
   );
 }

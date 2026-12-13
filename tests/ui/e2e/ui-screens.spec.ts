@@ -18,6 +18,7 @@ test.use({ viewport: { width: 1040, height: 724 } });
 type Emit = (p: unknown) => void;
 const emitter = (page: Page): Promise<Emit> =>
   Promise.resolve((p: unknown) => page.evaluate((pp) => (window as unknown as { __emitEngine: Emit }).__emitEngine(pp), p));
+const emit = (page: Page, p: unknown) => page.evaluate((pp) => (window as unknown as { __emitEngine: Emit }).__emitEngine(pp), p);
 
 async function load(page: Page) {
   await page.goto(URL, { waitUntil: "domcontentloaded" });
@@ -102,6 +103,9 @@ test.describe("feat-ui-002 screens", () => {
     await playWithLevel(page);
     await page.getByRole("button", { name: /open the equalizer/i }).click();
     await page.getByLabel(/enable eq/i).check({ force: true });
+    // The real engine re-emits the processed format on EQ enable; the mock does
+    // not, so emit it here to make the badge honestly amber (not stale green).
+    await emit(page, { kind: "format", sourceDesc: "24/96", deviceDesc: "24/96", bitPerfect: false, badge: "Processed · EQ (64-bit float)" });
     await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: "Close" }).click({ force: true });
     await expect(page.locator("text=OFF")).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS}/eq-badge-impl.png` });

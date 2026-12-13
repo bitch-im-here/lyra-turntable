@@ -48,7 +48,7 @@ test.describe("Equalizer screens (design-002)", () => {
   test("badge states page: deck badge turns amber with EQ on", async ({ page }) => {
     await openEq(page);
     await page.getByLabel(/enable eq/i).check({ force: true });
-    await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: "Close" }).click({ force: true });
+    await page.keyboard.press("Escape"); // close the EQ — no close button; window controls live in the fixed title bar (R19)
     // the deck EQ key now reads ON
     await expect(page.locator("text=OFF")).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS}/eq-deck-on-impl.png` });

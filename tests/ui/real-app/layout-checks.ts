@@ -24,6 +24,118 @@ export async function noHorizontalScroll(page: Page, where = ""): Promise<void> 
  *  must never push its content (or the title bar / window controls) off the top or side.
  *  The real bug (controller review-6): the scaled EQ view was taller than the window, so
  *  the page scrolled and clipped the "EQUALIZER" kicker + window controls at y=0. */
+/** Review-3 #1: no panel/region SCROLLS internally (its content fits its own box) —
+ *  the EQ used to scroll its header + Graphic/Parametric tabs out of view once it sat
+ *  below the 40px title bar. Pass the scroll containers to assert; a 1px tolerance
+ *  absorbs sub-pixel rounding. Note: a panel with a FIXED header + a separately
+ *  scrolling body (e.g. Settings' long form) keeps its header visible and should pass
+ *  its own `.*-body` out of this list on purpose. */
+export async function noPanelScroll(page: Page, sel: string, where = ""): Promise<void> {
+  const bad = await page.evaluate((sel) => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const e = el as HTMLElement;
+      const name = (e.className && typeof e.className === "string" ? e.className : e.tagName).toString().slice(0, 30);
+      if (e.scrollHeight > e.clientHeight + 1) out.push(`${name}: scrolls vertically (${e.scrollHeight} > ${e.clientHeight})`);
+      if (e.scrollWidth > e.clientWidth + 1) out.push(`${name}: scrolls horizontally (${e.scrollWidth} > ${e.clientWidth})`);
+    }
+    return out;
+  }, sel);
+  expect(bad, `panel/region scrolls ${where}: ${JSON.stringify(bad)}`).toEqual([]);
+}
+
+/** Review-3 #1: a panel's HEADER must stay visible (inside the viewport, not scrolled
+ *  off or clipped). For a panel with a fixed header + a scrolling body (Settings) this
+ *  passes; for the EQ it fails if the whole panel has scrolled the header out of view. */
+export async function headerVisible(page: Page, sel: string, where = ""): Promise<void> {
+  const bad = await page.evaluate((sel) => {
+    const el = document.querySelector(sel) as HTMLElement | null;
+    if (!el) return `header ${sel} not found`;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return `header ${sel} zero-size`;
+    if (r.top < -1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.right > window.innerWidth + 1)
+      return `header ${sel} outside viewport (top ${Math.round(r.top)}, bottom ${Math.round(r.bottom)}/${window.innerHeight})`;
+    return null;
+  }, sel);
+  expect(bad, `header not visible ${where}`).toBeNull();
+}
+
+/** Review-4 #1: NO element inside a column may extend past that column's box (when the
+ *  column does NOT scroll) or past the viewport — i.e. nothing is clipped. Pass the
+ *  column containers (e.g. `.shell > .deck`, `.eq-overlay .eq-deck`). A container that
+ *  scrolls is exempt (its content is reachable). 2px tolerance for sub-pixel rounding. */
+export async function noClip(page: Page, sel: string, where = ""): Promise<void> {
+  const bad = await page.evaluate((sel) => {
+    const out: string[] = [];
+    const W = window.innerWidth, H = window.innerHeight;
+    for (const c of document.querySelectorAll(sel)) {
+      const el = c as HTMLElement;
+      const cs = getComputedStyle(el);
+      const scrollsY = /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1;
+      const scrollsX = /(auto|scroll)/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
+      const cr = el.getBoundingClientRect();
+      const cname = (el.className && typeof el.className === "string" ? el.className : el.tagName).toString().slice(0, 20);
+      for (const d of el.querySelectorAll("*")) {
+        // Skip SVG internals: an <svg> clips to its own viewBox, so a <g>/<path> whose box
+        // extends past the SVG is intentional and already clipped — not an HTML overflow.
+        if (d instanceof SVGElement && d.tagName.toLowerCase() !== "svg") continue;
+        const dr = (d as HTMLElement).getBoundingClientRect();
+        if (dr.width < 4 || dr.height < 4) continue;
+        const ds = getComputedStyle(d as HTMLElement);
+        if (ds.visibility === "hidden" || ds.display === "none") continue;
+        const dn = ((d as HTMLElement).className && typeof (d as HTMLElement).className === "string" ? (d as HTMLElement).className : d.tagName).toString().slice(0, 20);
+        if (!scrollsY && (dr.bottom > cr.bottom + 2 || dr.top < cr.top - 2)) out.push(`${dn} clipped vertically by ${cname} (child ${Math.round(dr.top)}–${Math.round(dr.bottom)} vs ${Math.round(cr.top)}–${Math.round(cr.bottom)})`);
+        if (!scrollsX && (dr.right > cr.right + 2 || dr.left < cr.left - 2)) out.push(`${dn} clipped horizontally by ${cname}`);
+        if (dr.bottom > H + 2 || dr.top < -2 || dr.right > W + 2 || dr.left < -2) out.push(`${dn} past the viewport (${Math.round(dr.top)},${Math.round(dr.left)} .. ${Math.round(dr.bottom)},${Math.round(dr.right)} / ${W}×${H})`);
+      }
+    }
+    return [...new Set(out)];
+  }, sel);
+  expect(bad, `clipped elements ${where}: ${JSON.stringify(bad.slice(0, 6))}`).toEqual([]);
+}
+
+/** Review-4 #2: an open panel/overlay must be fully OPAQUE and the hidden view must not
+ *  show through or be hit-testable underneath it. `overlaySel` = the open panel (e.g.
+ *  `.eq-overlay`); `hiddenSel` = a view that must be invisible under it (e.g. `.shell`).
+ *  Checks: the hidden view's computed visibility is `hidden`; sampling a grid of points
+ *  inside the overlay, `elementFromPoint` never returns an element of the hidden view; and
+ *  the overlay's own background colour is alpha 1. */
+export async function noGhostUnderPanel(page: Page, overlaySel: string, hiddenSel: string, where = ""): Promise<void> {
+  const r = await page.evaluate(({ overlaySel, hiddenSel }) => {
+    const ov = document.querySelector(overlaySel) as HTMLElement | null;
+    const hidden = document.querySelector(hiddenSel) as HTMLElement | null;
+    if (!ov) return { err: `overlay ${overlaySel} not found` };
+    const out: string[] = [];
+    // (1) the hidden view is actually visibility:hidden (not merely covered).
+    if (hidden && getComputedStyle(hidden).visibility !== "hidden") out.push(`${hiddenSel} is not visibility:hidden under the panel`);
+    // (2) overlay background alpha must be 1 (opaque).
+    const bg = getComputedStyle(ov).backgroundColor;
+    const m = bg.match(/rgba?\(([^)]+)\)/);
+    if (m) { const parts = m[1].split(",").map((s) => parseFloat(s)); const a = parts.length >= 4 ? parts[3] : 1; if (a < 0.999) out.push(`overlay background alpha ${a} < 1 (${bg})`); }
+    // (3) no hidden-view element is the top element at any sampled point inside the overlay.
+    const b = ov.getBoundingClientRect();
+    for (let gx = 1; gx <= 6; gx++) for (let gy = 1; gy <= 6; gy++) {
+      const x = b.left + (b.width * gx) / 7, y = b.top + (b.height * gy) / 7;
+      const hit = document.elementFromPoint(x, y);
+      if (hidden && hit && (hidden === hit || hidden.contains(hit))) { out.push(`hidden view hit-testable at (${Math.round(x)},${Math.round(y)})`); }
+    }
+    return { out };
+  }, { overlaySel, hiddenSel });
+  if ("err" in r) throw new Error(r.err as string);
+  expect([...new Set((r as { out: string[] }).out)], `ghost/transparency under panel ${where}`).toEqual([]);
+}
+
+/** Review-4 #3: a set of controls (e.g. the EQ Graphic/Parametric tabs) must ALWAYS be
+ *  present and at a real size — never collapsed to a rule or hidden. */
+export async function controlsPresent(page: Page, sel: string, expectCount: number, minPx: number, where = ""): Promise<void> {
+  const r = await page.evaluate(({ sel, minPx }) => {
+    const els = [...document.querySelectorAll(sel)];
+    const sized = els.filter((e) => { const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return b.width >= minPx && b.height >= minPx && cs.visibility !== "hidden" && cs.display !== "none"; });
+    return { total: els.length, sized: sized.length };
+  }, { sel, minPx });
+  expect(r.sized, `${sel} present at ≥${minPx}px ${where} (found ${r.total}, sized ${r.sized})`).toBeGreaterThanOrEqual(expectCount);
+}
+
 export async function noViewportOverflow(page: Page, where = ""): Promise<void> {
   const r = await page.evaluate(() => {
     const el = document.scrollingElement || document.documentElement;

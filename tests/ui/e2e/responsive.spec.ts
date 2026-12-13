@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import {
   SIZE_MATRIX,
   noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
-  noViewportOverflow, titleControlsHittable, noWideColumnGap, noBrokenWords, cardWidthAtLeast,
+  noViewportOverflow, titleControlsHittable, noWideColumnGap, noPanelScroll, noBrokenWords, cardWidthAtLeast,
+  noClip, noGhostUnderPanel, controlsPresent,
 } from "../real-app/layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -121,6 +122,9 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       await noViewportOverflow(page, `main @ ${s.name}`);
       await titleControlsHittable(page, `main @ ${s.name}`);
       await noWideColumnGap(page, ".shell > .deck", ".shell > .card", 48);
+      // review-4 #1: no element in either column is clipped (the deck's overflow:hidden must
+      // never cut the Now-playing card's bottom; the card scrolls its list internally).
+      await noClip(page, ".shell > .deck", `main deck @ ${s.name}`);
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen in Hoai's real state: EQ ON, a preset with boost (so the processed +
@@ -134,18 +138,26 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       await page.waitForTimeout(150);
 
       await checkCommon(page, `EQ @ ${s.name}`);
-      // R21 (controller review-6): the scaled EQ view must FIT — the DOCUMENT never
-      // overflows/scrolls (the panel scrolls INTERNALLY on a tiny window, by design), and
-      // the EQUALIZER kicker + EQ window controls (⚙/pin/–/×) fit within the viewport at
-      // the panel's top (reachable, not clipped by the window/scaling at y=0). This is the
-      // exact breakage review-6 flagged (header + controls cut at the top when scaled up).
-      // The panel's internal scroll position staying pinned to the header is R19, which
-      // feat/menu-001 owns; here we verify the header is reachable (scroll to top first).
+      // R21 (review-6) + review-3 #1: the scaled EQ view must FIT below the 40px title bar.
+      // The DOCUMENT never overflows, AND — at every matrix size >= 1280×800 — the EQ panel
+      // itself must NOT scroll internally (review-3: its header + Graphic/Parametric tabs
+      // were scrolled out of view, scrollbar on the right, because the EQ now sits below the
+      // title bar and had less height than the R21 fit assumed). The EQ's window controls
+      // were removed (R19 — they live in the one title bar), so the kicker + title + tabs are
+      // the chrome that must stay visible at the panel top.
       await noViewportOverflow(page, `EQ @ ${s.name}`);
+      if (s.width >= 1280 && s.height >= 800) await noPanelScroll(page, ".eq-overlay > .eq-panel", `EQ @ ${s.name}`);
+      // review-4 #2: the EQ is fully opaque and the main view (shell) is hidden under it —
+      // no ghost of the deck/VU/transport shows or is hit-testable through the EQ.
+      await noGhostUnderPanel(page, ".eq-overlay", ".shell", `EQ @ ${s.name}`);
+      // review-4 #3: the Graphic/Parametric tabs are ALWAYS present at a real size (never a rule).
+      await controlsPresent(page, ".eq-tabs button", 2, 18, `EQ tabs @ ${s.name}`);
+      // review-4 #1: the EQ deck column never clips its content.
+      await noClip(page, ".eq-overlay .eq-deck", `EQ deck @ ${s.name}`);
       await page.evaluate(() => document.querySelector(".eq-panel")?.scrollTo(0, 0));
       const eqHeadIn = await page.evaluate(() => {
         const out: string[] = [];
-        for (const sel of [".eq-kicker", ".eq-h1", ".eq-win .wb"]) {
+        for (const sel of [".eq-kicker", ".eq-h1", ".eq-tabs"]) {
           for (const el of document.querySelectorAll(sel)) {
             const r = el.getBoundingClientRect();
             if (r.width < 1 || r.height < 1) continue;
@@ -155,12 +167,14 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
         }
         return out;
       });
-      expect(eqHeadIn, `EQ header/controls cut off ${s.name}`).toEqual([]);
+      expect(eqHeadIn, `EQ header/tabs cut off ${s.name}`).toEqual([]);
       await atMostLines(page, ".eq-np", 2);
       // Round 2 #1: the Graphic/Parametric tabs must not be overlapped by the chart card.
       await noOverlapBetween(page, ".eq-tabs", ".eq-curve");
-      // R8: the EQ left (deck) column must fill its height — no big empty band below it.
+      // R8 (review-2 #4): BOTH EQ columns must fill their height — the left (deck) column
+      // AND the right EQ panel; no big empty band below either.
       await noLargeEmptyBands(page, ".eq-overlay .eq-deck");
+      await noLargeEmptyBands(page, ".eq-overlay > .eq-panel");
       // Round 2 #2: status-strip chips never overflow; text never clipped without ellipsis.
       await noTextClip(page, ".eq-statusstrip .chip, .eq-statusstrip .eq-status-now, .np-title, .np-sub");
       // Round 1 #2 + Round 2 #1: tabs, controls, faders, chips, preset — all reachable
@@ -174,7 +188,7 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       });
       expect(presetClipped, "preset box clipped on the right").toBe(false);
       await page.screenshot({ path: `${SHOTS}/eq-${s.name}.png` });
-      await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: /close/i }).click({ force: true });
+      await page.keyboard.press("Escape"); // close the EQ — window controls live in the fixed title bar (R19)
     });
   }
 });
@@ -218,6 +232,9 @@ test.describe("zoom × size matrix — no broken words / sliver card at any zoom
         await noBrokenWords(page, ".card .title, .card .artist, .list .t, .list .t em, .np-title, .np-sub, .plhead .dd-btn, .eq-np");
         await cardWidthAtLeast(page, ".shell > .card", 300);
         await atMostLines(page, ".card .title", 2);
+        // review-4 #1: the left column must never clip — a high zoom shrinks the logical
+        // layout, so the deck + Now-playing card must fit (deck shrinks) or scroll, not clip.
+        await noClip(page, ".shell > .deck", `deck @ ${where}`);
         if (size.name === "default") await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
       }
       await page.keyboard.press("Control+0");

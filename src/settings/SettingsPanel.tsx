@@ -1,0 +1,337 @@
+// Settings as a right-side feature panel (menu-001, resolves BACKLOG U4): replaces
+// the old modal. Audio/engine settings are pending until Apply (R14) — an unsaved
+// badge shows when the draft differs from what's saved, Apply is disabled when
+// nothing changed, Apply persists via `settings_set` and confirms with a toast, and
+// Reset reverts the draft. Leaving with unsaved changes is guarded by App.
+//
+// Appearance (menu style + chart styles) is a separate, apply-instantly section
+// (design-005 "switching styles is instant"): it persists to localStorage and
+// previews live, so it is not part of the Apply batch.
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { S } from "../strings";
+import { Dropdown } from "../Dropdown";
+import { DsdDelivery, type DsdPref, defaultPref } from "../DsdDelivery";
+import type { Appearance, MenuStyle, TrackChart, LibChart } from "../appearance";
+
+type Backend = "foobar" | "native";
+type Mode = "exclusive" | "shared" | "asio";
+type DsdMode = "auto" | "dop" | "native" | "pcm";
+
+type AppSettings = {
+  backend: Backend;
+  deviceId: string;
+  deviceName: string;
+  mode: Mode;
+  dsdMode: DsdMode;
+  dsdDevices: Record<string, DsdPref>;
+  vuMeters: boolean;
+};
+
+type FormatDto = { rate: number; format: string; validBits: number };
+type DeviceDto = {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  exclusiveFormats: FormatDto[];
+  dopCapable: boolean;
+  nativeDsdRates: string[];
+};
+
+const inTauri = "__TAURI_INTERNALS__" in window;
+const KEY = "tt.settings";
+const DEFAULTS: AppSettings = { backend: "native", deviceId: "", deviceName: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true };
+
+function loadLocal(): AppSettings {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return { ...DEFAULTS, ...JSON.parse(raw) };
+  } catch {
+    /* storage unavailable */
+  }
+  return { ...DEFAULTS };
+}
+
+function maxRateKHz(d: DeviceDto): number | null {
+  if (!d.exclusiveFormats.length) return null;
+  return Math.max(...d.exclusiveFormats.map((f) => f.rate)) / 1000;
+}
+
+export function SettingsPanel({
+  onBackendChange,
+  onVuChange,
+  onOpenEq,
+  onToast,
+  onDirty,
+  appearance,
+  onAppearanceChange,
+}: {
+  onBackendChange?: (b: Backend) => void;
+  onVuChange?: (on: boolean) => void;
+  onOpenEq?: () => void;
+  onToast?: (msg: string) => void;
+  /** Report the unsaved-changes state up so App can guard navigation away. */
+  onDirty?: (dirty: boolean) => void;
+  appearance: Appearance;
+  onAppearanceChange: (patch: Partial<Appearance>) => void;
+}) {
+  const [saved, setSaved] = useState<AppSettings>(DEFAULTS);
+  const [draft, setDraft] = useState<AppSettings>(DEFAULTS);
+  const [devices, setDevices] = useState<DeviceDto[]>([]);
+
+  // Load current settings + devices on open into both saved and draft.
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (inTauri) {
+        try {
+          const cur = await invoke<AppSettings>("settings_get");
+          if (alive) {
+            const s = { ...DEFAULTS, ...cur };
+            setSaved(s);
+            setDraft(s);
+          }
+        } catch {
+          if (alive) {
+            const s = loadLocal();
+            setSaved(s);
+            setDraft(s);
+          }
+        }
+        try {
+          const ds = await invoke<DeviceDto[]>("devices");
+          if (alive) setDevices(ds);
+        } catch {
+          /* no engine / no audio */
+        }
+      } else {
+        const s = loadLocal();
+        setSaved(s);
+        setDraft(s);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(saved), [draft, saved]);
+  const lastDirty = useRef<boolean>(false);
+  useEffect(() => {
+    if (lastDirty.current !== dirty) {
+      lastDirty.current = dirty;
+      onDirty?.(dirty);
+    }
+  }, [dirty, onDirty]);
+  // Make sure App's guard is cleared when the panel unmounts.
+  useEffect(() => () => onDirty?.(false), [onDirty]);
+
+  // Pending edit: update the draft only.
+  const edit = (patch: Partial<AppSettings>) => setDraft((d) => ({ ...d, ...patch }));
+
+  const apply = () => {
+    setSaved(draft);
+    try {
+      localStorage.setItem(KEY, JSON.stringify(draft));
+    } catch {
+      /* storage unavailable */
+    }
+    if (inTauri) void invoke("settings_set", { settings: draft }).catch(() => {});
+    onBackendChange?.(draft.backend);
+    onVuChange?.(draft.vuMeters);
+    onToast?.(S.settingsApplied);
+  };
+  const reset = () => setDraft(saved);
+
+  const dev = devices.find((d) => d.id === draft.deviceId) ?? null;
+  const deviceName = dev ? dev.name : S.deviceSystemDefault;
+  const signature = dev ? `${dev.name}|${maxRateKHz(dev) ?? "?"}` : "default";
+  const pref: DsdPref = draft.dsdDevices[draft.deviceId] ?? defaultPref;
+  const savePref = (p: DsdPref) => edit({ dsdDevices: { ...draft.dsdDevices, [draft.deviceId]: p } });
+
+  return (
+    <section className="featpanel set-panel" aria-label={S.settingsTitle}>
+      <header className="featpanel-head set-head">
+        <div>
+          <p className="kicker">{S.settingsBtn}</p>
+          <h1 className="featpanel-title">{S.settingsTitle}</h1>
+        </div>
+        {dirty && <span className="set-unsaved" role="status">● {S.unsavedLabel}</span>}
+      </header>
+
+      <div className="set-body">
+        {/* ---- Appearance (applied instantly) ---- */}
+        <fieldset className="sfield set-appearance">
+          <legend>{S.appearanceLabel}</legend>
+          <p className="hint">{S.appearanceInstant}</p>
+          <Segmented<MenuStyle>
+            label={S.menuStyleLabel}
+            name="menu-style"
+            value={appearance.menu}
+            onChange={(v) => onAppearanceChange({ menu: v })}
+            options={[
+              { value: "m1", label: S.menuM1 },
+              { value: "m2", label: S.menuM2 },
+              { value: "m3", label: S.menuM3 },
+            ]}
+          />
+          <Segmented<TrackChart>
+            label={S.trackChartLabel}
+            name="track-chart"
+            value={appearance.trackChart}
+            onChange={(v) => onAppearanceChange({ trackChart: v })}
+            options={[
+              { value: "a2", label: S.chartA2 },
+              { value: "a1", label: S.chartA1 },
+              { value: "a3", label: S.chartA3 },
+            ]}
+          />
+          <Segmented<LibChart>
+            label={S.libChartLabel}
+            name="lib-chart"
+            value={appearance.libChart}
+            onChange={(v) => onAppearanceChange({ libChart: v })}
+            options={[
+              { value: "b1", label: S.chartB1 },
+              { value: "b3", label: S.chartB3 },
+              { value: "b2", label: S.chartB2 },
+            ]}
+          />
+        </fieldset>
+
+        {/* ---- Backend ---- */}
+        <fieldset className="sfield">
+          <legend>{S.backendLabel}</legend>
+          <div className="radios">
+            <label>
+              <input type="radio" name="backend" checked={draft.backend === "native"} onChange={() => edit({ backend: "native" })} />
+              <span>{S.backendNative}</span>
+            </label>
+          </div>
+          <p className="hint">{S.backendHint}</p>
+          <details className="advanced" open={draft.backend === "foobar"}>
+            <summary>{S.backendLegacyLabel}</summary>
+            <div className="radios">
+              <label>
+                <input type="radio" name="backend" checked={draft.backend === "foobar"} onChange={() => edit({ backend: "foobar" })} />
+                <span>{S.backendFoobar}</span>
+              </label>
+            </div>
+            <p className="hint">{S.backendLegacyHint}</p>
+          </details>
+        </fieldset>
+
+        {/* ---- Output device ---- */}
+        <fieldset className="sfield">
+          <legend><label htmlFor="set-device">{S.deviceLabel}</label></legend>
+          <Dropdown
+            id="set-device"
+            value={draft.deviceId}
+            onChange={(v) => edit({ deviceId: v, deviceName: v ? devices.find((d) => d.id === v)?.name ?? "" : "" })}
+            options={[
+              { value: "", label: S.deviceSystemDefault },
+              ...devices.map((d) => {
+                const khz = maxRateKHz(d);
+                const tag = d.isDefault ? ` ${S.deviceDefaultTag}` : "";
+                const rate = khz ? ` · ${S.maxRate} ${khz} kHz` : "";
+                return { value: d.id, label: d.name + tag + rate };
+              }),
+            ]}
+          />
+        </fieldset>
+
+        {/* ---- Output mode ---- */}
+        <fieldset className="sfield">
+          <legend><label htmlFor="set-mode">{S.modeLabel}</label></legend>
+          <Dropdown<Mode>
+            id="set-mode"
+            value={draft.mode}
+            onChange={(v) => edit({ mode: v })}
+            options={[
+              { value: "exclusive", label: S.modeExclusive },
+              { value: "shared", label: S.modeShared },
+              { value: "asio", label: S.modeAsio },
+            ]}
+          />
+          <p className="hint">{S.modeHint}</p>
+        </fieldset>
+
+        {/* ---- DSD delivery (design-003); Test DoP panel beside when wide ---- */}
+        <div className="set-dsd-wrap">
+          <DsdDelivery
+            deviceId={draft.deviceId}
+            deviceName={deviceName}
+            signature={signature}
+            pref={pref}
+            onSave={savePref}
+            onToast={onToast}
+          />
+        </div>
+
+        {/* ---- VU meters ---- */}
+        <fieldset className="sfield">
+          <legend>{S.vuMetersLabel}</legend>
+          <div className="radios">
+            <label>
+              <input type="checkbox" checked={draft.vuMeters} onChange={(e) => edit({ vuMeters: e.target.checked })} />
+              <span>{draft.vuMeters ? S.vuOn : S.vuOff}</span>
+            </label>
+          </div>
+          <p className="hint">{S.vuMetersHint}</p>
+        </fieldset>
+
+        {/* ---- Equalizer mirror ---- */}
+        {onOpenEq && (
+          <fieldset className="sfield">
+            <legend>{S.eqSettingsLabel}</legend>
+            <button type="button" className="eq-btn" onClick={onOpenEq}>{S.eqSettingsOpen}</button>
+          </fieldset>
+        )}
+      </div>
+
+      {/* ---- Apply bar (R14) ---- */}
+      <div className="set-applybar">
+        <span className="set-applybar-note">{dirty ? S.unsavedLabel : S.settingsAllSaved}</span>
+        <div className="set-applybar-btns">
+          <button type="button" className="ghost" onClick={reset} disabled={!dirty}>{S.resetBtn}</button>
+          <button type="button" className="primary" onClick={apply} disabled={!dirty}>{S.applyBtn}</button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// Small accessible segmented radio group used for the Appearance choices.
+function Segmented<T extends string>({
+  label,
+  name,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  name: string;
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: string }[];
+}) {
+  return (
+    <div className="set-seg" role="group" aria-label={label}>
+      <span className="set-seg-label">{label}</span>
+      <div className="set-seg-opts">
+        {options.map((o) => (
+          <label key={o.value} className={"set-seg-opt" + (value === o.value ? " on" : "")}>
+            <input
+              type="radio"
+              name={name}
+              checked={value === o.value}
+              onChange={() => onChange(o.value)}
+            />
+            <span>{o.label}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}

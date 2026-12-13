@@ -148,6 +148,36 @@ const vi = {
   dsdBadgePcm: "DSD64 → PCM 176.4 kHz",
   dsdNoDevice: "Chọn một thiết bị ra cụ thể để đặt cách truyền DSD.",
   dsdFellBackToPcm: "DoP mở không được trên thiết bị này — đã quay lại PCM.",
+
+  // Feature menu + Settings panel Apply flow (menu-001, R14).
+  featuresLabel: "Tính năng",
+  comingSoonTitle: "Sắp có",
+  comingSoonBody: "Tính năng này đang được xây dựng ở phần máy (feat-engine-002). Nó sẽ xuất hiện ở đây khi sẵn sàng.",
+  applyBtn: "Áp dụng",
+  resetBtn: "Hoàn tác",
+  unsavedLabel: "Có thay đổi chưa lưu",
+  settingsAllSaved: "Đã lưu mọi thay đổi",
+  settingsApplied: "Đã áp dụng cài đặt",
+  discardTitle: "Bỏ thay đổi chưa lưu?",
+  discardBody: "Bạn có thay đổi cài đặt chưa áp dụng. Bỏ chúng?",
+  discardConfirm: "Bỏ thay đổi",
+  discardCancel: "Ở lại",
+
+  // Appearance (applied instantly).
+  appearanceLabel: "Giao diện",
+  appearanceInstant: "Áp dụng ngay — không cần khởi động lại.",
+  menuStyleLabel: "Kiểu menu",
+  menuM1: "Thanh biểu tượng trên đầu",
+  menuM2: "Thanh dưới",
+  menuM3: "Thanh cạnh bên",
+  trackChartLabel: "Biểu đồ mỗi bài",
+  chartA1: "Phổ thời gian (spectrogram)",
+  chartA2: "Đường phổ trung bình",
+  chartA3: "Thước tần số + bit",
+  libChartLabel: "Biểu đồ thư viện",
+  chartB1: "Vòng kết luận",
+  chartB2: "Phân tán khai báo–thực",
+  chartB3: "Danh sách tệ nhất trước",
 };
 
 const en: typeof vi = {
@@ -273,6 +303,34 @@ const en: typeof vi = {
   dsdBadgePcm: "DSD64 → PCM 176.4 kHz",
   dsdNoDevice: "Pick a specific output device to set its DSD delivery.",
   dsdFellBackToPcm: "DoP could not open on this device — fell back to PCM.",
+
+  featuresLabel: "Features",
+  comingSoonTitle: "Coming soon",
+  comingSoonBody: "This feature's engine is being built (feat-engine-002). It will appear here once it lands.",
+  applyBtn: "Apply",
+  resetBtn: "Reset",
+  unsavedLabel: "Unsaved changes",
+  settingsAllSaved: "All changes saved",
+  settingsApplied: "Settings applied",
+  discardTitle: "Discard unsaved changes?",
+  discardBody: "You have settings you haven't applied. Discard them?",
+  discardConfirm: "Discard",
+  discardCancel: "Stay",
+
+  appearanceLabel: "Appearance",
+  appearanceInstant: "Applied instantly — no restart needed.",
+  menuStyleLabel: "Menu style",
+  menuM1: "Header icon bar",
+  menuM2: "Bottom dock",
+  menuM3: "Side rail",
+  trackChartLabel: "Per-track chart",
+  chartA1: "Spectrogram",
+  chartA2: "Average spectrum",
+  chartA3: "Frequency + bit ruler",
+  libChartLabel: "Library chart",
+  chartB1: "Verdict donut",
+  chartB2: "Declared-vs-real scatter",
+  chartB3: "Worst-first list",
 };
 
 const tables = { vi, en };

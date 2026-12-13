@@ -5,9 +5,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as pick, save as pickSave } from "@tauri-apps/plugin-dialog";
 import { DeckColumn } from "./DeckColumn";
-import { Settings } from "./Settings";
 import { Equalizer } from "./Equalizer";
 import { Dropdown } from "./Dropdown";
+import { FeatureMenu } from "./menu/FeatureMenu";
+import { FEATURES, featureForKey, type PanelId } from "./menu/features";
+import { ComingSoon } from "./menu/ComingSoon";
+import { SettingsPanel } from "./settings/SettingsPanel";
+import { QualityTrack } from "./quality/QualityTrack";
+import { QualityLibrary } from "./quality/QualityLibrary";
+import { loadAppearance, saveAppearance, type Appearance } from "./appearance";
 import { S } from "./strings";
 import { type EqConfig, flatConfig } from "./eq-dsp";
 import { isDefault } from "./backend/PlayerBackend";
@@ -92,7 +98,13 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Feature menu + right-panel swap (menu-001). The playlist card is the default
+  // right panel; opening a feature swaps it (Equalizer keeps its own overlay). The
+  // deck column always stays. Appearance (menu + chart styles) applies instantly.
+  const [activePanel, setActivePanel] = useState<PanelId>("playlists");
+  const [appearance, setAppearance] = useState<Appearance>(loadAppearance);
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const [confirmNav, setConfirmNav] = useState<PanelId | null>(null);
   const [eqOpen, setEqOpen] = useState(false);
   const [vuMeters, setVuMeters] = useState(true);
   const [eq, setEq] = useState<EqConfig>(flatConfig);
@@ -111,6 +123,29 @@ export default function App() {
     setToast(t);
     setTimeout(() => setToast((x) => (x === t ? "" : x)), 2600);
   };
+
+  // Open a feature in the right panel. Equalizer keeps its full overlay (deck left,
+  // EQ panel right) — opening it is the same "feature open, deck stays" shape.
+  // Guard against losing unsaved Settings when navigating away (R14).
+  const selectPanel = (id: PanelId) => {
+    setMenu(false);
+    if (id === "equalizer") { setEqOpen(true); return; }
+    if (activePanel === "settings" && settingsDirty && id !== "settings") { setConfirmNav(id); return; }
+    setEqOpen(false);
+    setActivePanel(id);
+  };
+  const selectRef = useRef(selectPanel);
+  selectRef.current = selectPanel;
+  const activePanelRef = useRef(activePanel);
+  activePanelRef.current = activePanel;
+  const eqOpenRef = useRef(eqOpen);
+  eqOpenRef.current = eqOpen;
+
+  // Appearance applies instantly and persists (design-005: no restart).
+  const changeAppearance = useCallback((patch: Partial<Appearance>) => {
+    setAppearance((a) => ({ ...a, ...patch }));
+    saveAppearance(patch);
+  }, []);
 
   // --- UI zoom (bug: "text should scale with the zoom level") -------------------
   // Ctrl +/- / 0 and Ctrl+wheel zoom the whole UI; the factor is persisted and
@@ -140,6 +175,11 @@ export default function App() {
     Math.max(1, Math.min(window.innerWidth / DESIGN_W, window.innerHeight / (eq ? DESIGN_H_EQ : DESIGN_H_MAIN)));
   // The logical width below which the layout switches to a clean single column (R13).
   const NARROW_LOGICAL = 720;
+  // The logical height below which the left column drops the redundant "Up next" line so the
+  // Now-playing card is never clipped at the bottom (review-4 #1). Tuned just under the design
+  // height (720): a big window whose logical height ≈ 720 (e.g. 2560×1440) and the default
+  // size fit WITH "Up next"; only a tighter logical height (e.g. a high user zoom, ~712) drops it.
+  const SHORT_LOGICAL = 716;
   const [fit, setFit] = useState<number>(() => (typeof window === "undefined" ? 1 : fitFor(false)));
   const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? DESIGN_H_MAIN : window.innerHeight));
   const [winW, setWinW] = useState<number>(() => (typeof window === "undefined" ? DESIGN_W : window.innerWidth));
@@ -170,6 +210,12 @@ export default function App() {
   // The single-column switch keys off the LOGICAL width (window / applied scale), computed
   // reactively here so it is right at first paint and updates on resize/zoom.
   const narrow = winW / Math.max(0.001, zoom * fit) < NARROW_LOGICAL;
+  // The "short" class keys off the LOGICAL height (window / applied scale) — like `narrow`
+  // for width — so a high user zoom (which shrinks the logical layout while the physical
+  // window stays tall) still drops the redundant "Up next" line and shrinks the deck so the
+  // left column FITS and never clips the Now-playing card (review-4 #1). A `@media
+  // (max-height)` query can't see the logical height under CSS `zoom`.
+  const short = winH / Math.max(0.001, zoom * fit) < SHORT_LOGICAL;
   const zoomBy = useCallback((d: number) => setZoom((z) => clampZoom(z + d)), []);
   const zoomReset = useCallback(() => setZoom(1), []);
   useEffect(() => {
@@ -554,7 +600,7 @@ export default function App() {
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (ask || settingsOpen) return;
+      if (ask || confirmNav) return;
       if (e.ctrlKey && !e.shiftKey && !e.altKey) {
         const map: Record<string, () => unknown> = { o: actRef.current.open, u: actRef.current.addLocation, n: actRef.current.newPlaylist, s: actRef.current.savePlaylist };
         if (backendRef.current === "foobar") map.p = actRef.current.preferences; // Ctrl+P: foobar2000 only
@@ -562,7 +608,18 @@ export default function App() {
         if (f) { e.preventDefault(); setMenu(false); void f(); }
         return;
       }
-      if (e.key === "Escape") setMenu(false);
+      // Esc closes any feature view back to the playlist — including the EQ overlay,
+      // which no longer has its own close button (window controls live only in the
+      // one fixed title bar; R19).
+      if (e.key === "Escape") { setMenu(false); if (eqOpenRef.current || activePanelRef.current !== "playlists") selectRef.current("playlists"); }
+      // Feature-menu shortcuts (design notes 7): 1–7 + ',' Settings, only when no
+      // text field is focused and the EQ overlay is not up. Checked before the
+      // button/slider early-return so a focused menu button never swallows them.
+      const typing = (e.target as HTMLElement).closest("input,textarea,[contenteditable=true]");
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !typing && !eqOpenRef.current) {
+        const feat = featureForKey(e.key);
+        if (feat) { e.preventDefault(); selectRef.current(feat.id); return; }
+      }
       if ((e.target as HTMLElement).closest("input,select,[role=slider],[role=button],button")) return;
       if (e.key === " ") { e.preventDefault(); p.playPause(); }
       if (e.key === "ArrowRight") p.next();
@@ -570,7 +627,7 @@ export default function App() {
     };
     addEventListener("keydown", k);
     return () => removeEventListener("keydown", k);
-  }, [p, ask, settingsOpen]);
+  }, [p, ask, confirmNav]);
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>("[data-current=true]")?.scrollIntoView({ block: "nearest" });
   }, [p.current]);
@@ -588,14 +645,46 @@ export default function App() {
 
   const frac = p.duration ? p.position / p.duration : 0;
 
+  // The current file path (native backend exposes it as the track key), for the
+  // quality panel. Null for foobar2000 / nothing playing → the panel shows a hint.
+  const trackKey = p.track?.key ?? null;
+  const trackPath = trackKey && /[\\/]/.test(trackKey) ? trackKey : null;
+  const trackLabel = p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null;
+  const menuActive: PanelId = eqOpen ? "equalizer" : activePanel;
+  const csFeat = FEATURES.find((f) => f.id === activePanel);
+  const featurePanel =
+    activePanel === "settings" ? (
+      <SettingsPanel
+        onBackendChange={setBackend}
+        onVuChange={setVuMeters}
+        onOpenEq={() => { setActivePanel("playlists"); setEqOpen(true); }}
+        onToast={say}
+        onDirty={setSettingsDirty}
+        appearance={appearance}
+        onAppearanceChange={changeAppearance}
+      />
+    ) : activePanel === "quality" ? (
+      <QualityTrack trackPath={trackPath} trackLabel={trackLabel} chart={appearance.trackChart} onOpenLibrary={() => setActivePanel("library")} />
+    ) : activePanel === "library" ? (
+      <QualityLibrary chart={appearance.libChart} />
+    ) : csFeat && csFeat.comingSoon ? (
+      <ComingSoon title={csFeat.label} icon={csFeat.icon} />
+    ) : null;
+  const inFeature = activePanel !== "playlists";
+  // A feature panel always needs its right column, so force "open" while one is up
+  // (the playlist-drawer collapse only applies in playlist mode).
+  const shellClass =
+    "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
+
   return (
-    <div className={"appframe" + (narrow ? " narrow" : "")}>
+    <div className={"appframe" + (narrow ? " narrow" : "") + (short ? " short" : "") + (eqOpen ? " eq-open" : "")}>
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}
-      {/* One fixed app title bar (R19): File menu left, status centre, window controls
-          top-right — stays at the top at every size, never moves with the panel. The
-          whole bar is the window drag region. */}
+
+      {/* R19: ONE fixed app title bar — File menu (left), the M1 feature menu and
+          status, window controls (top-right). It never moves with the panel and is
+          never inside a scroll area; the whole bar is the window drag region. */}
       <header className="titlebar" data-tauri-drag-region onClick={() => setMenu(false)}>
         <div className="menuwrap" onClick={(e) => e.stopPropagation()}>
           <button className={"filebtn " + (menu ? "on" : "")} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>File ▾</button>
@@ -616,9 +705,12 @@ export default function App() {
             </ul>
           )}
         </div>
+        {appearance.menu === "m1" && (
+          <FeatureMenu style="m1" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />
+        )}
         <span className={"status " + (p.connected ? "ok" : "")} title={p.status}>{p.connected ? (backend === "native" ? "Lyra" : "foobar2000") : "waiting…"}</span>
+        {/* Settings is reached via the feature menu entry (no duplicate gear, R1 #4). */}
         <div className="winbtns">
-          <button className="wb" title={S.settingsBtn} aria-label={S.settingsBtn} onClick={() => setSettingsOpen(true)}>⚙</button>
           <button className={"wb " + (pinned ? "on" : "")} title={pinned ? "Unpin" : "Always on top"} aria-label={pinned ? "Unpin" : "Always on top"} aria-pressed={pinned}
             onClick={async () => { await win?.setAlwaysOnTop(!pinned); setPinned(!pinned); }}>⊤</button>
           <button className="wb" title="Minimize" aria-label="Minimize" onClick={() => win?.minimize()}>–</button>
@@ -626,11 +718,20 @@ export default function App() {
           <button className="wb close" title="Close window" aria-label="Close window" onClick={() => win?.close()}>×</button>
         </div>
       </header>
-      <div className={"shell " + (showList ? "open" : "closed")} onClick={() => setMenu(false)}>
+
+      {appearance.menu === "m3" && (
+        <FeatureMenu style="m3" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />
+      )}
+
+      <div className={shellClass} onClick={() => setMenu(false)}>
+
       <section className="deck" aria-label="Turntable">
         <DeckColumn p={p} eqOn={eq.enabled} onEq={() => setEqOpen(true)} vuOn={vuMeters} />
       </section>
 
+      {inFeature && <div className="rightpanel">{featurePanel}</div>}
+
+      {activePanel === "playlists" && (<>
       <button className="drawer" onClick={toggleSidebar} aria-expanded={showList} aria-controls="sidebar"
         aria-label={showList ? "Hide playlist" : "Show playlist"} title={showList ? "Hide playlist" : "Show playlist"}>
         <span aria-hidden>{showList ? "‹" : "›"}</span>
@@ -731,36 +832,53 @@ export default function App() {
             ))}
           </ol>
         ) : (
-          <div className="empty">
-            <p>Playlist is empty.</p>
-            <p>Drop music files or folders onto the window, or use <b>File → Add files…</b></p>
+          <div className="empty empty-rich">
+            <div className="empty-drop" aria-hidden>
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12M7 11l5 5 5-5M5 20h14" /></svg>
+              <p>Drop music files or folders here</p>
+            </div>
+            <div className="empty-actions">
+              <button type="button" className="empty-btn" onClick={actions.addFiles}>Add files…</button>
+              <button type="button" className="empty-btn" onClick={actions.addFolder}>Add folder…</button>
+              <button type="button" className="empty-btn ghost" onClick={actions.loadPlaylist}>Open playlist…</button>
+            </div>
+            <p className="empty-hint">Tip: use the <b>Quality</b> and <b>Library</b> features to check what's inside your files.</p>
           </div>
         )}
         </>)}
         {toast && <div className="toast" role="status">{toast}</div>}
       </aside>
+      </>)}
+      </div>{/* shell */}
+
+      {appearance.menu === "m2" && (
+        <FeatureMenu style="m2" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />
+      )}
+
+      {inFeature && toast && <div className="toast toast-float" role="status">{toast}</div>}
 
       {dropping && <div className="dropzone">Drop to add to playlist</div>}
 
-      {settingsOpen && (
-        <Settings
-          onClose={() => setSettingsOpen(false)}
-          onBackendChange={setBackend}
-          onOpenEq={() => { setSettingsOpen(false); setEqOpen(true); }}
-          onVuChange={setVuMeters}
-          onToast={say}
-        />
+      {confirmNav && (
+        <div className="modal" onClick={() => setConfirmNav(null)}>
+          <div className="dialog" role="alertdialog" aria-label={S.discardTitle} onClick={(e) => e.stopPropagation()}>
+            <h2>{S.discardTitle}</h2>
+            <p className="dlg-body">{S.discardBody}</p>
+            <div className="dlgbtns">
+              <button type="button" className="ghost" onClick={() => setConfirmNav(null)}>{S.discardCancel}</button>
+              <button type="button" className="primary" onClick={() => { const to = confirmNav; setConfirmNav(null); setSettingsDirty(false); setEqOpen(false); setActivePanel(to); }}>{S.discardConfirm}</button>
+            </div>
+          </div>
+        </div>
       )}
 
       {eqOpen && (
         <Equalizer
           config={eq}
           onChange={applyEq}
-          onClose={() => setEqOpen(false)}
           nowPlaying={p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null}
           importDialog={importEqFile}
           deck={<DeckColumn p={p} eqOn={eq.enabled} vuOn={vuMeters} />}
-          onSettings={() => { setEqOpen(false); setSettingsOpen(true); }}
           statusInfo={{ title: p.track?.title ?? null, artist: p.track?.artist ?? null, format: p.format ?? null }}
         />
       )}
@@ -778,7 +896,6 @@ export default function App() {
           </form>
         </div>
       )}
-      </div>
     </div>
   );
 }

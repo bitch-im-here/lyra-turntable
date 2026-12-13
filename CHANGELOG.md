@@ -6,6 +6,37 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 1.1.0 — unreleased
 
 ### Added
+- **Feature menu + Quality UI + Settings-as-a-panel (menu-001, design-005).** A user-selectable
+  **feature menu** reaches Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library,
+  Playlists and Settings; its style is chosen in Settings → Appearance — **M1 header icon bar**
+  (default), **M2 bottom dock** or **M3 side rail** — and switches instantly. Opening a feature
+  swaps the right panel while the deck column stays; an amber dot marks a feature that is on (EQ);
+  keyboard shortcuts `1`–`7` and `,` work when no text field is focused, `Esc` returns to the
+  playlist. The window controls now live in **one fixed title bar** shared with the menu (R19).
+  **Settings** moved from a modal to a right **panel** with a pending-until-**Apply** flow (R14):
+  an unsaved badge, Apply disabled until something changes, a confirmation toast, and a guard
+  when leaving with unsaved changes; Appearance (menu + chart styles) applies instantly. The
+  **Quality UI** is wired to the `quality_*` commands — a per-track panel (A3 frequency+bit ruler
+  summary over a selectable A1 spectrogram / A2 average-spectrum hero) and a Library mode (B1
+  verdict donut + B3 worst-first list, selectable B2 scatter) with scan progress + cancel, cached
+  results and **read-only** on the files. Crossfeed / ReplayGain / Signal path open a "coming
+  soon" panel until their engine merges. Empty states are **useful**, not blank: the Quality
+  panel with nothing playing explains what analysis finds and offers "Scan library"; the empty
+  playlist shows a drop zone + Add files / Add folder / Open playlist actions. The per-track
+  panel leads with a **Declared (tags) vs Detected (signal)** card and a verdict pill; the
+  library donut headlines the "% verified lossless". (menu-001 round 1: drawer handle attached
+  to the panel edge, VU never cropped when a panel is open, hint-text contrast meets WCAG AA.
+  Round 2: the Equalizer no longer covers the fixed title bar (window controls stay in the one
+  title bar, incl. maximize, for every panel); the Quality verdict is **honest when content stops
+  far below full bandwidth** — a band-limited/HF-light clip reads **Inconclusive** with low
+  confidence, not a false "Verified lossless", and the spectrum chart no longer spikes at low
+  frequencies; the EQ panel fills tall windows under the new scale-to-fit frame. Round 3: the EQ
+  now fits entirely below the one fixed title bar at every window size — its header and
+  Graphic/Parametric tabs stay visible, no internal scrollbar — and the main deck column fills
+  its height (large turntable, full-width Now-playing card) with the drawer tab on the card edge.
+  Round 4: the EQ view is fully opaque (no ghost of the main view showing through), the
+  Graphic/Parametric tabs are always present at every window size, and the left column never
+  clips the Now-playing card at a high zoom.)
 - **Features engine: ReplayGain, Crossfeed, Signal path, Album library (ADR-020…023 — no UI
   yet).** The engine / library / command layer for the four design-004 features, so a later UI
   run wires them.

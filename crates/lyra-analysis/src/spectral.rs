@@ -300,6 +300,31 @@ impl Spectral {
                 rows[r] /= cnt[r] as f64;
             }
         }
+        // At low frequencies the log rows are denser than the linear FFT bins, so some
+        // rows get NO bin (cnt == 0) and would stay at 0 power → −120 dB in the chart,
+        // showing as isolated downward spikes (review-2 #2). Fill those gaps by linear
+        // interpolation between the nearest filled rows (and clamp the ends) so the
+        // displayed curve is continuous.
+        let filled: Vec<usize> = (0..FREQ_ROWS).filter(|&r| cnt[r] > 0).collect();
+        if !filled.is_empty() {
+            let (first, last) = (filled[0], filled[filled.len() - 1]);
+            for r in 0..first {
+                rows[r] = rows[first];
+            }
+            for r in (last + 1)..FREQ_ROWS {
+                rows[r] = rows[last];
+            }
+            for w in filled.windows(2) {
+                let (lo, hi) = (w[0], w[1]);
+                if hi > lo + 1 {
+                    let (vlo, vhi) = (rows[lo], rows[hi]);
+                    for k in (lo + 1)..hi {
+                        let t = (k - lo) as f64 / (hi - lo) as f64;
+                        rows[k] = vlo + (vhi - vlo) * t;
+                    }
+                }
+            }
+        }
         rows
     }
 
@@ -535,5 +560,17 @@ mod tests {
         let x = band_limited_noise(96_000, 1.5, 44_000.0);
         let r = run(&x, 96_000);
         assert!(r.cutoff_hz > 36_000.0, "cutoff {} should be high for genuine hi-res", r.cutoff_hz);
+    }
+
+    #[test]
+    fn low_passed_6k_lossless_measures_low_cutoff_not_lossy() {
+        // A 44.1 kHz lossless signal low-passed to ~6 kHz (review-2 #2 repro): the cutoff
+        // reads well below Nyquist and it is NOT fingerprinted as a lossy brick-wall (its
+        // edge is below the 12 kHz codec band), so verdict::classify sends it to the
+        // inconclusive "band-limited" branch rather than "genuine / full-bandwidth".
+        let x = band_limited_noise(44_100, 1.5, 6_000.0);
+        let r = run(&x, 44_100);
+        assert!(r.cutoff_hz < 9_000.0, "cutoff {} should be low (~6k)", r.cutoff_hz);
+        assert!(!r.lossy.detected, "a 6k edge is below the lossy codec band — not a lossy fingerprint");
     }
 }

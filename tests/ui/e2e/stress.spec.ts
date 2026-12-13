@@ -130,7 +130,9 @@ test.describe("feat-ui-002 stress", () => {
 
   test("backend switch Lyra <-> foobar2000 repeatedly", async ({ page }) => {
     await load(page);
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    const dialog = page.getByRole("region", { name: "Settings" });
+    const apply = dialog.getByRole("button", { name: "Apply" });
     const summary = page.locator("summary", { hasText: "Advanced / Legacy" });
     const fb = page.getByRole("radio", { name: /foobar2000 \(requires foobar2000\)/ });
     const lyra = page.getByRole("radio", { name: /Lyra \(bit-perfect\)/ });
@@ -143,6 +145,7 @@ test.describe("feat-ui-002 stress", () => {
       } else {
         await lyra.check();
       }
+      await apply.click(); // menu-001 (R14): persist each switch via Apply
     }
     await expect.poll(async () => (await ipc(page)).filter((c) => c.cmd === "settings_set").length).toBeGreaterThan(6);
   });
@@ -150,17 +153,21 @@ test.describe("feat-ui-002 stress", () => {
   test("change device / mode / EQ while playing", async ({ page }) => {
     await load(page);
     await startPlaying(page);
-    await page.getByRole("button", { name: "Settings" }).click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    // flip mode a few times
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    const dialog = page.getByRole("region", { name: "Settings" });
+    const apply = dialog.getByRole("button", { name: "Apply" });
+    // flip mode a few times (pending until Apply — persist each, R14)
     const modeField = dialog.locator("fieldset", { hasText: "Mode" });
     for (let i = 0; i < 6; i++) {
       await modeField.getByRole("button").click();
-      await page.getByRole("option", { name: i % 2 ? "WASAPI shared (not bit-perfect)" : "WASAPI exclusive (bit-perfect)" }).click();
+      // Start on 'shared' (the mock saves 'exclusive') so every pick is a real change
+      // and Apply is enabled each iteration.
+      await page.getByRole("option", { name: i % 2 ? "WASAPI exclusive (bit-perfect)" : "WASAPI shared (not bit-perfect)" }).click();
+      await apply.click();
     }
     // toggle the VU meters a few times
     const vu = dialog.getByRole("checkbox");
-    for (let i = 0; i < 6; i++) await vu.first().click();
+    for (let i = 0; i < 6; i++) { await vu.first().click(); await apply.click(); }
     await expect.poll(async () => (await ipc(page)).filter((c) => c.cmd === "settings_set").length).toBeGreaterThan(8);
   });
 
@@ -187,7 +194,7 @@ test.describe("feat-ui-002 stress", () => {
 
   test("Test DoP cancel leaves PCM and restores volume", async ({ page }) => {
     await load(page);
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Settings" }).first().click();
     // dev-xmos (DoP-capable) is pre-selected in the mock.
     await page.getByRole("button", { name: /Test DoP/ }).click();
     await expect(page.getByRole("dialog", { name: /Test DoP on this device/ })).toBeVisible();

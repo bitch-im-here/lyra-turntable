@@ -12,7 +12,8 @@ import { launchRealApp, setWindowSize, findAppExe, type RealApp } from "./launch
 import {
   SIZE_MATRIX, ZOOM_MATRIX,
   noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
-  noViewportOverflow, titleControlsHittable, noWideColumnGap, noBrokenWords, cardWidthAtLeast,
+  noViewportOverflow, titleControlsHittable, noWideColumnGap, noBrokenWords, cardWidthAtLeast, noPanelScroll,
+  noClip, noGhostUnderPanel, controlsPresent,
 } from "./layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -111,6 +112,9 @@ test.describe("window-size matrix — layout never breaks", () => {
       await noViewportOverflow(page, `main @ ${s.name}`);
       await titleControlsHittable(page, `main @ ${s.name}`);
       await noWideColumnGap(page, ".shell > .deck", ".shell > .card", 48);
+      // review-4 #1: neither column clips (the deck's overflow:hidden must never cut the
+      // Now-playing card's bottom at the window edge).
+      await noClip(page, ".shell > .deck", `main deck @ ${s.name}`);
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen with EQ ON + a preset (so the processed + auto-headroom chips show).
@@ -123,13 +127,21 @@ test.describe("window-size matrix — layout never breaks", () => {
         await page.getByRole("option", { name: "Bass boost" }).click().catch(() => {});
         await page.waitForTimeout(150);
         await checkLayout(`EQ @ ${s.name}`);
-        // R21 (controller review-6): the scaled EQ must FIT — no document overflow, and the
-        // EQUALIZER kicker + the EQ window controls reachable at the panel's top (not cut at y=0).
+        // R21 (review-6) + review-3 #1: the scaled EQ must FIT below the 40px title bar —
+        // no document overflow, and (at >= 1280x800) the EQ panel must NOT scroll internally
+        // (its header + Graphic/Parametric tabs stay visible). The EQ's own window controls
+        // were removed (R19) — the kicker + title + tabs are the chrome that must stay in view.
         await noViewportOverflow(page, `EQ @ ${s.name}`);
+        if (s.width >= 1280 && s.height >= 800) await noPanelScroll(page, ".eq-overlay > .eq-panel", `EQ @ ${s.name}`);
+        // review-4 #2/#3/#1: EQ fully opaque, main view hidden under it (no ghost); the
+        // Graphic/Parametric tabs always present; the EQ deck column never clips.
+        await noGhostUnderPanel(page, ".eq-overlay", ".shell", `EQ @ ${s.name}`);
+        await controlsPresent(page, ".eq-tabs button", 2, 18, `EQ tabs @ ${s.name}`);
+        await noClip(page, ".eq-overlay .eq-deck", `EQ deck @ ${s.name}`);
         await page.evaluate(() => document.querySelector(".eq-panel")?.scrollTo(0, 0));
         const eqHeadIn = await page.evaluate(() => {
           const out: string[] = [];
-          for (const sel of [".eq-kicker", ".eq-h1", ".eq-win .wb"]) {
+          for (const sel of [".eq-kicker", ".eq-h1", ".eq-tabs"]) {
             for (const el of document.querySelectorAll(sel)) {
               const r = el.getBoundingClientRect();
               if (r.width < 1 || r.height < 1) continue;
@@ -145,7 +157,7 @@ test.describe("window-size matrix — layout never breaks", () => {
         await noTextClip(page, ".eq-statusstrip .chip, .eq-statusstrip .eq-status-now"); // chips don't overflow (R2 #2)
         await fullyVisible(page, ".eq-tabs, .eq-controls, .eq-track, .eq-fl, .eq-fv, .eq-statusstrip .chip, .eq-preset .dd-btn");
         await page.screenshot({ path: `${SHOTS}/eq-${s.name}.png` });
-        await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: /close/i }).click({ force: true });
+        await page.keyboard.press("Escape"); // close the EQ — window controls live in the fixed title bar (R19)
       }
     });
   }
@@ -171,6 +183,8 @@ test.describe("zoom matrix — type scales, no sliver card / broken words (revie
         await noBrokenWords(page, ".card .title, .card .artist, .list .t, .list .t em, .np-title, .np-sub, .plhead .dd-btn");
         await cardWidthAtLeast(page, ".shell > .card", 300);
         await atMostLines(page, ".card .title", 2);
+        // review-4 #1: the left column must not clip the Now-playing card at high zoom.
+        await noClip(page, ".shell > .deck", `deck @ ${where}`);
         if (sz.w === 1040) await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
       }
       await resetZoom();
@@ -236,6 +250,6 @@ test.describe("real interactions — like a normal user", () => {
     const b = await track.boundingBox();
     if (b) { await page.mouse.move(b.x + b.width / 2, b.y + 10); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2, b.y + b.height - 10, { steps: 5 }); await page.mouse.up(); }
     await noOverlap(page, ".eq-fv");
-    await page.getByRole("dialog", { name: /equalizer/i }).getByRole("button", { name: /close/i }).click({ force: true });
+    await page.keyboard.press("Escape"); // close the EQ — window controls live in the fixed title bar (R19)
   });
 });

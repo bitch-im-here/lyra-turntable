@@ -4,7 +4,9 @@ import { chromium } from "@playwright/test";
 import { readdirSync, writeFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-const DIR = resolve("docs/benchmarks/img/real-app");
+// Optional first arg selects the screenshot dir (default: the real-app matrix). Pass
+// e.g. `docs/benchmarks/img/menu-001` to build a sheet of the feature-panel screens.
+const DIR = resolve(process.argv[2] ?? "docs/benchmarks/img/real-app");
 const files = readdirSync(DIR).filter((f) => f.endsWith(".png") && f !== "contact-sheet.png").sort();
 // Relative src works because the HTML lives in the same directory as the images.
 const cells = files.map((f) => `<figure><img src="${f}" loading="eager"><figcaption>${f.replace(".png", "")}</figcaption></figure>`).join("\n");

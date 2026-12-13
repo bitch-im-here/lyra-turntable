@@ -11,7 +11,7 @@
 // writes Hoai's installed app, its settings, or the foobar2000 profile. We only kill
 // the process we started, by handle.
 import { chromium, type Browser, type Page } from "@playwright/test";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
@@ -56,11 +56,45 @@ export type RealApp = {
  *  `chrome-error://` ERR_CONNECTION_REFUSED page (THIS was the "WebView2 crash" — it
  *  was never a crash or a transparency issue). Returns the Vite process (or null if a
  *  server is already answering on 1420). */
+/** Fail loudly if the server already on `port` belongs to a DIFFERENT worktree.
+ *  Windows-only (the real-app harness is WebView2/Windows); best-effort elsewhere. */
+function foreignServerGuard(port: number): void {
+  if (process.platform !== "win32") return;
+  let cmdline = "";
+  try {
+    const ps =
+      `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1;` +
+      `if ($c) { (Get-CimInstance Win32_Process -Filter ("ProcessId=" + $c.OwningProcess)).CommandLine }`;
+    cmdline = execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" }).trim();
+  } catch { return; /* can't introspect — don't block */ }
+  if (!cmdline) return;
+  const norm = (s: string) => s.replace(/\\/g, "/").toLowerCase();
+  if (!norm(cmdline).includes(norm(ROOT))) {
+    throw new Error(
+      `A dev server is already on :${port} but it belongs to another worktree, not this one:\n` +
+        `  this worktree: ${ROOT}\n` +
+        `  server cmd:    ${cmdline}\n` +
+        `It would serve the WRONG branch's frontend into the real window. Free :${port} ` +
+        `(stop that worktree's \`npm run dev\`/vite) and re-run, or run this suite from the ` +
+        `worktree that owns :${port}.`,
+    );
+  }
+}
+
 async function ensureFrontend(port = 1420): Promise<ChildProcess | null> {
   const ok = async () => {
     try { const r = await fetch(`http://localhost:${port}/`); return r.ok; } catch { return false; }
   };
-  if (await ok()) return null;
+  if (await ok()) {
+    // A server is already answering on :1420. In a multi-worktree checkout this can
+    // be ANOTHER worktree's vite (the port is shared), which would silently serve a
+    // DIFFERENT branch's frontend into our real window — the real-app suite would
+    // then "pass" against the wrong UI and overwrite our screenshots with it. Guard:
+    // the listening process's command line must reference THIS worktree root; else
+    // fail loudly so the operator frees :1420 (we never kill a process we didn't start).
+    foreignServerGuard(port);
+    return null;
+  }
   const vite = spawn(process.platform === "win32" ? "npx.cmd" : "npx", ["vite", "--port", String(port), "--strictPort"], {
     cwd: ROOT, stdio: "ignore", shell: process.platform === "win32",
   });
@@ -145,7 +179,27 @@ export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSe
 
   const close = async () => {
     try { await browser!.close(); } catch { /* ignore */ }
-    try { proc.kill(); } catch { /* ignore */ }
+    // FULLY tear down the app before returning. The app is single-instance, so a
+    // restart test (persistence) that launches the next instance on the same config
+    // dir before this one is gone would forward-and-attach to the OLD instance — the
+    // "fresh start" never happens and the test reads stale state (flaky). A bare
+    // proc.kill() kills only turntable.exe, not its WebView2 child tree, and a lingering
+    // child can keep the --remote-debugging-port alive so the next instance's CDP attaches
+    // to the old window. On Windows kill the whole PROCESS TREE and wait for exit.
+    await new Promise<void>((resolve) => {
+      if (proc.exitCode !== null || proc.signalCode !== null) return resolve();
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      proc.once("exit", finish);
+      try {
+        if (process.platform === "win32" && proc.pid) {
+          execFileSync("taskkill", ["/T", "/F", "/PID", String(proc.pid)], { stdio: "ignore" });
+        } else {
+          proc.kill();
+        }
+      } catch { /* already gone / race with exit event */ }
+      setTimeout(finish, 8000); // fallback: never hang the suite
+    });
     try { vite?.kill(); } catch { /* ignore */ }
   };
   return { browser, page, proc, vite, appData, configDir, close };

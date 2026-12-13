@@ -20,6 +20,293 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-14 - menu-002 R4: EQ ghosted the main view, EQ tabs collapsed, left column clipped at high zoom
+- **Symptom:** (1) at a high user zoom (1.25) the left column clipped — the Now-playing card's
+  "Up next" line was cut off at the window edge. (2) Faint duplicates of the MAIN view (a second VU
+  frame, a transport-button row, "Now playing") ghosted through the EQ view. (3) At `eq-short` /
+  `eq-min` the Graphic/Parametric tabs were gone — a thin empty rule where they should be.
+- **Root cause (how found):** (1) the deck column's content (deck-svg + VU scale with `--frameh`,
+  but the Now-playing card is fixed height) exceeded the tight LOGICAL height; `@media(max-height)`
+  couldn't fire because CSS `zoom` doesn't change the media viewport (same class of bug as review-7's
+  narrow switch). (2) the `.eq-overlay` background was a radial-gradient at **0.98 alpha** and the
+  main view (`.shell`) was still rendered underneath the absolutely-positioned EQ — 2% showed
+  through. (3) the EQ panel is a flex column; at short heights the flex items **shrink to fit**, and
+  the tabs (smallest flex-basis) collapsed to a 1px rule while the `flex:none` curve/faders did not.
+- **Fix:** (1) a new `.appframe.short` class set from the LOGICAL height (`winH / applied scale`),
+  threshold 716 — just UNDER the 720 design height so the default size and a big window whose logical
+  height ≈ 720 (2560×1440) keep "Up next", and only a tighter zoom (~712) drops it so the card fits.
+  (An earlier attempt also shrank the deck, but that fired at 2560×1440's logical 720 and left the
+  deck floating with 133px empty bands — reverted to "Up next" only.) (2) `.eq-overlay` is now fully
+  opaque (an opaque `background-color` behind the gradient) and `.appframe.eq-open > .shell { visibility:
+  hidden }` removes the view underneath entirely. (3) `.eq-tabs { flex: none }` so the tabs never
+  shrink; reclaimed the ~16px that cost by trimming the panel gap (10→8) and the fader track
+  (168→160) so the EQ still fits with no scroll at ≥ 1280×800.
+- **New checks (controller ask):** `noClip` (no element in a column extends past it unless it
+  scrolls, nor past the viewport — skips SVG internals, which an `<svg>` clips to its own viewBox);
+  `noGhostUnderPanel` (overlay bg alpha=1, the hidden view is `visibility:hidden`, and no hidden-view
+  element is hit-testable at a grid of points inside the overlay); `controlsPresent` (the tabs are
+  always present at a real size). Wired into main + EQ + zoom-sweep in both the browser matrix and
+  the real-app CDP suite.
+- **Alternatives considered:** for the clip, letting the deck column scroll (`overflow:auto`) — the
+  controller allowed it, but a scrolling turntable is poor UX; dropping the redundant "Up next" line
+  fits without scroll. For the ghost, raising the title bar/overlay z-index only — the shell would
+  still be painted and (faintly) visible; hiding it is cleaner and also removes it from hit-testing.
+- **Strengths:** the EQ is now genuinely opaque and isolated; tabs are guaranteed present; the left
+  column never clips at any zoom. All verified in the REAL window, with checks that will catch a
+  regression.
+- **Weaknesses / trade-offs:** the 716 threshold is a tuned constant tied to the deck content height;
+  the EQ faders are 8px shorter. Both acceptable.
+- **Lessons:** CSS `zoom` hides the logical size from `@media` — any "fits the height" rule must key
+  off the logical height (a class from JS), like the width-based `.narrow`. An overlay that doesn't
+  replace the view it covers must be opaque AND the covered view hidden, or it ghosts. A flex column
+  with `overflow:auto` will still shrink its items to fit before it scrolls — pin must-keep chrome
+  with `flex:none`.
+- **Evidence:** responsive 14/14, real-app 17 passed/1 skipped; `docs/benchmarks/img/real-app/
+  eq-short.png` (tabs present, no ghost), `eq-1920x1080.png` (opaque deck column), `zoom-1.25.png`
+  (card fits, no clip).
+
+## 2026-12-14 - menu-002 R3: EQ overflowed below the title bar; fit-content collapsed the deck
+- **Symptom:** (1) the scaled EQ panel scrolled internally at 1280/1440/1920 — its "EQUALIZER /
+  Equalizer" header + the Graphic/Parametric tabs were above the fold, scrollbar on the right.
+  (2) After merging fix/ux-001 review-6/7, the real-app window-size matrix failed with `deck:
+  132px empty at TOP/BOTTOM` at every size ≥ 1280×800 (the left column's content vertically
+  centred in a much taller column).
+- **Root cause (how found):** (1) R19 put the EQ below the 40px title bar, so its available
+  height = window − title bar, but fix/ux-001's R21 fit math (`autoFit = min(w/1280, h/eqOpen?900:
+  720)`) assumed the EQ had the FULL window height — my pre-review-6 value (720) scaled it up past
+  the window; merging review-6 (per-view design height 900) gave enough headroom to clear the 40px
+  bar (browser measurement: EQ panel scrollHeight == clientHeight at every matrix size). (2) I had
+  "fixed" an earlier review-6 `noWideColumnGap` failure at 1040 with `grid-template-columns:
+  fit-content(580px) …`; a **real-window measurement** (temp spec) showed `fit-content` collapsed
+  the deck column to the SVG children's intrinsic max-content (~300px), so the turntable rendered
+  234px tall instead of ~372px → 132px empty each side. `fit-content` with `width:100%` SVG
+  children does NOT resolve to their `max-width`; it collapses.
+- **Fix:** (1) kept the R19 EQ placement (`absolute; inset:40px 0 0 0`) over review-6's `fixed;
+  inset:0` (which re-covered the title bar), adopted review-6's per-view design height, and trimmed
+  the EQ panel's vertical padding 16→12px so it clears the bar at 1280×800 by ~6px. New check
+  `noPanelScroll` asserts the EQ panel (and Quality/Library) do NOT scroll at ≥ 1280×800, with the
+  header/tabs visible; `headerVisible` asserts each panel's header stays in view (Settings' long
+  form scrolls its BODY with a fixed header — allowed). (2) Reverted to `minmax(0,580px)` so the
+  deck-svg keeps full height, and made the Now-playing card fill the deck column (`max-width:580px`)
+  so the deck content reaches the column edge — the drawer tab stays flush on the card (R1 #4) with
+  no wide gap before the card (review-6 `noWideColumnGap` passes at 1040 without `fit-content`).
+- **Alternatives considered:** for the gap, moving the drawer back toward the deck (fix/ux-001's
+  `margin-left:-14px`) also passes, but it undoes R1 #4 (drawer on the card edge); filling the card
+  keeps both. For the EQ fit, allowing the scale to drop below 1 so the EQ shrinks to fit short
+  windows — rejected (shrinks the common default size); the per-view height + padding trim fits
+  without shrinking at ≥ 1280×800 (below that the panel may scroll, by design).
+- **Strengths:** the EQ is fully visible with no scroll and all window controls (incl. maximize) in
+  the one title bar at every matrix size incl. 2560×1440; the deck column fills (large turntable);
+  the fixes are verified in the REAL window, not just the browser.
+- **Weaknesses / trade-offs:** `fit-content`'s collapse cost a long detour — the lesson is to
+  measure the real window early. The Now-playing card is now slightly wider than the VU/turntable
+  above it (it fills the column); acceptable.
+- **Lessons:** (a) when a global chrome (title bar) eats height, every scale-to-fit "design height"
+  must subtract it — reconcile per-view, don't inherit a sibling branch's full-window math. (b)
+  `fit-content` with percentage-width replaced/SVG children collapses to intrinsic size; measure in
+  the real window before trusting a width heuristic. (c) a browser check (`noWideColumnGap`) that a
+  real-window check (`noLargeEmptyBands` on the deck) does not mirror will let a column-sizing
+  regression through — run both.
+- **Evidence:** responsive 14/14, real-app 17 passed/1 skipped; `docs/benchmarks/img/real-app/
+  eq-1280x800.png` + `eq-1920x1080.png` (title bar + maximize visible, EQ fills, no scrollbar);
+  `menu-screens.spec`/`responsive.spec`/`ux.spec` `noPanelScroll`/`headerVisible` checks.
+
+## 2026-12-14 - menu-002 R2: Quality verdict contradicted itself ("full-bandwidth to 6.2 kHz / verified lossless")
+- **Symptom:** the per-track Quality panel for Joe Hisaishi "Summer" (FLAC 16/44.1) showed verdict
+  **Verified lossless** + detected **"matches tags / real content fills the container"**, yet the
+  bandwidth ruler said real content only to **6.2 kHz of 22.1 kHz** and "How we know" read
+  **"Full-bandwidth content to ~6.2 kHz (Nyquist 22.1 kHz)"**. 6.2 kHz is not full bandwidth —
+  pill, detected card, ruler and explanation disagreed.
+- **Root cause (how found):** two compounding causes, separated with data. (1) **Real measurement
+  limit:** the analyzer reads the **first 30 s** (max-hold), and "Summer" opens with a quiet,
+  HF-light piano/strings intro. `ffmpeg … highpass=f=6000,volumedetect` on the first 30 s: full-band
+  mean −22 dB, >6 kHz mean −62 dB (max −30), >12 kHz mean −76 dB (max −44) — real HF exists but is
+  ~40 dB down, so `detect_cutoff` put the content edge at ~6.2 kHz. The clip is genuinely HF-light,
+  not brick-walled. (2) **Verdict bug:** `verdict::classify` had no branch for "content stops far
+  below Nyquist but is neither a clean upsample nor a lossy brick-wall", so it fell through to
+  **Genuine** with the hard-coded reason *"Full-bandwidth content to ~X kHz"* — self-contradictory
+  and overconfident for X = 6.2 kHz.
+- **Fix:** added a **band-limited / inconclusive** branch to `classify` (cutoff < 12 kHz — below any
+  full-range music and below the 12–21 kHz lossy codec band): verdict `Unknown`, **low confidence**
+  (≤ 0.5), and an honest reason ("Content only to ~X kHz of Y kHz — well below full bandwidth… a
+  band-limited or lossy source, or just a quiet/HF-light passage; analyse the full track to
+  confirm."). Changed the Genuine wording "Full-bandwidth" → "Full-range". UI now agrees: the
+  Declared-vs-Detected card has a third **neutral "inconclusive"** state ("content to ~6.2 kHz /
+  below full bandwidth — not verified from this clip") instead of the green "matches tags", and the
+  verdict label `unknown` reads **"Inconclusive"** (pill + donut legend). Separately fixed the
+  **low-frequency spectrum spikes**: at low freq the log chart rows are denser than the linear FFT
+  bins, so empty rows dropped to −120 dB (downward spikes) — `log_rows_from_bins` now interpolates
+  across empty rows (display only; does not touch cutoff/verdict).
+- **Alternatives considered:** (a) make the default window longer / whole-track — slower, and the
+  honest-verdict fix is needed regardless; the "Analyse full track" button already covers a fuller
+  read. (b) Loosen `detect_cutoff` so faint HF isn't called an edge — risks the validated lossy/
+  upsample detection (FIX-LOG 2026-12-13); rejected. (c) A dedicated `BandLimited` verdict variant —
+  more honest-looking but ripples the enum/donut/serde; reused `Unknown` ("inconclusive") whose
+  meaning already fits "not enough signal to tell", with the specifics in the reason text.
+- **Strengths:** the four surfaces (verdict, pill, detected card, reason) now agree and never
+  over-claim; a truly band-limited or low-bitrate-lossy file is flagged inconclusive instead of
+  "verified"; the spectrum chart is continuous. New tests pin it: `verdict::classify` 6.2 kHz FLAC →
+  Unknown/low-confidence/no "full-bandwidth"; a genuine 18 kHz CD stays Genuine; a synthetic 6 kHz
+  low-passed lossless signal measures a ~6 kHz cutoff and is not a lossy fingerprint.
+- **Weaknesses / trade-offs:** a genuinely HF-light-but-authentic recording (e.g. a close-mic solo
+  cello) now reads "inconclusive" rather than "verified" from a short clip — the honest, lower-
+  confidence answer, resolvable with "Analyse full track". The 12 kHz floor is a heuristic.
+- **Lessons:** a verdict string must be derived from the same numbers it's shown next to — a
+  hard-coded "Full-bandwidth" adjective outlived the branch that earned it. Separate "what we
+  measured" (6.2 kHz is real for this clip) from "what it means" (inconclusive, not fake) and don't
+  let the UI upgrade an inconclusive measurement to a confident pass.
+- **Evidence:** `cargo test -p lyra-analysis` 40 pass (3 new); ffmpeg band-energy numbers above;
+  `verdict.rs`, `spectral.rs`, `src/quality/{charts,types}.tsx`.
+
+## 2026-12-14 - menu-002 R2: EQ overlay covered the fixed title bar + grew its own window controls (R19 regression)
+- **Symptom:** in the Equalizer view (every `eq-*` real-app shot), the one fixed title bar (File +
+  the menu) was ghosted/faded BEHIND the EQ panel, and a second set of window controls (gear ⚙, pin
+  ⊤, minimize –, close ×) sat in the EQ panel header — with **maximize missing**. So the window
+  controls both duplicated and disagreed with the title bar, and File/menu were unclickable in EQ.
+- **Root cause (how found):** the Equalizer is the one feature kept as a **full-window overlay**
+  (`.eq-overlay { position: fixed; inset: 0; z-index: 60 }`) from design-002, predating the R19
+  single fixed title bar. `position:fixed; inset:0` made it cover the whole frame including the 40px
+  title bar (title bar is z-30, overlay z-60), and its header carried the pre-R19 window chrome. The
+  controller caught it in review-2 by looking at `real-app/eq-1280x800.png`.
+- **Fix:** the overlay now fills the frame **below** the title bar — `position:absolute; inset:40px
+  0 0 0; z-index:20` inside a `position:relative` `.appframe`, so it tracks the frame's real size and
+  never covers File/menu/min/max/close (robust to the frame model, which R21 is changing). Removed the
+  entire window-control cluster from the EQ header (and the now-dead `getCurrentWindow`/`withWin`/
+  `pinned`/`onClose`/`onSettings` code); the EQ closes with **Esc** or by picking another menu entry,
+  exactly like Settings/Quality/Library. New R19 test asserts, for EVERY panel (EQ, Settings, Quality,
+  Library, Playlists, Crossfeed, ReplayGain, Signal path), that `elementFromPoint` at the centre of
+  File and of each window control (incl. maximize) returns that control (unobscured) and that the
+  controls never move between views. Updated 5 e2e/real-app close-the-EQ call sites to press Esc and
+  the EQ visual-regression baseline (header no longer has window buttons).
+- **Alternatives considered:** (a) raise the title bar's z-index above the overlay and keep it
+  full-window — the overlay would still visually cover File/menu, only stacking the controls on top;
+  rejected. (b) Render EQ in the right column like the other panels (drop the overlay) — cleaner
+  long-term but a big refactor that breaks the `role="dialog"` + deck-on-left design-002 shape and
+  many tests; deferred. Offsetting the overlay below the bar keeps design-002 while fixing R19.
+- **Strengths:** one title bar, fully visible and clickable in every view; no duplicate/disagreeing
+  window controls; the fix is frame-size-agnostic (absolute within the frame), so it survives the
+  coming R21 scale-to-fit change.
+- **Weaknesses / trade-offs:** the 40px offset is a magic number tied to `.titlebar height:40px` (a
+  comment flags it); the EQ loses its in-panel close button, relying on Esc/menu (now consistent with
+  the other panels, and covered by tests).
+- **Lessons:** when a design introduces a single global chrome element (the R19 title bar), audit
+  every pre-existing full-window surface (overlays/modals) for z-index/coverage and duplicated chrome
+  — a "feature kept as-is" can silently re-break a solved regression. Assert chrome is *unobscured*
+  (elementFromPoint), not merely present in the DOM.
+- **Evidence:** `menu-screens.spec` R19 test (6/6); `responsive`/`eq-screens`/`ui-screens`/`ux` green;
+  `docs/benchmarks/img/eq-1280x800.png` (title bar visible, EQ below it).
+
+## 2026-12-13 - menu-002: real-app harness silently served another worktree's frontend
+- **Symptom:** the real-app suite "passed" (12 tests) and `menu-shots.spec` captured
+  `01-main-m1.png` — but the real window showed the **old** UI: a standalone gear in the title bar,
+  **no** M1 feature menu, and the drawer handle still floating in the gap. None of my menu-001
+  frontend changes were present, yet the gate went green and overwrote the committed menu-001 +
+  real-app screenshots with that wrong UI.
+- **Root cause (how found):** `tests/ui/real-app/launch.ts` `ensureFrontend()` reuses ANY server
+  already answering on :1420. We run several git worktrees; the concurrent **fix-ux-001** worktree
+  session had its own `vite --port 1420` (PID 3556, cwd `...\turntable-wt\fix-ux-001`) running. The
+  debug exe loads its dev URL `http://localhost:1420`, so our real window loaded **fix/ux-001's**
+  frontend (which has no FeatureMenu). Found by: the captured `01-main-m1.png` showing old UI →
+  `netstat`/`Get-CimInstance` on :1420 → PID 3556 rooted in the fix-ux-001 worktree → confirmed that
+  worktree's `src/App.tsx` has 0 `FeatureMenu` references.
+- **Fix:** added `foreignServerGuard()` to `ensureFrontend` — when a server is already on :1420, read
+  the listening process's command line (Windows `Get-NetTCPConnection` → `Win32_Process.CommandLine`)
+  and throw a clear, actionable error unless it references THIS worktree root, instead of silently
+  serving the wrong UI. We never kill a process we didn't start (CLAUDE.md §3). Restored the
+  overwritten screenshots from git. The real-app CDP layer is recorded **blocked** for this run
+  (shared :1420 held by the concurrent fix-ux-001 session) → no installer.
+- **Alternatives considered:** (a) kill PID 3556 and take :1420 — violates "kill only processes you
+  started" and would break the other live session mid-work; (b) run our vite on another port — the
+  debug exe hard-codes devUrl :1420 at build time, so the window would still load :1420; (c) content-
+  hash the served `/` to detect staleness — index.html is identical across branches, so unreliable.
+  Checking the owner process's cwd is the reliable, non-destructive guard.
+- **Strengths:** converts a silent, trust-destroying false-pass into a loud, specific failure that
+  names the offending worktree and tells the operator how to free the port; no process is touched.
+- **Weaknesses / trade-offs:** Windows-only (acceptable — the real-app harness is WebView2/Windows);
+  best-effort (returns quietly if it can't introspect the PID); does not by itself SOLVE the shared-
+  port contention between worktrees — two worktrees still can't run real-app at once, so Hoai/the
+  controller must sequence them (or give each worktree its own dev port + a matching exe build).
+- **Lessons:** a reused shared resource (:1420) across worktrees is a correctness hazard, not just a
+  convenience; a gate that "passes" against an unverified frontend is worse than one that fails.
+  Always pin the gate to the artifact under test.
+- **Evidence:** guard in `tests/ui/real-app/launch.ts`; the guard firing (error names the fix-ux-001
+  vite); `target/cc-runs/menu-002/report.md`.
+
+## 2026-12-13 - menu-002: fix/ux-001 re-merge surfaced four stale/latent gate failures
+- **Symptom:** after `git merge fix/ux-001` (app frame R12 + the new heuristic-audit spec) and
+  `npm install` (the merge added `@axe-core/playwright`, not yet installed here), `npm run test:e2e`
+  had 4 failures: menu-screens window-control check at 1440/1920; heuristic-audit Settings-panel
+  a11y + hit-targets.
+- **Root cause (how found):** three independent causes. (1) menu-screens `windowControlsInTitleBar`
+  asserted the close button's top `< 44` **in the viewport**, but fix/ux-001's `.appframe` is capped
+  (1120×800) and centred on large windows, so the title bar is not at window-top there — the close
+  button sat ~150px down (seen in the failure screenshot). (2) The heuristic-audit Settings test (from
+  fix/ux-001, written when Settings was a modal) still did `getByRole("dialog","Settings")` +
+  `.modal`; menu-001 made Settings a region panel (`.set-panel`). (3) A genuine a11y defect the now-
+  running axe exposed: `.hint` (`#7a6f62`) is only ~3.95:1 on the `#f3ead9` panel and the cream
+  sub-boxes, and `.set-applybar-note` on `#efe6d4` — both under WCAG AA 4.5:1.
+- **Fix:** (1) measure the close button **relative to `.appframe`** (mirroring fix/ux-001's own
+  responsive.spec). (2) assert `region "Settings"` + audit `.set-panel`. (3) darken hints to `#5f564b`
+  (≥5.6:1 on all cream backgrounds); axe-core now reports 0 serious/critical. Also kept the drawer
+  pull-tab at 24px (≥ hit-target min) while attaching it to the card edge (R1 #4). `npm install`
+  pulled in the declared `@axe-core/playwright`.
+- **Alternatives considered:** for the a11y contrast, enlarging the hint text to qualify as "large
+  text" (3:1) — rejected; the hints are deliberately small, darkening is the honest fix.
+- **Strengths:** the title-bar check is now correct under the real (framed) layout; the a11y fix is a
+  real contrast improvement, not a test relaxation.
+- **Weaknesses / trade-offs:** none notable; the hint is marginally darker.
+- **Lessons:** when a branch changes the frame/centering model (R12), every absolute-position layout
+  assertion written before it must be re-expressed relative to the frame. Install declared devDeps in
+  each worktree before trusting a gate — a missing dep made the whole e2e run error out, masking the
+  real failures.
+- **Evidence:** commit (post-merge gate fixes); `npm run test:e2e` 56 passed; `heuristic-audit` 5/5.
+
+## 2026-12-13 - menu-001: merging two independent title bars silently dropped the app frame
+- **Symptom:** `git merge fix/ux-001` reported only a trivial FIX-LOG conflict and "Auto-merging
+  src/App.tsx / src/styles.css" with no markers — yet the merged app had my fixed-position title bar
+  and **no** `.appframe` frame, no in-flow shared title bar. tsc, build and 91 component tests all
+  passed, so the loss was invisible to every automated gate.
+- **Root cause (how found):** both branches independently added a title bar (R19) over the same App
+  return / styles region. git's `ort` strategy took "our" side for the overlapping hunk (my version)
+  and "their" side for non-overlapping additions elsewhere (fix/ux-001's `.appframe` CSS, Turntable
+  changes), producing a self-consistent but wrong Frankenstein. Found by grepping the merged tree for
+  `appframe` (0 hits) and diffing fix/ux-001's return against the merge result.
+- **Fix:** reconciled by hand to keep both intents — adopted fix/ux-001's superior `.appframe` flex
+  frame + in-flow title bar, and moved my M1 feature menu into that one shared bar (File · M1 · status
+  · window controls). Dropped the card's old `.bar`. Commit 14e7d2f.
+- **Alternatives considered:** (a) keep my fixed-position title bar + `padding-top` reserve — simpler
+  but loses their R12 frame and duplicates intent; (b) re-do the merge with `-X theirs` — would drop
+  my feature work instead. Hand reconciliation was the only option that keeps both.
+- **Strengths:** one title bar, one frame; R19 + the "M1 shares the bar" addendum both satisfied; the
+  deck/left-column scaling stays fix/ux-001's.
+- **Weaknesses / trade-offs:** hand reconciliation is easy to get subtly wrong; relied on the
+  responsive + component gates to confirm.
+- **Lessons:** a clean `git merge` is not a correct merge when two branches rewrite the same UI
+  region. After any cross-branch UI merge, grep for the other side's landmark classes/components and
+  eyeball the merged render, don't trust "0 conflicts" + green tsc.
+- **Evidence:** commit 14e7d2f; `grep appframe src/App.tsx` before/after; responsive size-matrix green.
+
+## 2026-12-13 - menu-001: now-playing card cropped by the deck at short height (R11 + the title bar)
+- **Symptom:** the responsive gate failed at 1040×600: `fullyVisible` reported `np-card clipped
+  (top/bottom) by deck`. Consistent, not flaky.
+- **Root cause (how found):** a Playwright measurement (emit the long playing title + format badge,
+  then read bounding boxes) showed `np-card` bottom 590 vs the deck's 585 — a ~5 px overflow. The
+  left-column art uses viewport-relative maxes (`.deck-svg 46vh`, `.vu-panel 16vh`); R19's 40 px title
+  bar eats height the `vh` maths did not account for, so at 600 px the VU + deck + now-playing stack
+  was ~5 px too tall for the `overflow:hidden` deck column.
+- **Fix:** an isolated `@media (max-height: 640px)` rule (source-order after fix/ux-001's existing
+  short-window rule) trimming `.deck-svg` to 42vh and `.vu-panel` to 14vh so the column scales to fit.
+  Commit 14e7d2f / styles.css.
+- **Alternatives considered:** (a) edit fix/ux-001's existing `max-height:640` rule in place — higher
+  merge-conflict risk with their active R11 work; (b) make the title bar shorter — hurts hit targets.
+  An additive, same-condition rule wins on source order and stays out of their way.
+- **Strengths:** tiny, additive, reversible; the deck stays prominent at normal heights (rule only
+  bites ≤ 640 px tall).
+- **Weaknesses / trade-offs:** another `vh` constant to keep in sync if the title bar height changes;
+  a container-query-based scale would be more robust but is fix/ux-001's domain.
+- **Lessons:** viewport-relative sizing for a column inside a chrome (title bar / frame) must subtract
+  the chrome; when two sessions own the same layer, prefer an additive rule over editing theirs.
+- **Evidence:** the clipped-element measurement; responsive size-matrix "short (1040×600)" green after.
 ## 2026-12-14 - R22 review-7: high user zoom collapsed the playlist card to a one-char-per-line sliver
 - **Symptom (controller review-7):** at a high USER zoom (Ctrl+ to 1.25 / 1.5) the playlist card
   collapsed to a narrow sliver — "Nothing playing" and every track title wrapped one character per
@@ -538,6 +825,7 @@ from it (see CLAUDE.md, "Log every error").
 - **Lessons:** never let a pipe swallow a command's exit code you depend on; don't assume an env var
   redirects a platform path — verify where the app actually reads/writes.
 - **Evidence:** `settings.rs::config_dir`, `tests/ui/real-app/launch.ts`.
+
 ## 2026-12-13 - features-engine-001: DSP-chain refactor + crate-wiring slips (dither-once, Copy, lofty, serde)
 - **Symptom:** several compile/design issues while adding crossfeed + ReplayGain to the engine:
   (a) adding crossfeed and digital ReplayGain gain as *separate* processors after the existing

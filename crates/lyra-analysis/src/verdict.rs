@@ -76,6 +76,11 @@ const STD_LOWER_NYQ: [f64; 2] = [22_050.0, 24_000.0];
 const NEAR_FRAC: f64 = 0.045; // within 4.5 % of a standard lower Nyquist
 const BITPAD_MAX_EFFECTIVE: u8 = 17;
 const BITPAD_MIN_GAP: u8 = 6;
+// Below this absolute cutoff, the content stops lower than any full-range music (even
+// high-rate masters keep content to ~18–22 kHz, and lossy codecs cut at 12–21 kHz).
+// A cutoff this low that is NOT a recognised upsample or lossy brick-wall is genuinely
+// band-limited — report it as inconclusive, not "full-bandwidth / verified lossless".
+const BAND_LIMITED_MAX_HZ: f64 = 12_000.0;
 
 fn khz(hz: f64) -> f64 {
     (hz / 1000.0 * 10.0).round() / 10.0
@@ -157,6 +162,26 @@ pub fn classify(f: &Features) -> Classification {
         };
     }
 
+    // Band-limited but not a clean upsample or a lossy codec brick-wall: content stops
+    // abnormally low. Could be a genuinely band-limited/quiet source, a lossy source the
+    // fingerprint didn't match, or just an HF-light passage in the analysed window. Do
+    // NOT claim "full-bandwidth / verified" — report it honestly as inconclusive with low
+    // confidence (review-2 #2: the verdict, pill, detected card and reason must agree).
+    if f.cutoff_hz < BAND_LIMITED_MAX_HZ {
+        return Classification {
+            verdict: Verdict::Unknown,
+            reason: format!(
+                "Content only to ~{} kHz of {} kHz — well below full bandwidth, but not the clean \
+                 cliff of an upsample or a lossy codec. Possibly a band-limited or lossy source, or \
+                 just a quiet/HF-light passage; the analysed clip may not be representative. \
+                 Analyse the full track to confirm.",
+                khz(f.cutoff_hz),
+                khz(f.nyquist_hz),
+            ),
+            confidence: (0.25 + 0.25 * f.cutoff_confidence).min(0.5),
+        };
+    }
+
     // Genuine.
     let bits_note = match f.effective_bits {
         Some(eff) => format!("~{eff} effective bits"),
@@ -165,7 +190,7 @@ pub fn classify(f: &Features) -> Classification {
     Classification {
         verdict: Verdict::Genuine,
         reason: format!(
-            "Full-bandwidth content to ~{} kHz (Nyquist {} kHz), {} — consistent with a genuine {} file.",
+            "Full-range content to ~{} kHz (Nyquist {} kHz), {} — consistent with a genuine {} file.",
             khz(f.cutoff_hz),
             khz(f.nyquist_hz),
             bits_note,
@@ -226,6 +251,33 @@ mod tests {
     #[test]
     fn native_mp3_is_genuine_lossy() {
         let f = Features { codec: "mp3", cutoff_hz: 20_000.0, ..base() };
+        assert_eq!(classify(&f).verdict, Verdict::Genuine);
+    }
+
+    #[test]
+    fn band_limited_lossless_is_inconclusive_not_genuine() {
+        // A 44.1 kHz FLAC whose content stops at ~6.2 kHz (far below Nyquist) and is
+        // neither a clean upsample nor a detected lossy brick-wall must NOT read as a
+        // confident "genuine / full-bandwidth" (review-2 #2) — it is inconclusive.
+        let f = Features {
+            cutoff_hz: 6_200.0,
+            nyquist_hz: 22_050.0,
+            rolloff_db_per_khz: 6.0,
+            lossy_detected: false,
+            declared_bits: 16,
+            effective_bits: Some(16),
+            ..base()
+        };
+        let c = classify(&f);
+        assert_eq!(c.verdict, Verdict::Unknown);
+        assert!(c.confidence <= 0.5, "band-limited verdict must be low-confidence, got {}", c.confidence);
+        assert!(!c.reason.to_lowercase().contains("full-bandwidth"), "reason must not claim full bandwidth: {}", c.reason);
+    }
+
+    #[test]
+    fn genuine_cd_with_normal_rolloff_stays_genuine() {
+        // A real CD rolling off at ~18 kHz (above the band-limited floor) is still genuine.
+        let f = Features { cutoff_hz: 18_000.0, ..base() };
         assert_eq!(classify(&f).verdict, Verdict::Genuine);
     }
 

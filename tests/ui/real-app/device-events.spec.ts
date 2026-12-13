@@ -47,7 +47,9 @@ test("saved device missing at startup → friendly fallback, no raw id", async (
   await page.waitForTimeout(800);
   // Press Play (the deck key) → engine_send → ensure_started → device resolution →
   // DeviceFallback notice. Clicking the key avoids the Space focus-guard.
-  const play = page.getByRole("button", { name: "Play" });
+  // exact: the deck's Play transport button, not the "Playlists" menu entry (both
+  // contain the substring "Play"; Playwright's name match is substring by default).
+  const play = page.getByRole("button", { name: "Play", exact: true });
   if (await play.count()) await play.first().click({ force: true });
   else await page.keyboard.press(" ");
 

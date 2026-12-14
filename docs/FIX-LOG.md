@@ -70,7 +70,14 @@ from it (see CLAUDE.md, "Log every error").
     App → `nativeP.reopenOutput`. The hot-plug "returned" path reuses it. `devicewatch.rs` now handles
     `OnDefaultDeviceChanged` (render + console role only, to avoid triple-firing) → re-open when
     following the default; `decide` grew a default-follow branch (empty saved id) with unit tests. The
-    Windows default is never changed.
+    Windows default is never changed. **Truthful "Playing on …":** the output backend now reports the
+    endpoint it ACTUALLY opened (`OutputHandle::open_device_id/name` from `device.get_id()`), surfaced
+    up as `EngineEvent::DeviceOpened` → a new `engine_status` command `{ openDeviceId, openDeviceName,
+    state, positionMs }` and a "Playing on …" line in Settings / the signal path — so the UI shows where
+    audio really is, not the saved setting. **Position keeping:** the resume seeks back to the kept
+    position, but the UI seek converts seconds→frames with the engine's source rate, which is 0 on a
+    freshly-restarted engine until the Track event lands — seeking too early went to frame 0 and
+    restarted at the top; `reopenOutput` now waits for the new track to be `playing` before seeking.
   - **A2.** The menu-style class now also lives on `.appframe`, and `.appframe.menu-m3 .eq-overlay {
     left:58px }` / `.menu-m2 .eq-overlay { bottom:66px }` clear the rail/dock; the EQ overlay also
     collapses to a single column on the logical `.narrow` class (not just physical `@media`) so its deck
@@ -96,8 +103,11 @@ from it (see CLAUDE.md, "Log every error").
   the UI fixes are verified across the menu × size × zoom matrix (new `panels-menu.spec.ts`,
   R29–R33). DSF/WAV need no external tool.
 - **Weaknesses / trade-offs:** A1's exact hardware repro (the Senary headphone jack) needs Hoai's laptop
-  + a real unplug/replug; the code path is proven with a fake notifier + VB-Audio cable real-app test,
-  not that specific jack. A device re-open briefly restarts playback (sub-second gap), like foobar2000.
+  + a real unplug/replug; the switch itself is proven end-to-end on VB-CABLE endpoints (the sound moving
+  to the new endpoint is verified both by the engine's own `openDeviceId` and independently from the
+  Windows session side), and default-follow by unit tests (a test must never change the Windows
+  default). A device re-open briefly restarts the stream (sub-second gap) then seeks back, like
+  foobar2000.
   A5's FLAC/MP3/M4A fixtures fall back to empty stubs if ffmpeg is absent (durations only appear where
   ffmpeg is installed — it is on Hoai's laptop).
 - **Lessons:** persisting a setting is not applying it — any setting that changes a live resource (the

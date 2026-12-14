@@ -1455,3 +1455,7 @@ from it (see CLAUDE.md, "Log every error").
 - Root cause: 44 git worktrees (one per run since 2026-11-25), each with its own Rust `target` (5-27 GB, ~247 GB total); merged worktrees were never cleaned.
 - Fix: deleted all worktree `target` folders (C: now ~227 GB free). Rule added to CLAUDE.md (Disk hygiene): delete `target` after merge, keep worktrees of the last 2 merges, check free space before each run.
 
+
+## 2026-12-14 - Flaky component test after merging fix/ux-004
+- `app-playlist.test.tsx > click selects a row; Ctrl-click adds; Shift-click extends a range` failed once (expected 'false' to be 'true'), then passed 3/3 re-runs (103/103). Timing-sensitive; to harden in the next run (wait for the selection state instead of a fixed delay).
+

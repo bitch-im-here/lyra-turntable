@@ -5,29 +5,39 @@
 <h1 align="center"><i>Lyra</i> Turntable</h1>
 
 <p align="center">
-  <b>A classic record player with its own bit-perfect audio engine.</b> Drop the needle and listen — Lyra decodes and plays your files all the way to the DAC, untouched. No foobar2000 required.<br>
-  <sub>Tauri v2 · Rust · React · Windows 10/11</sub>
+  <b>A classic record player with its own bit-perfect audio engine.</b> Drop the needle and listen â€” Lyra decodes and plays your files all the way to the DAC, untouched. No foobar2000 required.<br>
+  <sub>Tauri v2 Â· Rust Â· React Â· Windows 10/11</sub>
 </p>
 
 <p align="center">
   <img src="docs/images/spin.gif" alt="The record spinning during playback" width="420">
 </p>
 
-| Compact: turntable only | A File menu like foobar2000's |
+| Audio quality: is this file really lossless? | Library scan: verdict for every album |
 |:---:|:---:|
-| <img src="docs/images/compact.png" alt="Playlist hidden, only the turntable" width="380"> | <img src="docs/images/menu.png" alt="File menu" width="520"> |
+| <img src="docs/images/quality.png" alt="Quality panel: declared vs detected, bandwidth, bit depth, spectrum, honest verdict" width="440"> | <img src="docs/images/library.png" alt="Library quality: verified-lossless donut and albums worst first" width="440"> |
+| **Equalizer** (graphic + parametric, 64-bit float) | **Settings** with Apply / Reset and "Playing on: â€¦" |
+| <img src="docs/images/equalizer.png" alt="Equalizer panel" width="440"> | <img src="docs/images/settings.png" alt="Settings panel" width="440"> |
+| **Menu style: bottom dock** | **Menu style: side rail** |
+| <img src="docs/images/menu-dock.png" alt="Bottom dock menu" width="440"> | <img src="docs/images/menu-rail.png" alt="Side rail menu" width="440"> |
+
+<sub>Screenshots are taken automatically from the real app by the test suite (`docs/benchmarks/img/`).</sub>
 
 **Highlights**
-- 🎛️ **Standalone engine**: Lyra's own Rust decoders feed a WASAPI-exclusive / ASIO output. Install Lyra alone — nothing else — and playback is bit-perfect.
-- 🎚️ **Needle drop**: click any groove to seek, and the tonearm follows the track position
-- 💿 Album art is printed on the record label; the record spins at 33⅓ while playing and stops on pause
-- 🟢 A **bit-perfect badge** on the turntable shows the exact path, e.g. `FLAC 24/96 → 24/96 ✓`. The volume knob locks at 0 dB while bit-perfect, with a tooltip saying why
-- 🎛️ **Equalizer** (the **E Q** key on the deck): a 64-bit float graphic (10-band) and parametric EQ with presets, auto-headroom and AutoEQ import. EQ **off** stays bit-perfect (green badge, bytes untouched); EQ **on** turns the badge amber and says `Processed · EQ` — honest about every change. One click bypasses it back to bit-perfect
-- 📟 **Stereo VU meters** above the deck, with live needles that follow the real playback level (metering only **reads** the samples, so the bit-perfect path is untouched). A **"Now playing"** card below the deck shows the title, a click-and-drag seek bar and **Up next**. Turn the meters off in **Settings → VU meters**
-- 🔬 **Audio-quality analysis** *(engine ready; UI coming)*: Lyra can tell you whether a file is a **genuine** master or secretly **upsampled**, **bit-padded**, or a **lossy transcode** re-wrapped as FLAC — from its spectrum, effective bit depth, dynamic range and EBU R128 loudness. It reads your files **read-only** (it never changes them) and caches results. The charts and a library-wide scan arrive with the next UI update
-- 🎚️ **Per-device DSD**: choose **Convert to PCM** (safe default) or **DoP** per output device. DoP only turns on after a safe **Test DoP** (lowers the volume, plays a near-silent DSD64 signal, asks you to confirm the DAC showed "DSD")
-- 📂 *Open with* for FLAC, WAV and DSD (`.dsf`/`.dff`), drag & drop, playlists (duplicate adds are de-duplicated), and a **File** menu modeled on foobar2000
-- 🪶 Frameless window you drag with the left mouse button, plus a ‹ › playlist drawer that slides away
+- ðŸŽ›ï¸ **Standalone engine**: Lyra's own Rust decoders feed a WASAPI-exclusive / ASIO output. Install Lyra alone â€” nothing else â€” and playback is bit-perfect.
+- ðŸŽšï¸ **Needle drop**: click any groove to seek, and the tonearm follows the track position
+- ðŸ’¿ Album art is printed on the record label; the record spins at 33â…“ while playing and stops on pause
+- ðŸŸ¢ A **bit-perfect badge** on the turntable shows the exact path, e.g. `FLAC 24/96 â†’ 24/96 âœ“`. The volume knob locks at 0 dB while bit-perfect, with a tooltip saying why
+- ðŸŽ›ï¸ **Equalizer** (the **E Q** key on the deck): a 64-bit float graphic (10-band) and parametric EQ with presets, auto-headroom and AutoEQ import. EQ **off** stays bit-perfect (green badge, bytes untouched); EQ **on** turns the badge amber and says `Processed Â· EQ` â€” honest about every change. One click bypasses it back to bit-perfect
+- ðŸ“Ÿ **Stereo VU meters** above the deck, with live needles that follow the real playback level (metering only **reads** the samples, so the bit-perfect path is untouched). A **"Now playing"** card below the deck shows the title, a click-and-drag seek bar and **Up next**. Turn the meters off in **Settings â†’ VU meters**
+- ðŸ”¬ **Audio-quality analysis** (**Quality** panel): Lyra tells you whether a file is a **genuine** master or secretly **upsampled**, **bit-padded**, or a **lossy transcode** re-wrapped as FLAC â€” declared vs detected, bandwidth, effective bit depth, spectrum, dynamic range and EBU R128 loudness. When the evidence is weak it says **Inconclusive** instead of guessing. Charts are selectable in Settings (average spectrum, spectrogram, frequency + bit ruler)
+- ðŸ“š **Library scan** (**Library** panel): scan folders and get a verdict donut, counters and **albums worst-first**. Files are read **read-only** â€” your audio files are never changed â€” and results are cached, so they survive switching panels and restarting the app
+- ðŸ§­ **Feature menu** in three styles you choose in Settings: **header icon bar** (default), **bottom dock** or **side rail**. Panels never sit under the menu, at any window size or zoom
+- ðŸŽ§ **Output device switching that actually moves the sound**: pick a device in Settings â†’ **Apply** and playback moves there immediately, keeping its position. Settings shows **"Playing on: <device>"** â€” the endpoint the engine really opened
+- ðŸ–¥ï¸ **Resizable and zoomable**: the window scales up to fill big screens, switches to a single column when narrow, and text scales with Ctrl + / Ctrl âˆ’
+- ðŸŽšï¸ **Per-device DSD**: choose **Convert to PCM** (safe default) or **DoP** per output device. DoP only turns on after a safe **Test DoP** (lowers the volume, plays a near-silent DSD64 signal, asks you to confirm the DAC showed "DSD")
+- ðŸ“‚ *Open with* for FLAC, WAV and DSD (`.dsf`/`.dff`), drag & drop, playlists (duplicate adds are de-duplicated), and a **File** menu modeled on foobar2000
+- ðŸª¶ Frameless window you drag with the left mouse button, plus a â€¹ â€º playlist drawer that slides away
 
 ---
 
@@ -44,7 +54,7 @@ is the default and only normal backend.
 
 - Tauri v2 (Rust + WebView2), React 18, TypeScript, Vite
 - Transparent, frameless window
-- Current version: **1.0.1** — FLAC, WAV and DSD (DSF/DFF), bit-perfect, no foobar2000 needed. Shipped with known underrun issues: see [Known issues](#known-issues) and [Status](#status-as-of-2026-11-27)
+- Current version: **1.0.1** â€” FLAC, WAV and DSD (DSF/DFF), bit-perfect, no foobar2000 needed. Shipped with known underrun issues: see [Known issues](#known-issues) and [Status](#status-as-of-2026-11-27)
 
 > The UI is in English (song titles are shown as tagged). All strings live in one table (`src/strings.ts`), so a language toggle can be added later.
 
@@ -91,33 +101,33 @@ mixing or digital volume from Windows or any software along the way. Lyra's engi
 touches the audio data; the only things that can degrade it live in **Lyra's Settings**
 and in **Windows**.
 
-Lyra shows a **bit-perfect badge** on the turntable while it plays: green with a `✓`
-means the samples reached the output API unchanged (e.g. `FLAC 24/96 → 24/96 ✓`), amber
-with a `✗` means the device forced a conversion (e.g. `→ shared 48k ✗`).
+Lyra shows a **bit-perfect badge** on the turntable while it plays: green with a `âœ“`
+means the samples reached the output API unchanged (e.g. `FLAC 24/96 â†’ 24/96 âœ“`), amber
+with a `âœ—` means the device forced a conversion (e.g. `â†’ shared 48k âœ—`).
 
-> Bit-perfect is proven to the **WASAPI / ASIO API boundary** on this hardware — the bits
+> Bit-perfect is proven to the **WASAPI / ASIO API boundary** on this hardware â€” the bits
 > Lyra hands the output API match the file. What the DAC does after that is up to the DAC.
 
-### 3.1 Choose an exclusive output (Lyra ⚙ Settings)
-Open **Settings** (the ⚙ button):
+### 3.1 Choose an exclusive output (Lyra âš™ Settings)
+Open **Settings** (the âš™ button):
 - **Output device**: pick your DAC. The list shows each device's highest exclusive-mode rate.
 - **Output mode**:
   - **Exclusive** (WASAPI exclusive): built into Windows, works with any DAC, bit-perfect.
   - **ASIO**: needs the manufacturer's ASIO driver. Usually more stable, and the only way to play **native DSD**.
-  - **Shared**: goes through the Windows mixer (not bit-perfect) — only for troubleshooting.
+  - **Shared**: goes through the Windows mixer (not bit-perfect) â€” only for troubleshooting.
 - **DSD delivery** (per output device): **Convert to PCM** (the safe default, always plays) or
-  **DoP** (bit-perfect DSD to a DoP-capable DAC). DoP only turns on after a **Test DoP** — see 3.4.
+  **DoP** (bit-perfect DSD to a DoP-capable DAC). DoP only turns on after a **Test DoP** â€” see 3.4.
 
 ### 3.2 Volume
 The volume knob controls the **device (endpoint) volume** through Windows. Windows applies
 it *after* Lyra hands over the samples, so the stream itself stays bit-perfect. On a DAC
 with hardware volume this is the DAC's own volume; a device without hardware volume may
-ignore it in exclusive mode — then set the level on the DAC or amplifier. For the purest
+ignore it in exclusive mode â€” then set the level on the DAC or amplifier. For the purest
 path, leave the knob at maximum and set the level on the DAC/amp. (Lyra does no DSP,
 resampling or ReplayGain of its own, so there is nothing else to switch off in the app.)
 
 ### 3.3 Windows
-*Control Panel › Sound › <your DAC> › Properties*:
+*Control Panel â€º Sound â€º <your DAC> â€º Properties*:
 - *Advanced*: enable **Allow applications to take exclusive control of this device**.
 - *Enhancements* / *Audio enhancements*: **turn all off**.
 - *Spatial sound* (e.g. Dolby Atmos): **Off**.
@@ -127,17 +137,17 @@ for faithful playback.
 
 ### 3.4 Hi-res PCM and DSD
 
-**PCM (FLAC, WAV — 44.1 up to 192 kHz, 16/24-bit):** nothing else to do. With WASAPI
+**PCM (FLAC, WAV â€” 44.1 up to 192 kHz, 16/24-bit):** nothing else to do. With WASAPI
 exclusive or ASIO the DAC switches to each track's native sample rate; its display or
-indicator light should change accordingly, e.g. 44.1 → 96 → 192 kHz.
+indicator light should change accordingly, e.g. 44.1 â†’ 96 â†’ 192 kHz.
 
-**DSD (`.dsf`, `.dff` — uncompressed DSD):** the delivery is chosen **per output device** in
+**DSD (`.dsf`, `.dff` â€” uncompressed DSD):** the delivery is chosen **per output device** in
 Settings, and remembered for that device:
 
 | Delivery | When to use it | Output | Badge |
 |---|---|---|---|
-| **Convert to PCM** (default) | Any DAC — always works | DSD decoded to high-rate PCM | `DSD64 → PCM 176.4 kHz` |
-| **DoP** | A DoP-capable DAC, after a passing **Test DoP** | WASAPI exclusive, bit-perfect DSD in 24-bit | `Native DSD · DSD64 via DoP ✓` |
+| **Convert to PCM** (default) | Any DAC â€” always works | DSD decoded to high-rate PCM | `DSD64 â†’ PCM 176.4 kHz` |
+| **DoP** | A DoP-capable DAC, after a passing **Test DoP** | WASAPI exclusive, bit-perfect DSD in 24-bit | `Native DSD Â· DSD64 via DoP âœ“` |
 
 **Test DoP** protects your ears: Windows can't tell whether a DAC accepts DoP, and a DoP
 stream on a DAC that doesn't would play as loud noise. The test lowers the endpoint volume,
@@ -153,7 +163,7 @@ With **Convert to PCM**, Lyra decodes to PCM and the badge says so.
 - [ ] Output device = your DAC
 - [ ] Knob at maximum, listening level set on the DAC/amp (recommended)
 - [ ] Windows: exclusive mode allowed, enhancements and spatial sound off
-- [ ] Badge is green `✓` while playing
+- [ ] Badge is green `âœ“` while playing
 
 ---
 
@@ -161,46 +171,47 @@ With **Convert to PCM**, Lyra decodes to PCM and the badge says so.
 
 | Task | How |
 |---|---|
-| Open a music file | Right-click the file › **Open with › Lyra Turntable**, or **File › Open file…** (Ctrl+O). The file plays in *Default Playlist* |
-| Add to the playlist on screen | **File › Add files… / Add folder… / Add location…** (Ctrl+U), or drag & drop onto the window |
-| Playlists | **New playlist** (Ctrl+N), **Open playlist…**, **Save playlist…** (Ctrl+S). Switch playlists with the picker above the list. **Clear** empties the list |
-| Tracks in the list | Click selects (Ctrl / Shift for several, Ctrl+A all), **double-click or Enter plays**, **Delete** or × removes, **drag a track to reorder** (Lyra backend) |
+| Open a music file | Right-click the file â€º **Open with â€º Lyra Turntable**, or **File â€º Open fileâ€¦** (Ctrl+O). The file plays in *Default Playlist* |
+| Add to the playlist on screen | **File â€º Add filesâ€¦ / Add folderâ€¦ / Add locationâ€¦** (Ctrl+U), or drag & drop onto the window. Adding a folder adds the audio files inside it (sub-folders included, non-audio skipped) |
+| Playlists | **New playlist** (Ctrl+N), **Open playlistâ€¦**, **Save playlistâ€¦** (Ctrl+S). Switch playlists with the picker above the list. **Clear** empties the list |
+| Tracks in the list | Click selects (Ctrl / Shift for several, Ctrl+A all), **double-click or Enter plays**, **Delete** or Ã— removes, **drag a track to reorder** (Lyra backend) |
 | Seek (needle drop) | Click a groove on the record |
-| Transport | The PREV / PLAY / NEXT keys; Space = play/pause, ←/→ = previous/next. Volume knob: drag up/down, mouse wheel or arrow keys (section 3.2) |
-| Show/hide the playlist | Click the ‹ / › tab between the turntable and the list |
+| Transport | The PREV / PLAY / NEXT keys; Space = play/pause, â†/â†’ = previous/next. Volume knob: drag up/down, mouse wheel or arrow keys (section 3.2) |
+| Show/hide the playlist | Click the â€¹ / â€º tab between the turntable and the list |
 | Move the window | Press and hold the **left mouse button** on any empty area and drag |
 | Pin on top / minimize / close | The three buttons at the top right |
 | Equalizer | The **E Q** key on the deck (or the mirror row in Settings). See below |
-| Settings | The ⚙ **Settings** button: backend, output device, output mode, DSD routing. Device/mode/DSD changes take effect when playback (re)starts |
+| Feature menu | Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library, Playlists, Settings â€” as a header icon bar, bottom dock or side rail (Settings â€º Appearance) |
+| Settings | The âš™ **Settings** panel: appearance, backend, output device, output mode, DSD routing. Change things, then **Apply** (or **Reset**). A new output device takes effect immediately, keeping the playback position; "Playing on: â€¦" shows where the sound goes |
 | System tray | Play / Pause, Next, Previous, **Show Lyra**, Exit |
 
 ### Equalizer (EQ)
 Open it with the engraved **E Q** key on the deck. The EQ is a **64-bit float** stage with
 two modes:
-- **Graphic** — ten faders (31 Hz … 16 kHz), ±12 dB, with presets (Flat, Bass boost, Vocal,
-  Classical, Late night) and **Save as…** for your own.
-- **Parametric** — add peak / shelf / pass filters, each with its own frequency, gain and Q;
+- **Graphic** â€” ten faders (31 Hz â€¦ 16 kHz), Â±12 dB, with presets (Flat, Bass boost, Vocal,
+  Classical, Late night) and **Save asâ€¦** for your own.
+- **Parametric** â€” add peak / shelf / pass filters, each with its own frequency, gain and Q;
   drag the numbered nodes on the curve (scroll a node to change Q, double-click to add one).
-  **Import ParametricEq.txt…** loads an AutoEq headphone correction (none are bundled, for
-  licence reasons — export yours from AutoEq).
+  **Import ParametricEq.txtâ€¦** loads an AutoEq headphone correction (none are bundled, for
+  licence reasons â€” export yours from AutoEq).
 
 The **preamp** slider trims the overall level; **Auto headroom** lowers it automatically so a
 boosted curve can't clip. **A/B compare** lets you hear the flat signal.
 
-EQ changes the sound, so it is **not bit-perfect** — the deck badge turns amber and says
-`Processed · EQ (64-bit float)` (or `Processed · EQ · DSD64 → PCM 176.4 kHz` when a DSD track
+EQ changes the sound, so it is **not bit-perfect** â€” the deck badge turns amber and says
+`Processed Â· EQ (64-bit float)` (or `Processed Â· EQ Â· DSD64 â†’ PCM 176.4 kHz` when a DSD track
 is converted so the EQ can run). Turn the EQ **off** (bypass) and the badge goes green again
 and the bytes reaching your DAC are exactly those on disk.
 
 ### Settings: backend
-The default — and only normal — backend is **Lyra (bit-perfect)**, the native engine.
+The default â€” and only normal â€” backend is **Lyra (bit-perfect)**, the native engine.
 foobar2000 lives under **Advanced / Legacy** and is there only if you
 specifically need the old path; it requires foobar2000 to be installed. Switching
-backends never lets two players make sound at once — Lyra stops the one you leave first.
+backends never lets two players make sound at once â€” Lyra stops the one you leave first.
 
 ### Default Playlist
 - On startup, *Default Playlist* is emptied, **unless** you added tracks to it yourself or it is currently playing.
-- Files opened via *Open with* or **File › Open file…** always go to *Default Playlist* and start playing.
+- Files opened via *Open with* or **File â€º Open fileâ€¦** always go to *Default Playlist* and start playing.
 
 ### Legacy foobar2000 backend (optional)
 If you switch to the legacy backend:
@@ -212,7 +223,7 @@ If you switch to the legacy backend:
 
 ## 5. Supported formats
 
-**1.0 (shipping):** FLAC, WAV, and DSD — `.dsf` and `.dff` (uncompressed DSD). All
+**1.0 (shipping):** FLAC, WAV, and DSD â€” `.dsf` and `.dff` (uncompressed DSD). All
 bit-perfect, decoded by Lyra itself.
 
 **Also playable since 1.0.1 (not yet parity-tested, P1b):** MP3, AAC/M4A, ALAC, Ogg Vorbis, AIFF.
@@ -227,10 +238,10 @@ then, those formats only play through the legacy foobar2000 backend.
 
 | Symptom | Check |
 |---|---|
-| Badge is amber `✗` / "shared" | You are in Shared output mode, or the device rejected the file's rate in exclusive mode. Set mode = Exclusive or ASIO, and confirm the device accepts the rate (section 3.1) |
+| Badge is amber `âœ—` / "shared" | You are in Shared output mode, or the device rejected the file's rate in exclusive mode. Set mode = Exclusive or ASIO, and confirm the device accepts the rate (section 3.1) |
 | DAC doesn't change sample rate | You are in Shared mode. Switch to Exclusive or ASIO. On a laptop, also check which rates the built-in output accepts (section 7.2) |
 | Clicks or dropouts in exclusive mode | A short tick when a track starts, changes or is seeked is a known 1.0 issue (see [Known issues](#known-issues)). Ticks in the middle of a track are not expected: try ASIO if your DAC has a driver, and report it |
-| DSD plays as PCM | Your DAC has no DSD support, so Lyra uses DSD→PCM. For native DSD/DoP you need a DSD-capable DAC (section 7) |
+| DSD plays as PCM | Your DAC has no DSD support, so Lyra uses DSDâ†’PCM. For native DSD/DoP you need a DSD-capable DAC (section 7) |
 | Sound is "wider", louder or coloured | Windows *Audio enhancements* or *Spatial sound* (e.g. Dolby Atmos) is on. Turn both **Off** for the output device |
 | Lyra is missing from *Open with* | Launch Lyra once (it registers on first run). Lyra never makes itself the default app |
 | The old icon still shows | Windows icon cache. Sign out and back in |
@@ -242,24 +253,24 @@ then, those formats only play through the legacy foobar2000 backend.
 Lyra 1.0's audio is its own Rust engine, built as a Cargo workspace of small services.
 Quality comes from three things Lyra does itself: exact decoders (FLAC cross-checked
 bit-for-bit against libFLAC), an output path that never touches samples (WASAPI exclusive
-/ ASIO), and correct DSD handling (native DSD over ASIO, DoP over WASAPI, or DSD→PCM,
+/ ASIO), and correct DSD handling (native DSD over ASIO, DoP over WASAPI, or DSDâ†’PCM,
 chosen automatically from the device).
 
 A bit-perfect engine can match a reference player, not beat it; the goal was to *prove*
-it matches, file by file — which it now does for FLAC and WAV against libFLAC.
+it matches, file by file â€” which it now does for FLAC and WAV against libFLAC.
 
 ### 7.1 What is proven, and what is pending hardware
 - **FLAC + WAV:** bit-identical to libFLAC across the test corpus; bit-perfect to the WASAPI / ASIO API boundary on this machine.
-- **DSD → PCM:** works on the development laptop (built-in Senary codec, no DSD DAC), so DSD files are playable everywhere.
-- **Native DSD over ASIO** and **DoP over WASAPI** are implemented and unit-tested, but their end-to-end hardware verification is **pending a DSD-capable DAC** — the dev laptop cannot output raw DSD. See the release notes for the full pending list.
+- **DSD â†’ PCM:** works on the development laptop (built-in Senary codec, no DSD DAC), so DSD files are playable everywhere.
+- **Native DSD over ASIO** and **DoP over WASAPI** are implemented and unit-tested, but their end-to-end hardware verification is **pending a DSD-capable DAC** â€” the dev laptop cannot output raw DSD. See the release notes for the full pending list.
 
 ### Known issues
-- **DSD→PCM start-up tick — fixed in 1.0.2 (ADR-017).** The first fraction of a second of a
-  DSD track on a device without DSD support used to tick 3–6 times. The output now primes a
+- **DSDâ†’PCM start-up tick â€” fixed in 1.0.2 (ADR-017).** The first fraction of a second of a
+  DSD track on a device without DSD support used to tick 3â€“6 times. The output now primes a
   full real-audio cushion and pre-rolls the device buffer before starting the stream, so the
   measured count is **0** (DSD DFF/DSF start, with and without a heavy CPU load). Start
   latency grows slightly (DSD ~130 ms) but stays well under the old target.
-- **"Underruns on track change / seek" was mostly a counting artifact — fixed in 1.0.2
+- **"Underruns on track change / seek" was mostly a counting artifact â€” fixed in 1.0.2
   (ADR-017).** The large soak number (460 "underruns") was the idle exclusive stream clocking
   silence while *stopped between tracks*, not the transitions themselves (those underran 0).
   Lyra now counts an underrun only while it is actively feeding the device, so the count
@@ -267,24 +278,24 @@ it matches, file by file — which it now does for FLAC and WAV against libFLAC.
   **0 underruns** and bit-perfect.
 
   Still open: in exclusive mode the device is held (and clocks silence) while paused or
-  stopped. That silence is no longer counted, but releasing the device on Stop — so other
-  apps regain it — is a separate change pending a UX decision (the brief re-open delay on the
+  stopped. That silence is no longer counted, but releasing the device on Stop â€” so other
+  apps regain it â€” is a separate change pending a UX decision (the brief re-open delay on the
   next play); tracked in `docs/BACKLOG-polish.md`.
 
 ### Status as of 2026-11-27
 
 **Done**
 - FLAC + WAV decode bit-identical to libFLAC across the 82-file corpus; bit-perfect to the WASAPI API boundary.
-- DSD (DSF/DFF) playback via DSD→PCM. Perf check on the real device: FLAC 24/192 **0** underruns, bit-perfect; CPU ~0.4 % (FLAC) / ~1.5 % (DSD), ~14 MB RAM.
+- DSD (DSF/DFF) playback via DSDâ†’PCM. Perf check on the real device: FLAC 24/192 **0** underruns, bit-perfect; CPU ~0.4 % (FLAC) / ~1.5 % (DSD), ~14 MB RAM.
 - Native backend is the default; Lyra keeps its own playlists (no foobar2000 import since 1.0.1).
 - UI 0.4.1 fixes (English UI, working dropdowns, device volume knob, playlist select/reorder) pass component and browser tests (UI gate P8.3b).
 - 30-minute soak on the real device (823 track changes/seeks): no memory growth (0.05 MB/min).
 - Uninstall test (automated) passed; P8 release hygiene (version 1.0.0, third-party notices) done.
 
-**Shipped with known issues (ADR-015, ADR-016)** — Hoai decided on 2026-11-27 to release 1.0.0 with the underrun issues above documented and to fix them properly in 1.0.2. The QA gate is therefore *not* a clean pass on underruns.
+**Shipped with known issues (ADR-015, ADR-016)** â€” Hoai decided on 2026-11-27 to release 1.0.0 with the underrun issues above documented and to fix them properly in 1.0.2. The QA gate is therefore *not* a clean pass on underruns.
 
 **Still pending**
-- Underrun fixes (DSD start-up, track change / seek) — 1.0.2.
+- Underrun fixes (DSD start-up, track change / seek) â€” 1.0.2.
 - UI tests in the real WebView2 window (needs tauri-driver + msedgedriver).
 - Hardware checks that need equipment: loopback A/B vs foobar2000, CPU comparison vs foobar2000, ASIO on the Sony NW-A55 (Sony driver), native DSD / DoP on a DSD-capable DAC.
 
@@ -293,9 +304,9 @@ The full list of known weaknesses lives in [`docs/BACKLOG-polish.md`](docs/BACKL
 ### 7.2 Hardware notes
 Bit-perfect only works at rates the output device accepts. On the development laptop
 (built-in Senary codec) the Windows *Format* list shows only 48 kHz (speakers) and 48/96 kHz
-(headphones) — that list is for **shared** mode only. In **exclusive** mode both outputs
-accept **44.1–192 kHz, 16/24/32-bit**, so FLAC up to 24/192 plays bit-perfect there. It has
-no DSD support, so DSD plays as DSD→PCM 176.4 kHz. Also verified on a **Sony NW-A55 in
+(headphones) â€” that list is for **shared** mode only. In **exclusive** mode both outputs
+accept **44.1â€“192 kHz, 16/24/32-bit**, so FLAC up to 24/192 plays bit-perfect there. It has
+no DSD support, so DSD plays as DSDâ†’PCM 176.4 kHz. Also verified on a **Sony NW-A55 in
 USB-DAC mode** (Windows class driver): FLAC 16/44.1, 24/96 and 24/192 bit-perfect, 0 underruns.
 Native DSD needs an external DAC with DSD support (ASIO for native DSD).
 
@@ -326,7 +337,7 @@ The test corpus is read-only; generated audio, golden decodes and reports stay u
 src/                     React UI
   App.tsx                window shell, File menu, playlists, drawer, window drag, Open-with
   Turntable.tsx          SVG turntable (record, tonearm, keys, volume knob)
-  Settings.tsx           ⚙ panel: backend, output device, output mode, DSD routing
+  Settings.tsx           âš™ panel: backend, output device, output mode, DSD routing
   Badge.tsx              bit-perfect status pill on the turntable
   strings.ts             UI string table (Vietnamese today; English table alongside)
   backend/
@@ -343,7 +354,7 @@ crates/                  Lyra Engine (Rust, one crate per service)
   lyra-core              shared types, traits, events (S01)
   lyra-decode            FLAC/WAV decoding, sample-accurate seek (S02)
   lyra-output            WASAPI exclusive/shared output, device tap (S04)
-  lyra-dsd               DSF/DFF, DoP, DSD→PCM (S03)
+  lyra-dsd               DSF/DFF, DoP, DSDâ†’PCM (S03)
   lyra-engine            transport, queue, gapless, routing (S05)
   lyra-library           tags, artwork, cue, playlists (S06)
   lyra-plugin            plugin ABI, foobar2000 bridge (post-1.0)

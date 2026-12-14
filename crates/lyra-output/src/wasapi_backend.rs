@@ -296,6 +296,8 @@ pub fn open(
         producer: ready.producer,
         negotiated: ready.negotiated,
         bit_perfect: ready.bit_perfect,
+        open_device_id: ready.device_id,
+        open_device_name: ready.device_name,
         stats,
         stop,
         feeder: Some(feeder),
@@ -320,6 +322,11 @@ struct Ready {
     producer: rtrb::Producer<u8>,
     bit_perfect: bool,
     tap: Option<(TapDrain, Arc<AtomicU64>)>,
+    /// The endpoint the feeder ACTUALLY opened — its WASAPI id and friendly name.
+    /// For `DeviceId::Default` this is the resolved default endpoint, so it always
+    /// names the device the audio truly plays on (ux-004 A1: "Playing on …").
+    device_id: String,
+    device_name: String,
 }
 
 /// Everything the render loop owns (all on the feeder thread; none `Send`).
@@ -366,6 +373,10 @@ fn feeder_main(
 
 fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
     let device = open_endpoint(&cfg.dev, Direction::Render)?;
+    // The endpoint actually opened (Default is resolved to a concrete device here), so
+    // the engine can report the truth about where audio is playing (ux-004 A1).
+    let open_device_id = device.get_id().map_err(werr)?;
+    let open_device_name = device.get_friendlyname().unwrap_or_else(|_| "Unknown device".into());
     let mut client = device.get_iaudioclient().map_err(werr)?;
 
     // Decide format + container and whether the path is bit-perfect.
@@ -469,7 +480,14 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
         period_ms: period_to_ms(period),
         device_rate: device_spec.rate,
     };
-    let ready = Ready { negotiated: negotiated_spec, producer, bit_perfect, tap: tap_pair };
+    let ready = Ready {
+        negotiated: negotiated_spec,
+        producer,
+        bit_perfect,
+        tap: tap_pair,
+        device_id: open_device_id,
+        device_name: open_device_name,
+    };
     Ok((run, ready))
 }
 

@@ -24,6 +24,16 @@ pub enum PlayState {
 pub enum EngineEvent {
     /// Transport state changed.
     State(PlayState),
+    /// The engine opened (or re-opened) its output on a concrete endpoint. Carries the
+    /// endpoint the audio ACTUALLY plays on (for `DeviceId::Default` this is the resolved
+    /// default endpoint), so the UI can show the truth — "Playing on …" — and a device
+    /// switch is provably on the chosen endpoint, not the one opened at start (ux-004 A1).
+    DeviceOpened {
+        /// WASAPI endpoint id actually opened.
+        device_id: String,
+        /// Friendly name of that endpoint.
+        device_name: String,
+    },
     /// Playback position advanced to `frame` (source frames from the start).
     Position {
         /// Current position in source frames.

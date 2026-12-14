@@ -3,9 +3,16 @@
 // R31), and the active menu item matching what is shown (A4 / R32). This is the browser
 // (deterministic) half; the real-app journey walk opens panels with M2/M3 too.
 import { test, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { notCoveredByMenu, footerFullyVisible, menuActiveMatchesShown } from "../real-app/layout-checks";
 
 const URL = "/tests/ui/e2e/index.html";
+// Evidence shots: one per (menu style × panel) at the default size, so the controller can
+// open every M1/M2/M3 panel and confirm no content under the rail/dock (ux-004 A2).
+const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../docs/benchmarks/img/panels");
+mkdirSync(SHOTS, { recursive: true });
 const MENUS = ["m1", "m2", "m3"] as const;
 const SIZES = [
   { name: "default", w: 1040, h: 764 },
@@ -45,6 +52,10 @@ for (const menu of MENUS) {
           const where = `[${menu}/${s.name}/z${z}/${panel}]`;
           await notCoveredByMenu(page, where);               // A2 / R30
           if (panel === "Settings") await footerFullyVisible(page, where); // A3 / R31
+          // One evidence shot per (menu × panel) at the default size.
+          if (s.name === "default" && z === 1) {
+            await page.screenshot({ path: `${SHOTS}/${menu}-${panel.toLowerCase().replace(/\s+/g, "-")}.png` });
+          }
         }
         // A4 / R32: collapse the playlist card → Playlists deactivates; reopen → active.
         await openPanel(page, "Playlists");

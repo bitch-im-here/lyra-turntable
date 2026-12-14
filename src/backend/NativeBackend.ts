@@ -273,26 +273,41 @@ export function useNativeBackend(): PlayerBackend {
     [pathsOf, play],
   );
 
-  // The hot-plug watcher says the saved device is back: restart the engine on it
-  // (resolve_device now finds it present) and resume the current track where it was.
-  // The Windows default is never changed.
-  const resumeOnSavedDevice = useCallback(async () => {
+  // Re-open the output on `cfg` (a different device / mode / DSD mode) WITHOUT losing
+  // the user's place: restart the engine on the new endpoint and, if it was playing,
+  // reload the queue and resume the current track at its position. The Windows default
+  // is never changed. Used by two paths that must both switch the sound immediately:
+  //   * the user changing the output device in Settings and pressing Apply (A1 — the
+  //     engine opens its device once at start, so without this a device change only
+  //     took effect on the next restart and sound stayed on the old endpoint);
+  //   * the hot-plug watcher: the saved device returned, or the followed Windows
+  //     default changed (`resolve_device` now finds the right endpoint).
+  // Mirrors foobar2000, which re-opens its output immediately on a device change.
+  const reopenOutput = useCallback(async (cfg?: { deviceId: string; mode: string; dsdMode: string }) => {
     if (!inTauri) return;
-    let cfg = { deviceId: "", mode: "exclusive", dsdMode: "auto" };
-    try {
-      const s = JSON.parse(localStorage.getItem("tt.settings") || "{}");
-      cfg = { deviceId: s.deviceId || "", mode: s.mode || "exclusive", dsdMode: s.dsdMode || "auto" };
-    } catch { /* use defaults */ }
-    await invoke("engine_start", { config: cfg }).catch(() => {});
+    let next = cfg;
+    if (!next) {
+      next = { deviceId: "", mode: "exclusive", dsdMode: "auto" };
+      try {
+        const s = JSON.parse(localStorage.getItem("tt.settings") || "{}");
+        next = { deviceId: s.deviceId || "", mode: s.mode || "exclusive", dsdMode: s.dsdMode || "auto" };
+      } catch { /* use defaults */ }
+    }
+    // Only re-open when the native engine is actually up; otherwise the next play
+    // starts it on the freshly-saved settings anyway (no spurious device open).
+    const running = await invoke<boolean>("engine_running", {}).catch(() => false);
+    if (!running) return;
+    const wasPlaying = stateRef.current !== "stopped";
     const id = queueOwner.current ?? selRef.current;
     const idx = Math.max(0, playingIdxRef.current);
-    const wasPlaying = stateRef.current !== "stopped";
+    const at = posRef.current;
+    await invoke("engine_start", { config: next }).catch(() => {}); // tears down + re-opens on `next`
     if (id && wasPlaying) {
-      const at = posRef.current;
       await play(id, idx);
       if (at > 0.5) send({ type: "seek", seconds: at });
     }
   }, [play, send]);
+  const resumeOnSavedDevice = useCallback(() => reopenOutput(), [reopenOutput]);
 
   // Subscribe to the engine event stream and map events onto React state.
   useEffect(() => {
@@ -460,6 +475,8 @@ export function useNativeBackend(): PlayerBackend {
       await loadList(id);
     },
     refresh,
+    // A1: re-open the output on a new device/mode/DSD without losing the user's place.
+    reopenOutput,
     // Native adds write synchronously, but poll like FoobarBackend so callers that
     // add then wait (Open-with / Default Playlist flow) keep working unchanged.
     waitForItems: async (atLeast, ms = 6000) => {

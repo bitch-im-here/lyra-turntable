@@ -132,6 +132,12 @@ export default function App() {
     if (id === "equalizer") { setEqOpen(true); return; }
     if (activePanel === "settings" && settingsDirty && id !== "settings") { setConfirmNav(id); return; }
     setEqOpen(false);
+    // Clicking the Playlists item while its card is collapsed re-opens the card (A4):
+    // the item is inactive when collapsed (`menuActive`), and clicking it again brings
+    // the card back and re-activates it. Navigating to Playlists FROM a feature panel
+    // preserves the user's card state (it does not force the card open — doing so in the
+    // M3 rail layout put an open card over the drawer handle).
+    if (id === "playlists" && activePanel === "playlists") setShowList(true);
     setActivePanel(id);
   };
   const selectRef = useRef(selectPanel);
@@ -657,7 +663,14 @@ export default function App() {
   const trackKey = p.track?.key ?? null;
   const trackPath = trackKey && /[\\/]/.test(trackKey) ? trackKey : null;
   const trackLabel = p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null;
-  const menuActive: PanelId = eqOpen ? "equalizer" : activePanel;
+  // The active menu item must reflect what is actually shown (A4). In playlist mode
+  // the item is active only while the card is open; collapsing the card (drawer
+  // handle) deactivates it, and clicking it again re-opens + re-activates it.
+  const menuActive: PanelId | null = eqOpen
+    ? "equalizer"
+    : activePanel === "playlists"
+      ? (showList ? "playlists" : null)
+      : activePanel;
   const csFeat = FEATURES.find((f) => f.id === activePanel);
   const featurePanel =
     activePanel === "settings" ? (
@@ -667,6 +680,12 @@ export default function App() {
         onOpenEq={() => { setActivePanel("playlists"); setEqOpen(true); }}
         onToast={say}
         onDirty={setSettingsDirty}
+        onOutputApply={(cfg) => {
+          // A1: applying a device/mode/DSD change re-opens the native stream now,
+          // keeping the current track + position (foobar2000 re-opens immediately).
+          // Only the native engine owns a device; foobar2000 manages its own output.
+          if (cfg.backend === "native") void nativeP.reopenOutput?.({ deviceId: cfg.deviceId, mode: cfg.mode, dsdMode: cfg.dsdMode });
+        }}
         appearance={appearance}
         onAppearanceChange={changeAppearance}
       />
@@ -684,7 +703,7 @@ export default function App() {
     "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
 
   return (
-    <div className={"appframe" + (narrow ? " narrow" : "") + (short ? " short" : "") + (menuCompact ? " menu-compact" : "") + (eqOpen ? " eq-open" : "")}>
+    <div className={"appframe menu-" + appearance.menu + (narrow ? " narrow" : "") + (short ? " short" : "") + (menuCompact ? " menu-compact" : "") + (eqOpen ? " eq-open" : "")}>
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}

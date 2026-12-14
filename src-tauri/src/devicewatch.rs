@@ -20,12 +20,19 @@ pub enum DeviceEvent {
     Active(String),
     /// The endpoint with this id was removed, disabled, unplugged or not-present.
     Gone(String),
+    /// The Windows **default** render endpoint changed (role = console/multimedia).
+    /// Only relevant when the user is following the default (empty saved id): the
+    /// running stream must re-open on the new default so playback moves to it live,
+    /// exactly like foobar2000's "Primary Sound Driver" follows the default (A1).
+    DefaultChanged,
 }
 
 /// The friendly notice the policy decides to raise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WatchNotice {
-    /// `"lost"` or `"returned"` (serialized lower-case for the webview).
+    /// `"lost"`, `"returned"` or `"defaultchanged"` (serialized lower-case for the
+    /// webview). `"lost"` → a friendly "paused" notice; `"returned"` and
+    /// `"defaultchanged"` → re-open the stream on the right endpoint.
     pub kind: &'static str,
     /// User-facing message, no endpoint id.
     pub message: String,
@@ -33,12 +40,31 @@ pub struct WatchNotice {
 
 /// Pure policy: decide the notice for a device change, given the saved device and
 /// whether the engine is currently running. No I/O — unit-tested with simulated
-/// events. Returns `None` for the system-default device (empty id), when nothing is
-/// playing, or for a change to some other device.
+/// events. Returns `None` when nothing is playing, or for a change that does not
+/// affect the endpoint the user is listening on.
+///
+/// Two modes:
+/// * **A fixed endpoint is chosen** (`saved_id` non-empty): react when THAT endpoint
+///   disappears (`"lost"`) or comes back (`"returned"`). A default-device change is
+///   irrelevant — the chosen endpoint is pinned.
+/// * **Following the Windows default** (`saved_id` empty): react only to
+///   [`DeviceEvent::DefaultChanged`] (`"defaultchanged"`), so the stream moves to the
+///   new default live. Individual endpoint add/remove events are the OS's job to
+///   reflect in "the default", so they are ignored here.
 #[must_use]
 pub fn decide(saved_id: &str, saved_name: &str, running: bool, ev: &DeviceEvent) -> Option<WatchNotice> {
-    if saved_id.is_empty() || !running {
+    if !running {
         return None;
+    }
+    if saved_id.is_empty() {
+        // Following the Windows default: only a default change matters.
+        return match ev {
+            DeviceEvent::DefaultChanged => Some(WatchNotice {
+                kind: "defaultchanged",
+                message: "Default audio device changed — switching to it.".to_string(),
+            }),
+            _ => None,
+        };
     }
     let name = if saved_name.is_empty() { "The selected audio device".to_string() } else { saved_name.to_string() };
     match ev {
@@ -65,8 +91,8 @@ mod win {
     use windows::core::{implement, PCWSTR, Result as WinResult};
     use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
     use windows::Win32::Media::Audio::{
-        EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl,
-        MMDeviceEnumerator, DEVICE_STATE, DEVICE_STATE_ACTIVE,
+        eConsole, eRender, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient,
+        IMMNotificationClient_Impl, MMDeviceEnumerator, DEVICE_STATE, DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
     use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
@@ -108,7 +134,13 @@ mod win {
             }
             Ok(())
         }
-        fn OnDefaultDeviceChanged(&self, _flow: EDataFlow, _role: ERole, _id: &PCWSTR) -> WinResult<()> {
+        fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _id: &PCWSTR) -> WinResult<()> {
+            // Windows fires this once per (flow, role). Keep ONE event per real change:
+            // only the render endpoint for the console role (what media playback uses),
+            // so a single plug/unplug does not restart the engine three times.
+            if flow == eRender && role == eConsole {
+                let _ = self.tx.send(DeviceEvent::DefaultChanged);
+            }
             Ok(())
         }
         fn OnPropertyValueChanged(&self, _pwstrdeviceid: &PCWSTR, _key: &PROPERTYKEY) -> WinResult<()> {
@@ -134,7 +166,10 @@ mod win {
                         .map(|st| st.is_running())
                         .unwrap_or(false);
                     if let Some(notice) = decide(&s.device_id, &s.device_name, running, &ev) {
-                        let payload = if notice.kind == "returned" {
+                        // "returned" (a chosen endpoint is back) and "defaultchanged"
+                        // (the followed default moved) both re-open the stream on the
+                        // right endpoint; "lost" is a friendly paused notice.
+                        let payload = if notice.kind == "returned" || notice.kind == "defaultchanged" {
                             EnginePayload::DeviceReturned { message: notice.message }
                         } else {
                             EnginePayload::DeviceFallback { message: notice.message }
@@ -207,11 +242,33 @@ mod tests {
     }
 
     #[test]
-    fn nothing_happens_when_not_playing_or_on_default() {
+    fn nothing_happens_when_not_playing() {
         // Not running → no notice (e.g. the device changed while stopped).
         assert!(decide(SAVED, "Sony Audio", false, &DeviceEvent::Gone(SAVED.into())).is_none());
-        // Default device (empty saved id) → never a device-specific notice.
+        assert!(decide("", "", false, &DeviceEvent::DefaultChanged).is_none());
+    }
+
+    #[test]
+    fn default_follow_switches_on_default_change() {
+        // Empty saved id = "follow the Windows default". A default change re-opens.
+        let n = decide("", "", true, &DeviceEvent::DefaultChanged).unwrap();
+        assert_eq!(n.kind, "defaultchanged");
+        assert!(n.message.to_lowercase().contains("default"));
+        assert!(!n.message.contains("0.0.0"), "no raw id: {}", n.message);
+    }
+
+    #[test]
+    fn default_follow_ignores_endpoint_add_remove() {
+        // In default-follow mode, individual endpoint add/remove is the OS's business;
+        // only the resulting default change matters. (Prevents double restarts.)
         assert!(decide("", "", true, &DeviceEvent::Gone("{anything}".into())).is_none());
+        assert!(decide("", "", true, &DeviceEvent::Active("{anything}".into())).is_none());
+    }
+
+    #[test]
+    fn fixed_device_ignores_default_change() {
+        // A pinned endpoint must NOT follow default changes (A1: a chosen device stays).
+        assert!(decide(SAVED, "Sony Audio", true, &DeviceEvent::DefaultChanged).is_none());
     }
 
     #[test]

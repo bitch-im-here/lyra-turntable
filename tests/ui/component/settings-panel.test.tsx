@@ -109,6 +109,30 @@ describe("SettingsPanel — Apply / Reset / unsaved (R14)", () => {
     await waitFor(() => expect(onDirty).toHaveBeenLastCalledWith(false));
   });
 
+  it("Apply fires onOutputApply when the output config changes (A1 — re-open the stream)", async () => {
+    const onOutputApply = vi.fn();
+    renderPanel({ onOutputApply });
+    await screen.findByRole("region", { name: "Settings" });
+    // Open the Mode dropdown (its button is labelled by the "Mode" legend) and pick shared.
+    fireEvent.click(screen.getByLabelText("Mode"));
+    fireEvent.click(screen.getByRole("option", { name: "WASAPI shared (not bit-perfect)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(lastSet()?.mode).toBe("shared"));
+    expect(onOutputApply).toHaveBeenCalledWith(
+      expect.objectContaining({ backend: "native", mode: "shared", deviceId: "", dsdMode: "auto" }),
+    );
+  });
+
+  it("Apply does NOT fire onOutputApply when only a non-output field changed (A1)", async () => {
+    const onOutputApply = vi.fn();
+    renderPanel({ onOutputApply });
+    await screen.findByRole("region", { name: "Settings" });
+    fireEvent.click(screen.getByRole("checkbox")); // VU meters off — not an output change
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(lastSet()?.vuMeters).toBe(false));
+    expect(onOutputApply).not.toHaveBeenCalled();
+  });
+
   it("Appearance applies instantly (onAppearanceChange) and is not part of Apply", async () => {
     const { onAppearanceChange } = renderPanel();
     await screen.findByRole("region", { name: "Settings" });

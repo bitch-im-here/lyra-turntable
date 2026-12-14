@@ -93,7 +93,20 @@ pub struct TrackMeta {
 /// Returns [`LyraError::Io`] if the file cannot be opened and
 /// [`LyraError::UnsupportedFormat`] if `lofty` cannot parse it.
 pub fn read_tags(path: &Path) -> Result<TrackMeta> {
-    let tagged = read_from_path(path).map_err(|e| map_lofty_err(path, &e))?;
+    let tagged = match read_from_path(path) {
+        Ok(t) => t,
+        Err(e) => {
+            // `lofty` has no DSD (`.dsf`/`.dff`) support, so it fails to parse those
+            // files — every DSD track then showed a blank duration in the playlist (even
+            // though the engine decodes it and knows its length). Fall back to the engine's
+            // own DSD header reader so DSD files still report duration / rate / channels /
+            // codec (ux-004 A5). Any other unreadable file still returns the lofty error.
+            if is_dsd_path(path) {
+                return read_dsd_meta(path);
+            }
+            return Err(map_lofty_err(path, &e));
+        }
+    };
 
     let props = tagged.properties();
     let duration = {
@@ -140,6 +153,46 @@ pub fn read_tags(path: &Path) -> Result<TrackMeta> {
         channels,
         bits,
         tags: fields.tags,
+    })
+}
+
+/// `true` if `path` is a DSD container (`.dsf` / `.dff`) `lofty` cannot parse.
+fn is_dsd_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("dsf") || e.eq_ignore_ascii_case("dff"))
+}
+
+/// Read DSD metadata from the file header via the engine's DSD reader (used as a
+/// fallback because `lofty` does not support DSD). Reports the exact duration (DSD
+/// sample count per channel ÷ the DSD rate), rate, channels, 1-bit depth and `DSD`
+/// codec. DSD files carry no tags here (P6 owns full DSD tag parity).
+fn read_dsd_meta(path: &Path) -> Result<TrackMeta> {
+    let info = lyra_dsd::probe(path)?; // propagates a malformed-header error
+    let rate = info.spec.rate.hz();
+    let frames = info.total_frames;
+    let duration = (rate > 0 && frames > 0).then(|| Duration::from_secs_f64(frames as f64 / f64::from(rate)));
+    Ok(TrackMeta {
+        path: path.to_path_buf(),
+        title: None,
+        artist: None,
+        album: None,
+        album_artist: None,
+        track_number: None,
+        disc_number: None,
+        date: None,
+        genre: None,
+        replaygain_track_gain: None,
+        replaygain_album_gain: None,
+        replaygain_track_peak: None,
+        replaygain_album_peak: None,
+        codec: Some("DSD".to_string()),
+        duration,
+        duration_frames: duration.map(|_| frames),
+        sample_rate: Some(rate),
+        channels: Some(info.spec.channels),
+        bits: Some(1),
+        tags: TagMap::default(),
     })
 }
 
@@ -388,6 +441,27 @@ mod tests {
         std::fs::write(&p, b"this is not a flac file at all").unwrap();
         let err = read_tags(&p).unwrap_err();
         assert!(matches!(err, LyraError::UnsupportedFormat(_)), "got {err:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // ux-004 A5: `lofty` cannot parse DSD, so DSD files used to show a blank duration.
+    // `read_tags` now falls back to the engine's DSD header reader for `.dsf`/`.dff`.
+    #[test]
+    fn dsd_duration_read_via_fallback_when_lofty_cannot() {
+        use lyra_core::DsdRate;
+        let dir = std::env::temp_dir().join(format!("lyra_tags_dsd_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("tone.dsf");
+        lyra_dsd::write_silent_dsf(&p, DsdRate::Dsd64, 2.0).expect("write dsf");
+        // Sanity: lofty really can't read it (so the fallback is what's exercised).
+        assert!(read_from_path(&p).is_err(), "expected lofty to reject DSD");
+        let meta = read_tags(&p).expect("DSD meta via fallback");
+        let secs = meta.duration.expect("duration present").as_secs_f64();
+        assert!((secs - 2.0).abs() < 0.05, "duration ~2s, got {secs}");
+        assert_eq!(meta.sample_rate, Some(2_822_400));
+        assert_eq!(meta.channels, Some(2));
+        assert_eq!(meta.codec.as_deref(), Some("DSD"));
+        assert_eq!(meta.bits, Some(1));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

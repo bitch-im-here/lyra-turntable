@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
+import { writeAudio } from "../fixtures/make-audio";
 
 const REALAPP = resolve(dirname(fileURLToPath(import.meta.url)), "../../../docs/benchmarks/img/real-app");
 const SHOTS = resolve(REALAPP, "journeys");
@@ -74,16 +75,16 @@ function buildFixture(): { root: string; expectedAudio: string[]; firstPlayable:
   // Root-level audio (natural order: 01 before 02 before 10), mixed formats. The first
   // natural file is a real WAV so "play the first added track" genuinely decodes.
   const f01 = join(album, "01 Khúc Hát.wav"); wav(f01);        // real, playable
-  const f02 = join(album, "02 Bài Ca.flac"); writeFileSync(f02, ""); // stub: expansion by extension
-  const f10 = join(album, "10 Nhạc Cuối.mp3"); writeFileSync(f10, "");
+  const f02 = join(album, "02 Bài Ca.flac"); writeAudio(f02); // real FLAC → real duration (A5)
+  const f10 = join(album, "10 Nhạc Cuối.mp3"); writeAudio(f10); // real MP3 (A5)
   const fRo = join(album, "03 ReadOnly.wav"); wav(fRo);         // real + read-only
   try { execFileSync("attrib", ["+R", fRo]); } catch { /* best effort on non-Windows */ }
   // Non-audio (must be skipped)
   writeFileSync(join(album, "cover.jpg"), "");
   writeFileSync(join(album, "notes.txt"), "");
   // Nested disc (subfolder files come AFTER the root files)
-  const d1 = join(disc2, "01 Track.m4a"); writeFileSync(d1, "");
-  const d2 = join(disc2, "02 Track.dsf"); writeFileSync(d2, "");
+  const d1 = join(disc2, "01 Track.m4a"); writeAudio(d1); // real AAC/M4A (A5)
+  const d2 = join(disc2, "02 Track.dsf"); writeAudio(d2); // real DSD/DSF (A5)
   // Expected expansion order: root audio natural-sorted, then Disc 2's.
   const expectedAudio = [f01, f02, fRo, f10, d1, d2].map((p) => p.replace(/\\/g, "/"));
   return { root: album.replace(/\\/g, "/"), expectedAudio, firstPlayable: f01.replace(/\\/g, "/") };

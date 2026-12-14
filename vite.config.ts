@@ -5,6 +5,9 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true },
+  // Never watch the Rust build dirs: Vite has no reason to watch `target/`, and watching
+  // it collides with a concurrent `cargo build/test` (Windows EBUSY on the locked crate
+  // binary), which crashed the dev server and connection-refused the whole e2e run (ux-004).
+  server: { port: 1420, strictPort: true, watch: { ignored: ["**/target/**", "**/src-tauri/target/**"] } },
   build: { target: "es2021", outDir: "dist", emptyOutDir: true },
 });

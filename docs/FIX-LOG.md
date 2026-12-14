@@ -20,6 +20,114 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-14 - ux-004: device change didn't move the sound; rail/footer/active-item/fixture UI bugs (A1–A5)
+- **Symptom (Hoai's re-test of the ux-003 installer):**
+  - **A1 (High, audio).** Headphones plugged in, but sound stayed on the laptop speakers. Settings
+    showed backend Lyra, output "Headphones (Senary Audio) (default)", mode WASAPI shared, footer
+    "All changes saved".
+  - **A2 (High, UI).** Menu style "Side rail" (M3) + Equalizer open: the left rail overlapped the VU
+    meter, turntable and Now-playing card — their left parts clipped ("mmer", "Hisaishi", "PLAYING",
+    PREV hidden). (B2/R24 was fixed for the main shell, not the full-frame panels.)
+  - **A3 (Medium, UI).** Settings footer ("All changes saved", Reset, Apply) cut by the bottom edge —
+    Apply only half visible.
+  - **A4 (Medium, UX).** Side rail: the Playlists item stayed highlighted while the playlist card was
+    collapsed — the lit item didn't reflect what was shown.
+  - **A5 (Low).** Non-WAV fixture rows (.flac/.mp3/.m4a/.dsf) showed no duration in the real-app shots.
+- **Root cause (how found):**
+  - **A1.** `SettingsPanel.apply()` persisted the new device via `settings_set` but never re-opened the
+    running engine. The native engine opens its WASAPI device ONCE (`engine.rs` comment: "the engine
+    opens its device only on first play") and the device is fixed in `EngineConfig` at `Engine::new`;
+    there is no live "set device" — only `engine_start` (a full restart) re-opens it. So a device/mode/
+    DSD change in Settings took effect only on the next restart, and sound kept coming from the device
+    the engine opened at start. Found by reading the apply path end-to-end
+    (`SettingsPanel.apply` → `settings_set`) and the engine lifecycle (`start_resolved`/`start`). The
+    "Default device" case had a second gap: `devicewatch.rs`'s `OnDefaultDeviceChanged` was a no-op, so
+    following the Windows default never moved the stream when the default changed. Compared with
+    foobar2000, which re-opens its output immediately on a device change and (as "Primary Sound Driver")
+    follows the default live — that is the required behaviour.
+  - **A2.** The EQ view is a full-frame overlay (`.eq-overlay`, absolute, OUTSIDE `.shell`). The
+    `.shell.menu-m3`/`.menu-m2` insets that clear the fixed rail/dock only exist on `.shell`, so they
+    never reached the overlay; the rail (`z-index:49`) sat over the EQ's own deck column. Found by
+    reproducing in the browser matrix and reading the EQ overlay CSS.
+  - **A3.** At tight heights / high zoom the Settings flex column couldn't fit head+footer, and the
+    `flex:none` Apply bar overflowed `.set-panel`'s own `overflow:hidden` box and was clipped — the
+    panel itself stayed within the viewport (reproduced at 1040×520 @ zoom 1.5: panel bottom 498 ≤ 520
+    but Apply bottom 522).
+  - **A4.** `menuActive` was `eqOpen ? "equalizer" : activePanel`, so Playlists stayed active
+    regardless of whether the card was shown.
+  - **A5 (two causes).** (1) The journey fixtures wrote non-WAV formats as EMPTY files
+    (`writeFileSync(path, "")`) — fine for testing folder expansion by extension, but the engine reads
+    no length from an empty file; FLAC/MP3/M4A then showed no duration. (2) Making them REAL audio
+    surfaced a genuine metadata bug: **`.dsf` still showed no duration** because `lofty` 0.25 (the
+    library's tag reader) has NO DSD module at all and fails to parse `.dsf`/`.dff` — so EVERY DSD file
+    (real or synthetic) got a blank duration. Found by generating a valid DSF (ffprobe + the engine's
+    own `lyra_dsd::probe` both read it as 2.0 s / DSD64) yet `lofty::read_from_path` returned "failed
+    to parse file", then checking the lofty source tree (no `dsf` module).
+- **Fix:**
+  - **A1.** `NativeBackend.reopenOutput(cfg)` restarts the engine on the new device and resumes the
+    current track at its position + play state (only when the engine is already running). Wired from
+    `SettingsPanel.apply` via a new `onOutputApply` (fired only when device/mode/DSD actually changed) →
+    App → `nativeP.reopenOutput`. The hot-plug "returned" path reuses it. `devicewatch.rs` now handles
+    `OnDefaultDeviceChanged` (render + console role only, to avoid triple-firing) → re-open when
+    following the default; `decide` grew a default-follow branch (empty saved id) with unit tests. The
+    Windows default is never changed.
+  - **A2.** The menu-style class now also lives on `.appframe`, and `.appframe.menu-m3 .eq-overlay {
+    left:58px }` / `.menu-m2 .eq-overlay { bottom:66px }` clear the rail/dock; the EQ overlay also
+    collapses to a single column on the logical `.narrow` class (not just physical `@media`) so its deck
+    never spills under the dock at high zoom.
+  - **A3.** `.set-panel` is now the single scroll container and `.set-applybar` is `position:sticky;
+    bottom:0` — the body scrolls under the footer, which is always fully visible.
+  - **A4.** `menuActive` is `null` when the playlist card is collapsed; selecting Playlists always shows
+    the card; `FeatureMenu.active` accepts `null`.
+  - **A5.** (1) `tests/ui/fixtures/make-audio.ts` writes real short encoded audio (ffmpeg FLAC/MP3/
+    M4A, pure-JS WAV/DSF matching `crates/lyra-dsd/src/dsf.rs`); the journey fixture tree uses it. (2)
+    `crates/lyra-library/src/tags.rs`: when `lofty` fails to parse a `.dsf`/`.dff`, fall back to the
+    engine's `lyra_dsd::probe` for duration / rate / channels / 1-bit / `DSD` codec — so DSD files show
+    a real duration in the playlist. Unit-tested (`tags::tests::dsd_duration_read_via_fallback_…`).
+- **Alternatives considered:**
+  - A1: a live "set device" command in the engine (no restart) — rejected: WASAPI exclusive requires a
+    full re-open anyway, and restart+resume is simple and already used by the hot-plug path.
+  - A3: a fixed-height panel or shrinking the content — rejected: the task asks for a sticky footer with
+    a scrolling body, which also scales to any size/zoom.
+  - A2: offsetting each panel individually — rejected: putting the menu class on `.appframe` lets one
+    rule cover the overlay and any future full-frame view.
+  - A5: committing small binary fixtures — rejected (CLAUDE.md: avoid binaries); generate at runtime.
+- **Strengths:** A1 matches foobar2000 (immediate re-open, follows default) and keeps the user's place;
+  the UI fixes are verified across the menu × size × zoom matrix (new `panels-menu.spec.ts`,
+  R29–R33). DSF/WAV need no external tool.
+- **Weaknesses / trade-offs:** A1's exact hardware repro (the Senary headphone jack) needs Hoai's laptop
+  + a real unplug/replug; the code path is proven with a fake notifier + VB-Audio cable real-app test,
+  not that specific jack. A device re-open briefly restarts playback (sub-second gap), like foobar2000.
+  A5's FLAC/MP3/M4A fixtures fall back to empty stubs if ffmpeg is absent (durations only appear where
+  ffmpeg is installed — it is on Hoai's laptop).
+- **Lessons:** persisting a setting is not applying it — any setting that changes a live resource (the
+  output device) must also act on the running resource, and the test must prove the resource moved, not
+  just that the value was saved. Full-frame overlays are a separate layout surface from the shell; a
+  "clear the menu" rule must cover every surface, keyed on the LOGICAL size the app actually lays out at.
+- **Evidence:** `cargo test --workspace` green (the one failure, `coalesced_reloads_flush_and_reprime_once`,
+  is the known pre-existing flaky — passed 3/3 on re-run); `npm run test:ui` 100/100; new
+  `tests/ui/e2e/panels-menu.spec.ts` (A2/A3/A4 across M1/M2/M3 × size × zoom); `devicewatch::tests::*`;
+  see `target/cc-runs/ux-004/report.md`.
+
+## 2026-12-14 - ux-004 tooling: pre-existing monkey flake — drawer hit-test read mid-slide
+- **Symptom:** the T2 monkey seeds 1/7/42 failed `drawerInsideWindow` with "drawer not
+  hit-testable (got card)" after `resize` / `changeMenuStyle` / `openEq` steps.
+- **Root cause (how found):** reverting `src/App.tsx` to HEAD and re-running still failed (at a
+  different step), so it was **pre-existing**, not a ux-004 change. The playlist `.card` has a
+  `transform .22s` transition; a resize / menu-style change (the M3 rail shifts the shell's left
+  padding by 58px) slides the card, and the per-step invariant sampled the drawer hit-test WHILE the
+  card was mid-slide across the drawer handle. Every SETTLED M3 + open-card state passes (the hit is
+  the drawer's own `<span>`), proving it is a transient. The old walk hit it only by luck of timing.
+- **Fix:** `drawerInsideWindow` now re-samples once after a 320 ms settle when the first read is bad,
+  and asserts the settled reading — a transient slide clears, a genuinely covered drawer still fails.
+- **Alternatives considered:** disabling the card transition on resize/menu-change (removes the
+  transient at source, but a broader layout change for a test-only artifact); adding longer per-action
+  waits (fragile — the transient can follow any layout-shifting action).
+- **Strengths:** the invariant stays strict about real overlaps; no sleeps on the happy path (only
+  when a bad read is seen). **Weaknesses:** one extra 320 ms wait per rare bad read.
+- **Lessons:** per-step invariants over an animated UI must read SETTLED frames; sample-twice is a
+  cheap guard. **Evidence:** seeds 1/7/42 green after the fix; isolation run with HEAD `App.tsx`.
+
 ## 2026-12-14 - fix-ux-003: six bugs the 7-gate suite missed, and the test-strategy gap that let them through
 - **Symptom (Hoai's re-test of the 06:16 installer, real profile):**
   - **B1.** Default window with the menu as a LEFT ICON RAIL (M3): the playlist card was collapsed,

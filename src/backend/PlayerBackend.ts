@@ -37,6 +37,9 @@ export type PlayerBackend = {
   // with a counter so the same message can be re-shown. Native backend only.
   lastNotice?: { message: string; seq: number } | null;
   clearPlaylist: () => Promise<void>;
+  // Re-open the output on a new device/mode/DSD mode without losing the user's place
+  // (A1). Native backend only; foobar2000 re-opens its own output on a device change.
+  reopenOutput?: (cfg?: { deviceId: string; mode: string; dsdMode: string }) => Promise<void>;
   refresh: () => Promise<void>;
   waitForItems: (atLeast: number, ms?: number) => Promise<boolean>;
   ensureDefault: () => Promise<{ id: string; count: number } | null>;

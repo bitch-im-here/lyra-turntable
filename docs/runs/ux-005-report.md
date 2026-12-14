@@ -29,7 +29,8 @@ engine actually opened (ux-004).
 - Ultrareview found 4 real bugs in the first version (a paused unplug armed auto-resume; open
   failures shown as "disconnected"; a racy `playing` snapshot cancelled the loss; a stale loss
   overrode a later user pause). All are fixed with regression tests; see FIX-LOG 2026-12-15.
-- Browser (mocked IPC): `tests/ui/e2e/device-loss.spec.ts` → **9 passed**. Checks the exact IPC
+- Browser (mocked IPC): `tests/ui/e2e/device-loss.spec.ts` → **12 passed** (after review 2: paused
+  unplug, seek-while-lost, Next on the last track). Checks the exact IPC
   order (`start → setQueue → playAt → seek:42`), the "Paused" kicker, friendly toasts and a
   20-cycle unplug/replug stress run. Mutation check: dropping the "stopped → paused" mapping
   makes 2 tests fail, so the spec catches that bug.

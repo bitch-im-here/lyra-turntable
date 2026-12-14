@@ -20,6 +20,30 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - ux-005 review 2: paused unplug showed a raw error; Next on the last track replayed it
+- **Symptom (code review of the branch):** (1) unplugging the device while the user had *paused*
+  showed the raw text `device error: device lost`, switched to Stopped and lost the place; the next
+  Play reopened the missing endpoint and skipped through the playlist. (2) After an unplug, Next on
+  the last track replayed that track from 0. (3) Seek while paused by an unplug had no test.
+  (4) The "restart if the device is lost" block was copied in two places.
+- **Root cause:** (1) the webview only treated the engine's "device lost" as an unplug while
+  `playing`; the render thread keeps running while paused, so a paused unplug also reports it and
+  fell through to the generic error path (neither `friendly_error` nor `friendlyEngineError` knows
+  that text). (2) `Math.min(n - 1, idx + 1)` clamps Next on the last track to the same index, with
+  the seek reset to 0.
+- **Fix (`src/backend/NativeBackend.ts`):** (1) a "device lost" while not stopped goes to `markLost`
+  (paused, place kept, friendly notice, next Play restarts on what is available). The Rust policy is
+  unchanged: it arms auto-resume only for a loss while *playing*, so a replug keeps the user's pause.
+  (2) Next past the last track stays paused. (4) one `restartIfLost()` helper. Tests: three new e2e
+  cases in `device-loss.spec.ts` (12 total). Reverting (1) and (2) fails exactly those two tests.
+- **Alternatives considered:** add "device lost" to `friendly_error`: rejected, because the place
+  would still be lost and the next Play would still hit the dead endpoint.
+- **Strengths:** one path for every unplug, whatever the play state; no raw errors.
+- **Weaknesses / trade-offs:** a paused unplug restarts the engine on the next Play (a short gap).
+- **Lessons:** "while playing" checks need the paused case written down next to them.
+- **Evidence:** `npx playwright test … device-loss` 12/12; `-g "device|stress"` 26/26;
+  `npm run test:ui` 103/103; `tsc` clean.
+
 ## 2026-12-15 - ux-005: device unplugged / plugged back (pause, play on what is there, switch back, resume)
 - **Symptom (Hoai's review-2 of ux-004):** the behaviour on losing and getting back an output device
   was not what a user expects from a phone. Unplugging the device while playing gave a device *error*

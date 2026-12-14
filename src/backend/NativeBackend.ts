@@ -189,6 +189,14 @@ export function useNativeBackend(): PlayerBackend {
   // what is available before anything plays (rule 2).
   const resumePoint = useRef<{ id: string; idx: number; at: number } | null>(null);
   const lostRef = useRef(false);
+  // ux-005 rule 2: the device is still gone → restart on what is available now (the
+  // engine falls back to the Windows default with a friendly "isn't connected — playing
+  // on …" notice; never an error). No-op when nothing was lost.
+  const restartIfLost = async () => {
+    if (!lostRef.current) return;
+    lostRef.current = false;
+    await invoke("engine_start", { config: savedOutputCfg() }).catch(() => {});
+  };
 
   const send = useCallback((cmd: UiCommand) => {
     if (!inTauri) return;
@@ -262,11 +270,7 @@ export function useNativeBackend(): PlayerBackend {
       const paths = await pathsOf(id);
       if (!paths.length) return;
       resumePoint.current = null; // the user picked a track: no stale resume point
-      if (lostRef.current) {
-        // ux-005 rule 2: the device is still gone — restart on what is available now.
-        lostRef.current = false;
-        await invoke("engine_start", { config: savedOutputCfg() }).catch(() => {});
-      }
+      await restartIfLost();
       // Always (re)load the queue before PlayAt. The engine can be restarted behind
       // our back — e.g. switching to the foobar2000 backend shuts it down — and then
       // its queue is empty while our cached owner still matched, giving
@@ -322,16 +326,12 @@ export function useNativeBackend(): PlayerBackend {
         // Paused by an unplug (or the output re-opened while paused): the engine has no
         // live stream/queue for this track. Continue from the remembered place.
         if (type === "pause") return; // already paused
-        resumePoint.current = null;
-        if (lostRef.current) {
-          // ux-005 rule 2: Play while the device is still gone → play on what is
-          // available now (the engine falls back to the Windows default with a friendly
-          // "isn't connected — playing on …" notice; never an error).
-          lostRef.current = false;
-          await invoke("engine_start", { config: savedOutputCfg() }).catch(() => {});
-        }
         const n = (await pathsOf(rp.id)).length;
         if (!n) return;
+        // Next on the last track: nothing after it — stay paused (don't replay it from 0).
+        if (type === "next" && rp.idx + 1 >= n) return;
+        resumePoint.current = null;
+        await restartIfLost();
         const i = type === "next" ? Math.min(n - 1, rp.idx + 1) : type === "prev" ? Math.max(0, rp.idx - 1) : Math.min(rp.idx, n - 1);
         await startAt(rp.id, i, type === "play" && i === rp.idx ? rp.at : 0);
         return;
@@ -487,7 +487,10 @@ export function useNativeBackend(): PlayerBackend {
           // the watcher's notice): that is an unplug, not an error → pause (ux-005).
           // Only the render loop's actual loss signal — an open/negotiation failure
           // ("device accepts no exclusive container …") is a real error, shown as one.
-          if (isDeviceLost(ev.message) && (stateRef.current === "playing" || lostRef.current)) {
+          // Paused counts too: the render thread keeps running while paused, so unplugging
+          // a paused device also reports it — keep the place, never a raw error. (The
+          // Rust policy only arms auto-resume for a loss while PLAYING.)
+          if (isDeviceLost(ev.message) && (stateRef.current !== "stopped" || lostRef.current)) {
             markLost("The audio device was disconnected — playback paused.");
             break;
           }

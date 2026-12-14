@@ -145,6 +145,60 @@ test.describe("ux-005 device loss / return", () => {
     await expect.poll(() => engineLog(page)).toEqual(["start", "setQueue", "playAt:1", "seek:42"]);
   });
 
+  test("review: unplug while the USER paused → stays Paused, no raw error; Play restarts first", async ({ page }) => {
+    await playingAt42(page);
+    await pauseKey(page).click();
+    await emit(page, { kind: "state", state: "paused" });
+    await clearIpc(page);
+    // The render thread keeps running while paused, so the engine reports the loss.
+    await emit(page, { kind: "error", message: "device error: device lost" });
+    await emit(page, { kind: "state", state: "stopped" });
+    await expect(kicker(page)).toHaveText("Paused");
+    const toast = page.locator(".toast").first();
+    await expect(toast).toContainText("disconnected");
+    await expect(toast).not.toContainText("device error");
+    await clearIpc(page);
+    await playKey(page).click();
+    await expect.poll(() => engineLog(page)).toEqual(["start", "setQueue", "playAt:1", "seek:42"]);
+  });
+
+  test("review: seek while paused by an unplug moves the resume point", async ({ page }) => {
+    await playingAt42(page);
+    await emit(page, { kind: "deviceLost", message: "Sony Audio was disconnected — playback paused." });
+    await emit(page, { kind: "state", state: "stopped" });
+    await clearIpc(page);
+    const bar = page.locator(".np-bar");
+    const box = (await bar.boundingBox())!;
+    await bar.click({ position: { x: box.width * 0.65, y: box.height / 2 } });
+    // No seek to the (dead) engine while paused by the unplug.
+    expect(await engineLog(page)).toEqual([]);
+    await playKey(page).click();
+    await expect.poll(async () => (await engineLog(page)).length).toBe(4);
+    const log = await engineLog(page);
+    expect(log.slice(0, 3)).toEqual(["start", "setQueue", "playAt:1"]);
+    const at = Number(log[3].replace("seek:", ""));
+    expect(at, `resumes at the new spot (${log[3]}), not 42`).toBeGreaterThan(60);
+  });
+
+  test("review: Next on the last track after an unplug stays paused (no replay from 0)", async ({ page }) => {
+    await page.setViewportSize({ width: 1040, height: 724 });
+    await page.goto(URL, { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".list > li")).toHaveCount(3, { timeout: 20_000 });
+    await page.locator(".list > li").nth(2).dblclick();
+    await emit(page, { kind: "track", path: "Charlie Tune", title: "Charlie Tune", durationSeconds: 123, source: "FLAC" });
+    await emit(page, { kind: "state", state: "playing" });
+    await emit(page, { kind: "position", frame: 42 * 44100, seconds: 42 });
+    await emit(page, { kind: "deviceLost", message: "Sony Audio was disconnected — playback paused." });
+    await clearIpc(page);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.waitForTimeout(400);
+    expect(await engineLog(page)).toEqual([]);
+    await expect(kicker(page)).toHaveText("Paused");
+    // Play still continues the last track at 42 s.
+    await playKey(page).click();
+    await expect.poll(() => engineLog(page)).toEqual(["start", "setQueue", "playAt:2", "seek:42"]);
+  });
+
   test("stress: 20 unplug/replug cycles never leave a stale state or a raw id", async ({ page }) => {
     await playingAt42(page);
     for (let i = 0; i < 20; i++) {

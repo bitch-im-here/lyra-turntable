@@ -1225,3 +1225,9 @@ from it (see CLAUDE.md, "Log every error").
 - **Root cause:** Windows PowerShell 5.1 `Get-Content`/`Set-Content` re-encode files.
 - **Fix:** edit with the Edit tool or small node scripts; rule added to CLAUDE.md.
 - **Lessons:** never round-trip source files through PowerShell 5.1 text cmdlets.
+
+## 2026-12-14 - Drive C nearly full (5.3 GB free)
+- Symptom: C: had 5.3 GB free.
+- Root cause: 44 git worktrees (one per run since 2026-11-25), each with its own Rust `target` (5-27 GB, ~247 GB total); merged worktrees were never cleaned.
+- Fix: deleted all worktree `target` folders (C: now ~227 GB free). Rule added to CLAUDE.md (Disk hygiene): delete `target` after merge, keep worktrees of the last 2 merges, check free space before each run.
+

@@ -168,6 +168,14 @@ confirms a prompt that names the files and what will change. Examples:
 Design and implement every feature this way, and test it: an e2e/unit test must prove the
 default path leaves the audio files byte-identical (hash before/after on a test copy).
 
+### Disk hygiene: clean worktrees after merge (decision 2026-12-14)
+Each worktree has its own Rust `target` (5-27 GB). 44 worktrees filled drive C (5 GB free) on 2026-12-14.
+- After a branch is merged into main and pushed, the controller deletes that worktree's `target` right away.
+- Keep at most the worktrees of the last 2 merges; `git worktree remove` older merged ones (the branch stays
+  locally and on GitHub). Never remove a worktree whose branch is not merged/pushed without asking Hoai.
+- Before starting a new run, check free space on C: (`Get-PSDrive C`); below 50 GB, clean first.
+- Executors: do not build in extra copies of the repo; reuse the run's own worktree `target`.
+
 ## 3. Permissions and limits
 
 Hoai allows everything on this laptop that is needed to finish Lyra: building, running tests,

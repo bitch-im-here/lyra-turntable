@@ -48,3 +48,5 @@ Decisions by Hoai (2026-12-13):
 - **Harden the flaky test** `coalesced_reloads_flush_and_reprime_once`.
 - **Soak report**: raw/suppressed underrun fields read 0 in `lyra-play` output — make them real.
 - **P9 Soulseek** search/download (branch `feature/p9-soulseek`, not merged).
+
+- 2026-12-14 (Hoai): when the output device is unplugged during playback, Lyra PAUSES and auto-resumes when the same device is plugged back in (no automatic switch to the speakers / default device).

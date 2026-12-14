@@ -15,12 +15,21 @@ directed journeys) and is part of the Release gate.
 | **T1** | This catalog: actions + invariants | this file |
 | **T2** | Seeded model-based random walk ("monkey"): 160+ actions/seed across menu styles × sizes × zoom; invariants after each step; a failure prints the minimal reproducing sequence + a screenshot; seeds that ever fail are kept as fixed regressions | `tests/ui/e2e/journeys.spec.ts` |
 | **T3** | Pairwise combinatorial matrix over the layout-affecting settings (menu style × chart style × VU × EQ × size × zoom): every pair covered at least once, full invariants + screenshot | `tests/ui/e2e/journeys.spec.ts` |
-| **T4** | Real-folder fixtures (nested folders, mixed formats flac/wav/mp3/m4a, non-audio, Unicode/Vietnamese names, empty folder) through the real UI paths (file dialog stubbed at the IPC boundary; drag-drop supported); folder expansion also proven byte-exactly by Rust `library::expand_tests` | mock `__registerFolder` / `__setNextPick`; Rust unit tests |
+| **T4** | Real-folder fixtures (nested folders, mixed formats flac/wav/mp3/m4a/dsf, non-audio, Unicode/Vietnamese names, read-only file, empty folder); in the browser via the mock expand/dialog, and in the REAL exe through the real IPC + the real webview drag-drop event; folder expansion also proven byte-exactly by Rust `library::expand_tests` | `tests/ui/e2e` mocks; `tests/ui/real-app/journeys.spec.ts`; Rust unit tests |
 | **T5** | Regression rows R23–R28 (one per bug), each with an automated check, run for every menu style and panel | `docs/UI-REGRESSIONS.md` |
 
-The browser layer runs against the mocked Vite build (real CSS + the Edge/Chromium engine close to
-WebView2, mocked Tauri IPC). The same invariants (`tests/ui/real-app/layout-checks.ts`) also drive
-the real-exe CDP suite (`npm run test:real-app`) when a desktop session is available.
+Two layers run the SAME invariants (`tests/ui/real-app/layout-checks.ts`):
+- **Browser** (`npm run test:journeys`): the mocked Vite build in Edge/Chromium (real CSS, close to
+  WebView2; mocked Tauri IPC) — fast, deterministic, part of `test:e2e`.
+- **Real exe** (`npm run test:journeys:real`, part of `test:real-app`): the built production exe over
+  CDP, where Hoai's bugs actually happened. The monkey (seeds 1/7/42/100/200, one menu style per seed
+  covering M1/M2/M3) walks the real window across sizes (min, 1280×800, 1920×1080) and zoom; folders
+  are added through the real IPC (`playlists_add` → the real Rust `expand_paths`) and the real webview
+  `tauri://drag-drop` event (the "Add folder…" menu opens a native OS dialog that can't be driven over
+  CDP); Hoai's three exact sequences (scan→switch→back→restart, add-folder, M3 rail) are directed
+  tests. The real layer caught a bug the browser layer could not: the B3 cache restore failed under
+  `React.StrictMode` (main.tsx) because a persisted ref guard skipped the second strict-mode effect
+  run — fixed by removing the guard.
 
 ## Actions (the model)
 

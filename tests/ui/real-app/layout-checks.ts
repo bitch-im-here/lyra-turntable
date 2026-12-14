@@ -541,11 +541,16 @@ export async function dockClearance(page: Page, where = ""): Promise<void> {
   const bad = await page.evaluate(() => {
     const dock = document.querySelector(".featmenu-m2") as HTMLElement | null;
     if (!dock) return null;
+    // Only the NARROW single-column layout scrolls the list inside `.shell` (where a row
+    // could pass under the fixed bottom dock). In the two-column layout the list scrolls
+    // inside the card and `.shell.menu-m2`'s padding-bottom reserves the dock's space, so
+    // this check does not apply there.
+    const appframe = document.querySelector(".appframe");
+    if (!appframe || !appframe.classList.contains("narrow")) return null;
     const dr = dock.getBoundingClientRect();
     const shell = document.querySelector(".shell") as HTMLElement | null;
     if (!shell) return null;
-    // Scroll the single-column container to the bottom and check the last row clears the dock.
-    shell.scrollTop = shell.scrollHeight;
+    shell.scrollTop = shell.scrollHeight; // scroll to the end
     const rows = document.querySelectorAll(".list > li");
     if (!rows.length) return null;
     const last = rows[rows.length - 1].getBoundingClientRect();

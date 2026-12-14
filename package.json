@@ -13,6 +13,7 @@
     "test:responsive": "playwright test --config tests/ui/e2e/playwright.config.ts responsive",
     "test:journeys": "playwright test --config tests/ui/e2e/playwright.config.ts journeys",
     "test:real-app": "playwright test --config tests/ui/real-app/playwright.config.ts",
+    "test:journeys:real": "playwright test --config tests/ui/real-app/playwright.config.ts journeys",
     "test:app": "wdio run tests/ui/smoke/wdio.conf.ts"
   },
   "dependencies": {

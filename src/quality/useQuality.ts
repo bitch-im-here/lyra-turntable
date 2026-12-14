@@ -83,10 +83,12 @@ export function useLibraryScan(): ScanState {
   // the empty "Scan your music" state even though the verdicts are cached in
   // analysis.sqlite. Read-only: no audio file is re-read. A scan the user starts
   // afterwards calls reset(), so this never fights a fresh scan.
-  const loadedCache = useRef(false);
+  // NOTE: no persisted "already loaded" ref guard — under React.StrictMode (main.tsx) the
+  // effect runs mount→unmount→remount; a ref guard would skip the second run while the
+  // first run's result is discarded by its `alive=false` cleanup, so rows never load. The
+  // `[]` deps already make this run once per real mount; the `alive` flag handles cleanup.
   useEffect(() => {
-    if (!inTauri || loadedCache.current) return;
-    loadedCache.current = true;
+    if (!inTauri) return;
     let alive = true;
     void invoke<{ path: string; verdict: string }[]>("quality_cached_results")
       .then((cached) => {

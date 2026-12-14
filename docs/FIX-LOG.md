@@ -105,6 +105,21 @@ from it (see CLAUDE.md, "Log every error").
   SEQUENCES (switch, add folder, zoom, restart), every menu style, and real folders. A narrow/zoom
   rule that uses the `padding` shorthand silently drops menu-specific insets — set sides explicitly or
   re-apply with higher specificity. Count and list must come from one update path.
+- **Real-exe layer (controller review-1):** the real-app CDP suite runs from this executor
+  (`npx tauri build` / `cargo build -p turntable`, then launch the exe with
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port` + temp WebView2/LYRA_CONFIG_DIR, drive
+  over CDP). Added `tests/ui/real-app/journeys.spec.ts` (`npm run test:journeys:real`): the T2 monkey in
+  the real window (folders added via the real IPC + the real `tauri://drag-drop` event — the native
+  "Add folder…" dialog can't be driven over CDP), the T4 real-folder fixture tree, and Hoai's three
+  exact sequences. **This layer caught a B3 bug the browser layer missed:** the cache-restore effect
+  used a persisted `useRef` guard, which under `React.StrictMode` (main.tsx, dev build) skipped the
+  SECOND strict-mode effect run while the FIRST run's result was discarded by its `alive=false`
+  cleanup — so rows never loaded and the Library stayed on the empty state in the real app. Fix: drop
+  the ref guard (the `[]` deps already run it once per real mount; `alive` handles cleanup). Also made
+  the real monkey robust: one menu style per seed (repeated mid-walk real-window reloads orphaned the
+  shared CDP page), and a fresh isolated app per seed. **Lesson:** test effects under StrictMode and in
+  the real build — a ref-guarded "run once" effect is a classic strict-mode trap; the mocked e2e entry
+  (`mock-entry.tsx`) doesn't use StrictMode, so only the real exe exposed it.
 - **Evidence:** `cargo test --workspace` + `cargo check` green (incl. `library::expand_tests::*`,
   `cache::tests::list_verdicts_*`, `engine::device_fallback::raw_os_io_errors_never_reach_the_user`);
   `npm run test:ui` green incl. the new B3/B4/B6 cases and `native-backend` B5 cases;

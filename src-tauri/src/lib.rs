@@ -324,6 +324,7 @@ pub fn run() {
             quality::quality_scan_library,
             quality::quality_cancel,
             quality::quality_scanning,
+            quality::quality_cached_results,
             // crossfeed (ADR-020)
             crossfeed::crossfeed_get,
             crossfeed::crossfeed_set,

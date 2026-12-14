@@ -61,6 +61,28 @@ let endpointVolume = 0.5;
 let defaultTouched = false;
 let cur = { ...settings };
 
+// fix-ux-003 test support. Default-empty so existing specs are unaffected; the journeys
+// spec sets these via the helpers below to exercise folders, drag-drop and the cached
+// Library restore (B3/B4/B6).
+//   __folders:   folder path -> the audio files inside it (so playlists_add expands it,
+//                mirroring the Rust expand_paths; a folder is NEVER added as one item).
+//   scannedCache: cached (path, verdict) rows quality_cached_results returns (B3 restore).
+//   __mockDialog: when true, the file/folder pickers return fixtures instead of null.
+const folders: Record<string, string[]> = {};
+let scannedCache: { path: string; verdict: string }[] = [];
+(window as unknown as { __folders: typeof folders }).__folders = folders;
+const AUDIO_EXT = /\.(flac|wav|wave|aif|aiff|mp3|m4a|mp4|aac|alac|ogg|oga|opus|ape|wv|mpc|dsf|dff)$/i;
+// Expand any folder paths in `paths` to their files (natural order as registered),
+// keep plain files — the same contract as the Rust `expand_paths` (fix-ux-003 B4/B5).
+function expandPaths(paths: string[]): string[] {
+  const out: string[] = [];
+  for (const p of paths) {
+    if (folders[p]) out.push(...folders[p]);
+    else out.push(p);
+  }
+  return out;
+}
+
 type Call = { cmd: string; args: Record<string, unknown> };
 (window as unknown as { __ipc: Call[] }).__ipc = [];
 
@@ -96,12 +118,13 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
       return null;
     }
     case "playlists_add": {
-      // Mirror the Rust de-dup (feat-ui-002): skip paths already in the playlist
-      // and repeats within the batch, so a duplicate add never adds a row.
+      // Mirror the Rust pipeline: expand folders into their audio files (fix-ux-003 B4),
+      // then de-dup (feat-ui-002) — skip paths already present or repeated in the batch,
+      // so a duplicate add never adds a row and a folder never becomes one bogus item.
       const id = args.id as string;
       const list = items[id] ?? (items[id] = []);
       const seen = new Set(list.map((t) => t.key));
-      for (const p of (args.paths as string[]) ?? []) {
+      for (const p of expandPaths((args.paths as string[]) ?? [])) {
         if (!seen.has(p)) { seen.add(p); list.push(mk(p)); }
       }
       return null;
@@ -119,6 +142,8 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "quality_scanning": return false;
     case "quality_cancel": return null;
     case "quality_scan_library": return 0;
+    // fix-ux-003 B3: cached verdicts restored on panel-switch / restart.
+    case "quality_cached_results": return scannedCache;
     case "quality_analyze_track":
       return {
         path: args.path, fileSize: 1000, mtime: 0, codec: "flac", containerExt: "flac",
@@ -132,6 +157,15 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
         verdict: "upsampled", verdictConfidence: 0.88, reason: "Content ends near 22 kHz but the file is declared 96 kHz — upsampled.",
         analysisMs: 42,
       };
+    case "plugin:dialog|open": {
+      // Gated file/folder picker fixtures (journeys spec sets __mockDialog). Returns the
+      // same shapes the real plugin does: a string, or an array when `multiple`.
+      if (!(window as unknown as { __mockDialog?: boolean }).__mockDialog) return null;
+      const o = ((args.options as Record<string, unknown>) ?? args) as { directory?: boolean; multiple?: boolean };
+      const picks = (window as unknown as { __nextPick?: string[] }).__nextPick ?? [];
+      if (!picks.length) return o.directory || o.multiple ? [] : null;
+      return o.multiple ? picks : picks[0];
+    }
     default: return null; // engine_send, engine_shutdown, plugin:* window/webview/dialog/http, ...
   }
 }, { shouldMockEvents: true });
@@ -147,4 +181,27 @@ internals.metadata = {
 
 (window as unknown as { __emitEngine: (p: unknown) => void }).__emitEngine = (payload) => {
   void emit("engine://event", payload);
+};
+
+// --- fix-ux-003 journeys-spec helpers (no-ops unless the spec calls them) ---------
+type W = Window & typeof globalThis & {
+  __registerFolder: (dir: string, files: string[]) => void;
+  __setNextPick: (paths: string[]) => void;
+  __scanResults: (rows: { path: string; verdict: string }[]) => void;
+  __nextPick?: string[];
+  __folders: Record<string, string[]>;
+  __audioExt: RegExp;
+};
+const w = window as unknown as W;
+w.__audioExt = AUDIO_EXT;
+// Register a folder so playlists_add/drag-drop expand it to these files (B4).
+w.__registerFolder = (dir, files) => { folders[dir] = files; };
+// Queue what the next file/folder picker returns (B4 Add folder…/Add files…).
+w.__setNextPick = (paths) => { w.__nextPick = paths; };
+// Simulate a completed library scan: emit progress rows AND seed the cache that
+// quality_cached_results returns, so a panel switch/restart restores them (B3).
+w.__scanResults = (rows) => {
+  scannedCache = rows.slice();
+  rows.forEach((r, i) => void emit("quality://progress", { done: i + 1, total: rows.length, path: r.path, verdict: r.verdict, finished: false, cancelled: false }));
+  void emit("quality://progress", { done: rows.length, total: rows.length, path: "", verdict: "", finished: true, cancelled: false });
 };

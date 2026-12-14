@@ -116,6 +116,27 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 1.0.2 — unreleased
 
 ### Fixed
+- **Six real-use bugs + a test-strategy overhaul (fix-ux-003).** Bugs Hoai hit that the fixed-screen
+  gates missed because they never tested real user sequences, every menu style, or real folders:
+  - **Add a folder adds its files, not the folder (B4/B5/R26/R27).** "Add folder…", a folder
+    drag-drop, or a mixed files+folders drop now expands each folder into the audio files inside it
+    (recursive, supported formats only, natural sort, non-audio skipped, de-duplicated). A folder is
+    never added as one unplayable item, so playing never shows the raw "Access is denied (os error 5)"
+    toast. File errors are humanised everywhere (access denied / missing / is-a-directory / generic);
+    the engine already skips to the next track.
+  - **Library scan results survive a panel switch and restart (B3/R25).** Verdicts cached in
+    `analysis.sqlite` are reloaded when the Library panel opens, so switching to Playlists and back,
+    or restarting, no longer drops you to the empty "Scan your music" state. Read-only on your files.
+  - **Playlist count matches the list (B6/R28).** The picker's "Title · N" count stays in step with
+    the rows after an add (it could read "· 0" while a row was listed).
+  - **Menu rail / collapsed card layout (B1/B2/R23/R24).** With the M3 side rail, the playlist card
+    no longer slides under the rail at narrow widths, and when the card is collapsed the drawer pull-
+    tab stays fully inside the frame (never cut by the border) with no one-sided empty band.
+  - **New test layer — user journeys (`npm run test:journeys`).** A seeded model-based random walk
+    ("monkey"), a pairwise settings matrix, and directed B1–B6 journeys run the real UI across menu
+    styles M1/M2/M3 × sizes × zoom, checking after every action that nothing is clipped/covered/off-
+    window, the drawer is inside, counts == rows, and no raw OS error ever shows. See
+    `docs/USER-JOURNEYS-TEST.md` and `docs/UI-REGRESSIONS.md` R23–R28.
 - **Responsive UI overhaul (fix-ux-001).** The window can be resized, maximized and zoomed
   without the layout breaking. One opaque rounded app frame with a fixed title bar (File menu,
   status, window controls top-right) at every size; a tidy single column on narrow windows.

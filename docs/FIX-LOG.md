@@ -20,6 +20,97 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-14 - fix-ux-003: six bugs the 7-gate suite missed, and the test-strategy gap that let them through
+- **Symptom (Hoai's re-test of the 06:16 installer, real profile):**
+  - **B1.** Default window with the menu as a LEFT ICON RAIL (M3): the playlist card was collapsed,
+    the drawer handle "›" sat on the window's right edge and was cut in half by the frame border, and
+    a big empty area was left on the right (R8).
+  - **B2.** Narrow window with the rail: the playlist card slid UNDER the rail and its left side was
+    clipped ("pped", "othing playing", "fault Playlist").
+  - **B3.** Quality → Library: scan a folder → results shown (donut, counters). Switch to Playlists
+    and back → the empty "Scan your music" state; the scan results were lost on a panel switch (and
+    on restart), even though the verdicts are cached in `analysis.sqlite`.
+  - **B4.** Adding a FOLDER of audio to a playlist added ONE item named after the folder
+    ("my_agg_music") instead of the audio files inside it.
+  - **B5.** Playing that folder item → toast "Cannot play: i/o error: Access is denied. (os error 5)"
+    — a raw OS error, from opening a directory as a file.
+  - **B6.** The playlist picker read "Playlist 2 · 0" while one row was listed — count and list
+    disagreed.
+- **Root cause (how found):**
+  - **B4/B5 (one cause).** `library::playlists_add` turned every incoming path into
+    `TrackRef::file(path)` with NO directory handling, so a folder became one item whose "file" is a
+    directory; the engine's `open` then failed with the raw OS error 5 (`control.rs on_track_failed`
+    already skips to the next track, so the only user-visible defect was the raw message). Found by
+    reading the add path end-to-end from `App.addFolder` → `playlists_add`.
+  - **B6.** `NativeBackend.waitForItems` (the poll `addPaths`/`openPaths` use) set `list` but, unlike
+    `loadList`, did NOT update the playlist's `itemCount`. The picker shows `title · itemCount`, so
+    after an add the count stayed at the old value while the rows updated. Found by diffing
+    `waitForItems` against `loadList`.
+  - **B3.** `useLibraryScan` keeps scan `rows` in component state only; switching panels unmounts
+    `QualityLibrary`, dropping them, and nothing reloaded the cached verdicts on remount. The cache
+    (`analysis.sqlite`) had them all along.
+  - **B1/B2 (CSS).** The M3 rail is a `position:fixed` left overlay; the shell clears it with
+    `.shell.menu-m3 { padding-left: 58px }`. But the narrow single-column rule
+    `.appframe.narrow .shell { padding: 12px }` is a SHORTHAND that RESET that inset to 12px, so at
+    narrow widths the card slid under the rail (B2). For B1, `.shell.closed` stretched the deck across
+    the whole width (`1fr`), leaving a one-sided empty band and stranding the drawer tab against the
+    window's right edge where `overflow:hidden` + the 1px frame border clipped it.
+  - **Test-strategy gap (the real miss).** All 7 gate rounds were green because they checked a few
+    FIXED screens with the DEFAULT settings and a fixture playlist — never the real user sequences:
+    switching panels and menu styles, adding real folders, drag-drop, zoom, restart. None of B1–B6
+    lives on a default screen.
+- **Fix:**
+  - **B4/B5.** `playlists_add` now expands directory paths via a new `expand_paths` (recursive,
+    supported audio formats only, natural sort — files first then subfolders, non-audio skipped,
+    dedup after). A directory is never added as an item. `engine::friendly_error` (and
+    `NativeBackend.friendlyEngineError` as defence-in-depth) humanise OS/Rust I/O errors
+    ("access denied", missing file, "is a directory", generic) so no raw `os error`/`i/o error` ever
+    reaches a toast.
+  - **B6.** `waitForItems` now updates `itemCount` alongside `list`.
+  - **B3.** New `AnalysisCache::list_verdicts` + `quality_cached_results` command; `useLibraryScan`
+    loads the cached `(path, verdict)` rows on mount (read-only), restoring the Library view after a
+    panel switch or restart.
+  - **B1/B2 (CSS).** Re-apply the menu insets at narrow widths with higher specificity
+    (`.appframe.narrow .shell.menu-m3 { padding-left: 58px }`, `…menu-m2 { padding-bottom: 72px }`);
+    collapse state now centres a BOUNDED deck+drawer group
+    (`.appframe:not(.narrow) .shell.closed { grid-template-columns: minmax(0,620px) 24px 0;
+    justify-content:center }`) so the drawer is fully inside the frame and the empty band is symmetric
+    breathing room.
+  - **Test strategy (the main deliverable).** `docs/USER-JOURNEYS-TEST.md` (the action + invariant
+    catalog, T1); a seeded model-based random walk / "monkey" and a pairwise settings matrix plus
+    directed B1–B6 journeys in `tests/ui/e2e/journeys.spec.ts` (`npm run test:journeys`, T2/T3); new
+    shared invariants `drawerInsideWindow`, `notCoveredByMenu`, `dockClearance`, `countsMatchRows`,
+    `noRawError`, `noConsoleErrors`; real-folder fixtures via the mock expand/dialog (T4); and
+    `docs/UI-REGRESSIONS.md` R23–R28 with automated checks for every menu style and panel (T5).
+- **Alternatives considered:**
+  - B4: expanding folders in the webview (JS `readDir`) — rejected: the Rust side already stats files
+    read-only and must be the source of truth for dedup/formats; one expander avoids a JS/Rust split.
+  - B5: adding a UI-side "skip to next" on a file error — rejected: the engine ALREADY advances
+    (`on_track_failed`); a second skip would double-advance. Only the message needed humanising.
+  - B3: re-scanning on mount — rejected: slow and needless; the cache is authoritative. Persisting the
+    last-scanned roots and re-filtering was also considered but loading all cached verdicts is simpler
+    and is what the user expects (the library's known quality).
+  - B1: shrinking the window when the card is collapsed — rejected: it fights restored/maximized
+    geometry; centring a bounded group is layout-only and robust at any size.
+- **Strengths:** each fix has a root-cause unit test (Rust `expand_tests`, `cache::list_verdicts`,
+  `engine::raw_os_io_errors`; TS `friendlyEngineError`, B3/B4/B6 component tests) AND a user-journey
+  check that exercises it the way a user hits it; the monkey + pairwise cover the dynamic state space
+  the old fixed-screen gates never did.
+- **Weaknesses / trade-offs:** the browser journeys run against the MOCKED build (real CSS + Edge
+  engine, mocked IPC) — the real-exe CDP journey layer needs a desktop session and Hoai's app closed
+  (single-instance), so it is listed as blocked when unavailable. Folder expansion sorts files-first
+  then subfolders by natural name; a library that interleaves loose tracks with disc subfolders is a
+  rare edge. The monkey is bounded (160 steps × 3 seeds) for gate runtime; more seeds find more.
+- **Lessons:** a green gate that only checks default screens proves nothing about real use — test the
+  SEQUENCES (switch, add folder, zoom, restart), every menu style, and real folders. A narrow/zoom
+  rule that uses the `padding` shorthand silently drops menu-specific insets — set sides explicitly or
+  re-apply with higher specificity. Count and list must come from one update path.
+- **Evidence:** `cargo test --workspace` + `cargo check` green (incl. `library::expand_tests::*`,
+  `cache::tests::list_verdicts_*`, `engine::device_fallback::raw_os_io_errors_never_reach_the_user`);
+  `npm run test:ui` green incl. the new B3/B4/B6 cases and `native-backend` B5 cases;
+  `npm run test:journeys` (T2 monkey seeds 1/7/42, T3 pairwise, B1–B6 directed) — screenshots under
+  `docs/benchmarks/img/journeys/`. See report `target/cc-runs/ux-003/report.md`.
+
 ## 2026-12-14 - menu-002 R4: EQ ghosted the main view, EQ tabs collapsed, left column clipped at high zoom
 - **Symptom:** (1) at a high user zoom (1.25) the left column clipped — the Now-playing card's
   "Up next" line was cut off at the window edge. (2) Faint duplicates of the MAIN view (a second VU

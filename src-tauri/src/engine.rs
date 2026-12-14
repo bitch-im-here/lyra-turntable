@@ -409,13 +409,30 @@ fn emit_signal_path(app: &AppHandle, shared: &Shared) {
     let _ = app.emit(crate::signalpath::EVENT_CHANNEL, dto);
 }
 
-/// Translate low-level device errors into user-facing text that never leaks a raw
-/// WASAPI endpoint id (e.g. `no Render endpoint with id {0.0.0.0...}`). Other errors
-/// pass through unchanged.
+/// Translate low-level errors into user-facing text that never leaks a raw WASAPI
+/// endpoint id (e.g. `no Render endpoint with id {0.0.0.0...}`) or a raw OS/Rust I/O
+/// message (e.g. `i/o error: Access is denied. (os error 5)` — fix-ux-003 B5). A file
+/// that cannot be read gets a plain-language message; anything we do not recognise is
+/// returned unchanged (the webview scrubs it again as defence-in-depth).
 fn friendly_error(raw: &str) -> String {
     let lower = raw.to_lowercase();
     if lower.contains("endpoint with id") || lower.contains("no render endpoint") {
         "The selected audio device is no longer available.".to_string()
+    } else if lower.contains("access is denied") || lower.contains("(os error 5)") || lower.contains("permission denied") {
+        "This file can’t be opened (access denied) — skipping to the next track.".to_string()
+    } else if lower.contains("is a directory") || lower.contains("(os error 21)") {
+        // Defence-in-depth: a folder should never reach playback (fix-ux-003 B4), but if
+        // one ever does, show a human message rather than a raw OS error.
+        "That’s a folder, not a track — skipping it.".to_string()
+    } else if lower.contains("(os error 2)")
+        || lower.contains("(os error 3)")
+        || lower.contains("no such file")
+        || lower.contains("cannot find the")
+        || lower.contains("not found")
+    {
+        "This file is missing or was moved — skipping to the next track.".to_string()
+    } else if lower.starts_with("i/o error") || lower.contains("(os error") {
+        "This file can’t be played — skipping to the next track.".to_string()
     } else {
         raw.to_string()
     }
@@ -825,6 +842,25 @@ mod device_fallback {
     fn non_device_errors_pass_through() {
         let raw = "unsupported format: DSD output (DoP / native) is a P5 feature";
         assert_eq!(friendly_error(raw), raw);
+    }
+
+    #[test]
+    fn raw_os_io_errors_never_reach_the_user() {
+        // The exact shape Hoai saw for the folder item (fix-ux-003 B5).
+        let raw = "i/o error: Access is denied. (os error 5)";
+        let friendly = friendly_error(raw);
+        assert!(!friendly.contains("os error"), "raw OS error leaked: {friendly}");
+        assert!(!friendly.to_lowercase().contains("i/o"), "raw i/o text leaked: {friendly}");
+        assert!(friendly.to_lowercase().contains("skip"), "tells the user it skips: {friendly}");
+
+        // A missing file is humanised too.
+        let missing = friendly_error("i/o error: The system cannot find the file specified. (os error 2)");
+        assert!(!missing.contains("os error"), "leaked: {missing}");
+        assert!(missing.to_lowercase().contains("missing") || missing.to_lowercase().contains("moved"));
+
+        // A generic decode/IO error still gets a human message, no raw tail.
+        let generic = friendly_error("i/o error: unexpected end of stream");
+        assert!(!generic.to_lowercase().starts_with("i/o"), "leaked raw prefix: {generic}");
     }
 
     #[test]

@@ -77,6 +77,33 @@ export function useLibraryScan(): ScanState {
   const [rows, setRows] = useState<ScanRow[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  // Restore previously-scanned results from the on-disk analysis cache when the panel
+  // mounts (fix-ux-003 B3). Switching away from Library and back, or restarting the app,
+  // unmounts this hook and drops its in-memory rows; without this the panel fell back to
+  // the empty "Scan your music" state even though the verdicts are cached in
+  // analysis.sqlite. Read-only: no audio file is re-read. A scan the user starts
+  // afterwards calls reset(), so this never fights a fresh scan.
+  const loadedCache = useRef(false);
+  useEffect(() => {
+    if (!inTauri || loadedCache.current) return;
+    loadedCache.current = true;
+    let alive = true;
+    void invoke<{ path: string; verdict: string }[]>("quality_cached_results")
+      .then((cached) => {
+        if (!alive || !cached || !cached.length) return;
+        // Only adopt the cache if nothing has been scanned this mount yet (guard against a
+        // scan that started before this async call resolved).
+        setRows((prev) => (prev.length ? prev : cached.map((c) => ({ path: c.path, verdict: c.verdict }))));
+        setDone((d) => (d ? d : cached.length));
+        setTotal((t) => (t ? t : cached.length));
+        setFinished(true);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // Subscribe to progress ticks for the whole lifetime of the panel.
   useEffect(() => {
     if (!inTauri) return;

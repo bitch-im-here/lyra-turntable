@@ -26,6 +26,16 @@ const h = vi.hoisted(() => {
     def: [],
   };
   let endpointVolume = 0.5;
+  // fix-ux-003 B4: folder path -> the audio files inside it, so playlists_add expands
+  // it (a folder is never added as one item). nextPick = what the file/folder dialog
+  // returns. Mirrors the Rust expand_paths contract.
+  const folders: Record<string, string[]> = {};
+  let nextPick: string[] | string | null = null;
+  const expand = (paths: string[]): string[] => {
+    const out: string[] = [];
+    for (const p of paths) { if (folders[p]) out.push(...folders[p]); else out.push(p); }
+    return out;
+  };
 
   const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
     calls.push({ cmd, args });
@@ -56,6 +66,15 @@ const h = vi.hoisted(() => {
         items[args.id as string] = items[args.id as string].filter((_, i) => !idx.has(i));
         return null;
       }
+      case "playlists_add": {
+        const id = args.id as string;
+        const list = items[id] ?? (items[id] = []);
+        const seen = new Set(list.map((t) => t.key));
+        for (const p of expand((args.paths as string[]) ?? [])) {
+          if (!seen.has(p)) { seen.add(p); list.push(mk(p)); }
+        }
+        return null;
+      }
       case "playlists_clear": items[args.id as string] = []; return null;
       case "endpoint_volume_get": return endpointVolume;
       case "endpoint_volume_set": endpointVolume = args.level as number; return null;
@@ -71,9 +90,14 @@ const h = vi.hoisted(() => {
     for (const cb of listeners["engine://event"] || []) cb({ event: "engine://event", payload });
   };
   const setSize = vi.fn(async () => {});
+  const registerFolder = (dir: string, files: string[]) => { folders[dir] = files; };
+  const setPick = (v: string[] | string | null) => { nextPick = v; };
+  const openDialog = vi.fn(async () => nextPick);
   const reset = () => {
     calls.length = 0;
     for (const k of Object.keys(listeners)) delete listeners[k];
+    for (const k of Object.keys(folders)) delete folders[k];
+    nextPick = null;
     settings = { backend: "native", deviceId: "dev1", mode: "exclusive", dsdMode: "auto" };
     playlists = [
       { id: "mix", title: "Mixtape", isCurrent: true, itemCount: 3 },
@@ -87,7 +111,7 @@ const h = vi.hoisted(() => {
     // seed the native-backend choice so readBackendSync picks native
     try { localStorage.setItem("tt.settings", JSON.stringify(settings)); } catch { /* ignore */ }
   };
-  return { calls, invoke, listen, emitEngine, setSize, reset };
+  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, openDialog };
 });
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
@@ -117,7 +141,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: () => Promise.resolve(() => {}) }),
 }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => null), save: vi.fn(async () => null) }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: h.openDialog, save: vi.fn(async () => null) }));
 vi.mock("@tauri-apps/plugin-http", () => ({ fetch: vi.fn(async () => { throw new Error("no beefweb"); }) }));
 
 import App from "../../../src/App";
@@ -321,5 +345,51 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     await waitFor(() => expect(z()).toBeCloseTo(0.6, 5));
     for (let i = 0; i < 30; i++) act(() => { fireEvent.wheel(document.body, { deltaY: -100, ctrlKey: true }); });
     await waitFor(() => expect(z()).toBeCloseTo(2.0, 5));
+  });
+
+  // fix-ux-003 B4/B5/B6: "Add folder…" adds the AUDIO FILES inside the folder (natural
+  // order, dedup), never one bogus item named after the folder (which then failed to play
+  // with a raw OS error), and the playlist-picker count stays in step with the rows.
+  async function addFolderViaMenu(dir: string) {
+    h.setPick([dir]);
+    fireEvent.click(screen.getByRole("button", { name: /File/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Add folder/ }));
+  }
+
+  it("Add folder expands to the files inside it — folder is never a playable item (B4/B5)", async () => {
+    await renderApp(); // Mixtape selected, 3 rows
+    h.registerFolder("C:/Music/my_agg_music", [
+      "C:/Music/my_agg_music/01 - a.flac",
+      "C:/Music/my_agg_music/02 - b.flac",
+    ]);
+    await addFolderViaMenu("C:/Music/my_agg_music");
+    // The two files are added; the FOLDER itself is not a row.
+    await waitFor(() => expect(document.querySelectorAll(".list > li").length).toBe(5));
+    const titles = [...document.querySelectorAll(".list .t")].map((e) => e.textContent ?? "");
+    expect(titles.some((t) => t.includes("my_agg_music") && !t.includes("."))).toBe(false);
+    expect(titles.some((t) => t.includes("01 - a.flac"))).toBe(true);
+    expect(titles.some((t) => t.includes("02 - b.flac"))).toBe(true);
+  });
+
+  it("the picker count equals the number of rows after adding a folder (B6)", async () => {
+    await renderApp();
+    h.registerFolder("C:/Music/album", ["C:/Music/album/1.flac", "C:/Music/album/2.flac", "C:/Music/album/3.flac"]);
+    await addFolderViaMenu("C:/Music/album");
+    await waitFor(() => expect(document.querySelectorAll(".list > li").length).toBe(6));
+    const rows = document.querySelectorAll(".list > li").length;
+    const dd = document.querySelector(".plhead .dd .dd-btn") as HTMLElement;
+    // The selected playlist's "Title · N" count must match the rows, not a stale 3/0 (B6).
+    expect(dd.textContent).toContain(`· ${rows}`);
+  });
+
+  it("re-adding the same folder is de-duplicated — no duplicate rows (R15/B4)", async () => {
+    await renderApp();
+    h.registerFolder("C:/Music/album", ["C:/Music/album/1.flac", "C:/Music/album/2.flac"]);
+    await addFolderViaMenu("C:/Music/album");
+    await waitFor(() => expect(document.querySelectorAll(".list > li").length).toBe(5));
+    await addFolderViaMenu("C:/Music/album"); // add the SAME folder again
+    // Give the add+poll a chance; the count must stay 5 (deduped), never grow.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(document.querySelectorAll(".list > li").length).toBe(5);
   });
 });

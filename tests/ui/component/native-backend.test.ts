@@ -24,6 +24,30 @@ describe("friendlyEngineError — never leak a raw endpoint id (bug #5)", () => 
     const raw = "unsupported format: this codec is not supported";
     expect(friendlyEngineError(raw)).toBe(raw);
   });
+
+  // fix-ux-003 B5: a raw OS/Rust I/O error (the folder "Access is denied (os error 5)"
+  // Hoai hit, a missing file, a directory) must never reach the toast verbatim.
+  it("humanises 'Access is denied (os error 5)'", () => {
+    const out = friendlyEngineError("i/o error: Access is denied. (os error 5)");
+    expect(out.toLowerCase()).not.toContain("os error");
+    expect(out.toLowerCase()).not.toContain("i/o");
+    expect(out.toLowerCase()).toContain("skip");
+  });
+  it("humanises a missing/moved file", () => {
+    const out = friendlyEngineError("i/o error: The system cannot find the file specified. (os error 2)");
+    expect(out.toLowerCase()).not.toContain("os error");
+    expect(out).toMatch(/missing|moved/i);
+  });
+  it("humanises a directory opened as a file", () => {
+    const out = friendlyEngineError("i/o error: Is a directory (os error 21)");
+    expect(out.toLowerCase()).not.toContain("os error");
+    expect(out).toMatch(/folder/i);
+  });
+  it("humanises a generic i/o error with no raw tail", () => {
+    const out = friendlyEngineError("i/o error: unexpected end of file (os error 38)");
+    expect(out.toLowerCase().startsWith("i/o")).toBe(false);
+    expect(out).not.toContain("os error");
+  });
 });
 
 describe("isDeviceError — recognise a device going away", () => {

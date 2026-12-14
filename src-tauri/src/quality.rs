@@ -201,6 +201,28 @@ pub fn quality_scanning(state: State<'_, QualityState>) -> bool {
     state.scanning.load(Ordering::SeqCst)
 }
 
+/// One cached scan result row (path + verdict label), for restoring the Library view.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CachedRow {
+    /// Absolute file path.
+    pub path: String,
+    /// Verdict label (same values the scan progress ticks use).
+    pub verdict: String,
+}
+
+/// Every previously-analyzed `(path, verdict)` row from the cache, so the Library
+/// quality panel restores its results after a panel switch or app restart instead of
+/// showing the empty "Scan your music" state (fix-ux-003 B3). Read-only; never
+/// re-reads an audio file. An empty cache returns an empty list (the first-run state).
+#[tauri::command]
+pub fn quality_cached_results(app: AppHandle, state: State<'_, QualityState>) -> Result<Vec<CachedRow>, String> {
+    with_cache(&app, &state, |cache| {
+        let rows = cache.list_verdicts().map_err(|e| e.to_string())?;
+        Ok(rows.into_iter().map(|(path, verdict)| CachedRow { path, verdict }).collect())
+    })
+}
+
 /// Recursively collect audio-like files under `root` (depth-first, best-effort).
 fn collect_audio_files(root: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(root) else {

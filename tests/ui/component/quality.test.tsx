@@ -11,11 +11,13 @@ const h = vi.hoisted(() => {
   const listeners = new Map<string, Array<(e: { payload: unknown }) => void>>();
   const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
   let analysis: Analysis | null = null;
+  let cached: { path: string; verdict: string }[] = [];
   const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
     calls.push({ cmd, args });
     if (cmd === "quality_analyze_track") return analysis;
     if (cmd === "quality_scan_library") return 2;
     if (cmd === "quality_cancel") return null;
+    if (cmd === "quality_cached_results") return cached;
     return null;
   });
   const listen = vi.fn(async (channel: string, cb: (e: { payload: unknown }) => void) => {
@@ -26,8 +28,9 @@ const h = vi.hoisted(() => {
   });
   const emit = (channel: string, payload: unknown) => (listeners.get(channel) ?? []).forEach((cb) => cb({ payload }));
   const setAnalysis = (a: Analysis | null) => { analysis = a; };
-  const reset = () => { listeners.clear(); calls.length = 0; analysis = null; };
-  return { invoke, listen, emit, setAnalysis, calls, reset };
+  const setCached = (rows: { path: string; verdict: string }[]) => { cached = rows; };
+  const reset = () => { listeners.clear(); calls.length = 0; analysis = null; cached = []; };
+  return { invoke, listen, emit, setAnalysis, setCached, calls, reset };
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: h.listen }));
@@ -135,6 +138,34 @@ describe("QualityLibrary — scan + progress + donut", () => {
     expect(within(donut as unknown as HTMLElement).getByText("50%")).toBeTruthy(); // 1 of 2 genuine
     // worst-first list has the album (flagged 1/2)
     expect(screen.getByText("Album A")).toBeTruthy();
+  });
+
+  // fix-ux-003 B3: switching away from Library and back (a remount) must restore the
+  // cached scan results from analysis.sqlite, not fall back to the empty "Scan your
+  // music" state. No scan is started here; the panel loads quality_cached_results on mount.
+  it("restores cached results on mount (no empty state after a panel switch)", async () => {
+    h.setCached([
+      { path: "C:/music/Album A/1.flac", verdict: "upsampled" },
+      { path: "C:/music/Album A/2.flac", verdict: "genuine" },
+      { path: "C:/music/Album B/1.flac", verdict: "genuine" },
+    ]);
+    render(<QualityLibrary chart="b1" />);
+    // The on-mount cache load calls quality_cached_results (read-only).
+    await waitFor(() => expect(h.calls.some((c) => c.cmd === "quality_cached_results")).toBe(true));
+    // Results are shown — the donut + tiles appear, NOT the "Scan a folder…" empty hint.
+    expect(await screen.findByText(/Scanned 3 files/)).toBeTruthy();
+    expect(document.querySelector("svg.q-donut")).toBeTruthy();
+    expect(screen.queryByText(/Scan a folder to check/)).toBeNull();
+    // No scan was started, and nothing was written (read-only).
+    expect(h.calls.some((c) => c.cmd === "quality_scan_library")).toBe(false);
+    expect(h.calls.every((c) => !/write|retag|rename|scan_library/.test(c.cmd))).toBe(true);
+  });
+
+  it("stays on the empty state when the cache is empty (first run)", async () => {
+    h.setCached([]);
+    render(<QualityLibrary chart="b1" />);
+    await waitFor(() => expect(h.calls.some((c) => c.cmd === "quality_cached_results")).toBe(true));
+    expect(await screen.findByText(/Scan a folder to check/)).toBeTruthy();
   });
 
   it("cancel calls quality_cancel", async () => {

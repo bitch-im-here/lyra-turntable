@@ -32,8 +32,24 @@ processed badge, DSD, Vietnamese title, empty playlist, long playlist). See CLAU
 | R20 | 2026-12-13 | Test DoP lowers the endpoint (device) volume to ~12 %; if the app closes/crashes mid-test the volume is never restored (endpoint left quiet after a reboot) | any op that lowers device volume must persist the pre-op value and restore it crash-safely: on next start if a test was interrupted, and via a native exit/panic guard; happy-path-only restore is a fail (hw-002) |
 | R21 | 2026-12-14 | A large/maximized window (1920×1080, 2560×1440) showed the app as a small panel floating in empty desktop (the frame was capped + centred) | above the design size the WHOLE UI scales up (root `zoom` = user zoom × auto-fit) so the frame fills ≥ 95 % of the window (width or height), text + hit targets grow with the scale, and no transparent desktop/empty area is left inside the window |
 | R22 | 2026-12-14 | At high USER zoom (Ctrl+ to 1.25/1.5) the playlist card collapsed to a sliver — every title wrapped one character per line ("0 1 C ò L ả…") and at 1.5 the card was cut off the right edge | the card keeps a real minimum width (two-column) and the layout switches to a single column (R13) when the LOGICAL width (window ÷ applied scale) is narrow — never squeezed; checks at zoom 0.8/1/1.25/1.5 × every size: no per-character word break (`noBrokenWords`), card ≥ its minimum or full-width (`cardWidthAtLeast`), titles ≤ 2 visible lines, no viewport overflow |
+| R23 | 2026-12-14 | Default window with the M3 icon rail: playlist card collapsed, the drawer handle "›" stranded on the window's right edge and cut in half by the frame border, big empty band on the right (B1) | the drawer pull-tab is ALWAYS fully inside the app frame and hit-testable at any size/menu style (`drawerInsideWindow`); when the card is collapsed the bounded deck+drawer group is centred (no one-sided empty band, R8) |
+| R24 | 2026-12-14 | Narrow window with the M3 rail: the playlist card slid UNDER the rail, its left side clipped ("pped", "othing playing", "fault Playlist") (B2) | no shell content (card title/kicker/rows, plhead, now-playing, feature title) overlaps the fixed rail at any width/zoom (`notCoveredByMenu`); the M2 dock keeps bottom clearance so every row can scroll clear (`dockClearance`) — checked for M1/M2/M3 |
+| R25 | 2026-12-14 | Quality → Library: scan results lost when switching panels and on restart; the panel fell back to the empty "Scan your music" state though verdicts are cached in analysis.sqlite (B3) | cached `(path, verdict)` rows are reloaded on mount (`quality_cached_results`, read-only); results survive a panel switch AND a restart (component test + B3 journey); empty cache → first-run empty state |
+| R26 | 2026-12-14 | Adding a FOLDER added one item named after the folder instead of the audio files inside it; same for drag-drop of a folder / mixed files+folders (B4) | a folder path is expanded to its audio files (recursive, supported formats only, natural sort, non-audio skipped, dedup); a directory is NEVER a playable item (Rust `expand_tests`, B4 journey, drag-drop fixture) — for every panel/menu style |
+| R27 | 2026-12-14 | Playing a folder item showed the raw toast "Cannot play: i/o error: Access is denied. (os error 5)" (B5) | no toast/status ever shows a raw OS/Rust/endpoint error (`noRawError`); file errors are humanised (access denied / missing / is-a-directory / generic) and the engine skips to the next track; a folder never becomes playable (R26) |
+| R28 | 2026-12-14 | Playlist picker showed "Playlist 2 · 0" while one row was listed — count and list disagreed (B6) | the picker's "Title · N" count always equals the rows shown, after any add/remove/clear/folder-add (`countsMatchRows`) — checked after every journey step |
 
 Add a row for every new bug, the same day it is found, with its check.
+
+**R23–R28 automated checks (fix-ux-003):** the shared invariants `drawerInsideWindow`,
+`notCoveredByMenu`, `dockClearance`, `countsMatchRows`, `noRawError` (in
+`tests/ui/real-app/layout-checks.ts`) run after EVERY step of the model-based monkey walk and in
+the pairwise matrix and directed B1–B6 journeys (`tests/ui/e2e/journeys.spec.ts`,
+`npm run test:journeys`), across menu styles M1/M2/M3 × the size matrix × zoom. Root-cause unit
+tests: Rust `library::expand_tests::*` (folder → files, never a dir item, natural sort, dedup) and
+`engine::device_fallback::raw_os_io_errors_never_reach_the_user` (B4/B5/B7-R27), `cache::tests::
+list_verdicts_*` + the `quality.test.tsx` restore test (B3/R25); the `app-playlist.test.tsx`
+folder-add + count tests (B4/B6/R26/R28) and `native-backend.test.ts` humanise cases (B5/R27).
 
 **R20 automated checks:** Rust unit tests `dop_restore::tests::*` (arm → persist → read-back →
 clear round-trip, default-endpoint id, corrupt record ignored) prove the disk record; the

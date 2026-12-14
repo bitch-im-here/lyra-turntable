@@ -212,19 +212,156 @@ pub fn playlists_items(app: AppHandle, state: State<'_, LibraryState>, id: Strin
 
 /// Append file paths to a playlist (each becomes a whole-file item).
 ///
+/// A **directory** path (from "Add folder…" or a folder drag-drop, fix-ux-003 B4) is
+/// expanded into the audio files it contains — recursively, supported formats only,
+/// natural-sorted, non-audio files skipped — instead of being added as one bogus item
+/// named after the folder (which then failed to play with a raw OS error, B5). A plain
+/// file path is kept as-is (even a non-audio one the user picked explicitly).
+///
 /// De-duplicated (feat-ui-002): a path already in the playlist, or repeated within
-/// this batch, is skipped so adding the same track never creates a duplicate row.
+/// this batch (including across expanded folders), is skipped so adding the same track
+/// never creates a duplicate row.
 #[tauri::command]
 pub fn playlists_add(app: AppHandle, state: State<'_, LibraryState>, id: String, paths: Vec<String>) -> Result<(), String> {
     let pid = parse_id(&id)?;
+    let expanded = expand_paths(&paths);
     with_store(&app, &state, |store| {
         let existing = store.items(pid).map_err(|e| e.to_string())?;
-        let items = dedup_new_items(&existing, &paths);
+        let items = dedup_new_items(&existing, &expanded);
         if items.is_empty() {
             return Ok(());
         }
         store.add_items(pid, &items).map_err(|e| e.to_string())
     })
+}
+
+/// Audio-file extensions a folder expansion accepts (fix-ux-003 B4). Lower-case;
+/// a case-insensitive match is done in [`is_audio_file`]. Kept in step with the
+/// formats the engine/decoder supports; non-audio files in a folder are skipped.
+const AUDIO_EXTENSIONS: &[&str] = &[
+    "flac", "wav", "wave", "aif", "aiff", "aifc", "mp3", "m4a", "m4b", "mp4", "aac", "alac",
+    "ogg", "oga", "opus", "ape", "wv", "mpc", "dsf", "dff", "wma",
+];
+
+/// `true` if `path` has an audio-file extension we expand folders into.
+fn is_audio_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// Expand every directory in `paths` into the audio files it contains (recursive,
+/// natural-sorted, non-audio skipped); keep every non-directory path as given. The
+/// user's selection order is preserved; within one folder the files are natural-sorted
+/// (so `track2` sorts before `track10`). A directory that cannot be read contributes
+/// nothing (it never becomes a playable item — fix-ux-003 B5).
+fn expand_paths(paths: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(paths.len());
+    for p in paths {
+        let path = Path::new(p);
+        if path.is_dir() {
+            let mut files: Vec<PathBuf> = Vec::new();
+            collect_audio_files(path, &mut files);
+            out.extend(files.into_iter().map(|f| f.to_string_lossy().into_owned()));
+        } else {
+            // A plain file (or a non-existent path / URL): keep it as the user gave it.
+            out.push(p.clone());
+        }
+    }
+    out
+}
+
+/// Recursively collect audio files under `root` (best-effort). At each directory level
+/// the audio files come first — natural-sorted by file name, so `Track 2` precedes
+/// `Track 10` — then its subdirectories in natural order (so "Disc 1" before "Disc 2").
+/// A folder that cannot be read is simply skipped. Read-only: it only stats/reads the
+/// directory, never an audio file's contents here.
+fn collect_audio_files(root: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        // `file_type()` does not follow symlinks; fall back to a `Path` stat so a
+        // symlinked file/dir is still classified (symlinked dirs still recurse, but
+        // `read_dir` cycles are bounded by the filesystem's own link resolution).
+        let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) || path.is_dir();
+        if is_dir {
+            dirs.push(path);
+        } else if is_audio_file(&path) {
+            files.push(path);
+        }
+    }
+    files.sort_by(|a, b| natural_cmp(&name_of(a), &name_of(b)));
+    dirs.sort_by(|a, b| natural_cmp(&name_of(a), &name_of(b)));
+    out.extend(files);
+    for d in dirs {
+        collect_audio_files(&d, out);
+    }
+}
+
+/// Final path component as a string (for natural-sort keys).
+fn name_of(p: &Path) -> String {
+    p.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string()
+}
+
+/// Compare two strings the way a person reads filenames: runs of ASCII digits compare
+/// by numeric value, everything else case-insensitively by character.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let mut ia = a.chars().peekable();
+    let mut ib = b.chars().peekable();
+    loop {
+        match (ia.peek().copied(), ib.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(ca), Some(cb)) => {
+                if ca.is_ascii_digit() && cb.is_ascii_digit() {
+                    // Compare the two digit runs by numeric value (ignoring leading zeros).
+                    let na: String = take_while_digits(&mut ia);
+                    let nb: String = take_while_digits(&mut ib);
+                    let ta = na.trim_start_matches('0');
+                    let tb = nb.trim_start_matches('0');
+                    let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                    // Equal numeric value: shorter (fewer leading zeros) first, stable.
+                    let ord = na.len().cmp(&nb.len());
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                } else {
+                    let la = ca.to_ascii_lowercase();
+                    let lb = cb.to_ascii_lowercase();
+                    let ord = la.cmp(&lb);
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                    ia.next();
+                    ib.next();
+                }
+            }
+        }
+    }
+}
+
+/// Consume and return the leading run of ASCII digits from `it`.
+fn take_while_digits(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+    let mut s = String::new();
+    while let Some(&c) = it.peek() {
+        if c.is_ascii_digit() {
+            s.push(c);
+            it.next();
+        } else {
+            break;
+        }
+    }
+    s
 }
 
 /// New whole-file items for `paths`, skipping any already present in `existing`
@@ -343,5 +480,94 @@ mod dedup_tests {
         let add = vec!["b.flac".to_string(), "c.flac".to_string()];
         let got = dedup_new_items(&existing, &add);
         assert_eq!(got, vec![TrackRef::file("b.flac"), TrackRef::file("c.flac")]);
+    }
+}
+
+#[cfg(test)]
+mod expand_tests {
+    use super::*;
+    use std::fs;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lyra_lib_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn natural_cmp_orders_track_numbers_like_a_human() {
+        use std::cmp::Ordering;
+        assert_eq!(natural_cmp("track2.flac", "track10.flac"), Ordering::Less);
+        assert_eq!(natural_cmp("track10.flac", "track2.flac"), Ordering::Greater);
+        assert_eq!(natural_cmp("09 - a.flac", "10 - a.flac"), Ordering::Less);
+        assert_eq!(natural_cmp("Album.flac", "album.flac"), Ordering::Equal);
+        assert_eq!(natural_cmp("a.flac", "a.flac"), Ordering::Equal);
+    }
+
+    #[test]
+    fn folder_expands_to_its_audio_files_natural_sorted_skipping_non_audio() {
+        let d = tmp("expand");
+        // Deliberately created out of natural order, with a non-audio file and a nested dir.
+        fs::write(d.join("track10.flac"), b"x").unwrap();
+        fs::write(d.join("track2.flac"), b"x").unwrap();
+        fs::write(d.join("cover.jpg"), b"x").unwrap(); // non-audio: skipped
+        fs::write(d.join("notes.txt"), b"x").unwrap(); // non-audio: skipped
+        let sub = d.join("disc2");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("track1.mp3"), b"x").unwrap();
+
+        let got = expand_paths(&[d.to_string_lossy().into_owned()]);
+        // Only audio files, natural-sorted by full path (disc2 sorts after the root files).
+        assert_eq!(got.len(), 3, "2 root audio files + 1 nested, no jpg/txt: {got:?}");
+        assert!(got[0].ends_with("track2.flac"), "track2 before track10: {got:?}");
+        assert!(got[1].ends_with("track10.flac"));
+        assert!(got[2].ends_with("track1.mp3"));
+        assert!(!got.iter().any(|p| p.ends_with(".jpg") || p.ends_with(".txt")));
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn directory_never_becomes_a_playable_item() {
+        // The reported B5 case: the folder path itself must NOT be added as an item.
+        let d = tmp("dironly");
+        fs::write(d.join("a.flac"), b"x").unwrap();
+        let folder = d.to_string_lossy().into_owned();
+        let got = expand_paths(&[folder.clone()]);
+        assert!(!got.contains(&folder), "the directory path is never an item: {got:?}");
+        assert!(got.iter().all(|p| Path::new(p).is_file()));
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn plain_files_and_mixed_selection_keep_file_order_then_folder_contents() {
+        let d = tmp("mixed");
+        fs::write(d.join("1.flac"), b"x").unwrap();
+        fs::write(d.join("2.flac"), b"x").unwrap();
+        let single = d.join("single.wav");
+        fs::write(&single, b"x").unwrap();
+        // Selection: a file first, then a folder.
+        let got = expand_paths(&[
+            single.to_string_lossy().into_owned(),
+            d.to_string_lossy().into_owned(),
+        ]);
+        assert!(got[0].ends_with("single.wav"), "explicit file kept first: {got:?}");
+        // Folder contents (including single.wav again) follow; dedup happens later in playlists_add.
+        assert!(got.iter().any(|p| p.ends_with("1.flac")));
+        assert!(got.iter().any(|p| p.ends_with("2.flac")));
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn empty_folder_and_unreadable_path_contribute_nothing() {
+        let d = tmp("empty");
+        let empty = d.join("emptydir");
+        fs::create_dir_all(&empty).unwrap();
+        let got = expand_paths(&[empty.to_string_lossy().into_owned()]);
+        assert!(got.is_empty(), "empty folder adds nothing: {got:?}");
+        // A non-existent path is not a dir, so it is kept verbatim (e.g. a URL / stream).
+        let got2 = expand_paths(&["https://stream.example/radio".to_string()]);
+        assert_eq!(got2, vec!["https://stream.example/radio".to_string()]);
+        fs::remove_dir_all(&d).ok();
     }
 }

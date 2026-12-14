@@ -365,10 +365,16 @@ export async function cardWidthAtLeast(page: Page, sel: string, minLogicalPx = 3
   const m = await page.evaluate((sel) => {
     const el = document.querySelector(sel);
     if (!el) return null;
+    // A COLLAPSED card (drawer closed: visibility:hidden, slid out, ~0 width) is not a
+    // sliver — the user chose to hide it. Skip it; the open card is what must stay wide.
+    const cs = getComputedStyle(el);
+    if (cs.visibility === "hidden" || cs.display === "none") return null;
+    const w = el.getBoundingClientRect().width;
+    if (w < 2) return null;
     const rootZoom = parseFloat(getComputedStyle(document.getElementById("root")!).zoom) || 1;
-    return { card: el.getBoundingClientRect().width / rootZoom, viewport: window.innerWidth / rootZoom };
+    return { card: w / rootZoom, viewport: window.innerWidth / rootZoom };
   }, sel);
-  if (!m) return; // card absent
+  if (!m) return; // card absent / collapsed
   // Pass if the card meets the two-column minimum, OR it is effectively FULL WIDTH (the
   // single-column layout, where the card spans the window minus a shared margin) — a tiny
   // window can't make the card wider than itself, and that is not a sliver.
@@ -466,6 +472,134 @@ export async function alignedEdges(page: Page, sel: string, edge: "left" | "righ
     return Math.max(...xs) - Math.min(...xs);
   }, { sel, edge });
   expect(spread, `${sel} ${edge} edges differ by ${Math.round(spread)}px`).toBeLessThanOrEqual(tol);
+}
+
+/** fix-ux-003 B1: the playlist drawer pull-tab (`.drawer`) must be FULLY inside the app
+ *  frame — never clipped in half by the window border (overflow:hidden). When the card is
+ *  collapsed the tab used to strand against the window's right edge and get cut. Requires a
+ *  small clearance from both the viewport edge and the frame's inner edge. No-op if the
+ *  drawer is not rendered (feature panels / single-column narrow). */
+export async function drawerInsideWindow(page: Page, where = ""): Promise<void> {
+  const bad = await page.evaluate(() => {
+    const d = document.querySelector(".drawer") as HTMLElement | null;
+    if (!d) return null;
+    const cs = getComputedStyle(d);
+    if (cs.display === "none" || cs.visibility === "hidden") return null;
+    const r = d.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return null;
+    const W = window.innerWidth, H = window.innerHeight;
+    const frame = document.querySelector(".appframe")?.getBoundingClientRect();
+    const out: string[] = [];
+    if (r.left < 0 || r.right > W + 0.5 || r.top < 0 || r.bottom > H + 0.5)
+      out.push(`drawer outside viewport (left ${Math.round(r.left)}, right ${Math.round(r.right)}/${W})`);
+    if (frame && (r.right > frame.right - 0.5 || r.left < frame.left - 0.5))
+      out.push(`drawer clipped by frame (right ${Math.round(r.right)} vs frame ${Math.round(frame.right)})`);
+    // The tab must be hit-testable at its centre (not covered by the frame edge / rail).
+    const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    if (hit && d !== hit && !d.contains(hit) && !hit.contains(d)) out.push(`drawer not hit-testable (got ${(hit.className || hit.tagName).toString().slice(0, 16)})`);
+    return out.length ? out : null;
+  });
+  expect(bad, `drawer handle not fully inside the window ${where}`).toBeNull();
+}
+
+/** fix-ux-003 B2: no deck/card content is statically covered by the M3 SIDE RAIL. The
+ *  reported bug: at a narrow width the playlist card slid UNDER the rail and its left side
+ *  was clipped ("pped", "othing playing", "fault Playlist"). The rail is a fixed left
+ *  overlay, so any shell content overlapping it is permanently hidden (unlike the M2
+ *  bottom dock, under which a scrolling list legitimately passes — padding keeps every
+ *  row reachable, checked by noDockOverlap). Samples the shell's visible text/controls. */
+export async function notCoveredByMenu(page: Page, where = ""): Promise<void> {
+  const bad = await page.evaluate(() => {
+    const rail = document.querySelector(".featmenu-m3") as HTMLElement | null;
+    if (!rail) return null; // M1 (title bar) / M2 (dock) do not statically cover the shell
+    const cs0 = getComputedStyle(rail);
+    if (cs0.display === "none" || cs0.visibility === "hidden") return null;
+    const mr = rail.getBoundingClientRect();
+    if (mr.width < 1 || mr.height < 1) return null;
+    const out: string[] = [];
+    const sels = [".card .title", ".card .kicker", ".list .t", ".plhead", ".np-title", ".np-kicker", ".featpanel-title", ".featpanel-head"];
+    for (const sel of sels) {
+      for (const el of document.querySelectorAll(sel)) {
+        const cs = getComputedStyle(el);
+        if (cs.visibility === "hidden" || cs.display === "none") continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) continue;
+        const ix = Math.min(r.right, mr.right) - Math.max(r.left, mr.left);
+        const iy = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);
+        if (ix > 2 && iy > 2) out.push(`${sel} under the rail (overlap ${Math.round(ix)}×${Math.round(iy)})`);
+      }
+    }
+    return out.length ? [...new Set(out)] : null;
+  });
+  expect(bad, `content covered by the M3 rail ${where}`).toBeNull();
+}
+
+/** fix-ux-003 B2 (M2 dock): the single-column list must be able to scroll so EVERY row
+ *  clears the fixed bottom dock — i.e. there is enough bottom padding that scrolling to
+ *  the end lifts the last row above the dock (no row is permanently hidden under it). */
+export async function dockClearance(page: Page, where = ""): Promise<void> {
+  const bad = await page.evaluate(() => {
+    const dock = document.querySelector(".featmenu-m2") as HTMLElement | null;
+    if (!dock) return null;
+    // Only the NARROW single-column layout scrolls the list inside `.shell` (where a row
+    // could pass under the fixed bottom dock). In the two-column layout the list scrolls
+    // inside the card and `.shell.menu-m2`'s padding-bottom reserves the dock's space, so
+    // this check does not apply there.
+    const appframe = document.querySelector(".appframe");
+    if (!appframe || !appframe.classList.contains("narrow")) return null;
+    const dr = dock.getBoundingClientRect();
+    const shell = document.querySelector(".shell") as HTMLElement | null;
+    if (!shell) return null;
+    shell.scrollTop = shell.scrollHeight; // scroll to the end
+    const rows = document.querySelectorAll(".list > li");
+    if (!rows.length) return null;
+    const last = rows[rows.length - 1].getBoundingClientRect();
+    return last.bottom > dr.top + 2 ? `last row (bottom ${Math.round(last.bottom)}) does not clear the dock (top ${Math.round(dr.top)})` : null;
+  });
+  expect(bad, `dock hides the end of the list ${where}`).toBeNull();
+}
+
+/** fix-ux-003 B6: the selected playlist's "Title · N" count in the picker equals the
+ *  number of rows shown in the list — they must never disagree (count said "· 0" while a
+ *  row was listed). No-op when the playlist panel is not shown (a feature panel is open). */
+export async function countsMatchRows(page: Page, where = ""): Promise<void> {
+  const r = await page.evaluate(() => {
+    const dd = document.querySelector(".plhead .dd .dd-btn .dd-val, .plhead .dd .dd-btn");
+    if (!dd) return null; // not on the playlist panel
+    const txt = (dd.textContent ?? "").trim();
+    const m = txt.match(/·\s*(\d+)\s*$/);
+    if (!m) return null;
+    const count = parseInt(m[1], 10);
+    const rows = document.querySelectorAll(".list > li").length;
+    const emptyState = !!document.querySelector(".empty");
+    return { count, rows, emptyState, txt };
+  });
+  if (!r) return;
+  // When the list is empty the panel shows the rich empty state (0 rows) — count must be 0.
+  const rows = r.emptyState ? 0 : r.rows;
+  expect(r.count, `picker count "${r.txt}" (${r.count}) ≠ rows (${rows}) ${where}`).toBe(rows);
+}
+
+/** fix-ux-003 B5: no toast / status text ever shows a raw OS / Rust / endpoint-id error.
+ *  The user must never see "os error 5", "i/o error", a WASAPI endpoint id, etc. */
+export async function noRawError(page: Page, where = ""): Promise<void> {
+  const bad = await page.evaluate(() => {
+    const RAW = [/os error\s*\d+/i, /\bi\/o error/i, /\{0\.0\.0\./, /endpoint with id/i, /\(os error/i, /panicked/i, /unwrap\(\)/i];
+    const out: string[] = [];
+    for (const el of document.querySelectorAll(".toast, .status")) {
+      const t = (el.textContent ?? "").trim();
+      if (!t) continue;
+      for (const re of RAW) if (re.test(t)) { out.push(`${t.slice(0, 60)}`); break; }
+    }
+    return out.length ? [...new Set(out)] : null;
+  });
+  expect(bad, `raw error text shown to the user ${where}`).toBeNull();
+}
+
+/** No uncaught console error was logged. Pass the array a spec collects via
+ *  page.on("console"/"pageerror"). Keeps the journey honest about silent crashes. */
+export function noConsoleErrors(errors: string[], where = ""): void {
+  expect(errors, `console errors ${where}: ${JSON.stringify(errors.slice(0, 6))}`).toEqual([]);
 }
 
 /** The window size matrix the suite sweeps (logical px). "min" is the config min. */

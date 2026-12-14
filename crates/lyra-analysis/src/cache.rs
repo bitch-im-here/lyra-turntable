@@ -150,6 +150,27 @@ impl AnalysisCache {
     pub fn is_empty(&self) -> Result<bool> {
         Ok(self.len()? == 0)
     }
+
+    /// Every cached `(path, verdict)` row, for restoring the library-scan view after a
+    /// panel switch or restart without re-scanning (fix-ux-003 B3). Ordered by path so
+    /// the restored list is stable. Does not stat or re-read any audio file.
+    ///
+    /// # Errors
+    /// [`LyraError::Io`] on a database error.
+    pub fn list_verdicts(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path, verdict FROM analysis_cache ORDER BY path")
+            .map_err(|e| db_err("list prepare", &e))?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| db_err("list query", &e))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| db_err("list row", &e))?);
+        }
+        Ok(out)
+    }
 }
 
 fn abs_key(path: &Path) -> PathBuf {
@@ -249,6 +270,23 @@ mod tests {
         c.get_or_analyze(&p, AnalyzeOptions::fast(), None).unwrap();
         std::fs::write(&p, wav(88_200)).unwrap(); // grow the file
         assert!(c.get(&p, false).unwrap().is_none(), "stale size must miss");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn list_verdicts_returns_cached_rows_sorted() {
+        let d = tmp("listv");
+        let mut c = AnalysisCache::open(Path::new(":memory:")).unwrap();
+        for name in ["b.wav", "a.wav"] {
+            let p = d.join(name);
+            std::fs::write(&p, wav(44_100)).unwrap();
+            c.get_or_analyze(&p, AnalyzeOptions::fast(), None).unwrap();
+        }
+        let rows = c.list_verdicts().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].0.ends_with("a.wav"), "sorted by path: {rows:?}");
+        assert!(rows[1].0.ends_with("b.wav"));
+        assert!(!rows[0].1.is_empty(), "verdict label present");
         std::fs::remove_dir_all(&d).ok();
     }
 

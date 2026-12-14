@@ -216,6 +216,13 @@ export default function App() {
   // left column FITS and never clips the Now-playing card (review-4 #1). A `@media
   // (max-height)` query can't see the logical height under CSS `zoom`.
   const short = winH / Math.max(0.001, zoom * fit) < SHORT_LOGICAL;
+  // The M1 header menu drops its text labels to icons below this LOGICAL width, so the
+  // title bar never overflows and clips the window controls at the top-right (R19). Keyed
+  // off the logical width (not a `@media (max-width)`, which CSS `zoom` doesn't move) — a
+  // high user zoom at a mid window (e.g. 1280×800 @ 1.5 ⇒ logical 853) shrinks the layout
+  // below the breakpoint while the physical width is still 1280 (fix-ux-003, monkey seed 1).
+  const MENU_COMPACT_LOGICAL = 1060;
+  const menuCompact = winW / Math.max(0.001, zoom * fit) < MENU_COMPACT_LOGICAL;
   const zoomBy = useCallback((d: number) => setZoom((z) => clampZoom(z + d)), []);
   const zoomReset = useCallback(() => setZoom(1), []);
   useEffect(() => {
@@ -677,7 +684,7 @@ export default function App() {
     "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
 
   return (
-    <div className={"appframe" + (narrow ? " narrow" : "") + (short ? " short" : "") + (eqOpen ? " eq-open" : "")}>
+    <div className={"appframe" + (narrow ? " narrow" : "") + (short ? " short" : "") + (menuCompact ? " menu-compact" : "") + (eqOpen ? " eq-open" : "")}>
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}

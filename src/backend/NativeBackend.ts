@@ -85,12 +85,29 @@ export function statusFor(badge: string | null): string {
   return badge ? `Lyra Engine · ${badge}` : STR.ready;
 }
 
-// Never show a raw WASAPI endpoint id to the user (defense-in-depth: the engine
-// already scrubs these, but a message that slips through is translated here too).
-// Example raw message: "device error: no Render endpoint with id {0.0.0.00000000}.{f9ac…}".
+// Never show a raw WASAPI endpoint id OR a raw OS/Rust I/O error to the user
+// (defense-in-depth: the engine already scrubs these in friendly_error, but a message
+// that slips through — e.g. from the foobar2000 bridge — is translated here too).
+// Examples: "device error: no Render endpoint with id {0.0.0.0…}.{f9ac…}" (device),
+// "i/o error: Access is denied. (os error 5)" (an unreadable file — fix-ux-003 B5).
+// The native engine auto-advances past a file it cannot open (control.rs
+// on_track_failed), so the "skipping" wording matches what actually happens.
 export function friendlyEngineError(message: string): string {
+  const m = message.toLowerCase();
   if (/endpoint with id|\{0\.0\.0\.|device error: no .* endpoint/i.test(message)) {
     return "The selected audio device is no longer available.";
+  }
+  if (m.includes("access is denied") || m.includes("(os error 5)") || m.includes("permission denied")) {
+    return "This file can’t be opened (access denied) — skipping to the next track.";
+  }
+  if (m.includes("is a directory") || m.includes("(os error 21)")) {
+    return "That’s a folder, not a track — skipping it.";
+  }
+  if (m.includes("(os error 2)") || m.includes("(os error 3)") || m.includes("no such file") || m.includes("cannot find the") || m.includes("not found")) {
+    return "This file is missing or was moved — skipping to the next track.";
+  }
+  if (m.startsWith("i/o error") || m.includes("(os error")) {
+    return "This file can’t be played — skipping to the next track.";
   }
   return message;
 }
@@ -455,6 +472,10 @@ export function useNativeBackend(): PlayerBackend {
             const items = (await invoke("playlists_items", { id })) as TrackDto[];
             if (items.length >= atLeast) {
               setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
+              // Keep the picker's "title · N" count in step with the list just loaded
+              // (fix-ux-003 B6: the count showed "· 0" while a row was listed because this
+              // fast path updated `list` but not the playlist's itemCount).
+              setPlaylists((pls) => pls.map((p) => (p.id === id ? { ...p, itemCount: items.length } : p)));
               if (id === queueOwner.current) queuePaths.current = items.map((it) => it.key);
               return true;
             }

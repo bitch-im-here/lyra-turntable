@@ -1,6 +1,8 @@
 /* Transparent frameless window: only the turntable and the index card are visible. */
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
-html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+/* `overflow: clip` so the window root is never a scroll container either — focus
+   auto-scroll can't shift the whole app under the frame (fix-ux-003 R19). */
+html, body, #root { margin: 0; height: 100%; background: transparent; overflow: clip; }
 
 /* R12: one opaque, rounded app frame around the WHOLE app (title bar + content), with a
    visible border/shadow on all four edges, so the app never looks "cut off" or like
@@ -16,7 +18,13 @@ html, body, #root { margin: 0; height: 100%; background: transparent; overflow: 
    `--frameh` = window height / applied scale). Plain `height: 100%` resolves a few px too tall
    under CSS `zoom` (Chromium quirk), which pushed the frame's bottom past the window on a zoomed
    single-column window (review-7); the clamp keeps it exactly inside. */
-.appframe { position: relative; width: 100%; height: 100%; max-height: var(--frameh, 100vh); display: flex; flex-direction: column; overflow: hidden;
+/* `overflow: clip` (NOT hidden): the app frame must never become a scroll container. With
+   `overflow:hidden` the frame is still PROGRAMMATICALLY scrollable, so the browser's focus
+   auto-scroll — when an input deep in a feature panel is focused at a narrow width / high
+   zoom — scrolled the whole frame and pushed the fixed title bar + window controls off the
+   top (fix-ux-003 R19, monkey seed 1). `clip` forbids all scrolling; the only scroll regions
+   are the inner `.shell` / `.featpanel`. */
+.appframe { position: relative; width: 100%; height: 100%; max-height: var(--frameh, 100vh); display: flex; flex-direction: column; overflow: clip;
   background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
   box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
 /* R19: ONE fixed title bar at the top — File menu (left), status, window controls
@@ -207,7 +215,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    turntable keeps its full height and the left column never has a big empty band — review-3).
    Tight inter-column gap at any size. */
 .shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 580px) 24px minmax(320px, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
-.shell.closed { grid-template-columns: minmax(0, 1fr) 24px 0; }
+/* fix-ux-003 B1: when the playlist card is collapsed, centre a BOUNDED deck+drawer
+   group instead of stretching the deck across the full width. Stretching left a big
+   empty band on the right (R8) and stranded the drawer pull-tab against the window's
+   right edge, where the frame's border + overflow:hidden clipped it ("cut in half").
+   The tab now sits just right of the deck, fully inside the frame, with symmetric
+   breathing room. Applies to every menu style (the rail/dock insets still hold). */
+.appframe:not(.narrow) .shell.closed { grid-template-columns: minmax(0, 620px) 24px 0; justify-content: center; }
+.shell.closed > .drawer { margin-right: 0; }
 .shell > .card { align-self: center; }
 .shell > .drawer { align-self: center; }
 
@@ -531,9 +546,24 @@ body.moving, body.moving * { cursor: move !important; }
    bar (.appframe / .titlebar are defined there); add only what the menu needs ---- */
 .titlebar { overflow: hidden; }               /* clip the M1 menu rather than overflow the bar */
 .titlebar .menuwrap { flex: none; }
-.titlebar .featmenu-m1 { flex: none; min-width: 0; }
+/* The M1 menu is SHRINKABLE (flex: 0 1 auto, not flex: none) so when the title bar is tight
+   — a mid window at high user zoom where the labels alone don't save enough room — it clips
+   its own rightmost icons (still reachable by the 1–7/, keys) rather than pushing the window
+   controls off-screen (R19). The .winbtns are flex:none and margin-left:auto, so they always
+   win the space; menuCompact (icons-only) is the primary fit, this is the hard safety net
+   (fix-ux-003, monkey seed 1). */
+.titlebar .featmenu-m1 { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.titlebar .winbtns { flex: none; }
 .shell.menu-m2 { padding-bottom: 66px; }
 .shell.menu-m3 { padding-left: 58px; }
+/* fix-ux-003 B2: the narrow single-column layout below sets `padding: 12px` (a shorthand
+   that RESETS the menu-specific insets above), so the fixed M3 rail / M2 dock would sit
+   ON TOP of the single-column deck+card — the card "slid under the rail" and its left
+   side was clipped ("pped", "othing playing", "fault Playlist"). Re-apply the insets at
+   narrow widths (higher specificity than the `.appframe.narrow .shell` rule), for every
+   zoom, so content is never covered by the rail/dock. */
+.appframe.narrow .shell.menu-m3 { padding-left: 58px; }
+.appframe.narrow .shell.menu-m2 { padding-bottom: 72px; }
 
 /* ---- feature menu (shared) ---- */
 .featmenu-btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px;
@@ -550,7 +580,15 @@ body.moving, body.moving * { cursor: move !important; }
 /* M1 — header icon bar inside the title bar */
 .featmenu-m1 { display: flex; min-width: 0; overflow: hidden; }
 .featmenu-m1 .featmenu-inner { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
-@media (max-width: 1060px) { .featmenu-m1 .featmenu-label { display: none; } }
+/* Drop the M1 labels to icons below the compact LOGICAL width. Keyed off the
+   `.appframe.menu-compact` class (set from window ÷ applied scale in App.tsx), NOT a
+   `@media (max-width)` — CSS `zoom` doesn't move the media viewport, so at a mid window
+   + high user zoom (1280×800 @ 1.5 ⇒ logical 853) the labels used to stay on, overflow
+   the title bar and clip the Maximize/Close controls (fix-ux-003 R19, monkey seed 1). The
+   `.menu-compact` class is set from the first paint (its useState initializer reads
+   window.innerWidth), so no `@media` fallback is needed — and a media query would wrongly
+   hide the labels at zoom < 1 (physical 1040 but logical 1300, where they fit fine). */
+.appframe.menu-compact .featmenu-m1 .featmenu-label { display: none; }
 /* Very narrow: tighten the 8 icons so File + menu + window controls all fit the
    title bar (R19 — the close button must stay inside the window). */
 @media (max-width: 820px) {

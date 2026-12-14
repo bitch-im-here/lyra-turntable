@@ -291,6 +291,7 @@ pub fn run() {
             engine::engine_shutdown,
             engine::engine_running,
             engine::engine_status,
+            devicewatch::devicewatch_simulate,
             engine::devices,
             // per-device DSD Test DoP flow (feat-ui-002)
             dsd_test::dsd_test_play,

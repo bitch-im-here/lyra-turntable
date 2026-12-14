@@ -105,6 +105,18 @@ This project follows [Semantic Versioning](https://semver.org/).
   files derive from third-party measurements with mixed licences, so Lyra imports yours
   rather than shipping them.
 
+### Fixed
+- **Device unplugged / plugged back behaves like a phone (ux-005, Hoai's decision 2026-12-14).**
+  (1) Unplugging the device audio is playing on **pauses** at the current place, with a friendly
+  "… was disconnected — playback paused." notice (no error, never moves the sound to the speakers on
+  its own, also when following the Windows default). (2) Pressing **Play** (or Next/Prev, or a row)
+  while it is still gone plays on **what is available now** (the Windows default) from the kept place.
+  (3) Plugging the **chosen device** back in (or, when following the default, new headphones) moves
+  playback to it **immediately**, keeping position — also while playing on the speakers after (2).
+  (4) Plugging it back while paused **because of the unplug** switches and **resumes**. A device
+  re-open while the user had paused now stays paused (it used to start playing). The Windows default
+  is never changed.
+
 ### Notes
 - The EQ runs on the decode worker thread, off the real-time feeder: coefficients are
   computed off the audio path and the feeder only copies already-processed bytes. Filter

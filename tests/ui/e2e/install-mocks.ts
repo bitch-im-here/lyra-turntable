@@ -95,6 +95,8 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "default_touched_get": return defaultTouched; // R5: Default-Playlist keep flag (settings.json)
     case "default_touched_set": defaultTouched = args.touched as boolean; return null;
     case "engine_running": return true;
+    // ux-005: the resume path waits for "playing" before seeking back to the kept place.
+    case "engine_status": return { running: true, openDeviceId: "dev-xmos", openDeviceName: "XMOS USB DAC", state: "playing", positionMs: 0 };
     case "devices": return devices;
     case "take_pending": return [];
     case "artwork_read": return null;

@@ -60,6 +60,14 @@ struct Shared {
     /// can return one truthful snapshot (open device + state + position) for the UI/tests.
     last_state: Mutex<String>,
     last_position_ms: AtomicU64,
+    /// The render loop reported the device lost (unplugged) while playing. The engine
+    /// then goes to `stopped`; the device watcher reads this so a loss that raced its
+    /// own notification still counts as "paused because of the unplug" (ux-005).
+    lost_while_playing: AtomicBool,
+    /// Which engine start this is (1, 2, 3 …). The device-loss policy compares it with
+    /// the start it saw the loss on: a different one means the engine was restarted
+    /// (Play after the loss, Settings Apply, a switch), so the loss is over (ux-005).
+    generation: AtomicU64,
     /// The last format seen (for rebuilding the signal path on a DSP change).
     last_format: Mutex<Option<FormatSnapshot>>,
     /// The current signal path (cached for `signal_path_get`).
@@ -91,10 +99,26 @@ struct EngineRuntime {
 pub struct EngineState(Mutex<Option<EngineRuntime>>);
 
 impl EngineState {
-    /// `true` when an engine is currently running. Used by the device watcher.
+    /// Snapshot of the engine for the device-loss policy (ux-005): running, playing,
+    /// lost-while-playing and the endpoint actually open. `open_present` is filled in
+    /// by the watcher.
     #[must_use]
-    pub fn is_running(&self) -> bool {
-        self.0.lock().unwrap().is_some()
+    pub fn watch_view(&self) -> crate::devicewatch::EngineView {
+        let guard = self.0.lock().unwrap();
+        let Some(rt) = guard.as_ref() else { return crate::devicewatch::EngineView::default() };
+        let s = &rt.shared;
+        let playing = s.last_state.lock().unwrap().as_str() == "playing";
+        let open_id = s.open_device_id.lock().unwrap().clone();
+        let open_name = s.device_name.lock().unwrap().clone();
+        crate::devicewatch::EngineView {
+            running: true,
+            playing,
+            lost_while_playing: s.lost_while_playing.load(Ordering::Relaxed),
+            generation: s.generation.load(Ordering::Relaxed),
+            open_id,
+            open_name,
+            open_present: true,
+        }
     }
 }
 
@@ -230,6 +254,18 @@ pub enum EnginePayload {
     DeviceReturned {
         /// Friendly message, e.g. "Sony Audio is back — switching to it."
         message: String,
+        /// `true` = playback was paused because this device was unplugged: resume at
+        /// the remembered place after switching (ux-005 rule 4). `false` = keep the
+        /// current play/pause state (rule 3).
+        #[serde(default)]
+        resume: bool,
+    },
+    /// The device audio was playing on was unplugged (hot-plug watcher). The webview
+    /// pauses and remembers the place; the next Play (or the device's return) resumes
+    /// it (ux-005 rules 1, 2, 4). Friendly, id-free.
+    DeviceLost {
+        /// e.g. "Sony Audio was disconnected — playback paused."
+        message: String,
     },
     /// The engine opened (or re-opened) its output on a concrete endpoint; the webview
     /// shows "Playing on …" and knows exactly where audio is (ux-004 A1).
@@ -351,6 +387,11 @@ fn to_payload(ev: EngineEvent, shared: &Shared) -> (EnginePayload, bool) {
                 PlayState::Stopped => "stopped",
             };
             *shared.last_state.lock().unwrap() = state.to_string();
+            if s == PlayState::Playing {
+                // Playing again on this engine: an earlier loss is no longer "the
+                // current pause" (ux-005 review).
+                shared.lost_while_playing.store(false, Ordering::Relaxed);
+            }
             if s == PlayState::Stopped {
                 shared.last_position_ms.store(0, Ordering::Relaxed);
             }
@@ -409,7 +450,21 @@ fn to_payload(ev: EngineEvent, shared: &Shared) -> (EnginePayload, bool) {
             EnginePayload::Meter { peak_l: peak[0], peak_r: peak[1], rms_l: rms[0], rms_r: rms[1] }
         }
         // Keep the friendly, id-free device-error text (fix-ux-001) on main's tuple-returning to_payload.
-        EngineEvent::Error(e) => EnginePayload::Error { message: friendly_error(&e.to_string()) },
+        EngineEvent::Error(e) => {
+            // The render loop's "device lost" (control.rs) — remember it for the watcher
+            // (ux-005): the engine is about to report `stopped`, but this was a loss
+            // while playing, i.e. "paused because of the unplug".
+            // Only a loss WHILE PLAYING counts: the render thread keeps clocking while
+            // paused, so unplugging a paused device also reports "device lost" — that
+            // must not arm the auto-resume (ux-005 review). control.rs emits this Error
+            // before it switches the state to Stopped, so `last_state` is still current.
+            if matches!(&e, lyra_core::LyraError::Device(m) if m == "device lost")
+                && shared.last_state.lock().unwrap().as_str() == "playing"
+            {
+                shared.lost_while_playing.store(true, Ordering::Relaxed);
+            }
+            EnginePayload::Error { message: friendly_error(&e.to_string()) }
+        }
     };
     (payload, signal_path_changed)
 }
@@ -483,8 +538,16 @@ fn resolve_device(dev: &DeviceId, saved_name: &str) -> (DeviceId, Option<String>
     let DeviceId::Endpoint(id) = dev else {
         return (dev.clone(), None);
     };
+    let sim_absent = crate::devicewatch::sim_is_absent(id);
     match lyra_output::devices() {
-        Ok(list) if !list.iter().any(|d| &d.id == id) => {
+        Ok(list) if sim_absent || !list.iter().any(|d| &d.id == id) => {
+            // Test seam (real-app harness only): land on a chosen silent endpoint
+            // instead of the real Windows default.
+            if let Some(fb) = crate::devicewatch::sim_fallback() {
+                let dn = list.iter().find(|d| d.id == fb).map(|d| d.name.clone()).unwrap_or_default();
+                let saved = if saved_name.is_empty() { "The selected audio device".to_string() } else { saved_name.to_string() };
+                return (DeviceId::Endpoint(fb), Some(format!("{saved} isn’t connected — playing on {dn}.")));
+            }
             let def_name = list.iter().find(|d| d.is_default).map(|d| d.name.clone());
             let saved = if saved_name.is_empty() { "The selected audio device".to_string() } else { saved_name.to_string() };
             let msg = match def_name {
@@ -526,6 +589,8 @@ fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig
     let device_name = device_label(&config.device);
     let (handle, rx) = Engine::new(config).map_err(|e| e.to_string())?;
     let shared = Arc::new(Shared::default());
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    shared.generation.store(GENERATION.fetch_add(1, Ordering::Relaxed) + 1, Ordering::Relaxed);
     shared.eq_enabled.store(eq_enabled, Ordering::Relaxed);
     *shared.crossfeed_label.lock().unwrap() = crossfeed_label;
     *shared.output_mode_label.lock().unwrap() = mode_label;
@@ -939,6 +1004,30 @@ mod device_fallback {
         let (dev, notice) = resolve_device(&DeviceId::Default, "");
         assert!(matches!(dev, DeviceId::Default));
         assert!(notice.is_none());
+    }
+
+    #[test]
+    fn device_lost_only_counts_while_playing() {
+        use super::{to_payload, Shared};
+        use lyra_core::{EngineEvent, PlayState};
+        use std::sync::atomic::Ordering;
+        // ux-005 review: the render thread keeps clocking while paused, so a paused
+        // device can also report "device lost" — that must not arm the auto-resume.
+        let lost = || EngineEvent::Error(lyra_core::LyraError::Device("device lost".into()));
+        let shared = Shared::default();
+        *shared.last_state.lock().unwrap() = "paused".into();
+        let _ = to_payload(lost(), &shared);
+        assert!(!shared.lost_while_playing.load(Ordering::Relaxed), "paused: not a loss while playing");
+        *shared.last_state.lock().unwrap() = "playing".into();
+        let _ = to_payload(lost(), &shared);
+        assert!(shared.lost_while_playing.load(Ordering::Relaxed), "playing: a loss while playing");
+        // Playing again on this engine clears it.
+        let _ = to_payload(EngineEvent::State(PlayState::Playing), &shared);
+        assert!(!shared.lost_while_playing.load(Ordering::Relaxed));
+        // Any other device error never sets it.
+        *shared.last_state.lock().unwrap() = "playing".into();
+        let _ = to_payload(EngineEvent::Error(lyra_core::LyraError::Device("device accepts no exclusive container".into())), &shared);
+        assert!(!shared.lost_while_playing.load(Ordering::Relaxed));
     }
 
     #[test]

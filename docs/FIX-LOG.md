@@ -20,6 +20,82 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - ux-005: device unplugged / plugged back (pause, play on what is there, switch back, resume)
+- **Symptom (Hoai's review-2 of ux-004):** the behaviour on losing and getting back an output device
+  was not what a user expects from a phone. Unplugging the device while playing gave a device *error*
+  and the UI said **Stopped** (the place was lost). When "Default device" was chosen, unplugging the
+  headphones moved the sound to the **speakers** on its own. Pressing Play while the device was still
+  gone tried the missing endpoint again (each track failed to open and was skipped). And a device
+  re-open while the user had **paused** started playback.
+- **Root cause (found by reading the event paths end to end):**
+  - The engine's render loop reports a lost device as `Error("device lost")` + state `Stopped`
+    (`lyra-engine/src/control.rs`); the webview turned a device error into `stopped` and kept no
+    resume point. The watcher (`devicewatch.rs`) only showed a toast for "lost".
+  - In default-follow mode the watcher reacted to *every* `OnDefaultDeviceChanged` by re-opening on
+    the new default — including the change Windows makes *because* the headphones were removed.
+  - After a loss the engine was still configured for the missing endpoint, so `Play` (engine_send)
+    re-opened it and failed; only a full `engine_start` runs `resolve_device`, which falls back.
+  - `reopenOutput` resumed whenever the state was not `stopped`, so `paused` counted as playing.
+- **Fix:**
+  - `src-tauri/src/devicewatch.rs`: a pure `Policy` (state: which device was lost while playing +
+    recent arrivals) replaces `decide`. Rule 1: `Gone(id)` of the endpoint actually open while
+    playing (or just lost by the engine) → `Pause`; a default change where the open endpoint is no
+    longer present is also a loss (Windows can send the two events in either order). Rule 3: the
+    chosen device `Active` → `Switch{resume:false}`; following the default, a default change while
+    playing → switch. Rule 4: the chosen device `Active` (or, following the default, a default change
+    to the lost device or to a device that just arrived) while paused by the unplug →
+    `Switch{resume:true}`; a default change to an *old* device (the speakers after a removal) does
+    nothing. `DefaultChanged` now carries the new default id. New payload `deviceLost`;
+    `deviceReturned` gained `resume`.
+  - `src-tauri/src/engine.rs`: `Shared.lost_while_playing` (set from the engine's "device lost"
+    error, so a loss that beats the watcher's notification still counts), `EngineState::watch_view()`
+    snapshot for the policy, and a test-only hook in `resolve_device`.
+  - `src/backend/NativeBackend.ts`: `markLost` (pause the engine, UI "Paused", remember
+    playlist/track/position, friendly notice), a `resumePoint` that Play/Next/Prev/row use — after a
+    loss they first `engine_start` (which falls back to what is present: rule 2) — `startAt` (the
+    awaited setQueue → playAt → wait playing → seek sequence, shared with `reopenOutput`), and
+    `reopenOutput(cfg, {resume})` that keeps a user pause.
+  - Test seam `devicewatch_simulate` (only with `LYRA_E2E`): feeds the watcher's channel and marks an
+    endpoint absent for `resolve_device`, so the real exe can be driven through unplug/replug on
+    silent VB-CABLE endpoints without disabling a device or touching the Windows default.
+- **Alternatives considered:**
+  - Let the engine go to `Paused` on device loss instead of `Stopped`: rejected — a paused engine with
+    a dead stream would "resume" into nothing; the engine must be re-opened anyway, which only
+    `engine_start` (+ fallback) does.
+  - Decide everything in the webview: rejected — the Windows event order and the "did a device just
+    arrive?" question are easier to get right and to unit-test in one pure Rust policy.
+  - Keep auto-following the default after an unplug (foobar2000's "Primary Sound Driver" moves to
+    the new default, and its WASAPI exclusive output stops on device removal): rejected by Hoai's
+    rule 1 — a phone pauses when headphones are pulled so music never blasts from the speakers.
+- **Strengths:** one pure, table-tested policy covers both modes and both event orders; the place is
+  never lost; no error toast for a normal unplug; nothing ever plays on a device the user did not
+  pick or press Play for; the Windows default is never changed.
+- **Weaknesses / trade-offs:** "just plugged in" uses a 5 s arrival window (a device that became
+  active long ago and is later made default by hand does not auto-resume — the user presses Play);
+  the resume restarts the engine (a short gap, same as ux-004's device switch); the real-exe test
+  needs two VB-CABLE endpoints and was not run on this laptop (none installed); a physical unplug of
+  real hardware is still a manual check.
+- **Review round (ultrareview, 4 real bugs in the first version, all fixed before commit):**
+  1. `lost_while_playing` was set by ANY "device lost" — the render thread keeps clocking while
+     paused, so unplugging a *paused* device armed the auto-resume and a replug started music the
+     user had paused. Now set only when `last_state` is `playing`, cleared on `Playing`.
+  2. The webview treated every `device error: …` while playing as an unplug, so a real open failure
+     ("device accepts no exclusive container …") showed "disconnected". Now only the render loop's
+     `device error: device lost` (`isDeviceLost`) counts.
+  3. The policy cleared "paused because of the unplug" whenever a snapshot said `playing` — the
+     follow-up DefaultChanged that Windows sends right after Gone could still see `playing` and
+     cancel the loss, so the replug did nothing. 4. Conversely, after Play on the fallback and a
+     user pause, the loss stayed armed and a replug resumed against the user's pause. Both fixed by
+     an engine **generation** number: the loss is over exactly when the engine was restarted.
+  Regression tests: `devicewatch::tests::review_*`, `engine::…::device_lost_only_counts_while_playing`,
+  e2e "a mid-playback open failure is a real error, not an unplug".
+- **Lessons:** a device loss is a *state* (paused, with a place to return to), not an error. Model
+  OS notification sequences explicitly (both orders) and test them with a fake notifier. Derive
+  "is this still the same episode?" from an identity (engine generation), not from a racy snapshot.
+- **Evidence:** `cargo test -p turntable devicewatch` (23 tests), `tests/ui/e2e/device-loss.spec.ts`
+  (8 tests incl. 20-cycle stress; a mutation that drops the "stopped → paused" mapping makes 2 fail),
+  `target/cc-runs/ux-005/` logs, `docs/runs/ux-005-report.md`.
+
 ## 2026-12-14 - ux-004: device change didn't move the sound; rail/footer/active-item/fixture UI bugs (A1–A5)
 - **Symptom (Hoai's re-test of the ux-003 installer):**
   - **A1 (High, audio).** Headphones plugged in, but sound stayed on the laptop speakers. Settings

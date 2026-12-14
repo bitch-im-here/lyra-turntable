@@ -40,7 +40,8 @@ type EngineEvent =
   | { kind: "underrun"; count: number }
   | { kind: "meter"; peakL: number; peakR: number; rmsL: number; rmsR: number }
   | { kind: "deviceFallback"; message: string }
-  | { kind: "deviceReturned"; message: string }
+  | { kind: "deviceReturned"; message: string; resume?: boolean }
+  | { kind: "deviceLost"; message: string }
   | { kind: "deviceOpened"; deviceId: string; deviceName: string }
   | { kind: "error"; message: string };
 
@@ -119,6 +120,22 @@ export function isDeviceError(message: string): boolean {
   return /endpoint|device error|no render endpoint/i.test(message);
 }
 
+// The output settings the user saved (device / mode / DSD), for (re)starting the engine.
+function savedOutputCfg(): { deviceId: string; mode: string; dsdMode: string } {
+  try {
+    const s = JSON.parse(localStorage.getItem("tt.settings") || "{}");
+    return { deviceId: s.deviceId || "", mode: s.mode || "exclusive", dsdMode: s.dsdMode || "auto" };
+  } catch {
+    return { deviceId: "", mode: "exclusive", dsdMode: "auto" };
+  }
+}
+
+// The engine's render loop lost its device (control.rs: Device("device lost")) — an
+// unplug, as opposed to any other device error (ux-005).
+export function isDeviceLost(message: string): boolean {
+  return /device error: device lost/i.test(message);
+}
+
 // --- Hook ---------------------------------------------------------------------
 
 export function useNativeBackend(): PlayerBackend {
@@ -166,6 +183,12 @@ export function useNativeBackend(): PlayerBackend {
   const posRef = useRef(0); // latest position (seconds), for resume-after-device-switch
   posRef.current = pos;
   const trackPath = useRef<string>(""); // current track path, for artwork fetches
+  // ux-005 device loss/return. `resumePoint` = where to continue when the next Play
+  // comes (set when the playing device is unplugged, or when the output re-opened while
+  // paused); `lostRef` = the output device is gone, so the engine must be restarted on
+  // what is available before anything plays (rule 2).
+  const resumePoint = useRef<{ id: string; idx: number; at: number } | null>(null);
+  const lostRef = useRef(false);
 
   const send = useCallback((cmd: UiCommand) => {
     if (!inTauri) return;
@@ -238,6 +261,12 @@ export function useNativeBackend(): PlayerBackend {
     async (id: string, i: number) => {
       const paths = await pathsOf(id);
       if (!paths.length) return;
+      resumePoint.current = null; // the user picked a track: no stale resume point
+      if (lostRef.current) {
+        // ux-005 rule 2: the device is still gone — restart on what is available now.
+        lostRef.current = false;
+        await invoke("engine_start", { config: savedOutputCfg() }).catch(() => {});
+      }
       // Always (re)load the queue before PlayAt. The engine can be restarted behind
       // our back — e.g. switching to the foobar2000 backend shuts it down — and then
       // its queue is empty while our cached owner still matched, giving
@@ -253,11 +282,60 @@ export function useNativeBackend(): PlayerBackend {
     [pathsOf, send],
   );
 
+  // Start playlist `id` at track `idx` and, if `at` > 0.5 s, seek there — as a strict
+  // AWAITED sequence (setQueue → playAt → wait until playing → seek) so the seek lands
+  // AFTER the track is queued and started. Firing them concurrently let the seek race
+  // the playAt and playback restarted at 0 (ux-004 A1). Used by the device re-open and
+  // the resume-after-unplug paths (ux-005).
+  const startAt = useCallback(async (id: string, idx: number, at: number) => {
+    const paths = await pathsOf(id);
+    if (!paths.length) return;
+    const i = Math.min(Math.max(0, idx), paths.length - 1);
+    queueOwner.current = id;
+    queuePaths.current = paths;
+    setPlayingPl(id);
+    setPlayingIdx(i);
+    await invoke("engine_send", { cmd: { type: "setQueue", paths } }).catch(() => {});
+    await invoke("engine_send", { cmd: { type: "playAt", index: i } }).catch(() => {});
+    if (at > 0.5) {
+      // Wait until the new track is actually PLAYING: the seek is converted with the
+      // engine's source rate, which is 0 on a freshly-restarted engine until the Track
+      // event lands — seeking too early went to frame 0 (ux-004 A1).
+      const t0 = Date.now();
+      while (Date.now() - t0 < 5000) {
+        const st = await invoke<{ state: string }>("engine_status", {}).catch(() => null);
+        if (st?.state === "playing") break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      setPos(at);
+      await invoke("engine_send", { cmd: { type: "seek", seconds: at } }).catch(() => {});
+    }
+  }, [pathsOf]);
+
   // Transport keys. If the engine had to be restarted (e.g. after the foobar2000
   // backend shut it down) its queue is empty: reload it and play the intended track.
   const transport = useCallback(
     async (type: "play" | "pause" | "next" | "prev") => {
       if (!inTauri) return;
+      const rp = resumePoint.current;
+      if (rp) {
+        // Paused by an unplug (or the output re-opened while paused): the engine has no
+        // live stream/queue for this track. Continue from the remembered place.
+        if (type === "pause") return; // already paused
+        resumePoint.current = null;
+        if (lostRef.current) {
+          // ux-005 rule 2: Play while the device is still gone → play on what is
+          // available now (the engine falls back to the Windows default with a friendly
+          // "isn't connected — playing on …" notice; never an error).
+          lostRef.current = false;
+          await invoke("engine_start", { config: savedOutputCfg() }).catch(() => {});
+        }
+        const n = (await pathsOf(rp.id)).length;
+        if (!n) return;
+        const i = type === "next" ? Math.min(n - 1, rp.idx + 1) : type === "prev" ? Math.max(0, rp.idx - 1) : Math.min(rp.idx, n - 1);
+        await startAt(rp.id, i, type === "play" && i === rp.idx ? rp.at : 0);
+        return;
+      }
       const fresh = await invoke<boolean>("engine_send", { cmd: { type } }).catch(() => false);
       if (!fresh) return;
       if (type === "pause") {
@@ -273,7 +351,7 @@ export function useNativeBackend(): PlayerBackend {
       const i = type === "next" ? Math.min(n - 1, cur + 1) : type === "prev" ? Math.max(0, cur - 1) : cur;
       await play(id, i);
     },
-    [pathsOf, play],
+    [pathsOf, play, startAt],
   );
 
   // Re-open the output on `cfg` (a different device / mode / DSD mode) WITHOUT losing
@@ -286,55 +364,55 @@ export function useNativeBackend(): PlayerBackend {
   //   * the hot-plug watcher: the saved device returned, or the followed Windows
   //     default changed (`resolve_device` now finds the right endpoint).
   // Mirrors foobar2000, which re-opens its output immediately on a device change.
-  const reopenOutput = useCallback(async (cfg?: { deviceId: string; mode: string; dsdMode: string }) => {
+  const reopenOutput = useCallback(async (cfg?: { deviceId: string; mode: string; dsdMode: string }, opts?: { resume?: boolean }) => {
     if (!inTauri) return;
-    let next = cfg;
-    if (!next) {
-      next = { deviceId: "", mode: "exclusive", dsdMode: "auto" };
-      try {
-        const s = JSON.parse(localStorage.getItem("tt.settings") || "{}");
-        next = { deviceId: s.deviceId || "", mode: s.mode || "exclusive", dsdMode: s.dsdMode || "auto" };
-      } catch { /* use defaults */ }
-    }
+    const next = cfg ?? savedOutputCfg();
     // Only re-open when the native engine is actually up; otherwise the next play
     // starts it on the freshly-saved settings anyway (no spurious device open).
     const running = await invoke<boolean>("engine_running", {}).catch(() => false);
     if (!running) return;
-    const wasPlaying = stateRef.current !== "stopped";
-    const id = queueOwner.current ?? selRef.current;
-    const idx = Math.max(0, playingIdxRef.current);
-    const at = posRef.current;
+    // Where the user is: a remembered resume point (paused by an unplug) wins over the
+    // live refs, which may already have been reset by the engine's "stopped".
+    const rp = resumePoint.current;
+    const wasPlaying = stateRef.current === "playing" && !lostRef.current;
+    const wasPaused = stateRef.current === "paused" || rp != null;
+    const id = rp?.id ?? queueOwner.current ?? selRef.current;
+    const idx = rp?.idx ?? Math.max(0, playingIdxRef.current);
+    const at = rp?.at ?? posRef.current;
     await invoke("engine_start", { config: next }).catch(() => {}); // tears down + re-opens on `next`
-    if (id && wasPlaying) {
-      // Resume the SAME track at its position on the new device. Send the commands in a
-      // strict AWAITED order (setQueue → playAt → seek) so the seek lands AFTER the track
-      // is queued and started — firing them concurrently let the seek race the playAt and
-      // playback restarted at 0 instead of keeping position (ux-004 A1, keeping position).
-      const paths = await pathsOf(id);
-      if (paths.length) {
-        queueOwner.current = id;
-        queuePaths.current = paths;
-        setPlayingPl(id);
-        setPlayingIdx(idx);
-        await invoke("engine_send", { cmd: { type: "setQueue", paths } }).catch(() => {});
-        await invoke("engine_send", { cmd: { type: "playAt", index: idx } }).catch(() => {});
-        if (at > 0.5) {
-          // Wait until the new track is actually PLAYING before seeking: the webview sends
-          // the seek in seconds and the Rust side converts it with the engine's source
-          // rate, which is 0 on a freshly-restarted engine until the Track event lands —
-          // seeking too early converted to frame 0 and restarted playback (ux-004 A1).
-          const t0 = Date.now();
-          while (Date.now() - t0 < 5000) {
-            const st = await invoke<{ state: string }>("engine_status", {}).catch(() => null);
-            if (st?.state === "playing") break;
-            await new Promise((r) => setTimeout(r, 80));
-          }
-          await invoke("engine_send", { cmd: { type: "seek", seconds: at } }).catch(() => {});
-        }
-      }
+    lostRef.current = false;
+    if (!id) return;
+    if (wasPlaying || opts?.resume) {
+      // Keep playing (rule 3) / resume after the unplug (rule 4) at the same place.
+      resumePoint.current = null;
+      await startAt(id, idx, at);
+    } else if (wasPaused) {
+      // User-paused: stay paused on the new device; the next Play continues here.
+      // (Before ux-005 a re-open while paused started playback — surprising.)
+      resumePoint.current = { id, idx, at };
+      setState("paused");
     }
-  }, [pathsOf]);
-  const resumeOnSavedDevice = useCallback(() => reopenOutput(), [reopenOutput]);
+  }, [startAt]);
+
+  // ux-005 rule 1: the device audio was playing on was unplugged → pause and remember
+  // the place. Idempotent: the watcher's notice and the engine's own "device lost"
+  // error can both arrive, in either order.
+  const markLost = useCallback((message: string) => {
+    if (!lostRef.current) {
+      lostRef.current = true;
+      const id = queueOwner.current ?? selRef.current;
+      if (id && !resumePoint.current) {
+        resumePoint.current = { id, idx: Math.max(0, playingIdxRef.current), at: posRef.current };
+      }
+      // The stream may still be alive for a moment (or, in a simulation, for real):
+      // never let it keep playing after a loss.
+      send({ type: "pause" });
+    }
+    setState("paused");
+    setLevel(null);
+    setStatus(message);
+    setLastNotice((n) => ({ message, seq: (n?.seq ?? 0) + 1 }));
+  }, [send]);
 
   // Subscribe to the engine event stream and map events onto React state.
   useEffect(() => {
@@ -348,6 +426,13 @@ export function useNativeBackend(): PlayerBackend {
       setConnected(true);
       switch (ev.kind) {
         case "state":
+          // A device loss leaves the engine "stopped", but for the user it is paused
+          // at a remembered place (ux-005) — show paused, not stopped.
+          if (ev.state === "stopped" && resumePoint.current) {
+            setState("paused");
+            setLevel(null);
+            break;
+          }
           setState(ev.state);
           if (ev.state === "stopped") setLevel(null); // rest the needles
           break;
@@ -384,16 +469,28 @@ export function useNativeBackend(): PlayerBackend {
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
           break;
         case "deviceReturned":
-          // The saved device is back: switch playback back to it automatically.
+          // The chosen device is back / new headphones became the default: switch to it
+          // now (rule 3), resuming if we were paused by the unplug (rule 4).
           setStatus(ev.message);
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
-          void resumeOnSavedDevice();
+          void reopenOutput(undefined, { resume: !!ev.resume });
+          break;
+        case "deviceLost":
+          markLost(ev.message);
           break;
         case "deviceOpened":
           // The engine opened a concrete endpoint — record where audio actually plays (A1).
           setOpenDevice({ id: ev.deviceId, name: ev.deviceName });
           break;
         case "error": {
+          // The engine's render loop lost the device while we were playing (it can beat
+          // the watcher's notice): that is an unplug, not an error → pause (ux-005).
+          // Only the render loop's actual loss signal — an open/negotiation failure
+          // ("device accepts no exclusive container …") is a real error, shown as one.
+          if (isDeviceLost(ev.message) && (stateRef.current === "playing" || lostRef.current)) {
+            markLost("The audio device was disconnected — playback paused.");
+            break;
+          }
           const msg = friendlyEngineError(ev.message);
           setStatus(msg);
           // A device going away mid-playback pauses rather than leaving a stale
@@ -422,7 +519,7 @@ export function useNativeBackend(): PlayerBackend {
       alive = false;
       if (unlisten) unlisten();
     };
-  }, [loadArt, refresh, resumeOnSavedDevice]);
+  }, [loadArt, refresh, reopenOutput, markLost]);
 
   return {
     connected,
@@ -445,6 +542,11 @@ export function useNativeBackend(): PlayerBackend {
     prev: () => void transport("prev"),
     seek: (s) => {
       setPos(s); // optimistic; the next position event confirms it
+      if (resumePoint.current) {
+        // Paused after an unplug: no live stream — just move the resume point.
+        resumePoint.current = { ...resumePoint.current, at: s };
+        return;
+      }
       send({ type: "seek", seconds: s });
     },
     setVolume: (v) => {

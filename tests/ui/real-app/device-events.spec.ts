@@ -68,12 +68,6 @@ test("saved device missing at startup → friendly fallback, no raw id", async (
   await page.screenshot({ path: `${SHOTS}/device-missing-fallback.png` });
 });
 
-// Device removed DURING playback, and device returns (hot-plug): these need real
-// hardware to unplug (the Walkman) or an IMMNotificationClient simulation and are
-// run manually with the muted Senary endpoint. Documented in the skill + report;
-// left as a skipped placeholder so the intent is visible in the suite.
-test.skip("device removed during playback pauses with a friendly message (manual/hardware)", async () => {
-  // 1. Pick the Senary endpoint, mute via lyra-probe, play a short test file.
-  // 2. Unplug (or simulate removal). 3. Assert: engine pauses, friendly toast, no
-  //    crash, no raw id. 4. Replug → auto-switch back when the saved device returns.
-});
+// Device removed DURING playback and device returning (ux-005 rules 1–4) are covered
+// by device-loss.spec.ts through the watcher's notifier seam on VB-CABLE endpoints.
+// A physical unplug of real hardware stays a manual check (BACKLOG).

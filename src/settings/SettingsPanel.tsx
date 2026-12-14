@@ -64,6 +64,8 @@ export function SettingsPanel({
   onOpenEq,
   onToast,
   onDirty,
+  onOutputApply,
+  openDeviceName,
   appearance,
   onAppearanceChange,
 }: {
@@ -73,6 +75,10 @@ export function SettingsPanel({
   onToast?: (msg: string) => void;
   /** Report the unsaved-changes state up so App can guard navigation away. */
   onDirty?: (dirty: boolean) => void;
+  /** Applied output config changed (device/mode/DSD) — re-open the stream now (A1). */
+  onOutputApply?: (cfg: { backend: Backend; deviceId: string; mode: Mode; dsdMode: DsdMode }) => void;
+  /** The endpoint the engine is ACTUALLY playing on, for the honest "Playing on …" line (A1). */
+  openDeviceName?: string | null;
   appearance: Appearance;
   onAppearanceChange: (patch: Partial<Appearance>) => void;
 }) {
@@ -131,6 +137,12 @@ export function SettingsPanel({
   const edit = (patch: Partial<AppSettings>) => setDraft((d) => ({ ...d, ...patch }));
 
   const apply = () => {
+    // Did the OUTPUT config change (device / mode / DSD mode)? If so the running
+    // stream must re-open on the new endpoint right away (A1) — saving alone kept the
+    // sound on the device the engine opened at start. Compare against the previously
+    // saved values before we overwrite them.
+    const outputChanged =
+      draft.deviceId !== saved.deviceId || draft.mode !== saved.mode || draft.dsdMode !== saved.dsdMode;
     setSaved(draft);
     try {
       localStorage.setItem(KEY, JSON.stringify(draft));
@@ -140,6 +152,7 @@ export function SettingsPanel({
     if (inTauri) void invoke("settings_set", { settings: draft }).catch(() => {});
     onBackendChange?.(draft.backend);
     onVuChange?.(draft.vuMeters);
+    if (outputChanged) onOutputApply?.({ backend: draft.backend, deviceId: draft.deviceId, mode: draft.mode, dsdMode: draft.dsdMode });
     onToast?.(S.settingsApplied);
   };
   const reset = () => setDraft(saved);
@@ -239,6 +252,9 @@ export function SettingsPanel({
               }),
             ]}
           />
+          {openDeviceName ? (
+            <p className="hint set-playing-on" role="status">{S.playingOn} <b>{openDeviceName}</b></p>
+          ) : null}
         </fieldset>
 
         {/* ---- Output mode ---- */}

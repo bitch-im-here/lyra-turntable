@@ -17,7 +17,7 @@
 //! converted to a source frame here using the last sample rate seen on a `Track`
 //! or `Format` event (so the webview never needs the source spec to seek).
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -50,7 +50,16 @@ struct Shared {
     rg_db: Mutex<f64>,
     /// Output mode + device labels for the signal path, set at engine start.
     output_mode_label: Mutex<String>,
+    /// Friendly name of the device shown in the signal path. Set at start to the
+    /// configured device, then overwritten on `DeviceOpened` with the endpoint actually
+    /// opened — so "Playing on …" tells the truth even after a fallback (ux-004 A1).
     device_name: Mutex<String>,
+    /// WASAPI id of the endpoint the engine actually has open (A1); for `engine_status`.
+    open_device_id: Mutex<String>,
+    /// Latest transport state + position, cached from the event stream so `engine_status`
+    /// can return one truthful snapshot (open device + state + position) for the UI/tests.
+    last_state: Mutex<String>,
+    last_position_ms: AtomicU64,
     /// The last format seen (for rebuilding the signal path on a DSP change).
     last_format: Mutex<Option<FormatSnapshot>>,
     /// The current signal path (cached for `signal_path_get`).
@@ -222,6 +231,14 @@ pub enum EnginePayload {
         /// Friendly message, e.g. "Sony Audio is back — switching to it."
         message: String,
     },
+    /// The engine opened (or re-opened) its output on a concrete endpoint; the webview
+    /// shows "Playing on …" and knows exactly where audio is (ux-004 A1).
+    DeviceOpened {
+        /// WASAPI endpoint id actually opened.
+        device_id: String,
+        /// Friendly name of that endpoint.
+        device_name: String,
+    },
 }
 
 // --- Formatting helpers (shared with the badge builder) --------------------
@@ -327,16 +344,33 @@ fn frames_to_seconds(frame: u64, rate: u32) -> f64 {
 fn to_payload(ev: EngineEvent, shared: &Shared) -> (EnginePayload, bool) {
     let mut signal_path_changed = false;
     let payload = match ev {
-        EngineEvent::State(s) => EnginePayload::State {
-            state: match s {
+        EngineEvent::State(s) => {
+            let state = match s {
                 PlayState::Playing => "playing",
                 PlayState::Paused => "paused",
                 PlayState::Stopped => "stopped",
-            },
-        },
+            };
+            *shared.last_state.lock().unwrap() = state.to_string();
+            if s == PlayState::Stopped {
+                shared.last_position_ms.store(0, Ordering::Relaxed);
+            }
+            EnginePayload::State { state }
+        }
         EngineEvent::Position { frame } => {
             let rate = shared.source_rate.load(Ordering::Relaxed);
-            EnginePayload::Position { frame, seconds: frames_to_seconds(frame, rate) }
+            let seconds = frames_to_seconds(frame, rate);
+            shared.last_position_ms.store((seconds * 1000.0) as u64, Ordering::Relaxed);
+            EnginePayload::Position { frame, seconds }
+        }
+        EngineEvent::DeviceOpened { device_id, device_name } => {
+            // Record + show the endpoint audio ACTUALLY plays on (A1). Update the signal
+            // path's device label so "Playing on …" tells the truth after any fallback.
+            *shared.open_device_id.lock().unwrap() = device_id.clone();
+            if !device_name.is_empty() {
+                *shared.device_name.lock().unwrap() = device_name.clone();
+            }
+            signal_path_changed = true;
+            EnginePayload::DeviceOpened { device_id, device_name }
         }
         EngineEvent::Track(TrackInfo { track, title, artist, album, duration_frames, spec }) => {
             let rate = spec_rate(&spec);
@@ -595,6 +629,42 @@ pub fn engine_shutdown(state: State<'_, EngineState>) {
 #[tauri::command]
 pub fn engine_running(state: State<'_, EngineState>) -> bool {
     state.0.lock().unwrap().is_some()
+}
+
+/// A truthful snapshot of the engine: the endpoint audio is ACTUALLY playing on, the
+/// transport state and the position (ux-004 A1). Unlike the saved settings, `openDeviceId`
+/// is the endpoint the output really opened, so a device switch is provably on the chosen
+/// endpoint — the exact thing Hoai's bug got wrong (setting saved, sound on the old device).
+#[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatusDto {
+    /// `true` while an engine is running.
+    pub running: bool,
+    /// WASAPI id of the endpoint the engine has open (empty if none opened yet).
+    pub open_device_id: String,
+    /// Friendly name of that endpoint.
+    pub open_device_name: String,
+    /// `"playing" | "paused" | "stopped"`.
+    pub state: String,
+    /// Playback position in milliseconds.
+    pub position_ms: u64,
+}
+
+/// Return [`EngineStatusDto`] — the open endpoint + state + position.
+#[tauri::command]
+pub fn engine_status(state: State<'_, EngineState>) -> EngineStatusDto {
+    let guard = state.0.lock().unwrap();
+    let Some(rt) = guard.as_ref() else { return EngineStatusDto::default() };
+    let s = &rt.shared;
+    // Extract into locals first so the inner mutex guards drop before `guard` does.
+    let open_device_id = s.open_device_id.lock().unwrap().clone();
+    let open_device_name = s.device_name.lock().unwrap().clone();
+    let mut state = s.last_state.lock().unwrap().clone();
+    if state.is_empty() {
+        state = "stopped".to_string();
+    }
+    let position_ms = s.last_position_ms.load(Ordering::Relaxed);
+    EngineStatusDto { running: true, open_device_id, open_device_name, state, position_ms }
 }
 
 /// Send a transport command, lazily starting the engine from persisted settings

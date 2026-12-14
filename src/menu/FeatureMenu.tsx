@@ -18,7 +18,9 @@ export function FeatureMenu({
   onSelect,
 }: {
   style: MenuStyle;
-  active: PanelId;
+  /** The panel currently shown, or `null` when none is "active" (e.g. the playlist
+   *  card is collapsed) — then no item is lit (A4). */
+  active: PanelId | null;
   /** Features currently "on" (amber dot), e.g. { equalizer: eqEnabled }. */
   on?: Partial<Record<PanelId, boolean>>;
   onSelect: (id: PanelId) => void;

@@ -33,6 +33,17 @@ pub(crate) trait AudioSink: Send {
     /// whose mix already matches the source).
     fn is_bit_perfect(&self) -> bool;
 
+    /// WASAPI id of the endpoint actually opened (resolved default for `Default`), so the
+    /// engine can report where audio truly plays (ux-004 A1). Empty when unknown.
+    fn open_device_id(&self) -> &str {
+        ""
+    }
+
+    /// Friendly name of the endpoint actually opened (A1). Empty when unknown.
+    fn open_device_name(&self) -> &str {
+        ""
+    }
+
     /// Push device-format bytes into the ring, returning how many were accepted.
     fn push(&mut self, bytes: &[u8]) -> usize;
 
@@ -195,6 +206,14 @@ mod real {
 
         fn is_bit_perfect(&self) -> bool {
             self.handle.is_bit_perfect()
+        }
+
+        fn open_device_id(&self) -> &str {
+            self.handle.open_device_id()
+        }
+
+        fn open_device_name(&self) -> &str {
+            self.handle.open_device_name()
         }
 
         fn push(&mut self, bytes: &[u8]) -> usize {

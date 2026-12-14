@@ -170,6 +170,10 @@ impl Control {
                 // Format so the badge flips green↔amber without a track change.
                 self.emit(EngineEvent::Format { source, device, bit_perfect });
             }
+            WorkerEvt::DeviceOpened { device_id, device_name } => {
+                // A concrete endpoint was (re-)opened; tell the UI where audio plays (A1).
+                self.emit(EngineEvent::DeviceOpened { device_id, device_name });
+            }
             WorkerEvt::ReloadRequested => {
                 // An EQ toggle changed DSD routing (DoP↔PCM), fixed at open. Reload the
                 // current track so it re-routes. Only while playing — a paused/stopped

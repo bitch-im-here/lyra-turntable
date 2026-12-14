@@ -124,6 +124,18 @@ mod not_windows {
 
         /// See the Windows implementation. No-op off-Windows.
         pub fn mark_primed(&self) {}
+
+        /// See the Windows implementation. Empty off-Windows (no device).
+        #[must_use]
+        pub fn open_device_id(&self) -> &str {
+            ""
+        }
+
+        /// See the Windows implementation. Empty off-Windows (no device).
+        #[must_use]
+        pub fn open_device_name(&self) -> &str {
+            ""
+        }
     }
 
     /// See the Windows implementation. Returns an error off-Windows.

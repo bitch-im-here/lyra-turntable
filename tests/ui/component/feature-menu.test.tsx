@@ -33,6 +33,16 @@ describe("FeatureMenu — three styles", () => {
     expect(library.getAttribute("aria-current")).toBeNull();
   });
 
+  it("marks NO entry active when active is null (A4 — card collapsed)", () => {
+    render(<FeatureMenu style="m3" active={null} onSelect={() => {}} />);
+    const nav = screen.getByRole("navigation", { name: "Features" });
+    for (const b of within(nav).getAllByRole("button")) {
+      expect(b.getAttribute("aria-current")).toBeNull();
+      expect(b.getAttribute("aria-pressed")).toBe("false");
+      expect(b.className).not.toContain("active");
+    }
+  });
+
   it("shows the amber on-dot and an sr 'on' hint for on-features", () => {
     const { container } = render(
       <FeatureMenu style="m1" active="playlists" on={{ equalizer: true }} onSelect={() => {}} />,

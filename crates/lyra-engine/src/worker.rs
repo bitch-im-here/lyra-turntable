@@ -133,6 +133,15 @@ pub(crate) enum WorkerEvt {
         /// Recomputed bit-perfect flag (EQ on ⇒ `false`).
         bit_perfect: bool,
     },
+    /// A concrete output endpoint was (re-)opened; carries the id + friendly name of the
+    /// endpoint audio actually plays on (ux-004 A1). Emitted only when a NEW device opened
+    /// (not when a same-spec join reuses the open one).
+    DeviceOpened {
+        /// WASAPI endpoint id actually opened.
+        device_id: String,
+        /// Friendly name of that endpoint.
+        device_name: String,
+    },
     /// An EQ change altered DSD routing (DoP ↔ PCM), which is fixed at track open, so
     /// the current track must be reloaded to take effect. Control re-issues the load.
     ReloadRequested,
@@ -489,6 +498,13 @@ impl Worker {
         // whatever is still queued.
         if !reuse {
             self.ring_end_dev = sink.frames_played();
+            // Report the endpoint actually opened so the UI/tests know where audio plays
+            // (ux-004 A1). Only on a genuine open — a reused device hasn't changed.
+            let device_id = sink.open_device_id().to_string();
+            let device_name = sink.open_device_name().to_string();
+            if !device_id.is_empty() {
+                self.evt(WorkerEvt::DeviceOpened { device_id, device_name });
+            }
         }
 
         self.dev_pcm = Some(dev_pcm);

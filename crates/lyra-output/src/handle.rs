@@ -22,6 +22,9 @@ pub struct OutputHandle {
     pub(crate) producer: rtrb::Producer<u8>,
     pub(crate) negotiated: StreamSpec,
     pub(crate) bit_perfect: bool,
+    /// WASAPI id + friendly name of the endpoint actually opened (ux-004 A1).
+    pub(crate) open_device_id: String,
+    pub(crate) open_device_name: String,
     pub(crate) stats: Arc<SharedStats>,
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) feeder: Option<JoinHandle<()>>,
@@ -48,6 +51,19 @@ impl OutputHandle {
     #[must_use]
     pub fn is_bit_perfect(&self) -> bool {
         self.bit_perfect
+    }
+
+    /// The WASAPI id of the endpoint actually opened. For `DeviceId::Default` this is
+    /// the resolved default endpoint, so it is the truth about where audio plays (A1).
+    #[must_use]
+    pub fn open_device_id(&self) -> &str {
+        &self.open_device_id
+    }
+
+    /// The friendly name of the endpoint actually opened (A1).
+    #[must_use]
+    pub fn open_device_name(&self) -> &str {
+        &self.open_device_name
     }
 
     /// A snapshot of the playback counters.
@@ -173,6 +189,8 @@ mod tests {
                 format: SampleFormat::S32,
             }),
             bit_perfect: true,
+            open_device_id: String::new(),
+            open_device_name: String::new(),
             stats,
             stop: Arc::new(AtomicBool::new(false)),
             feeder: None,

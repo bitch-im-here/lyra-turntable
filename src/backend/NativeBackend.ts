@@ -41,6 +41,7 @@ type EngineEvent =
   | { kind: "meter"; peakL: number; peakR: number; rmsL: number; rmsR: number }
   | { kind: "deviceFallback"; message: string }
   | { kind: "deviceReturned"; message: string }
+  | { kind: "deviceOpened"; deviceId: string; deviceName: string }
   | { kind: "error"; message: string };
 
 // DTOs returned by the Rust playlist/tag commands (src-tauri/src/library.rs).
@@ -134,6 +135,8 @@ export function useNativeBackend(): PlayerBackend {
   const [level, setLevel] = useState<MeterLevel | null>(null);
   const [lastError, setLastError] = useState<{ message: string; seq: number } | null>(null);
   const [lastNotice, setLastNotice] = useState<{ message: string; seq: number } | null>(null);
+  // The endpoint the engine actually has open — the truth about where audio plays (A1).
+  const [openDevice, setOpenDevice] = useState<{ id: string; name: string } | null>(null);
   // Device (endpoint) volume: applied by Windows after the render client, so the
   // stream itself stays bit-perfect. Device = the one chosen in Settings.
   const [volume, setVolumeState] = useState(1);
@@ -273,26 +276,65 @@ export function useNativeBackend(): PlayerBackend {
     [pathsOf, play],
   );
 
-  // The hot-plug watcher says the saved device is back: restart the engine on it
-  // (resolve_device now finds it present) and resume the current track where it was.
-  // The Windows default is never changed.
-  const resumeOnSavedDevice = useCallback(async () => {
+  // Re-open the output on `cfg` (a different device / mode / DSD mode) WITHOUT losing
+  // the user's place: restart the engine on the new endpoint and, if it was playing,
+  // reload the queue and resume the current track at its position. The Windows default
+  // is never changed. Used by two paths that must both switch the sound immediately:
+  //   * the user changing the output device in Settings and pressing Apply (A1 — the
+  //     engine opens its device once at start, so without this a device change only
+  //     took effect on the next restart and sound stayed on the old endpoint);
+  //   * the hot-plug watcher: the saved device returned, or the followed Windows
+  //     default changed (`resolve_device` now finds the right endpoint).
+  // Mirrors foobar2000, which re-opens its output immediately on a device change.
+  const reopenOutput = useCallback(async (cfg?: { deviceId: string; mode: string; dsdMode: string }) => {
     if (!inTauri) return;
-    let cfg = { deviceId: "", mode: "exclusive", dsdMode: "auto" };
-    try {
-      const s = JSON.parse(localStorage.getItem("tt.settings") || "{}");
-      cfg = { deviceId: s.deviceId || "", mode: s.mode || "exclusive", dsdMode: s.dsdMode || "auto" };
-    } catch { /* use defaults */ }
-    await invoke("engine_start", { config: cfg }).catch(() => {});
+    let next = cfg;
+    if (!next) {
+      next = { deviceId: "", mode: "exclusive", dsdMode: "auto" };
+      try {
+        const s = JSON.parse(localStorage.getItem("tt.settings") || "{}");
+        next = { deviceId: s.deviceId || "", mode: s.mode || "exclusive", dsdMode: s.dsdMode || "auto" };
+      } catch { /* use defaults */ }
+    }
+    // Only re-open when the native engine is actually up; otherwise the next play
+    // starts it on the freshly-saved settings anyway (no spurious device open).
+    const running = await invoke<boolean>("engine_running", {}).catch(() => false);
+    if (!running) return;
+    const wasPlaying = stateRef.current !== "stopped";
     const id = queueOwner.current ?? selRef.current;
     const idx = Math.max(0, playingIdxRef.current);
-    const wasPlaying = stateRef.current !== "stopped";
+    const at = posRef.current;
+    await invoke("engine_start", { config: next }).catch(() => {}); // tears down + re-opens on `next`
     if (id && wasPlaying) {
-      const at = posRef.current;
-      await play(id, idx);
-      if (at > 0.5) send({ type: "seek", seconds: at });
+      // Resume the SAME track at its position on the new device. Send the commands in a
+      // strict AWAITED order (setQueue → playAt → seek) so the seek lands AFTER the track
+      // is queued and started — firing them concurrently let the seek race the playAt and
+      // playback restarted at 0 instead of keeping position (ux-004 A1, keeping position).
+      const paths = await pathsOf(id);
+      if (paths.length) {
+        queueOwner.current = id;
+        queuePaths.current = paths;
+        setPlayingPl(id);
+        setPlayingIdx(idx);
+        await invoke("engine_send", { cmd: { type: "setQueue", paths } }).catch(() => {});
+        await invoke("engine_send", { cmd: { type: "playAt", index: idx } }).catch(() => {});
+        if (at > 0.5) {
+          // Wait until the new track is actually PLAYING before seeking: the webview sends
+          // the seek in seconds and the Rust side converts it with the engine's source
+          // rate, which is 0 on a freshly-restarted engine until the Track event lands —
+          // seeking too early converted to frame 0 and restarted playback (ux-004 A1).
+          const t0 = Date.now();
+          while (Date.now() - t0 < 5000) {
+            const st = await invoke<{ state: string }>("engine_status", {}).catch(() => null);
+            if (st?.state === "playing") break;
+            await new Promise((r) => setTimeout(r, 80));
+          }
+          await invoke("engine_send", { cmd: { type: "seek", seconds: at } }).catch(() => {});
+        }
+      }
     }
-  }, [play, send]);
+  }, [pathsOf]);
+  const resumeOnSavedDevice = useCallback(() => reopenOutput(), [reopenOutput]);
 
   // Subscribe to the engine event stream and map events onto React state.
   useEffect(() => {
@@ -347,6 +389,10 @@ export function useNativeBackend(): PlayerBackend {
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
           void resumeOnSavedDevice();
           break;
+        case "deviceOpened":
+          // The engine opened a concrete endpoint — record where audio actually plays (A1).
+          setOpenDevice({ id: ev.deviceId, name: ev.deviceName });
+          break;
         case "error": {
           const msg = friendlyEngineError(ev.message);
           setStatus(msg);
@@ -387,6 +433,8 @@ export function useNativeBackend(): PlayerBackend {
     duration: dur,
     // Endpoint (device) volume - see `endpoint_volume_*`; never touches the samples.
     volume,
+    // The endpoint audio is actually playing on (A1); null until a device opens.
+    openDevice,
     art: connected && track ? art : null,
     playlists,
     selected,
@@ -460,6 +508,8 @@ export function useNativeBackend(): PlayerBackend {
       await loadList(id);
     },
     refresh,
+    // A1: re-open the output on a new device/mode/DSD without losing the user's place.
+    reopenOutput,
     // Native adds write synchronously, but poll like FoobarBackend so callers that
     // add then wait (Open-with / Default Playlist flow) keep working unchanged.
     waitForItems: async (atLeast, ms = 6000) => {

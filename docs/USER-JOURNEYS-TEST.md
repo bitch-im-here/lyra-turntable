@@ -56,20 +56,25 @@ A step passes only when all of these hold (helper in parentheses):
 
 1. **No clipped / covered / off-window control or text.** No horizontal scroll (`noHorizontalScroll`);
    nothing past the viewport (`noViewportOverflow`); the title bar + window controls are inside and
-   hit-testable (`titleControlsHittable`); no deck/card content under the M3 rail (`notCoveredByMenu`),
-   and the M2 dock keeps list clearance (`dockClearance`); the deck column never clips (`noClip`);
-   titles ≤ 2 lines (`atMostLines`); the card never collapses to a sliver (`cardWidthAtLeast`).
-2. **Drawer handle fully inside the window** at any size/menu style (`drawerInsideWindow`).
-3. **State preserved across panel switches and restart** — playlist items, selected playlist, scan
+   hit-testable (`titleControlsHittable`); **no content of ANY panel — the playlist, the EQ overlay,
+   or a feature panel — under the M3 rail or M2 dock** (`notCoveredByMenu`, ux-004 A2/R30), and the
+   M2 dock keeps list clearance (`dockClearance`); the deck column never clips (`noClip`); titles ≤ 2
+   lines (`atMostLines`); the card never collapses to a sliver (`cardWidthAtLeast`).
+2. **The Settings footer is always fully visible** (`footerFullyVisible`, ux-004 A3/R31) — Reset /
+   Apply are never clipped at any size / zoom; the body scrolls under the sticky footer.
+3. **The active menu item matches what is shown** (`menuActiveMatchesShown`, ux-004 A4/R32) — in
+   playlist mode Playlists is lit only while the card is open.
+4. **Drawer handle fully inside the window** at any size/menu style (`drawerInsideWindow`).
+5. **State preserved across panel switches and restart** — playlist items, selected playlist, scan
    results (B3), settings. (Directed journeys assert the specific cases.)
-4. **Counts == rows** — the picker's "Title · N" equals the rows shown (`countsMatchRows`).
-5. **No raw OS/Rust/endpoint error** in any toast or status (`noRawError`); **no console error**
+6. **Counts == rows** — the picker's "Title · N" equals the rows shown (`countsMatchRows`).
+7. **No raw OS/Rust/endpoint error** in any toast or status (`noRawError`); **no console error**
    (`noConsoleErrors`).
-6. **Audio files byte-identical** — every library/quality/playlist/settings action is app-side only;
+8. **Audio files byte-identical** — every library/quality/playlist/settings action is app-side only;
    proven separately by the Rust read-only corpus tests and the analysis-cache read-only tests (the
    default path never writes, retags, renames or re-encodes a user file).
 
-## Bug → journey map (R23–R28)
+## Bug → journey map (R23–R33)
 
 | Bug | Journey | Invariant that now catches it |
 |---|---|---|
@@ -79,6 +84,14 @@ A step passes only when all of these hold (helper in parentheses):
 | B4 | Add folder / drag folder | files added (not the folder), natural sort, dedup |
 | B5 | play a folder item / unreadable file | `noRawError`; humanised message; engine skips to next |
 | B6 | after any add/remove/clear/folder-add | `countsMatchRows` |
+| A2 | open the EQ / any panel with M2 dock or M3 rail × size × zoom | `notCoveredByMenu` (now covers the EQ overlay + feature panels, M3 rail + M2 dock) |
+| A3 | open Settings at a short height / high zoom | `footerFullyVisible` (Reset/Apply never clipped) |
+| A4 | collapse the playlist card (drawer handle) | `menuActiveMatchesShown` (Playlists de-activates) |
+| A5 | list a folder of non-WAV files | fixtures are real encoded audio (`writeAudio`), rows show real durations |
+
+The pairwise matrix (T3) also opens the **Settings** and **EQ** panels in each menu × size × zoom row,
+so A2/A3 are checked for panels under M2/M3 deterministically; the monkey walk (T2) leaves a feature
+panel open between steps so the invariants run on it under whatever menu style is active.
 
 ## Maintenance
 

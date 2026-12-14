@@ -480,7 +480,7 @@ export async function alignedEdges(page: Page, sel: string, edge: "left" | "righ
  *  small clearance from both the viewport edge and the frame's inner edge. No-op if the
  *  drawer is not rendered (feature panels / single-column narrow). */
 export async function drawerInsideWindow(page: Page, where = ""): Promise<void> {
-  const bad = await page.evaluate(() => {
+  const sample = () => page.evaluate(() => {
     const d = document.querySelector(".drawer") as HTMLElement | null;
     if (!d) return null;
     const cs = getComputedStyle(d);
@@ -499,6 +499,14 @@ export async function drawerInsideWindow(page: Page, where = ""): Promise<void> 
     if (hit && d !== hit && !d.contains(hit) && !hit.contains(d)) out.push(`drawer not hit-testable (got ${(hit.className || hit.tagName).toString().slice(0, 16)})`);
     return out.length ? out : null;
   });
+  // The playlist card slides via a `transform .22s` transition when the drawer toggles,
+  // the window resizes, or the menu style changes (the M3 rail shifts the shell padding).
+  // A per-step sample can land mid-slide and momentarily see the card over the drawer —
+  // a transient, not a stuck state. Re-sample once after the transition settles and
+  // assert the SETTLED reading, so a genuinely covered drawer still fails. (Pre-existing
+  // monkey flake found in ux-004; see docs/FIX-LOG.md.)
+  let bad = await sample();
+  if (bad) { await page.waitForTimeout(320); bad = await sample(); }
   expect(bad, `drawer handle not fully inside the window ${where}`).toBeNull();
 }
 
@@ -510,28 +518,99 @@ export async function drawerInsideWindow(page: Page, where = ""): Promise<void> 
  *  row reachable, checked by noDockOverlap). Samples the shell's visible text/controls. */
 export async function notCoveredByMenu(page: Page, where = ""): Promise<void> {
   const bad = await page.evaluate(() => {
-    const rail = document.querySelector(".featmenu-m3") as HTMLElement | null;
-    if (!rail) return null; // M1 (title bar) / M2 (dock) do not statically cover the shell
-    const cs0 = getComputedStyle(rail);
-    if (cs0.display === "none" || cs0.visibility === "hidden") return null;
-    const mr = rail.getBoundingClientRect();
-    if (mr.width < 1 || mr.height < 1) return null;
+    // The fixed feature menus that float over content: the M3 side rail (left) and the
+    // M2 bottom dock (its inner bar). Both must never overlap real content — in the
+    // main shell AND in the full-frame panels (EQ overlay, feature panels), which is
+    // where ux-004 A2 lived (B2/R24 only fixed the shell). The menu-style class now also
+    // lives on `.appframe`, so the EQ overlay clears the rail/dock.
+    const visible = (m: Element | null): m is HTMLElement => {
+      if (!m) return false;
+      const cs = getComputedStyle(m);
+      if (cs.display === "none" || cs.visibility === "hidden") return false;
+      const r = m.getBoundingClientRect();
+      return r.width >= 1 && r.height >= 1;
+    };
+    const rail = document.querySelector(".featmenu-m3");
+    const dock = document.querySelector(".featmenu-m2 .featmenu-inner");
+    const narrow = document.querySelector(".appframe")?.classList.contains("narrow");
+    // Full-frame overlay / feature-panel content must ALWAYS clear the rail/dock (A2).
+    const panelSels = [
+      ".eq-overlay .deck-svg", ".eq-overlay .vu-panel", ".eq-overlay .np-card",
+      ".eq-overlay .eq-panel", ".eq-overlay .eq-kicker", ".eq-overlay .eq-title",
+      ".featpanel-title", ".featpanel-head", ".set-body", ".set-applybar",
+    ];
+    // Shell (playlist) content: must clear the M3 rail (horizontal, no scroll-under).
+    // Under the M2 dock it legitimately scrolls in the narrow single column — that case
+    // is `dockClearance`'s job, so the dock is NOT checked against shell content.
+    const shellSels = [".card .title", ".card .kicker", ".list .t", ".plhead", ".np-title", ".np-kicker"];
     const out: string[] = [];
-    const sels = [".card .title", ".card .kicker", ".list .t", ".plhead", ".np-title", ".np-kicker", ".featpanel-title", ".featpanel-head"];
-    for (const sel of sels) {
-      for (const el of document.querySelectorAll(sel)) {
-        const cs = getComputedStyle(el);
-        if (cs.visibility === "hidden" || cs.display === "none") continue;
-        const r = el.getBoundingClientRect();
-        if (r.width < 4 || r.height < 4) continue;
-        const ix = Math.min(r.right, mr.right) - Math.max(r.left, mr.left);
-        const iy = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);
-        if (ix > 2 && iy > 2) out.push(`${sel} under the rail (overlap ${Math.round(ix)}×${Math.round(iy)})`);
+    const check = (menu: HTMLElement, sels: string[], tag: string) => {
+      const mr = menu.getBoundingClientRect();
+      for (const sel of sels) {
+        for (const el of document.querySelectorAll(sel)) {
+          const cs = getComputedStyle(el);
+          if (cs.visibility === "hidden" || cs.display === "none") continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 4 || r.height < 4) continue;
+          const ix = Math.min(r.right, mr.right) - Math.max(r.left, mr.left);
+          const iy = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);
+          if (ix > 2 && iy > 2) out.push(`${sel} under the ${tag} (overlap ${Math.round(ix)}×${Math.round(iy)})`);
+        }
       }
+    };
+    if (visible(rail)) check(rail, [...shellSels, ...panelSels], "M3 rail");
+    // The dock only reserves vertical space in the NON-narrow layouts; in the narrow
+    // single column, content scrolls under it (dockClearance). The EQ overlay is absolute
+    // (not in the scroll), so its content must clear the dock at every width.
+    if (visible(dock)) {
+      check(dock, panelSels.filter((s) => s.startsWith(".eq-overlay")), "M2 dock");
+      if (!narrow) check(dock, panelSels.filter((s) => !s.startsWith(".eq-overlay")), "M2 dock");
     }
     return out.length ? [...new Set(out)] : null;
   });
-  expect(bad, `content covered by the M3 rail ${where}`).toBeNull();
+  expect(bad, `content covered by the feature menu ${where}`).toBeNull();
+}
+
+/** ux-004 A3: the Settings footer (Apply bar) is ALWAYS fully visible — never clipped by
+ *  the panel's bottom edge, at any size / zoom. The body scrolls under the sticky bar. */
+export async function footerFullyVisible(page: Page, where = ""): Promise<void> {
+  const bad = await page.evaluate(() => {
+    const bar = document.querySelector(".set-applybar") as HTMLElement | null;
+    if (!bar) return null; // Settings not open
+    const apply = bar.querySelector(".primary") as HTMLElement | null;
+    const r = (apply ?? bar).getBoundingClientRect();
+    const vh = window.innerHeight;
+    if (r.top < -0.5) return `footer top above viewport (${Math.round(r.top)})`;
+    if (r.bottom > vh + 0.5) return `footer bottom ${Math.round(r.bottom)} below viewport ${vh}`;
+    // Fully visible = not clipped by its own panel either.
+    const panel = bar.closest(".set-panel") as HTMLElement | null;
+    if (panel) {
+      const pr = panel.getBoundingClientRect();
+      if (r.bottom > pr.bottom + 0.5) return `footer bottom ${Math.round(r.bottom)} below panel ${Math.round(pr.bottom)}`;
+    }
+    return null;
+  });
+  expect(bad, `Settings footer clipped ${where}`).toBeNull();
+}
+
+/** ux-004 A4: the lit (active) menu item reflects what is actually shown — in playlist
+ *  mode the Playlists item is active only while the card is open, never while collapsed. */
+export async function menuActiveMatchesShown(page: Page, where = ""): Promise<void> {
+  const bad = await page.evaluate(() => {
+    const cardOpen = !!document.querySelector(".shell.open") && !document.querySelector(".shell.feature");
+    const pl = Array.from(document.querySelectorAll(".featmenu-btn")).find(
+      (b) => (b.getAttribute("title") ?? "").startsWith("Playlists"),
+    ) as HTMLElement | null;
+    if (!pl) return null;
+    const active = pl.getAttribute("aria-pressed") === "true";
+    const cardShown = !!document.querySelector("#sidebar.card") &&
+      getComputedStyle(document.querySelector("#sidebar.card")!).visibility !== "hidden";
+    // If a feature panel is open, Playlists is correctly inactive — only check playlist mode.
+    if (document.querySelector(".shell.feature")) return null;
+    if (active !== cardShown) return `Playlists active=${active} but card shown=${cardShown} (cardOpen=${cardOpen})`;
+    return null;
+  });
+  expect(bad, `active menu item does not match what is shown ${where}`).toBeNull();
 }
 
 /** fix-ux-003 B2 (M2 dock): the single-column list must be able to scroll so EVERY row

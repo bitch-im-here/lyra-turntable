@@ -116,6 +116,23 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 1.0.2 — unreleased
 
 ### Fixed
+- **Device change now moves the sound + four UI fixes (ux-004).** Bugs Hoai hit re-testing the
+  ux-003 build:
+  - **Changing the output device applies immediately (A1/R29).** Picking a device (or mode / DSD
+    delivery) in Settings and pressing Apply now **re-opens the audio stream on the new endpoint
+    right away, keeping the current track and position** — the engine used to open its device once
+    at start, so a change only took effect on the next restart and sound stayed on the old device.
+    **"Default device"** follows the Windows default live, and a chosen device that disappears falls
+    back and **returns to it** when it reappears. The Windows default is never changed. Matches
+    foobar2000.
+  - **The side rail / bottom dock no longer covers panel content (A2/R30).** With the Equalizer open
+    and the M3 side rail (or M2 dock), the menu overlapped the VU meter, turntable and Now-playing
+    card. Every panel now clears the rail/dock at every size and zoom.
+  - **The Settings footer is always visible (A3/R31).** Reset / Apply are never clipped by the
+    bottom edge — the panel body scrolls under a sticky footer.
+  - **The active menu item matches what is shown (A4/R32).** Collapsing the playlist card
+    deactivates Playlists; clicking it re-opens and re-activates it.
+  - **Test fixtures are real encoded audio (A5/R33).** Non-WAV test files now show real durations.
 - **Six real-use bugs + a test-strategy overhaul (fix-ux-003).** Bugs Hoai hit that the fixed-screen
   gates missed because they never tested real user sequences, every menu style, or real folders:
   - **Add a folder adds its files, not the folder (B4/B5/R26/R27).** "Add folder…", a folder

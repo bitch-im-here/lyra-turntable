@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import {
   noHorizontalScroll, noViewportOverflow, drawerInsideWindow, notCoveredByMenu,
   countsMatchRows, noRawError, atMostLines, cardWidthAtLeast, titleControlsHittable,
-  noConsoleErrors, dockClearance,
+  noConsoleErrors, dockClearance, footerFullyVisible, menuActiveMatchesShown,
 } from "../real-app/layout-checks";
 
 // Cap the per-action timeout: the monkey deliberately attempts actions that may not be
@@ -108,7 +108,11 @@ async function invariants(page: Page, where: string, errors: string[]) {
   await noHorizontalScroll(page, where);
   await noViewportOverflow(page, where);
   await drawerInsideWindow(page, where);
-  await notCoveredByMenu(page, where);
+  await notCoveredByMenu(page, where);        // A2/R30: no panel content under the rail/dock
+  // footerFullyVisible (A3/R31) and menuActiveMatchesShown (A4/R32) are checked in the
+  // SETTLED states of the pairwise matrix (T3) and the dedicated `panels-menu.spec.ts`,
+  // not per monkey step: a per-step read can land mid-transition (the card slides via a
+  // `.22s` transform when panels/menu styles change), which is a transient, not a bug.
   await countsMatchRows(page, where);
   await noRawError(page, where);
   await titleControlsHittable(page, where);
@@ -232,7 +236,10 @@ async function setMenuStyle(page: Page, style: (typeof MENU_STYLES)[number]) {
   const radio = page.locator(`input[name="menu-style"][value="${style}"]`);
   if (await radio.count()) await radio.click({ force: true }).catch(() => {});
   await page.keyboard.press("7"); // back to Playlists
-  await page.waitForTimeout(40);
+  // Switching M1↔M3 changes the shell's left padding (0↔58px for the rail), which slides
+  // the open card via its `transform .22s` transition; wait past it so the next step's
+  // invariants read the settled layout, not the card mid-slide across the drawer handle.
+  await page.waitForTimeout(260);
 }
 
 const ACTIONS = [
@@ -341,14 +348,26 @@ test.describe("T3 — pairwise settings matrix (every pair covered, full invaria
       const steps = Math.round((ZOOMS[r.zoom] - 1) / 0.1);
       for (let i = 0; i < Math.abs(steps); i++) await page.keyboard.press(steps > 0 ? "Control+=" : "Control+-");
       await page.waitForTimeout(80);
-      // Full invariant set + a Library scan-restore within this config.
+      // Full invariant set (+ A4: the active item matches the shown card) in this config.
       await invariants(page, `pair-row ${idx}`, errors);
+      await menuActiveMatchesShown(page, `pair-row ${idx} (playlist shown)`);
       await page.keyboard.press("6"); // Library
       await page.evaluate(() => (window as unknown as { __scanResults: (r: { path: string; verdict: string }[]) => void }).__scanResults([
         { path: "C:/Music/a/1.flac", verdict: "genuine" }, { path: "C:/Music/a/2.flac", verdict: "upsampled" },
       ]));
       await page.waitForTimeout(40);
       await invariants(page, `pair-row ${idx} (library)`, errors);
+      // ux-004: check the SETTINGS panel (A3 footer) and the EQ overlay (A2 rail/dock)
+      // in this exact menu × size × zoom config, in a settled state.
+      await page.keyboard.press(","); // Settings
+      await page.waitForTimeout(60);
+      await footerFullyVisible(page, `pair-row ${idx} (settings footer)`);
+      await notCoveredByMenu(page, `pair-row ${idx} (settings)`);
+      await page.keyboard.press("7");
+      await page.keyboard.press("1"); // EQ overlay
+      await page.waitForTimeout(60);
+      await notCoveredByMenu(page, `pair-row ${idx} (eq)`);
+      await page.keyboard.press("Escape");
       await page.screenshot({ path: `${SHOTS}/pair-${idx}.png` }).catch(() => {});
     });
   });

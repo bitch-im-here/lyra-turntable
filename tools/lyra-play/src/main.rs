@@ -346,6 +346,9 @@ impl Session {
                     if bit_perfect { "bit-perfect" } else { "NOT bit-perfect" }
                 );
             }
+            EngineEvent::DeviceOpened { device_id, device_name } => {
+                println!("DeviceOpened: {device_name} [{device_id}]");
+            }
             EngineEvent::Position { frame } => {
                 // Summarise: one line per whole second of position.
                 let second = (frame / 48_000) as i64;

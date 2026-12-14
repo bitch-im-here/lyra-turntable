@@ -27,6 +27,7 @@ const vi = {
   deviceLabel: "Thiết bị ra",
   deviceSystemDefault: "Mặc định hệ thống", // System default
   deviceDefaultTag: "(mặc định)", // (default)
+  playingOn: "Đang phát trên:", // Playing on:
   maxRate: "tối đa", // "max" (as in max exclusive rate)
 
   // "Chế độ" = Mode.
@@ -195,6 +196,7 @@ const en: typeof vi = {
   deviceLabel: "Output device",
   deviceSystemDefault: "System default",
   deviceDefaultTag: "(default)",
+  playingOn: "Playing on:",
   maxRate: "max",
 
   modeLabel: "Mode",

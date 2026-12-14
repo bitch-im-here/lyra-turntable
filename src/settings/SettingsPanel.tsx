@@ -65,6 +65,7 @@ export function SettingsPanel({
   onToast,
   onDirty,
   onOutputApply,
+  openDeviceName,
   appearance,
   onAppearanceChange,
 }: {
@@ -76,6 +77,8 @@ export function SettingsPanel({
   onDirty?: (dirty: boolean) => void;
   /** Applied output config changed (device/mode/DSD) — re-open the stream now (A1). */
   onOutputApply?: (cfg: { backend: Backend; deviceId: string; mode: Mode; dsdMode: DsdMode }) => void;
+  /** The endpoint the engine is ACTUALLY playing on, for the honest "Playing on …" line (A1). */
+  openDeviceName?: string | null;
   appearance: Appearance;
   onAppearanceChange: (patch: Partial<Appearance>) => void;
 }) {
@@ -249,6 +252,9 @@ export function SettingsPanel({
               }),
             ]}
           />
+          {openDeviceName ? (
+            <p className="hint set-playing-on" role="status">{S.playingOn} <b>{openDeviceName}</b></p>
+          ) : null}
         </fieldset>
 
         {/* ---- Output mode ---- */}

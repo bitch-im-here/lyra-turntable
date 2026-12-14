@@ -41,6 +41,7 @@ type EngineEvent =
   | { kind: "meter"; peakL: number; peakR: number; rmsL: number; rmsR: number }
   | { kind: "deviceFallback"; message: string }
   | { kind: "deviceReturned"; message: string }
+  | { kind: "deviceOpened"; deviceId: string; deviceName: string }
   | { kind: "error"; message: string };
 
 // DTOs returned by the Rust playlist/tag commands (src-tauri/src/library.rs).
@@ -134,6 +135,8 @@ export function useNativeBackend(): PlayerBackend {
   const [level, setLevel] = useState<MeterLevel | null>(null);
   const [lastError, setLastError] = useState<{ message: string; seq: number } | null>(null);
   const [lastNotice, setLastNotice] = useState<{ message: string; seq: number } | null>(null);
+  // The endpoint the engine actually has open — the truth about where audio plays (A1).
+  const [openDevice, setOpenDevice] = useState<{ id: string; name: string } | null>(null);
   // Device (endpoint) volume: applied by Windows after the render client, so the
   // stream itself stays bit-perfect. Device = the one chosen in Settings.
   const [volume, setVolumeState] = useState(1);
@@ -303,10 +306,34 @@ export function useNativeBackend(): PlayerBackend {
     const at = posRef.current;
     await invoke("engine_start", { config: next }).catch(() => {}); // tears down + re-opens on `next`
     if (id && wasPlaying) {
-      await play(id, idx);
-      if (at > 0.5) send({ type: "seek", seconds: at });
+      // Resume the SAME track at its position on the new device. Send the commands in a
+      // strict AWAITED order (setQueue → playAt → seek) so the seek lands AFTER the track
+      // is queued and started — firing them concurrently let the seek race the playAt and
+      // playback restarted at 0 instead of keeping position (ux-004 A1, keeping position).
+      const paths = await pathsOf(id);
+      if (paths.length) {
+        queueOwner.current = id;
+        queuePaths.current = paths;
+        setPlayingPl(id);
+        setPlayingIdx(idx);
+        await invoke("engine_send", { cmd: { type: "setQueue", paths } }).catch(() => {});
+        await invoke("engine_send", { cmd: { type: "playAt", index: idx } }).catch(() => {});
+        if (at > 0.5) {
+          // Wait until the new track is actually PLAYING before seeking: the webview sends
+          // the seek in seconds and the Rust side converts it with the engine's source
+          // rate, which is 0 on a freshly-restarted engine until the Track event lands —
+          // seeking too early converted to frame 0 and restarted playback (ux-004 A1).
+          const t0 = Date.now();
+          while (Date.now() - t0 < 5000) {
+            const st = await invoke<{ state: string }>("engine_status", {}).catch(() => null);
+            if (st?.state === "playing") break;
+            await new Promise((r) => setTimeout(r, 80));
+          }
+          await invoke("engine_send", { cmd: { type: "seek", seconds: at } }).catch(() => {});
+        }
+      }
     }
-  }, [play, send]);
+  }, [pathsOf]);
   const resumeOnSavedDevice = useCallback(() => reopenOutput(), [reopenOutput]);
 
   // Subscribe to the engine event stream and map events onto React state.
@@ -362,6 +389,10 @@ export function useNativeBackend(): PlayerBackend {
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
           void resumeOnSavedDevice();
           break;
+        case "deviceOpened":
+          // The engine opened a concrete endpoint — record where audio actually plays (A1).
+          setOpenDevice({ id: ev.deviceId, name: ev.deviceName });
+          break;
         case "error": {
           const msg = friendlyEngineError(ev.message);
           setStatus(msg);
@@ -402,6 +433,8 @@ export function useNativeBackend(): PlayerBackend {
     duration: dur,
     // Endpoint (device) volume - see `endpoint_volume_*`; never touches the samples.
     volume,
+    // The endpoint audio is actually playing on (A1); null until a device opens.
+    openDevice,
     art: connected && track ? art : null,
     playlists,
     selected,

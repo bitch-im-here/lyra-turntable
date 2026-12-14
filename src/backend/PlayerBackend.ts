@@ -40,6 +40,9 @@ export type PlayerBackend = {
   // Re-open the output on a new device/mode/DSD mode without losing the user's place
   // (A1). Native backend only; foobar2000 re-opens its own output on a device change.
   reopenOutput?: (cfg?: { deviceId: string; mode: string; dsdMode: string }) => Promise<void>;
+  // The endpoint audio is actually playing on (A1). Native backend only; null until a
+  // device opens. Drives the "Playing on …" line so the UI tells the truth.
+  openDevice?: { id: string; name: string } | null;
   refresh: () => Promise<void>;
   waitForItems: (atLeast: number, ms?: number) => Promise<boolean>;
   ensureDefault: () => Promise<{ id: string; count: number } | null>;

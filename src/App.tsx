@@ -686,6 +686,7 @@ export default function App() {
           // Only the native engine owns a device; foobar2000 manages its own output.
           if (cfg.backend === "native") void nativeP.reopenOutput?.({ deviceId: cfg.deviceId, mode: cfg.mode, dsdMode: cfg.dsdMode });
         }}
+        openDeviceName={backend === "native" ? nativeP.openDevice?.name ?? null : null}
         appearance={appearance}
         onAppearanceChange={changeAppearance}
       />

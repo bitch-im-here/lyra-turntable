@@ -24,12 +24,23 @@ html, body, #root { margin: 0; height: 100%; background: transparent; overflow: 
    zoom — scrolled the whole frame and pushed the fixed title bar + window controls off the
    top (fix-ux-003 R19, monkey seed 1). `clip` forbids all scrolling; the only scroll regions
    are the inner `.shell` / `.featpanel`. */
-.appframe { position: relative; width: 100%; height: 100%; max-height: var(--frameh, 100vh); display: flex; flex-direction: column; overflow: clip;
+/* ux-005 #1 — proportional scaling. `.appframe` is the full-window, OPAQUE margin
+   background that CENTRES the fixed-size `.stage`; the extra space around the stage is an
+   even margin in this background (no transparent area, no click-through). The `.stage` is
+   a fixed design composition (its logical W×H set inline per composition) scaled uniformly
+   to fit via `transform: scale()` — so nothing inside ever reflows. */
+.appframe { position: relative; width: 100%; height: 100%; overflow: clip;
+  display: flex; align-items: center; justify-content: center; background: #d9cfbb; }
+/* The stage is scaled with CSS `zoom` (set inline per render = fit × user-zoom). `zoom`
+   scales the LAYOUT (not just paint) in WebView2/Chromium, so getBoundingClientRect and
+   scroll-into-view stay consistent — unlike `transform: scale`, which leaves an oversized
+   unscaled layout box that breaks hit-testing of off-screen-looking elements. */
+.stage { position: relative; flex: none; display: flex; flex-direction: column; overflow: hidden;
   background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
   box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
 /* R19: ONE fixed title bar at the top — File menu (left), status, window controls
    (top-right) — at every size/layout; the whole bar is the window drag region. */
-.titlebar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 12px;
+.titlebar { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 12px;
   background: linear-gradient(#f3ead9, #e8ddc7); border-bottom: 1px solid #cdbfa6; border-radius: 11px 11px 0 0; cursor: grab; position: relative; z-index: 30; }
 .titlebar .status { flex: 1; min-width: 0; }
 .titlebar .winbtns { margin-left: auto; }
@@ -53,8 +64,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    did not constrain). max-height + aspect-ratio shrinks BOTH dimensions, so the whole
    left column fits WITHOUT cropping the Now-playing card below. When there is room the
    max-width caps them instead. */
-.deck-svg { width: 100%; max-width: min(540px, max(432px, 40vw)); max-height: calc((var(--frameh, 760px) - 56px) * 0.50); aspect-ratio: 640 / 500; height: auto; flex: none; display: block; }
-.vu-panel { width: 100%; max-width: min(580px, max(468px, 44vw)); max-height: calc((var(--frameh, 760px) - 56px) * 0.18); aspect-ratio: 520 / 130; height: auto; flex: none; display: block; }
+/* ux-005 #2 — the deck + VU DOMINATE the left column (fixed sizes on the fixed canvas).
+   The whole stage scales uniformly, so these never need to flex to the window. */
+.deck-svg { height: 430px; aspect-ratio: 640 / 500; width: auto; max-width: 100%; flex: none; display: block; }
+.vu-panel { height: 128px; aspect-ratio: 520 / 130; width: auto; max-width: 100%; flex: none; display: block; }
 
 /* Now playing card (approved design-left-column.md geometry) */
 /* The Now-playing card FILLS the deck column (up to the 580px cap) so the deck content
@@ -91,7 +104,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .pkey:focus-visible rect:first-child { stroke: #9c2f22; stroke-width: 2; }
 
 .card {
-  height: calc(100% - 24px); display: flex; flex-direction: column;
+  height: 100%; min-height: 0; display: flex; flex-direction: column;
   background: #f3ead9; background-image: repeating-linear-gradient(180deg, transparent 0 27px, rgba(80,110,160,.14) 27px 28px);
   border-radius: 6px; padding: 10px 20px 16px; box-shadow: 0 10px 24px rgba(0,0,0,.35);
 }
@@ -220,66 +233,18 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    gap before the card — review-6 noWideColumnGap; the deck column stays `minmax(0,580)` so the
    turntable keeps its full height and the left column never has a big empty band — review-3).
    Tight inter-column gap at any size. */
-.shell { width: 100%; max-width: 100vw; overflow: hidden; grid-template-columns: minmax(0, 580px) 24px minmax(320px, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 10px 12px 14px 6px; align-items: stretch; }
-/* fix-ux-003 B1: when the playlist card is collapsed, centre a BOUNDED deck+drawer
-   group instead of stretching the deck across the full width. Stretching left a big
-   empty band on the right (R8) and stranded the drawer pull-tab against the window's
-   right edge, where the frame's border + overflow:hidden clipped it ("cut in half").
-   The tab now sits just right of the deck, fully inside the frame, with symmetric
-   breathing room. Applies to every menu style (the rail/dock insets still hold). */
-.appframe:not(.narrow) .shell.closed { grid-template-columns: minmax(0, 620px) 24px 0; justify-content: center; }
-.shell.closed > .drawer { margin-right: 0; }
-.shell > .card { align-self: center; }
+/* ux-005 #1 — the main shell is a FIXED grid on the stage: the dominant deck (left), a
+   24px gap column that holds the drawer handle, then the playlist card (fixed width). No
+   reflow at any size/zoom — the whole stage scales. Widths match App.tsx `LAYOUT`
+   (deckW 560, gap 24, panelW 428). */
+.shell { flex: 1 1 auto; min-height: 0; overflow: visible;
+  grid-template-columns: 560px 24px 428px; grid-template-rows: minmax(0, 1fr);
+  gap: 0; padding: 10px 16px 16px; align-items: stretch; }
+/* Drawer collapsed: the STAGE itself is narrowed (App.tsx stageSize), so the deck + handle
+   just fill it — drop the card column to 0, keep the handle flush on the deck's right edge. */
+.shell.closed { grid-template-columns: 560px 24px 0; }
+.shell > .card { align-self: stretch; }
 .shell > .drawer { align-self: center; }
-
-/* (The old ≥1400px content-centring is no longer needed: the app frame is now capped
-   and centred in the window — R8 — so the shell always fills a bounded frame.) */
-
-/* Short windows: drop the redundant "Up next" line, tighten the card, and scale the
-   VU + deck down further so the whole left column (VU + deck + card) fits without
-   clipping the card bottom (Round 2 bug #3 / Round 4 short-height clip). */
-@media (max-height: 640px) {
-  .np-next { display: none; } .np-card { padding: 9px 16px; } .np-bar { margin-top: 8px; }
-  .shell > .deck { gap: 7px; }
-  .deck-svg { max-height: calc((var(--frameh, 620px) - 56px) * 0.38); }
-  .vu-panel { max-height: calc((var(--frameh, 620px) - 56px) * 0.14); }
-}
-/* review-4 #1: at a tight LOGICAL height (a high user zoom shrinks the logical layout while
-   the physical window stays tall, so `@media (max-height)` above does NOT fire) drop the
-   redundant "Up next" line and shrink the deck a touch so the left column (VU + deck +
-   Now-playing card) FITS — the card's bottom is never clipped at the window edge. */
-/* Only drop the redundant "Up next" line and tighten the card — do NOT shrink the deck
-   (shrinking also fires at a big window whose LOGICAL height equals the design 720, e.g.
-   2560×1440, and would leave the deck floating with empty bands). Hiding "Up next" reclaims
-   the exact line that was clipping and is harmless at any size (it's "Up next · —" when the
-   queue is empty). The deck's own --frameh-based max-heights already scale it to fit. */
-.appframe.short .np-next { display: none; }
-.appframe.short .np-card { padding: 9px 16px; }
-.appframe.short .shell > .deck { gap: 7px; }
-
-/* R13: narrow single-column — one shared margin, one column width, aligned edges,
-   consistent gaps, no drawer, ONE scroll container (the shell). The deck and the card
-   are full-width siblings with the same horizontal padding, so nothing is misaligned
-   or overlapping. Applies whether "open" or "closed" (the card always shows here).
-
-   Triggered by the `.appframe.narrow` class (App.tsx sets it from the LOGICAL width =
-   window / applied scale), NOT a `@media (max-width)` query — CSS `zoom` does not change
-   the media viewport, so a high USER zoom shrinks the logical layout below this breakpoint
-   while the physical width is still wide; keying off the class makes the single column
-   trigger correctly under zoom (controller review-7). */
-/* Bound the single-column scroll container to the frame's LOGICAL height (`--frameh`,
-   minus the title bar) so its content scrolls INSIDE it. `flex:1` alone does not reliably
-   constrain a scroll container under CSS `zoom` (Chromium quirk), so the tall playlist
-   would otherwise overflow the frame and be clipped (unreachable) at high zoom (review-7). */
-.appframe.narrow .shell { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; overflow-x: hidden; align-items: stretch; max-height: calc(var(--frameh, 720px) - 44px); }
-.appframe.narrow .shell > .deck { height: auto; width: 100%; padding: 0; overflow: visible; justify-content: flex-start; gap: 8px; }
-.appframe.narrow .shell > .deck .deck-svg, .appframe.narrow .shell > .deck .vu-panel { flex: none; } /* single column scrolls; keep natural size */
-.appframe.narrow .shell > .drawer { display: none; }
-.appframe.narrow .shell > .card { width: 100%; height: auto; max-height: none; align-self: stretch; position: static;
-  transform: none !important; opacity: 1 !important; visibility: visible !important; transition: none; }
-/* The deck's own "Now playing" card duplicates the playlist panel's header in the single
-   column, so hide it here (the deck keeps VU + turntable). */
-.appframe.narrow .shell > .deck .np-card { display: none; }
 
 /* Window resize grips for the frameless window (bug: cannot resize). Transparent,
    thin, along the window edges/corners; they hand off to the OS resize loop. */
@@ -343,7 +308,7 @@ body.moving, body.moving * { cursor: move !important; }
    (`--frameh`) so on a tall logical layout the width-limited deck/VU grow to FILL the
    taller column instead of leaving a big empty band (R8/R21); it stays 430 px at the
    design height and never eats more than ~560 px of the EQ panel. */
-.eq-overlay { position: absolute; inset: 40px 0 0 0; z-index: 20; display: grid; grid-template-columns: clamp(430px, calc(var(--frameh, 720px) * 0.54), 560px) 1fr; grid-template-rows: minmax(0,1fr) auto;
+.eq-overlay { position: absolute; inset: 44px 0 0 0; z-index: 20; display: grid; grid-template-columns: 560px 1fr; grid-template-rows: minmax(0,1fr) auto;
   /* Fully OPAQUE (alpha 1) — the EQ view must not let the hidden main view ghost through
      (review-4 #2); the shell underneath is also visibility:hidden while the EQ is open. An
      opaque background-COLOR sits behind the gradient so the panel is opaque even where the
@@ -358,7 +323,7 @@ body.moving, body.moving * { cursor: move !important; }
 /* review-4 #2: while the EQ is open, HIDE the main view (shell) underneath it entirely —
    nothing from the playlist/deck view may show through or be hit-testable under the EQ.
    The EQ renders its own deck column (`.eq-deck`), so this hides only the duplicate below. */
-.appframe.eq-open > .shell { visibility: hidden; }
+.appframe.eq-open .shell { visibility: hidden; }
 .eq-overlay > .eq-panel { grid-row: 1; grid-column: 2; align-self: stretch; justify-self: stretch; width: auto; height: 100%; max-height: none; border-radius: 0; box-shadow: none; }
 /* When no deck is supplied (back-compat) the panel is a centered card. */
 .eq-overlay:not(:has(.eq-deck)) { place-items: center; grid-template-columns: 1fr; grid-template-rows: 1fr; }
@@ -387,8 +352,11 @@ body.moving, body.moving * { cursor: move !important; }
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .eq-head-sp { flex: 1; }
 .eq-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.eq-toggle { display: inline-flex; align-items: center; gap: 9px; font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; white-space: nowrap; flex: none; }
-.eq-toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.eq-toggle { position: relative; display: inline-flex; align-items: center; gap: 9px; font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; white-space: nowrap; flex: none; }
+/* The hidden checkbox COVERS the whole toggle (not a 1px sr-only dot): a real-sized,
+   transparent target so clicks/`check()` land on it at any UI scale — a sub-pixel 1px dot
+   under a fractional `zoom` confused Playwright's hit-testing (ux-005 #1). */
+.eq-toggle input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .eq-switch { width: 52px; height: 26px; border-radius: 14px; background: #cdbfa6; position: relative; border: 1px solid #bdad90; display: inline-block; transition: background .15s; }
 .eq-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #f3ead9; box-shadow: 0 1px 2px rgba(0,0,0,.4); transition: left .15s; }
 .eq-toggle input:checked + .eq-switch { background: #2a2622; }
@@ -475,39 +443,8 @@ body.moving, body.moving * { cursor: move !important; }
    170px dead band under the preamp. */
 .eq-panel { justify-content: space-between; }
 
-@media (max-width: 920px) { .eq-overlay { grid-template-columns: 340px 1fr; } }
-@media (max-width: 760px) {
-  .eq-overlay { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; }
-  .eq-overlay .eq-deck { grid-row: 1; grid-column: 1; border-right: 0; border-bottom: 1px solid #d8ccb6; max-height: 38vh; }
-  .eq-overlay > .eq-panel { grid-row: 2; grid-column: 1; }
-  .eq-statusstrip { grid-row: 3; grid-column: 1 / -1; }
-  .eq-foot { grid-template-columns: 1fr; }   /* preamp above preset, both full width */
-}
-@media (max-width: 520px) {
-  .eq-overlay { grid-template-rows: minmax(0, 1fr) auto; }
-  .eq-overlay .eq-deck { display: none; }    /* panel owns the whole window */
-  .eq-overlay > .eq-panel { grid-row: 1; }
-  .eq-statusstrip { grid-row: 2; }
-  .eq-head { flex-wrap: wrap; }
-}
-/* The EQ overlay's responsive collapse above is keyed on PHYSICAL width (@media), but the
-   app also narrows LOGICALLY under CSS zoom (window ÷ applied scale): a high user zoom
-   narrows the logical layout while the physical width stays wide, so the two-column EQ
-   deck didn't fit and its Now-playing card spilled BELOW the overlay into the M2 dock
-   (ux-004 A2). Collapse to the single-column panel on the logical `.narrow` class too, so
-   the EQ view fits and nothing spills under the dock/rail at any zoom. */
-.appframe.narrow .eq-overlay { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
-.appframe.narrow .eq-overlay .eq-deck { display: none; }
-.appframe.narrow .eq-overlay > .eq-panel { grid-row: 1; grid-column: 1; }
-/* On a SHORT window (logical height < SHORT_LOGICAL) the EQ overlay's own deck column
-   (VU + turntable + Now-playing) can't fit the height even scaled down, so its bottom
-   items spilled below the overlay into the M2 dock / under the rail (ux-004 A2, m2 short
-   z1.25 and z1.5). Collapse to the single-column panel on `short` too — the EQ panel
-   owns the window and its status strip names the track — so nothing ever spills under the
-   menu. (Same remedy as the narrow collapse above, keyed on logical height.) */
-.appframe.short .eq-overlay { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
-.appframe.short .eq-overlay .eq-deck { display: none; }
-.appframe.short .eq-overlay > .eq-panel { grid-row: 1; grid-column: 1; }
+/* ux-005 #1: the EQ view is a fixed composition (deck 560 + panel) scaled uniformly with
+   the rest of the stage — no responsive collapse. */
 
 /* ---- Per-device DSD delivery + Test DoP flow (feat-ui-002, design-003) ---- */
 .dsd-radios { display: flex; flex-direction: column; gap: 9px; }
@@ -578,24 +515,15 @@ body.moving, body.moving * { cursor: move !important; }
    (fix-ux-003, monkey seed 1). */
 .titlebar .featmenu-m1 { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .titlebar .winbtns { flex: none; }
-.shell.menu-m2 { padding-bottom: 66px; }
-.shell.menu-m3 { padding-left: 58px; }
-/* fix-ux-003 B2: the narrow single-column layout below sets `padding: 12px` (a shorthand
-   that RESETS the menu-specific insets above), so the fixed M3 rail / M2 dock would sit
-   ON TOP of the single-column deck+card — the card "slid under the rail" and its left
-   side was clipped ("pped", "othing playing", "fault Playlist"). Re-apply the insets at
-   narrow widths (higher specificity than the `.appframe.narrow .shell` rule), for every
-   zoom, so content is never covered by the rail/dock. */
-.appframe.narrow .shell.menu-m3 { padding-left: 58px; }
-.appframe.narrow .shell.menu-m2 { padding-bottom: 72px; }
-/* A2: the EQ view is a full-frame overlay OUTSIDE `.shell`, so the `.shell.menu-*`
-   insets above never reach it — the fixed M3 rail / M2 dock sat ON TOP of the EQ's
-   own deck column (VU + turntable + Now-playing clipped: "mmer", "Hisaishi",
-   "PLAYING", PREV button hidden). The menu class now also lives on `.appframe`, so
-   offset the overlay by the same amount: no EQ content is ever under the rail/dock,
-   at every size and zoom. (M1 lives in the title bar, already cleared by `top:40px`.) */
-.appframe.menu-m3 .eq-overlay { left: 58px; }
-.appframe.menu-m2 .eq-overlay { bottom: 66px; }
+/* The M3 rail / M2 dock sit in their own band inside the stage (the stage is widened/
+   heightened for them in App.tsx stageSize), so the shell content is inset to clear them.
+   railW 56 + 16 gap; dockH 58 + 16 gap. */
+.shell.menu-m2 { padding-bottom: 74px; }
+.shell.menu-m3 { padding-left: 72px; }
+/* The EQ view is a full-frame overlay inside the stage; inset it by the same bands so no
+   EQ content is ever under the rail/dock (A2). */
+.stage.menu-m3 .eq-overlay, .appframe.menu-m3 .eq-overlay { left: 64px; }
+.stage.menu-m2 .eq-overlay, .appframe.menu-m2 .eq-overlay { bottom: 74px; }
 
 /* ---- feature menu (shared) ---- */
 .featmenu-btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px;
@@ -612,30 +540,12 @@ body.moving, body.moving * { cursor: move !important; }
 /* M1 — header icon bar inside the title bar */
 .featmenu-m1 { display: flex; min-width: 0; overflow: hidden; }
 .featmenu-m1 .featmenu-inner { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
-/* Drop the M1 labels to icons below the compact LOGICAL width. Keyed off the
-   `.appframe.menu-compact` class (set from window ÷ applied scale in App.tsx), NOT a
-   `@media (max-width)` — CSS `zoom` doesn't move the media viewport, so at a mid window
-   + high user zoom (1280×800 @ 1.5 ⇒ logical 853) the labels used to stay on, overflow
-   the title bar and clip the Maximize/Close controls (fix-ux-003 R19, monkey seed 1). The
-   `.menu-compact` class is set from the first paint (its useState initializer reads
-   window.innerWidth), so no `@media` fallback is needed — and a media query would wrongly
-   hide the labels at zoom < 1 (physical 1040 but logical 1300, where they fit fine). */
-.appframe.menu-compact .featmenu-m1 .featmenu-label { display: none; }
-/* Very narrow: tighten the 8 icons so File + menu + window controls all fit the
-   title bar (R19 — the close button must stay inside the window). */
-@media (max-width: 820px) {
-  .titlebar .featmenu-m1 .featmenu-btn { padding: 0 3px; }
-  .titlebar .featmenu-m1 .featmenu-icon { width: 17px; height: 17px; }
-  .titlebar { gap: 5px; padding: 0 4px 0 8px; }
-}
-@media (max-width: 560px) {
-  .titlebar .featmenu-m1 .featmenu-btn { padding: 0 2px; }
-  .titlebar .featmenu-m1 .featmenu-icon { width: 15px; height: 15px; }
-  .titlebar .status { display: none; }   /* make room; status is also in the deck column */
-}
+/* The stage is a fixed width, so the M1 title bar always has room for its labels — no
+   compact/icons-only breakpoint needed any more (the whole stage just scales). */
 
-/* M2 — bottom dock (engraved hardware buttons) */
-.featmenu-m2 { position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 50;
+/* M2 — bottom dock (engraved hardware buttons). Absolute WITHIN the stage (ux-005 #1),
+   so it scales + stays positioned relative to the content; the stage reserves its band. */
+.featmenu-m2 { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 50;
   display: flex; justify-content: center; pointer-events: none; }
 .featmenu-m2 .featmenu-inner { pointer-events: auto; display: flex; gap: 4px; max-width: 100%; overflow: auto;
   padding: 6px 8px; border-radius: 12px; background: linear-gradient(180deg, #332e29, #211d1a);
@@ -644,10 +554,9 @@ body.moving, body.moving * { cursor: move !important; }
 .featmenu-m2 .featmenu-btn:hover { background: rgba(255,255,255,.08); }
 .featmenu-m2 .featmenu-btn.active { background: #9c2f22; color: #fff; }
 .featmenu-m2 .featmenu-dot { box-shadow: 0 0 0 1.5px #211d1a; }
-@media (max-width: 1100px) { .featmenu-m2 .featmenu-label { display: none; } }
 
-/* M3 — slim side rail (icon-only + tooltip) */
-.featmenu-m3 { position: fixed; top: 48px; bottom: 8px; left: 8px; width: 48px; z-index: 49; display: flex; }
+/* M3 — slim side rail (icon-only + tooltip). Absolute WITHIN the stage (ux-005 #1). */
+.featmenu-m3 { position: absolute; top: 52px; bottom: 8px; left: 8px; width: 48px; z-index: 49; display: flex; }
 .featmenu-m3 .featmenu-inner { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 10px;
   background: #ece2cd; border: 1px solid #d8ccb6; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
 .featmenu-m3 .featmenu-btn { justify-content: center; width: 36px; height: 36px; padding: 0; }
@@ -658,22 +567,10 @@ body.moving, body.moving * { cursor: move !important; }
 /* Bound the single grid row to the frame height so the LEFT column never grows with
    the right panel's content (R11): the panel scrolls inside itself; the deck column
    is exactly the frame height and never crops the VU at the top or scrolls. */
-.shell.feature { grid-template-columns: minmax(0, 1fr) 24px clamp(340px, 40vw, 460px); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+/* A feature panel (Settings/Quality/Library/…) occupies the same fixed right column as
+   the playlist card — the deck stays identical (ux-005 #1). Fixed grid, no reflow. */
+.shell.feature { grid-template-columns: 560px 24px 428px; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
 .shell.feature > .deck { min-height: 0; }
-/* Cap the deck column and centre the deck+panel group from mid widths up, so the gap
-   between the deck and the panel stays ~24 px (no empty band in the middle, R8); the
-   spare width becomes side breathing room around the focal group. */
-@media (min-width: 1180px) {
-  .shell.feature { grid-template-columns: minmax(0, 560px) 24px clamp(380px, 34vw, 500px); justify-content: center; }
-}
-@media (min-width: 1700px) {
-  .shell.feature { grid-template-columns: minmax(0, 620px) 24px clamp(440px, 30vw, 560px); }
-}
-@media (max-width: 720px) {
-  .shell.feature { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: min-content; align-content: start; overflow-y: auto; }
-  .shell.feature > .rightpanel { grid-column: 1 / -1; align-self: start; }
-  .shell.feature > .deck { max-height: 36vh; }
-}
 
 .featpanel { display: flex; flex-direction: column; width: 100%; min-width: 0; height: 100%; max-height: 100%;
   background: #f3ead9; border: 1px solid #d8ccb6; border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.14);
@@ -714,10 +611,12 @@ body.moving, body.moving * { cursor: move !important; }
 .set-seg { margin-top: 9px; }
 .set-seg-label { display: block; font: 11px "DM Mono", monospace; color: #6b6258; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .03em; }
 .set-seg-opts { display: flex; flex-wrap: wrap; gap: 4px; }
-.set-seg-opt { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid #c9bda7; border-radius: 6px;
+.set-seg-opt { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid #c9bda7; border-radius: 6px;
   background: #fffaf0; font: 12px "DM Mono", monospace; color: #5a5147; cursor: pointer; }
 .set-seg-opt.on { background: #2a2622; color: #f3ead9; border-color: #2a2622; }
-.set-seg-opt input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+/* The hidden radio covers the whole segment (real-sized transparent target) so `check()`
+   lands on it at any UI scale (ux-005 #1 — sub-pixel 1px dots break Playwright hit-tests). */
+.set-seg-opt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .set-seg:focus-within .set-seg-opt:has(input:focus-visible) { outline: 2px solid #9c2f22; outline-offset: 1px; }
 .set-applybar { flex: none; position: sticky; bottom: 0; z-index: 2; margin: 10px -16px 0; padding: 10px 16px;
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -729,12 +628,8 @@ body.moving, body.moving * { cursor: move !important; }
 .set-applybar .ghost { border: 1px solid #c9bda7; background: #fffaf0; color: #2a2622; }
 .set-applybar .primary:disabled, .set-applybar .ghost:disabled { opacity: .45; cursor: default; }
 
-/* Settings DSD: Test DoP panel beside the radios when wide (design-003) */
-@media (min-width: 1500px) {
-  .set-dsd-wrap .dsd-field { display: grid; grid-template-columns: 1fr auto; column-gap: 16px; align-items: start; }
-  .set-dsd-wrap .dsd-field > legend { grid-column: 1 / -1; }
-  .set-dsd-wrap .dsd-testrow { margin-top: 0; border-top: 0; padding-top: 0; flex-direction: column; align-items: flex-start; }
-}
+/* (ux-005 #1: the old window-width @media reflows are removed — the stage is a fixed
+   composition that only scales, so the Settings DSD panel keeps one stacked layout.) */
 
 /* ---- coming-soon placeholder ---- */
 .coming-soon-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; color: #6b6258; padding: 20px; }
@@ -771,7 +666,6 @@ body.moving, body.moving * { cursor: move !important; }
 .q-decldet-card.det.warn .q-decldet-v { color: #9c6a1e; }
 .q-decldet-card.det.unsure .q-decldet-v { color: #6b6258; }
 .q-decldet-sub { font: 11px "DM Mono", monospace; color: #5f564b; }
-@media (max-width: 420px) { .q-decldet { grid-template-columns: 1fr; } }
 
 /* colored rulers */
 .q-bar-fill.bw { background: linear-gradient(90deg, #9c2f22, #c2502f); }
@@ -864,11 +758,5 @@ body.moving, body.moving * { cursor: move !important; }
 .empty-btn.ghost:hover { background: #2a2622; color: #f3ead9; }
 .empty-hint { margin: 2px 0 0; font: 12px "DM Mono", monospace; font-style: normal; color: #8a7f72; text-align: center; }
 
-/* Short windows: with R19's 40px title bar eating into the height, shrink the deck
-   art a touch more so the left column (VU + deck + now-playing card) scales to fit
-   and never crops the now-playing card (R11). Source-order-after fix-ux-001's
-   max-height:640 rule, same specificity, so these win for the short case. */
-@media (max-height: 640px) {
-  .deck-svg { max-height: 42vh; }
-  .vu-panel { max-height: 14vh; }
-}
+/* (ux-005 #1: the short-window deck shrink is gone — the deck is a fixed size on the
+   fixed stage, which scales uniformly to fit any window.) */

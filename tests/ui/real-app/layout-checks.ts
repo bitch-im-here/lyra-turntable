@@ -11,6 +11,12 @@
 // real Tauri window (over CDP) or the Vite build in Edge.
 import { expect, type Page } from "@playwright/test";
 
+// ux-005 #1: the whole app is a fixed-size `.stage` scaled by `transform: scale()`; the
+// effective scale is exposed on the root as `--ui-scale`. getBoundingClientRect returns
+// SCALED (physical) rects, so dividing by this recovers LOGICAL (design) px — the yardstick
+// the invariants compare against (replaces the old root `zoom`, which no longer exists).
+const UI_SCALE_JS = `(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1)`;
+
 /** No horizontal scrollbar anywhere in the document. */
 export async function noHorizontalScroll(page: Page, where = ""): Promise<void> {
   const r = await page.evaluate(() => {
@@ -195,7 +201,7 @@ export async function noWideColumnGap(page: Page, leftSel: string, rightSel: str
   const g = await page.evaluate(({ leftSel, rightSel }) => {
     const left = document.querySelector(leftSel), right = document.querySelector(rightSel);
     if (!left || !right) return null;
-    const rootZoom = parseFloat(getComputedStyle(document.getElementById("root")!).zoom) || 1;
+    const rootZoom = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 1;
     // Right-most visible content edge inside the left column.
     let rightEdge = -Infinity, widest = "";
     for (const d of left.querySelectorAll("*")) {
@@ -371,7 +377,7 @@ export async function cardWidthAtLeast(page: Page, sel: string, minLogicalPx = 3
     if (cs.visibility === "hidden" || cs.display === "none") return null;
     const w = el.getBoundingClientRect().width;
     if (w < 2) return null;
-    const rootZoom = parseFloat(getComputedStyle(document.getElementById("root")!).zoom) || 1;
+    const rootZoom = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 1;
     return { card: w / rootZoom, viewport: window.innerWidth / rootZoom };
   }, sel);
   if (!m) return; // card absent / collapsed
@@ -455,12 +461,16 @@ export async function noLargeEmptyBands(page: Page, sel: string, maxBandPx = 120
  *  axes). Hidden (0×0) elements are ignored. */
 export async function hitTargets(page: Page, sel: string, minPx = 24): Promise<void> {
   const small = await page.evaluate(({ sel, minPx }) => {
+    // ux-005 #1: the whole app is uniformly scaled, so judge the DESIGN (logical) hit
+    // target — divide the measured size by the stage scale. The design uses ≥24px targets;
+    // at a small window everything (incl. the pointer's reach) shrinks together.
+    const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 1;
     return [...document.querySelectorAll(sel)]
       .map((e) => ({ e, r: e.getBoundingClientRect() }))
-      .filter(({ r }) => !(r.width === 0 && r.height === 0) && (r.width < minPx - 0.5 || r.height < minPx - 0.5))
-      .map(({ e, r }) => `${(e.className && typeof e.className === "string" ? e.className : e.tagName)} ${Math.round(r.width)}×${Math.round(r.height)}`);
+      .filter(({ r }) => !(r.width === 0 && r.height === 0) && (r.width / scale < minPx - 0.5 || r.height / scale < minPx - 0.5))
+      .map(({ e, r }) => `${(e.className && typeof e.className === "string" ? e.className : e.tagName)} ${Math.round(r.width / scale)}×${Math.round(r.height / scale)} logical`);
   }, { sel, minPx });
-  expect(small, `hit targets below ${minPx}px: ${JSON.stringify(small.slice(0, 8))}`).toEqual([]);
+  expect(small, `hit targets below ${minPx}px (logical): ${JSON.stringify(small.slice(0, 8))}`).toEqual([]);
 }
 
 /** All elements matching `sel` share the same `edge` (left or right) within `tol` px —
@@ -681,16 +691,111 @@ export function noConsoleErrors(errors: string[], where = ""): void {
   expect(errors, `console errors ${where}: ${JSON.stringify(errors.slice(0, 6))}`).toEqual([]);
 }
 
-/** The window size matrix the suite sweeps (logical px). "min" is the config min. */
+/** ux-005 #1 — the anchor elements' LOGICAL boxes (rect / --ui-scale) RELATIVE to the
+ *  stage's top-left, plus the stage's margins in the window. On the fixed-canvas model
+ *  these are IDENTICAL across every window size/zoom for a given composition, so a spec
+ *  collects them across the matrix and asserts they don't move (±2 logical px). Returns
+ *  null if the stage isn't present (e.g. outside the app). */
+export async function anchorBoxesLogical(page: Page): Promise<Record<string, { x: number; y: number; w: number; h: number }> & { __margins?: { left: number; right: number; top: number; bottom: number } } | null> {
+  return page.evaluate(() => {
+    const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 1;
+    const stage = document.querySelector(".stage") as HTMLElement | null;
+    if (!stage) return null;
+    const sr = stage.getBoundingClientRect();
+    const box = (sel: string) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return null;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return null;
+      return { x: (r.left - sr.left) / scale, y: (r.top - sr.top) / scale, w: r.width / scale, h: r.height / scale };
+    };
+    const anchors: Record<string, string> = {
+      titlebar: ".titlebar",
+      vu: ".deck .vu-panel",
+      deck: ".deck .deck-svg",
+      np: ".deck .np-card",
+      card: "#sidebar.card",
+      panel: ".rightpanel .featpanel, .rightpanel > *",
+      handle: ".drawer",
+      menu: ".featmenu-m1, .featmenu-m2 .featmenu-inner, .featmenu-m3 .featmenu-inner",
+    };
+    const out: Record<string, { x: number; y: number; w: number; h: number }> & { __margins?: { left: number; right: number; top: number; bottom: number } } = {};
+    for (const [k, sel] of Object.entries(anchors)) { const b = box(sel); if (b) out[k] = b; }
+    out.__margins = { left: sr.left, right: window.innerWidth - sr.right, top: sr.top, bottom: window.innerHeight - sr.bottom };
+    return out;
+  });
+}
+
+/** ux-005 #1 — assert a set of logical anchor boxes collected across sizes/zooms are
+ *  identical within ±tol logical px (the relative geometry is invariant), and the stage's
+ *  left/right margins are equal within ±tol (centred). `samples` is a list of
+ *  `{where, boxes}` from `anchorBoxesLogical`. */
+export function expectStableAnchors(samples: { where: string; boxes: Awaited<ReturnType<typeof anchorBoxesLogical>> }[], tol = 2): void {
+  const valid = samples.filter((s) => s.boxes);
+  expect(valid.length, "no anchor samples collected").toBeGreaterThan(1);
+  const keys = Object.keys(valid[0].boxes!).filter((k) => k !== "__margins");
+  const ref = valid[0];
+  for (const k of keys) {
+    const rb = (ref.boxes as Record<string, { x: number; y: number; w: number; h: number }>)[k];
+    if (!rb) continue;
+    for (const s of valid.slice(1)) {
+      const b = (s.boxes as Record<string, { x: number; y: number; w: number; h: number }>)[k];
+      if (!b) continue; // anchor absent in this composition (e.g. collapsed card) — skip
+      for (const f of ["x", "y", "w", "h"] as const) {
+        const d = Math.abs(b[f] - rb[f]);
+        expect(d, `anchor "${k}".${f} moved ${d.toFixed(1)} logical px between ${ref.where} and ${s.where} (${rb[f].toFixed(1)} → ${b[f].toFixed(1)})`).toBeLessThanOrEqual(tol);
+      }
+    }
+  }
+  // Even margins: left ≈ right (centred) in each sample.
+  for (const s of valid) {
+    const m = s.boxes!.__margins!;
+    expect(Math.abs(m.left - m.right), `stage not centred at ${s.where} (left ${Math.round(m.left)} vs right ${Math.round(m.right)})`).toBeLessThanOrEqual(tol + 1);
+  }
+}
+
+/** ux-005 #2 — the deck + VU DOMINATE the left column: (VU + deck) height is at least
+ *  `minRatio` of the left-column content stack (VU + deck + now-playing). */
+export async function deckVuDominates(page: Page, minRatio = 0.68, where = ""): Promise<void> {
+  const r = await page.evaluate(() => {
+    const h = (sel: string) => { const e = document.querySelector(sel); return e ? e.getBoundingClientRect().height : 0; };
+    const vu = h(".deck .vu-panel"), deck = h(".deck .deck-svg"), np = h(".deck .np-card");
+    if (!deck || !np) return null;
+    const stack = vu + deck + np;
+    return stack > 0 ? { ratio: (vu + deck) / stack } : null;
+  });
+  if (!r) return;
+  expect(r.ratio, `deck+VU is ${(r.ratio).toFixed(2)} of the left column ${where} (< ${minRatio})`).toBeGreaterThanOrEqual(minRatio);
+}
+
+/** ux-005 #3 — a playlist-row verdict pill must not wrap or add row height: each pill
+ *  stays on ONE line and the row's title still clamps to ≤ 2 lines. */
+export async function verdictPillNoExtraWrap(page: Page, where = ""): Promise<void> {
+  const bad = await page.evaluate(() => {
+    const out: string[] = [];
+    for (const pill of document.querySelectorAll(".list .row-verdict")) {
+      const r = pill.getBoundingClientRect();
+      const oneLine = parseFloat(getComputedStyle(pill).fontSize) * 1.9 + 8; // one line + padding
+      if (r.height > oneLine) out.push(`pill wrapped (h ${Math.round(r.height)} > ${Math.round(oneLine)})`);
+    }
+    return out;
+  });
+  expect(bad, `verdict pill wraps / adds row height ${where}`).toEqual([]);
+}
+
+/** The window size matrix the suite sweeps (logical px). "min" is the config min window
+ *  (ux-005 #1: below it the OS stops shrinking; the whole app renders at ~0.74×). */
 export const SIZE_MATRIX = [
-  { name: "min", width: 440, height: 600 },
-  { name: "short", width: 1040, height: 620 },      // short window — left column must scale, not crop
-  { name: "default", width: 1040, height: 764 },
+  { name: "min", width: 760, height: 560 },
+  { name: "short", width: 1180, height: 560 },      // short window — the whole layout scales, no crop
+  { name: "default", width: 1180, height: 760 },
   { name: "1280x800", width: 1280, height: 800 },
   { name: "1440x900", width: 1440, height: 900 },
   { name: "1520x1080", width: 1520, height: 1080 }, // Hoai's enlarged EQ case
   { name: "1920x1080", width: 1920, height: 1080 },
-  { name: "2560x1440", width: 2560, height: 1440 }, // R21: scale-to-fit, big screen
+  { name: "2560x1440", width: 2560, height: 1440 }, // scale-to-fit, big screen
 ] as const;
 
 /** The zoom levels the suite sweeps (applied via the app's Ctrl+/- or `--zoom`). */

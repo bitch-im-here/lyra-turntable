@@ -54,11 +54,19 @@ test.describe("hit targets + alignment", () => {
     await hitTargets(page, ".titlebar .wb, .titlebar .filebtn, .plhead .mini, .drawer", 24);
   });
 
-  test("single-column: deck and card share margins (aligned edges)", async ({ page }) => {
-    await page.setViewportSize({ width: 480, height: 780 });
+  test("narrow window: the whole app scales uniformly (no single-column reflow) — ux-005 #1", async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 700 });
     await load(page);
-    await noHorizontalScroll(page, "single-column");
-    await alignedEdges(page, ".shell > .deck, .shell > .card", "left", 2);
-    await alignedEdges(page, ".shell > .deck, .shell > .card", "right", 2);
+    await noHorizontalScroll(page, "narrow");
+    // The deck and card stay SIDE-BY-SIDE (no reflow to a stacked single column) and the
+    // stage is centred with even left/right margins in the app's own background.
+    const g = await page.evaluate(() => {
+      const deck = document.querySelector(".shell > .deck")!.getBoundingClientRect();
+      const card = document.querySelector("#sidebar.card")!.getBoundingClientRect();
+      const stage = document.querySelector(".stage")!.getBoundingClientRect();
+      return { sideBySide: card.left >= deck.right - 2, marginL: stage.left, marginR: window.innerWidth - stage.right };
+    });
+    expect(g.sideBySide, "deck and card stay side-by-side (no single-column reflow)").toBe(true);
+    expect(Math.abs(g.marginL - g.marginR), "stage centred with even margins").toBeLessThanOrEqual(2);
   });
 });

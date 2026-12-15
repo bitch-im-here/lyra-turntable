@@ -87,35 +87,39 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       // in the title bar (top) at every size — never pushed down with the panel.
       // R21 (scale-to-fit): above the design size the whole UI scales UP (root `zoom`) so
       // the frame FILLS the window — no small panel floating in empty desktop.
+      // ux-005 #1: the visible app is the fixed `.stage`, scaled uniformly and centred in
+      // the full-window `.appframe` margin. The title bar sits at the STAGE's top; the
+      // window controls at the stage's top-right. The stage fills the window in at least one
+      // axis (letterbox) and scales UP above the design size.
       const shell = await page.evaluate(() => {
-        const frame = document.querySelector(".appframe")?.getBoundingClientRect();
+        const stage = document.querySelector(".stage")?.getBoundingClientRect();
         const bar = document.querySelector(".titlebar")?.getBoundingClientRect();
         const btns = document.querySelector(".titlebar .winbtns")?.getBoundingClientRect();
         const close = document.querySelector(".titlebar .wb.close")?.getBoundingClientRect();
-        const rootZoom = parseFloat(getComputedStyle(document.getElementById("root")!).zoom) || 1;
+        const uiScale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 1;
         return {
-          hasFrame: !!frame, frameTop: Math.round(frame?.top ?? -1), frameRight: Math.round(frame?.right ?? -1),
-          frameBottom: Math.round(frame?.bottom ?? -1),
-          frameW: Math.round(frame?.width ?? 0), frameH: Math.round(frame?.height ?? 0),
-          barFromFrameTop: Math.round((bar?.top ?? 0) - (frame?.top ?? 0)),
-          btnsFromFrameTop: Math.round((btns?.top ?? 0) - (frame?.top ?? 0)),
-          closeToFrameRight: Math.round((frame?.right ?? 0) - (close?.right ?? 0)),
-          rootZoom, W: window.innerWidth, H: window.innerHeight,
+          hasStage: !!stage, stageTop: Math.round(stage?.top ?? -1), stageRight: Math.round(stage?.right ?? -1),
+          stageBottom: Math.round(stage?.bottom ?? -1), stageLeft: Math.round(stage?.left ?? -1),
+          stageW: Math.round(stage?.width ?? 0), stageH: Math.round(stage?.height ?? 0),
+          barFromStageTop: Math.round((bar?.top ?? 0) - (stage?.top ?? 0)),
+          btnsFromStageTop: Math.round((btns?.top ?? 0) - (stage?.top ?? 0)),
+          closeToStageRight: Math.round((stage?.right ?? 0) - (close?.right ?? 0)),
+          uiScale, W: window.innerWidth, H: window.innerHeight,
         };
       });
-      expect(shell.hasFrame, "R12: app frame present").toBe(true);
-      expect(shell.frameTop, "R12: frame top edge inside the window").toBeGreaterThanOrEqual(0);
-      expect(shell.frameBottom, "R12: frame bottom edge inside the window").toBeLessThanOrEqual(shell.H + 1);
-      expect(shell.frameRight, "R12: frame right edge inside the window").toBeLessThanOrEqual(shell.W + 1);
-      expect(shell.barFromFrameTop, "R19: title bar at the top of the frame").toBeLessThanOrEqual(2);
-      expect(shell.btnsFromFrameTop, "R19: window controls in the title bar (top), not below content").toBeLessThan(48);
-      expect(shell.closeToFrameRight, "R19: close button at the frame's top-right").toBeLessThan(72);
-      // R21: the frame fills >= 95% of the window width OR height (no floating panel), and
-      // above the design size the whole UI has scaled UP (text + hit targets grow with it).
-      const fillW = shell.frameW / shell.W, fillH = shell.frameH / shell.H;
-      expect(Math.max(fillW, fillH), `R21: frame fills the window (w=${(fillW * 100).toFixed(0)}% h=${(fillH * 100).toFixed(0)}%)`).toBeGreaterThanOrEqual(0.95);
+      expect(shell.hasStage, "stage present").toBe(true);
+      expect(shell.stageTop, "stage top inside the window").toBeGreaterThanOrEqual(-1);
+      expect(shell.stageBottom, "stage bottom inside the window").toBeLessThanOrEqual(shell.H + 1);
+      expect(shell.stageRight, "stage right inside the window").toBeLessThanOrEqual(shell.W + 1);
+      expect(shell.stageLeft, "stage left inside the window").toBeGreaterThanOrEqual(-1);
+      expect(shell.barFromStageTop, "R19: title bar at the top of the stage").toBeLessThanOrEqual(2);
+      expect(shell.btnsFromStageTop, "R19: window controls in the title bar (top)").toBeLessThan(48 * shell.uiScale + 2);
+      expect(shell.closeToStageRight, "R19: close button at the stage's top-right").toBeLessThan(80 * shell.uiScale + 2);
+      // Letterbox: the stage fills the window in at least one axis (scale = min(w/W, h/H)).
+      const fillW = shell.stageW / shell.W, fillH = shell.stageH / shell.H;
+      expect(Math.max(fillW, fillH), `stage fills the window (w=${(fillW * 100).toFixed(0)}% h=${(fillH * 100).toFixed(0)}%)`).toBeGreaterThanOrEqual(0.95);
       if (s.width >= 1520 && s.height >= 1080) {
-        expect(shell.rootZoom, "R21: UI scales up above the design size (bigger text/controls)").toBeGreaterThan(1.05);
+        expect(shell.uiScale, "the whole UI scales up above the design size (bigger text/controls)").toBeGreaterThan(1.05);
       }
       // R21 (controller review-6): scaling must never overflow the viewport or push the
       // title bar / window controls off-screen, and the deck↔card gap stays tight.

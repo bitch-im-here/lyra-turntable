@@ -20,6 +20,53 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - dsp-ui-001 review-3: flaky `coalesced_reloads_flush_and_reprime_once` made deterministic
+- **Symptom:** `lyra-engine tests::coalesced_reloads_flush_and_reprime_once` failed intermittently
+  (≈1 in 4–5 isolated runs; also failed on main after the ux-005 merge). It asserts that two
+  back-to-back reloads (`Load(b)`, `Load(c)`) plus `Shutdown` coalesce to **one** ring flush.
+- **Root cause (how found):** the worker's `main_loop` does `recv_timeout` then drains the rest of
+  the batch with `try_recv`, and `coalesce` drops a `Load` only when a later `Load` is in the **same**
+  batch. The test fired `Load(b)`, `Load(c)`, `Shutdown` in quick succession and relied on timing for
+  all three to land in one wake. Under scheduler jitter the worker could wake on `Load(b)` alone
+  (flush #1), then wake again on `Load(c)` + `Shutdown` (flush #2) → `flush_count == 2`, assertion
+  fails. It was the batch boundary that was racy, not the coalescer.
+- **Fix:** a **test-only** two-phase barrier command `#[cfg(test)] WorkerCmd::Sync(parked, release)`.
+  The worker signals `parked` (proving it has drained the current batch and is held in `handle`), then
+  blocks on `release`. The test enqueues `Load(b)`, `Load(c)`, `Shutdown` **while the worker is held**,
+  then opens `release` — so the worker drains all three in ONE wake and coalesces b+c to a single
+  flush, every time. No sleeps, no longer timeouts. `crates/lyra-engine/src/worker.rs` (enum variant +
+  `handle` arm; `coalesce`'s existing `_` passes it through), `crates/lyra-engine/src/tests.rs` (drive
+  the barrier).
+- **Alternatives considered:** (1) a single `Barrier` — rejected: the worker could still pull `Load(b)`
+  into the `Sync` batch before parking (the same split race, one step earlier). Two phases guarantee
+  the worker is parked *after* draining its batch, before the test enqueues anything. (2) longer
+  `wait_until` timeouts / sleeps — rejected (the controller's ask, and they only paper over the race).
+  (3) coalescing reloads **across** wakes in production — rejected: a real behaviour change to fix a
+  test's timing, with its own risks.
+- **Strengths:** deterministic by construction (barrier rendezvous, not timing); the seam is
+  `#[cfg(test)]` so production builds are byte-identical; `coalesce` needed no change.
+- **Weaknesses / trade-offs:** adds a test-only enum variant (one `#[cfg(test)]` arm in `handle`).
+- **Lessons:** a test that depends on "several messages arrive within one wake" must *force* the batch
+  boundary (park the consumer, enqueue, release), not hope the scheduler cooperates.
+- **Evidence:** 50/50 consecutive isolated runs green (`cargo test -p lyra-engine --lib
+  coalesced_reloads_flush_and_reprime_once`); full `lyra-engine --lib` 56/56.
+
+## 2026-12-15 - dsp-ui-001 review-3: crossfeed per-output name truncated to a single letter
+- **Symptom (controller review-3 #3):** in the narrow Crossfeed panel a long output name showed as
+  "X…" — a tooltip held the full name but the visible text was one letter.
+- **Root cause:** `.cf-output-name` used single-line `white-space: nowrap` + `text-overflow: ellipsis`
+  inside a flex row, so at a narrow panel width the name was clamped to whatever fit on one line —
+  one character for a very long VB-CABLE name.
+- **Fix:** the per-output row is now a 2-column grid (name column + a right-pinned on/off chip); the
+  name WRAPS (`overflow-wrap: anywhere`, `-webkit-line-clamp: 2`) to two lines instead of truncating,
+  and the kind label sits under it. The full name is still the element's text + `title`. `src/styles.css`.
+- **Alternatives considered:** keep nowrap but widen the panel — rejected (ux-005 owns panel widths;
+  per review-3 #4 don't tune to the current layout). Marquee/scroll — rejected (fussy).
+- **Strengths:** readable at every size without depending on panel width; ≥ ~12 chars visible at min.
+- **Weaknesses / trade-offs:** a very long name still clips after two lines (acceptable per the ask).
+- **Lessons:** for user-supplied strings that can be long, prefer wrapping to single-line truncation.
+- **Evidence:** R44; real-exe assertion in `dsp-panels.spec.ts` (name not clipped to a letter at min).
+
 ## 2026-12-15 - dsp-ui-001: playlist rows carried no file path, so ReplayGain couldn't address files
 - **Symptom:** the ReplayGain panel's per-track leveling table was empty and "Scan missing
   ReplayGain tags" / "Write tags to files…" had no files to act on, even with a full playlist on

@@ -18,7 +18,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { launchRealApp, findAppExe, type RealApp } from "./launch";
+import { launchRealApp, setWindowSize, findAppExe, type RealApp } from "./launch";
 import { writeAudio, haveFfmpeg } from "../fixtures/make-audio";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -96,8 +96,11 @@ test("Crossfeed toggle flips the signal path + bit-perfect badge, and back (real
   // Open the Crossfeed panel (real UI) and make sure crossfeed is OFF for this device.
   await page.getByRole("button", { name: /Crossfeed/ }).first().click();
   await expect(page.getByRole("region", { name: "Crossfeed" })).toBeVisible();
+  // Read state from the (1px, visually-hidden) checkbox, but CLICK the visible label — the
+  // hidden input's position under the stage's CSS `zoom` is unreliable for Playwright clicks.
   const toggle = page.locator('input[aria-label="Crossfeed on"]');
-  if (await toggle.isChecked()) { await toggle.click({ force: true }); await page.waitForTimeout(400); }
+  const toggleLabel = page.locator("label.cf-toggle");
+  if (await toggle.isChecked()) { await toggleLabel.click(); await page.waitForTimeout(400); }
 
   // Baseline: the path is bit-perfect and the Crossfeed step is OFF; the badge is green.
   await expect.poll(async () => (await inv<SigPath>(page, "signal_path_get", {})).bitPerfect, { timeout: 10_000, intervals: [250] }).toBe(true);
@@ -109,7 +112,7 @@ test("Crossfeed toggle flips the signal path + bit-perfect badge, and back (real
   expect(await badgeFill(page), "badge green when bit-perfect").toBe("#2f6b3a");
 
   // Toggle crossfeed ON via the real toggle → path becomes processed, badge amber.
-  await toggle.click({ force: true });
+  await toggleLabel.click();
   await expect.poll(async () => (await inv<SigPath>(page, "signal_path_get", {})).bitPerfect, { timeout: 10_000, intervals: [250] }).toBe(false);
   sp = await inv<SigPath>(page, "signal_path_get", {});
   expect(stage(sp, "Crossfeed")?.quality, "crossfeed processed when on").toBe("processed");
@@ -117,7 +120,7 @@ test("Crossfeed toggle flips the signal path + bit-perfect badge, and back (real
   await page.screenshot({ path: `${SHOTS}/dsp-crossfeed-on.png` });
 
   // Toggle OFF → back to bit-perfect (green), crossfeed step off.
-  await toggle.click({ force: true });
+  await toggleLabel.click();
   await expect.poll(async () => (await inv<SigPath>(page, "signal_path_get", {})).bitPerfect, { timeout: 10_000, intervals: [250] }).toBe(true);
   expect(stage(await inv<SigPath>(page, "signal_path_get", {}), "Crossfeed")?.quality).toBe("off");
 
@@ -174,6 +177,49 @@ test("ReplayGain scan is byte-identical; Write tags writes only after the confir
   await page.getByRole("button", { name: "Write tags", exact: true }).click({ force: true });
   await expect.poll(() => sha256(flac), { timeout: 15_000, intervals: [400] }).not.toBe(h0);
   await page.screenshot({ path: `${SHOTS}/dsp-replaygain.png` });
+});
+
+test("Crossfeed per-output name is readable at min size — wraps, never clipped to a letter (R44)", async () => {
+  test.setTimeout(60_000);
+  await setWindowSize(page, 800, 680); // min window — the case that truncated to "X…"
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: /Crossfeed/ }).first().click();
+  await expect(page.getByRole("region", { name: "Crossfeed" })).toBeVisible();
+  // The per-output list loads async (devices() + per-device crossfeed_get); wait for a row.
+  await page.waitForSelector(".cf-output-name", { timeout: 10_000 });
+  // The row with the LONGEST device name (a VB-CABLE name is long) is where truncation bit.
+  const info = await page.evaluate(() => {
+    const els = Array.from(document.querySelectorAll(".cf-output-name")) as HTMLElement[];
+    let best: HTMLElement | null = null;
+    for (const el of els) if (!best || (el.textContent ?? "").length > (best.textContent ?? "").length) best = el;
+    if (!best) return null;
+    const cs = getComputedStyle(best);
+    const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 1;
+    // Visible chars ≈ the first line's rendered width ÷ the per-char advance. Measure the
+    // advance from a 20-char probe in the same computed font, so this is font-size agnostic.
+    const probe = document.createElement("span");
+    probe.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${cs.font}`;
+    probe.textContent = "MMMMMMMMMMMMMMMMMMMM"; // 20 chars
+    best.appendChild(probe);
+    const perChar = probe.getBoundingClientRect().width / 20;
+    const nameWidth = best.getBoundingClientRect().width;
+    best.removeChild(probe);
+    const lines = Math.min(2, Math.max(1, Math.round(best.clientHeight / (parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.3))));
+    return {
+      len: (best.textContent ?? "").length,
+      whiteSpace: cs.whiteSpace,
+      lines,
+      visibleChars: perChar > 0 ? Math.floor((nameWidth / perChar) * lines) : 0,
+      unscaledWidth: nameWidth / scale,
+    };
+  });
+  expect(info, "a crossfeed per-output row is present").not.toBeNull();
+  expect(info!.whiteSpace, "name is NOT single-line nowrap (would truncate to a letter)").not.toBe("nowrap");
+  expect(info!.len, "the full long device name is the element text").toBeGreaterThanOrEqual(12);
+  // The visible name (across up to two wrapped lines) shows far more than a single letter —
+  // ≥ ~12 chars — so a long device name is readable at min size, not clipped to "X…".
+  expect(info!.visibleChars, `name shows ≥ 12 chars (fits ${info!.visibleChars})`).toBeGreaterThanOrEqual(12);
+  await setWindowSize(page, 1180, 760); // restore for later tests
 });
 
 // The deck badge's fill colour (green = bit-perfect, amber = processed). The badge is an

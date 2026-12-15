@@ -10,10 +10,10 @@ import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossS
 const URL = "/tests/ui/e2e/index.html";
 const ZOOMS = [1.0, 0.8, 1.25, 1.5] as const;
 
-// Distinct screens a user reaches. The coming-soon panels (Crossfeed/ReplayGain/Signal path)
-// share the SAME `.featpanel` composition as Settings/Quality/Library, so one feature panel per
-// family proves the geometry; panels-menu.spec covers each panel's own content across the matrix.
-const SCREENS = ["main", "collapsed", "eq", "settings", "quality", "library"] as const;
+// Distinct screens a user reaches. The DSP panels (Crossfeed/ReplayGain/Signal path) share the
+// SAME `.featpanel` composition as Settings/Quality/Library; they are in the matrix explicitly
+// (dsp-ui-001 review-3 #2) so each is proven at every size × zoom, not just inferred.
+const SCREENS = ["main", "collapsed", "eq", "settings", "quality", "library", "crossfeed", "replaygain", "signalpath"] as const;
 type Screen = (typeof SCREENS)[number];
 
 async function load(page: Page) {
@@ -52,9 +52,12 @@ async function openScreen(page: Page, screen: Screen) {
     await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
     return;
   }
-  if (screen === "settings" || screen === "quality" || screen === "library") {
-    const name = screen === "settings" ? "Settings" : screen === "quality" ? "Quality" : "Library";
-    await page.getByRole("button", { name, exact: true }).first().click();
+  const featureNames: Partial<Record<Screen, string>> = {
+    settings: "Settings", quality: "Quality", library: "Library",
+    crossfeed: "Crossfeed", replaygain: "ReplayGain", signalpath: "Signal path",
+  };
+  if (featureNames[screen]) {
+    await page.getByRole("button", { name: featureNames[screen], exact: true }).first().click();
     await page.waitForTimeout(60);
     return;
   }

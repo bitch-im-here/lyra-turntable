@@ -81,6 +81,14 @@ pub(crate) enum WorkerCmd {
     SetGain(f64),
     /// Tear down and exit.
     Shutdown,
+    /// Test-only two-phase barrier: the worker signals `parked` (so the test KNOWS the
+    /// worker has already drained this batch and is held inside `handle`, not about to
+    /// pull a later command into the same wake), then blocks on `release`. The test
+    /// enqueues a whole batch of commands while the worker is parked, then opens
+    /// `release`, so the worker drains that batch in ONE wake — deterministic coalescing
+    /// (see `coalesced_reloads_flush_and_reprime_once`). Never sent in production.
+    #[cfg(test)]
+    Sync(std::sync::Arc<std::sync::Barrier>, std::sync::Arc<std::sync::Barrier>),
 }
 
 /// A notification from the worker to the control thread.
@@ -424,6 +432,14 @@ impl Worker {
             WorkerCmd::SetCrossfeed(cfg) => self.set_crossfeed(cfg),
             WorkerCmd::SetGain(db) => self.set_gain(db),
             WorkerCmd::Shutdown => return false,
+            // Test-only rendezvous: signal `parked` (this batch is fully drained and we
+            // are held here), then block on `release` until the test has enqueued its
+            // batch, so that batch is drained in a single later wake.
+            #[cfg(test)]
+            WorkerCmd::Sync(parked, release) => {
+                parked.wait();
+                release.wait();
+            }
         }
         true
     }

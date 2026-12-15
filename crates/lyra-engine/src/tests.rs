@@ -1595,9 +1595,18 @@ fn coalesced_reloads_flush_and_reprime_once() {
     assert_eq!(flushes.load(Ordering::Relaxed), 0, "a fresh-device open does not flush");
 
     // Two reloads within one wake, then Shutdown: coalescing applies only the last.
+    // DETERMINISTIC (no sleeps / timing): park the worker on a two-phase barrier, enqueue
+    // both reloads + Shutdown while it is held (so they cannot split across wakes), then
+    // release — the worker drains [b, c, Shutdown] in ONE wake and coalesces b+c to a
+    // single flush. Before the barrier this test was timing-racy (FIX-LOG 2026-12-15).
+    let parked = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let release = std::sync::Arc::new(std::sync::Barrier::new(2));
+    wcmd_tx.send(WorkerCmd::Sync(parked.clone(), release.clone())).unwrap();
+    parked.wait(); // the worker has drained the Sync batch and is now held in `handle`
     wcmd_tx.send(WorkerCmd::Load(tref("b.dff", None))).unwrap();
     wcmd_tx.send(WorkerCmd::Load(tref("c.dff", None))).unwrap();
     wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
+    release.wait(); // release: the worker drains all three in one wake
     join.join().unwrap();
 
     let flush_count = flushes.load(Ordering::Relaxed);

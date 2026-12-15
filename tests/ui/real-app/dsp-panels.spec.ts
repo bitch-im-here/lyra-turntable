@@ -139,6 +139,44 @@ test("Crossfeed toggle flips the signal path + bit-perfect badge, and back (real
   await inv(page, "crossfeed_set", { deviceId: cab.id, crossfeed: { enabled: false, preset: "natural", cutFreqHz: 700, feedDb: -4 } }).catch(() => {});
 });
 
+// ux-006 #1b (R49) — honesty is the product. Opened in WASAPI SHARED mode, the Output
+// stage and the whole-path verdict must NEVER say bit-perfect / exclusive / no-dither:
+// the Windows mixer owns the samples. The deck badge must not be green either.
+test("shared-mode Output is never bit-perfect / exclusive (real exe)", async () => {
+  test.setTimeout(90_000);
+  test.skip(cables.length < 1, "needs a VB-Audio CABLE endpoint to play silently");
+  const cab = cables[0];
+  await inv(page, "settings_set", { settings: { backend: "native", deviceId: cab.id, deviceName: cab.name, mode: "shared", dsdMode: "auto", dsdDevices: {}, vuMeters: true } });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(1000);
+  const dir = mkdtempSync(join(tmpdir(), "lyra-shared-"));
+  const file = join(dir, "tone.wav");
+  toneWav(file);
+  await inv(page, "engine_start", { config: { deviceId: cab.id, mode: "shared", dsdMode: "auto" } });
+  const pl = await inv<{ id: string }[]>(page, "playlists_list", {}).then((l) => l[0]?.id);
+  await inv(page, "playlists_add", { id: pl, paths: [file] });
+  await inv(page, "engine_send", { cmd: { type: "setQueue", paths: [file] } });
+  await inv(page, "engine_send", { cmd: { type: "playAt", index: 0 } });
+  await expect.poll(async () => (await inv<Status>(page, "engine_status", {})).state, { timeout: 15_000, intervals: [250] }).toBe("playing");
+
+  const sp = await inv<SigPath>(page, "signal_path_get", {});
+  expect(sp.bitPerfect, "shared mode is never bit-perfect").toBe(false);
+  const out = stage(sp, "Output");
+  expect(out?.quality, "Output stage is processed in shared mode").toBe("processed");
+  const detail = (out?.detail ?? "").toLowerCase();
+  expect(detail, "Output names shared / the mixer").toMatch(/shared|mixer/);
+  expect(detail, "Output never claims exclusive in shared mode").not.toMatch(/exclusive/);
+  expect(detail, "Output never claims no-dither in shared mode").not.toMatch(/no dither/);
+  // The Signal-path panel (real UI) shows the honest verdict, not "Bit-perfect".
+  await page.getByRole("button", { name: /Signal path/ }).first().click();
+  await expect(page.getByRole("region", { name: "Signal path" })).toBeVisible();
+  await expect(page.getByText(/Processed · not bit-identical/)).toBeVisible();
+  await expect(page.getByText("Bit-perfect to the DAC")).toHaveCount(0);
+  await page.screenshot({ path: `${SHOTS}/dsp-shared-output.png` });
+
+  await inv(page, "engine_shutdown", {}).catch(() => {});
+});
+
 test("ReplayGain scan is byte-identical; Write tags writes only after the confirmation", async () => {
   test.setTimeout(90_000);
   test.skip(!haveFfmpeg(), "needs ffmpeg to make a real FLAC fixture");

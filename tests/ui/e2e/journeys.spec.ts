@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import {
   noHorizontalScroll, noViewportOverflow, drawerInsideWindow, notCoveredByMenu,
   countsMatchRows, noRawError, atMostLines, cardWidthAtLeast, titleControlsHittable,
-  noConsoleErrors, dockClearance, footerFullyVisible, menuActiveMatchesShown, frameOk,
+  noConsoleErrors, dockClearance, footerFullyVisible, menuActiveMatchesShown, frameOk, overlaysOnTop,
 } from "../real-app/layout-checks";
 
 // Cap the per-action timeout: the monkey deliberately attempts actions that may not be
@@ -115,6 +115,12 @@ async function invariants(page: Page, where: string, errors: string[]) {
   // not per monkey step: a per-step read can land mid-transition (the card slides via a
   // `.22s` transform when panels/menu styles change), which is a transient, not a bug.
   await countsMatchRows(page, where);
+  // ux-006 #1 (R47): any popover/dropdown that happens to be open after this step must be
+  // ABOVE all content and fully on screen (every item inside the window + clickable).
+  if (await page.locator(".popover [role=menuitem]").first().isVisible().catch(() => false))
+    await overlaysOnTop(page, ".popover [role=menuitem]", `${where} [file menu]`);
+  if (await page.locator(".dd-list [role=option]").first().isVisible().catch(() => false))
+    await overlaysOnTop(page, ".dd-list [role=option]", `${where} [dropdown]`);
   await noRawError(page, where);
   await titleControlsHittable(page, where);
   await atMostLines(page, ".title", 2);
@@ -244,6 +250,14 @@ async function doAction(page: Page, name: string, rng: () => number): Promise<vo
     }
     case "restart": { await load(page, pick(rng, MENU_STYLES), page.viewportSize() ?? SIZES[2]); return; }
     case "deviceUnplug": { await emit(page, { kind: "deviceFallback", message: "Sony Audio isn’t connected — playing on Speakers (Senary Audio)." }); return; }
+    // ux-006 #1 — open the File menu and LEAVE it open, so `invariants` runs the
+    // "overlays on top" check on it (then it is closed on the next step / Escape).
+    case "openFileMenu": {
+      await page.locator("body").click({ position: { x: 5, y: 5 } }).catch(() => {});
+      await page.locator(".filebtn").click().catch(() => {});
+      await page.waitForTimeout(30);
+      return;
+    }
     default: return;
   }
 }
@@ -273,6 +287,7 @@ const ACTIONS = [
   "next", "prev", "seek", "volume", "addFiles", "addFolder", "addFolder", "removeRow", "clear",
   "createPlaylist", "switchPlaylist", "scanFolder", "resize", "resize", "zoom", "zoom",
   "changeMenuStyle", "changeMenuStyle", "changeChartStyle", "deviceUnplug", "restart",
+  "openFileMenu", "openFileMenu",
 ] as const;
 
 // ---- T2: seeded monkey ------------------------------------------------------------

@@ -2023,6 +2023,100 @@ fn dsp_run_once(dsp: crate::dsp::DspConfig, total: u64) -> (bool, Vec<u8>) {
     (bit_perfect, bytes)
 }
 
+/// A sink that records every `set_paused` call and (like `RecordingSink`) drains
+/// instantly, so a worker test can prove Pause/Resume are wired to the sink and the
+/// position is kept across a pause (ux-006 #1c).
+struct PauseSink {
+    spec: StreamSpec,
+    bpf: usize,
+    played: Arc<AtomicU64>,
+    pauses: Arc<Mutex<Vec<bool>>>,
+}
+
+impl AudioSink for PauseSink {
+    fn negotiated(&self) -> StreamSpec {
+        self.spec
+    }
+    fn is_bit_perfect(&self) -> bool {
+        true
+    }
+    fn push(&mut self, bytes: &[u8]) -> usize {
+        let whole = (bytes.len() / self.bpf) * self.bpf;
+        self.played.fetch_add((whole / self.bpf) as u64, Ordering::Relaxed);
+        whole
+    }
+    fn flush(&mut self) {}
+    fn frames_played(&self) -> u64 {
+        self.played.load(Ordering::Relaxed)
+    }
+    fn underruns(&self) -> u64 {
+        0
+    }
+    fn device_lost(&self) -> bool {
+        false
+    }
+    fn set_paused(&self, paused: bool) {
+        self.pauses.lock().unwrap().push(paused);
+    }
+}
+
+/// ux-006 #1c — Pause/Resume are wired through to the sink's `set_paused` (which, on
+/// the real WASAPI sink, Stops/Starts the device so pause takes effect in a few ms, not
+/// after the ~2 s ring drains), and the shown position (`frames_played`) is never
+/// rewound by a pause — resume continues from where it stopped.
+#[test]
+fn pause_resume_signals_sink_and_keeps_position() {
+    use crate::worker::{self, WorkerCmd, WorkerEvt};
+
+    let pauses = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let played = Arc::new(AtomicU64::new(0));
+    let pauses_c = pauses.clone();
+    let played_c = played.clone();
+    let sink: crate::sink::SinkFactory = Box::new(move |spec: &StreamSpec| {
+        let bpf = match spec {
+            StreamSpec::Pcm(p) => p.bytes_per_frame(),
+            StreamSpec::Dsd(_) => 1,
+        };
+        Ok(Box::new(PauseSink { spec: *spec, bpf, played: played_c.clone(), pauses: pauses_c.clone() })
+            as Box<dyn AudioSink>)
+    });
+    let opens = Arc::new(AtomicUsize::new(0));
+    let source: Box<dyn Source> =
+        Box::new(MockSource { table: HashMap::new(), default_total: Some(10_000_000), opens });
+
+    let (wevt_tx, wevt_rx) = crossbeam_channel::unbounded::<WorkerEvt>();
+    let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
+    let join = std::thread::Builder::new()
+        .name("pause-worker".into())
+        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
+        .unwrap();
+
+    wcmd_tx.send(WorkerCmd::Load(tref("a.flac", None))).unwrap();
+    wcmd_tx.send(WorkerCmd::Resume).unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    let before = played.load(Ordering::Relaxed);
+    wcmd_tx.send(WorkerCmd::Pause).unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    let at_pause = played.load(Ordering::Relaxed);
+    wcmd_tx.send(WorkerCmd::Resume).unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    let after = played.load(Ordering::Relaxed);
+    wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
+    join.join().unwrap();
+    while wevt_rx.try_recv().is_ok() {}
+
+    let seq = pauses.lock().unwrap().clone();
+    assert!(seq.contains(&true), "Pause must signal set_paused(true): {seq:?}");
+    let first_true = seq.iter().position(|&p| p).expect("a true in the sequence");
+    assert!(seq[first_true..].iter().any(|&p| !p), "Resume must signal set_paused(false) after a pause: {seq:?}");
+    assert!(before > 0, "the track must have been playing before the pause");
+    // Position is monotonic and NOT rewound by the pause (resume continues).
+    assert!(at_pause >= before, "frames_played rewound on pause ({before} → {at_pause})");
+    assert!(after >= at_pause, "resume did not continue from the paused position ({at_pause} → {after})");
+    // While paused the worker stops feeding, so position barely moves vs after resume.
+    assert!(after > at_pause, "resume must advance the position again ({at_pause} → {after})");
+}
+
 /// Decode an interleaved S16 LE byte stream into i16 samples.
 fn s16_samples(bytes: &[u8]) -> Vec<i16> {
     bytes.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()

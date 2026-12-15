@@ -22,10 +22,10 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lyra_core::{LyraError, OutputMode, PcmSpec, Result, SampleFormat, StreamSpec};
 use wasapi::{
@@ -342,6 +342,11 @@ struct RunState {
     period_ms: u32,
     /// Negotiated device sample rate (frames/sec), for sizing the pre-`Start` prime.
     device_rate: u32,
+    /// Container sample format of the device bytes, so the pause fade can ramp the
+    /// last/first few ms to/from zero without a click (ux-006 #1c).
+    device_format: SampleFormat,
+    /// Channel count (device bytes are interleaved), for the pause fade.
+    channels: usize,
 }
 
 fn feeder_main(
@@ -479,6 +484,8 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
         tap,
         period_ms: period_to_ms(period),
         device_rate: device_spec.rate,
+        device_format: device_spec.format,
+        channels: device_spec.channels as usize,
     };
     let ready = Ready {
         negotiated: negotiated_spec,
@@ -538,6 +545,34 @@ fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::A
     let mut grace = FlushGrace::new(low_water, grace_cap);
 
     while !stop.load(Ordering::Acquire) {
+        // Pause (ux-006 #1c). On the transition to paused: fade the last ~12 ms to zero
+        // (click-free) and `Stop` the client, which freezes the stream — its clock and
+        // buffers stay intact, so `frames_played` (hence the shown position) is preserved
+        // and the device goes silent in a few ms instead of draining the ~2 s decode ring.
+        // Then idle (short poll; a stopped client fires no event) until resumed or torn
+        // down, and on resume `Start` + fade back in from where the listener heard pause.
+        if stats.paused.load(Ordering::Acquire) {
+            let fade = fade_frames(run);
+            render_ramp(run, stats, stop, 1.0, 0.0, fade); // fade out
+            let _ = run.client.stop_stream();
+            while stats.paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+                // Still service flushes while frozen (a seek while paused), so the
+                // owner's flush() doesn't block for its whole timeout and the ring is
+                // actually discarded before resume.
+                let _ = service_flush(&mut run.consumer, &mut run.scratch, &stats.flush_req, &stats.flush_ack);
+                thread::sleep(Duration::from_millis(4));
+            }
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            if run.client.start_stream().is_err() {
+                stats.device_lost.store(true, Ordering::Relaxed);
+                break;
+            }
+            render_ramp(run, stats, stop, 0.0, 1.0, fade); // fade in
+            continue;
+        }
+
         // Wait for the device to want more data.
         match &run.event {
             Some(h) => {
@@ -636,6 +671,135 @@ fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::A
     }
 
     let _ = run.client.stop_stream();
+}
+
+/// Frames in the ~12 ms pause fade for this device rate (at least 1).
+fn fade_frames(run: &RunState) -> usize {
+    ((run.device_rate as usize) * 12 / 1000).max(1)
+}
+
+/// Render `total` frames of audio pulled from the ring with a linear gain ramp from
+/// `g0` to `g1`, for a click-free pause (fade out, `1.0→0.0`) / resume (fade in,
+/// `0.0→1.0`). Pulls the real queued music (zero-filled if the ring is short) and
+/// scales it in place, so the fade is on the actual audio and the position (frames
+/// written) advances continuously across the pause. Returns `false` on device loss.
+/// The ramp runs ONLY on the pause/resume transition — the steady-state path never
+/// touches sample values, so bit-perfect playback is unchanged. A 250 ms guard stops
+/// it from ever hanging if the device stalls.
+fn render_ramp(
+    run: &mut RunState,
+    stats: &SharedStats,
+    stop: &AtomicBool,
+    g0: f32,
+    g1: f32,
+    total: usize,
+) -> bool {
+    if total == 0 {
+        return true;
+    }
+    let mut done = 0usize;
+    let deadline = Instant::now() + Duration::from_millis(250);
+    while done < total && !stop.load(Ordering::Acquire) {
+        match &run.event {
+            Some(h) => {
+                if h.wait_for_event(50).is_err() {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    continue;
+                }
+            }
+            None => thread::sleep(Duration::from_millis(u64::from(run.period_ms.max(2) / 2))),
+        }
+        let avail = match run.client.get_available_space_in_frames() {
+            Ok(a) => a as usize,
+            Err(e) => {
+                if is_device_lost(e.as_ref()) {
+                    stats.device_lost.store(true, Ordering::Relaxed);
+                }
+                return false;
+            }
+        };
+        if avail == 0 {
+            if Instant::now() >= deadline {
+                break;
+            }
+            continue;
+        }
+        let frames = avail.min(run.buffer_frames).min(total - done);
+        let bytes = frames * run.bytes_per_frame;
+        let _ = pull_into(&mut run.consumer, &mut run.scratch[..bytes]);
+        let ga = g0 + (g1 - g0) * (done as f32 / total as f32);
+        let gb = g0 + (g1 - g0) * ((done + frames) as f32 / total as f32);
+        apply_fade(&mut run.scratch[..bytes], run.device_format, run.channels, ga, gb);
+        let data = &run.scratch[..bytes];
+        if let Some(tap) = run.tap.as_mut() {
+            tap.push(data);
+        }
+        if run.render.write_to_device(frames, data, None).is_err() {
+            stats.device_lost.store(true, Ordering::Relaxed);
+            return false;
+        }
+        stats.frames_played.fetch_add(frames as u64, Ordering::Relaxed);
+        done += frames;
+    }
+    true
+}
+
+/// Scale `bytes` (interleaved device frames) in place by a linear gain ramp from `g0`
+/// (first frame) to `g1` (last frame). Used only by the pause fade; never on the
+/// steady-state bit-perfect path.
+fn apply_fade(bytes: &mut [u8], format: SampleFormat, channels: usize, g0: f32, g1: f32) {
+    let bps = format.bytes_per_sample();
+    let frame_bytes = bps * channels;
+    if frame_bytes == 0 {
+        return;
+    }
+    let frames = bytes.len() / frame_bytes;
+    if frames == 0 {
+        return;
+    }
+    for f in 0..frames {
+        let t = if frames > 1 { f as f32 / (frames - 1) as f32 } else { 1.0 };
+        let g = g0 + (g1 - g0) * t;
+        let base = f * frame_bytes;
+        for c in 0..channels {
+            let off = base + c * bps;
+            scale_sample(&mut bytes[off..off + bps], format, g);
+        }
+    }
+}
+
+/// Scale one container sample in place by `g` (saturating).
+fn scale_sample(b: &mut [u8], format: SampleFormat, g: f32) {
+    match format {
+        SampleFormat::S16 => {
+            let v = i16::from_le_bytes([b[0], b[1]]);
+            let s = (f32::from(v) * g).round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+            b[..2].copy_from_slice(&s.to_le_bytes());
+        }
+        SampleFormat::S24 => {
+            // 24-bit packed little-endian, sign-extended from 3 bytes.
+            let mut v = (b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i32) << 16);
+            if v & 0x0080_0000 != 0 {
+                v |= !0x00FF_FFFF; // sign extend
+            }
+            let s = (v as f32 * g).round().clamp(-8_388_608.0, 8_388_607.0) as i32;
+            b[0] = (s & 0xFF) as u8;
+            b[1] = ((s >> 8) & 0xFF) as u8;
+            b[2] = ((s >> 16) & 0xFF) as u8;
+        }
+        SampleFormat::S32 => {
+            let v = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            let s = (f64::from(v) * f64::from(g)).round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+            b[..4].copy_from_slice(&s.to_le_bytes());
+        }
+        SampleFormat::F32 => {
+            let v = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            let s = v * g;
+            b[..4].copy_from_slice(&s.to_le_bytes());
+        }
+    }
 }
 
 /// Bytes of real audio the ring should hold before `Start` (ADR-017 Part 2): the
@@ -760,4 +924,85 @@ pub fn capture_exclusive(cfg: &CaptureConfig) -> Result<u64> {
     let _ = client.stop_stream();
     file.flush().map_err(|e| LyraError::Io(e.to_string()))?;
     Ok(total)
+}
+
+#[cfg(test)]
+mod fade_tests {
+    use super::{apply_fade, scale_sample};
+    use lyra_core::SampleFormat;
+
+    #[test]
+    fn scale_sample_s16_halves_and_zeroes() {
+        let mut b = 1000i16.to_le_bytes();
+        scale_sample(&mut b, SampleFormat::S16, 0.5);
+        assert_eq!(i16::from_le_bytes(b), 500);
+        scale_sample(&mut b, SampleFormat::S16, 0.0);
+        assert_eq!(i16::from_le_bytes(b), 0);
+    }
+
+    #[test]
+    fn scale_sample_s16_saturates() {
+        let mut b = 30_000i16.to_le_bytes();
+        scale_sample(&mut b, SampleFormat::S16, 4.0); // 120k clamps to i16::MAX
+        assert_eq!(i16::from_le_bytes(b), i16::MAX);
+    }
+
+    #[test]
+    fn scale_sample_s24_preserves_sign_and_scales() {
+        // -4_000_000 packed as 24-bit LE.
+        let v: i32 = -4_000_000;
+        let mut b = [(v & 0xFF) as u8, ((v >> 8) & 0xFF) as u8, ((v >> 16) & 0xFF) as u8];
+        scale_sample(&mut b, SampleFormat::S24, 0.5);
+        let mut got = (b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i32) << 16);
+        if got & 0x0080_0000 != 0 {
+            got |= !0x00FF_FFFF;
+        }
+        assert_eq!(got, -2_000_000);
+    }
+
+    #[test]
+    fn scale_sample_s32_and_f32() {
+        let mut b = 2_000_000_000i32.to_le_bytes();
+        scale_sample(&mut b, SampleFormat::S32, 0.25);
+        assert_eq!(i32::from_le_bytes(b), 500_000_000);
+        let mut f = 0.8f32.to_le_bytes();
+        scale_sample(&mut f, SampleFormat::F32, 0.5);
+        assert!((f32::from_le_bytes(f) - 0.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn apply_fade_out_ends_at_zero_and_starts_near_full() {
+        // 4 stereo S16 frames, all samples = 1000. Fade 1.0 → 0.0.
+        let frames = 4usize;
+        let mut buf: Vec<u8> = Vec::new();
+        for _ in 0..frames * 2 {
+            buf.extend_from_slice(&1000i16.to_le_bytes());
+        }
+        apply_fade(&mut buf, SampleFormat::S16, 2, 1.0, 0.0);
+        let first = i16::from_le_bytes([buf[0], buf[1]]);
+        let last_l = i16::from_le_bytes([buf[(frames - 1) * 4], buf[(frames - 1) * 4 + 1]]);
+        assert_eq!(first, 1000, "first frame is full gain");
+        assert_eq!(last_l, 0, "last frame faded to zero");
+        // Monotonic non-increasing across frames.
+        let mut prev = i32::MAX;
+        for f in 0..frames {
+            let s = i16::from_le_bytes([buf[f * 4], buf[f * 4 + 1]]) as i32;
+            assert!(s <= prev, "fade not monotonic at frame {f}");
+            prev = s;
+        }
+    }
+
+    #[test]
+    fn apply_fade_in_starts_at_zero() {
+        let frames = 4usize;
+        let mut buf: Vec<u8> = Vec::new();
+        for _ in 0..frames * 2 {
+            buf.extend_from_slice(&1000i16.to_le_bytes());
+        }
+        apply_fade(&mut buf, SampleFormat::S16, 2, 0.0, 1.0);
+        let first = i16::from_le_bytes([buf[0], buf[1]]);
+        let last = i16::from_le_bytes([buf[(frames - 1) * 4], buf[(frames - 1) * 4 + 1]]);
+        assert_eq!(first, 0, "fade-in starts at silence");
+        assert_eq!(last, 1000, "fade-in ends at full gain");
+    }
 }

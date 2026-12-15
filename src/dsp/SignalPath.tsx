@@ -22,8 +22,18 @@ function stageTag(s: SignalStage): string | null {
   if (s.name === "Device") return "DAC";
   if (s.quality === "off") return "off";
   if (s.name === "ReplayGain") return "digital"; // option B: always digital when on
-  if (s.quality === "processed") return s.name === "Output" ? "re-quantized" : "processed";
-  if (s.name === "Output") return "bit-perfect";
+  // The Output chip tells the honest truth about the open mode (ux-006 #1b): never
+  // "bit-perfect" / "re-quantized" in shared mode — the Windows mixer owns the samples.
+  if (s.name === "Output") {
+    if (s.quality === "processed") {
+      const d = (s.detail ?? "").toLowerCase();
+      if (d.includes("shared")) return "shared";
+      if (d.includes("dsd")) return "DSD→PCM";
+      return "re-quantized";
+    }
+    return "bit-perfect";
+  }
+  if (s.quality === "processed") return "processed";
   return "lossless";
 }
 
@@ -90,8 +100,10 @@ function changedRows(path: SignalPath, eq?: EqConfig): ChangeRow[] {
   if (eqOn) rows.push({ k: "Equalizer", v: eqDesc(eq), processed: true });
   if (cfOn) rows.push({ k: "Crossfeed", v: `${cf?.detail ?? "on"} · adds delayed cross-channel`, processed: true });
   if (rgOn) rows.push({ k: "ReplayGain", v: (rg?.detail ?? "digital gain").replace(/^digital\b(?! gain)/i, "digital gain"), processed: true });
-  // Output.
-  rows.push({ k: "Output", v: outProcessed ? (outStage?.detail ?? "re-quantized") : "exclusive · no dither", processed: outProcessed });
+  // Output. ALWAYS from the real open mode (ux-006 #1b) — never a hard-coded
+  // "exclusive · no dither". The backend sends the honest detail: "WASAPI shared ·
+  // Windows mixer", "WASAPI exclusive · no dither", "… · re-quantized" or "… · DSD→PCM".
+  rows.push({ k: "Output", v: outStage?.detail ?? (outProcessed ? "re-quantized" : "exclusive · no dither"), processed: outProcessed });
   return rows;
 }
 

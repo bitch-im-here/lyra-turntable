@@ -258,6 +258,11 @@ struct Worker {
 
     playing: bool,
     eos: bool,
+    /// `true` only while **paused** (distinct from stopped/end-of-queue). Drives the
+    /// sink's `set_paused` so the device is `Stop`-frozen within a few ms on pause and
+    /// `Start`-resumed on play (ux-006 #1c). Stopped is NOT paused — a stopped exclusive
+    /// stream keeps clocking silence (ADR-017), so only an explicit Pause freezes it.
+    paused: bool,
 
     /// Source bytes read past a virtual-track end, to hand to the next segment.
     carry: Vec<u8>,
@@ -331,6 +336,7 @@ pub(crate) fn run(
         respec: None,
         playing: false,
         eos: false,
+        paused: false,
         carry: Vec::new(),
         pending: Vec::new(),
         pending_off: 0,
@@ -411,10 +417,22 @@ impl Worker {
             WorkerCmd::PreloadNext(next) => self.arm_preload(next),
             WorkerCmd::Resume => {
                 self.playing = true;
+                self.paused = false;
+                // Un-freeze the device NOW (fade in + Start) so sound returns in a few
+                // ms, not after a status poll (ux-006 #1c).
+                if let Some(sink) = self.sink.as_ref() {
+                    sink.set_paused(false);
+                }
                 diag::set_intent(diag::INTENT_PLAYING);
             }
             WorkerCmd::Pause => {
                 self.playing = false;
+                self.paused = true;
+                // Freeze the device NOW (fade out + Stop) so it goes silent in a few ms
+                // instead of draining the ~2 s ring (ux-006 #1c). Keeps the exact position.
+                if let Some(sink) = self.sink.as_ref() {
+                    sink.set_paused(true);
+                }
                 diag::set_intent(diag::INTENT_PAUSED);
             }
             WorkerCmd::Stop => {
@@ -448,6 +466,9 @@ impl Worker {
 
     fn load(&mut self, track: &TrackRef) {
         lyra_output::diag::mark(lyra_output::diag::LOAD_START, 0, 0);
+        // A load is always followed by Resume, so clear the paused flag: a sink reused
+        // from a paused track must not come up frozen (ux-006 #1c).
+        self.paused = false;
         // An explicit load abandons any pre-roll or spec change in flight.
         self.preload = Preload::None;
         self.respec = None;
@@ -669,6 +690,12 @@ impl Worker {
 
     fn stop(&mut self) {
         self.playing = false;
+        // Stopped is not paused: un-freeze the device so it keeps clocking silence
+        // (ADR-017) and `flush_sink` below is serviced by the running render loop.
+        self.paused = false;
+        if let Some(sink) = self.sink.as_ref() {
+            sink.set_paused(false);
+        }
         self.eos = false;
         self.decoder = None;
         self.delivery = None;
@@ -1282,6 +1309,11 @@ impl Worker {
     fn update_active(&self) {
         if let Some(sink) = self.sink.as_ref() {
             sink.set_active(self.playing && self.decoder.is_some());
+            // Re-assert the pause state each tick so a sink created while paused (e.g. a
+            // device re-open from Settings during a pause) comes up frozen, not playing
+            // (ux-006 #1c). Cheap relaxed store; the Pause/Resume handlers also set it
+            // immediately for low latency.
+            sink.set_paused(self.paused);
         }
     }
 

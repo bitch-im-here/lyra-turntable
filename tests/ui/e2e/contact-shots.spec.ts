@@ -32,10 +32,15 @@ async function setMenu(page: Page, style: "m1" | "m2" | "m3") {
   await page.keyboard.press("Escape");
 }
 
+// ux-006 review-1: fixed window size (1180×760) + the small-work-area fallback (1280×680).
 const SIZES = [
-  { name: "min", width: 800, height: 680 },
   { name: "default", width: 1180, height: 760 },
-  { name: "1920", width: 1920, height: 1080 },
+  { name: "small", width: 1280, height: 680 },
+];
+// Every screen × M1/M2/M3 at the fixed size (opened via the feature buttons).
+const PANELS: Array<[string, RegExp | string]> = [
+  ["settings", "Settings"], ["quality", "Quality"], ["library", "Library"],
+  ["crossfeed", "Crossfeed"], ["replaygain", "ReplayGain"], ["signalpath", "Signal path"],
 ];
 
 for (const menu of ["m1", "m2", "m3"] as const) {
@@ -44,28 +49,27 @@ for (const menu of ["m1", "m2", "m3"] as const) {
     await load(page);
     await setMenu(page, menu);
 
-    // main (playlist) at every size — shows uniform scaling with no reflow.
+    // main (playlist) at the fixed size and the small-work-area fallback.
     for (const s of SIZES) {
       await page.setViewportSize({ width: s.width, height: s.height });
       await page.keyboard.press("Escape");
       await page.waitForTimeout(80);
       await page.screenshot({ path: `${OUT}/${menu}-main-${s.name}.png` });
     }
-    // EQ, Settings, Library at the default size.
     await page.setViewportSize({ width: 1180, height: 760 });
+    // EQ (overlay).
+    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();
     await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
     await page.waitForTimeout(80);
     await page.screenshot({ path: `${OUT}/${menu}-eq-default.png` });
-    await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Settings" }).first().click();
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-    await page.waitForTimeout(80);
-    await page.screenshot({ path: `${OUT}/${menu}-settings-default.png` });
-    await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Library" }).first().click();
-    await page.waitForTimeout(120);
-    await page.screenshot({ path: `${OUT}/${menu}-library-default.png` });
+    // Every feature panel.
+    for (const [key, name] of PANELS) {
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name, exact: typeof name === "string" }).first().click();
+      await page.waitForTimeout(120);
+      await page.screenshot({ path: `${OUT}/${menu}-${key}-default.png` });
+    }
     // collapsed playlist (drawer) at default — handle stays attached, no empty band.
     await page.keyboard.press("Escape");
     await page.locator(".drawer").click();

@@ -212,38 +212,25 @@ test.describe("bundled Vietnamese fonts (bug Round 1 #3)", () => {
   });
 });
 
-test.describe("zoom × size matrix — no broken words / sliver card at any zoom (review-7)", () => {
-  // The exact regression review-7 caught: at a high USER zoom the playlist card collapsed to
-  // a sliver and track titles wrapped one character per line. The user zoom (Ctrl+/-) composes
-  // with the auto-fit scale, so sweep representative sizes × zoom 0.8/1/1.25/1.5 and assert, at
-  // each: no per-character word breaks, the card keeps its minimum (or goes single-column), no
-  // element overflows the viewport, titles ≤ 2 lines.
-  for (const size of [
-    { name: "default", width: 1040, height: 764 },
-    { name: "wide", width: 1520, height: 1080 },
-    { name: "min", width: 440, height: 600 },
-  ]) {
-    test(`zoom sweep @ ${size.name} (${size.width}×${size.height})`, async ({ page }) => {
-      await page.setViewportSize(size);
-      await load(page);
-      for (const z of [0.8, 1.0, 1.25, 1.5]) {
-        await page.keyboard.press("Control+0"); // reset to 1.0, then step to z
-        const steps = Math.round((z - 1) / 0.1);
-        for (let i = 0; i < Math.abs(steps); i++) await page.keyboard.press(steps > 0 ? "Control+=" : "Control+-");
-        await page.waitForTimeout(100);
-        const where = `${size.name} @ zoom ${z}`;
-        await noViewportOverflow(page, where);
-        await noBrokenWords(page, ".card .title, .card .artist, .list .t, .list .t em, .np-title, .np-sub, .plhead .dd-btn, .eq-np");
-        await cardWidthAtLeast(page, ".shell > .card", 300);
-        await atMostLines(page, ".card .title", 2);
-        // review-4 #1: the left column must never clip — a high zoom shrinks the logical
-        // layout, so the deck + Now-playing card must fit (deck shrinks) or scroll, not clip.
-        await noClip(page, ".shell > .deck", `deck @ ${where}`);
-        if (size.name === "default") await page.screenshot({ path: `${SHOTS}/zoom-${z}.png` });
-      }
-      await page.keyboard.press("Control+0");
-    });
-  }
+// ux-006 review-1 (Hoai 2026-12-15 22:01) — ZOOM IS DISABLED (fixed-size window). This
+// supersedes the old review-7 zoom sweep: instead of asserting the layout survives every
+// zoom level, assert the zoom gestures do NOTHING (the composition scale never changes).
+test.describe("zoom is disabled (fixed size)", () => {
+  test("Ctrl +/- / 0 and Ctrl+wheel do not change the composition scale", async ({ page }) => {
+    await page.setViewportSize({ width: 1180, height: 760 });
+    await load(page);
+    const scale = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--ui-scale"));
+    const before = await scale();
+    for (const k of ["Control+=", "Control+=", "Control+-", "Control+0", "Control+Shift+="]) await page.keyboard.press(k);
+    await page.mouse.move(500, 400);
+    await page.evaluate(() => window.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, ctrlKey: true, cancelable: true })));
+    await page.waitForTimeout(120);
+    expect(await scale(), "Ctrl-zoom / Ctrl+wheel must not change --ui-scale").toBe(before);
+    // And the layout is still intact (no overflow, titles clamp).
+    await noViewportOverflow(page, "after zoom attempts");
+    await atMostLines(page, ".card .title", 2);
+    await cardWidthAtLeast(page, ".shell > .card", 300);
+  });
 });
 
 test.describe("device-missing message (bug #5) — no raw endpoint id", () => {

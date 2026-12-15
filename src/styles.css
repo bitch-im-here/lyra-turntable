@@ -164,6 +164,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .menu button:hover, .menu button:focus-visible { background: #2a2622; color: #f3ead9; outline: none; }
 .menu kbd { font: 11px "DM Mono", monospace; color: inherit; opacity: .6; }
 .menu .sep { height: 1px; margin: 5px 6px; background: #e2d7c3; }
+/* ux-006 #1 — window-level portal popovers (src/Popover.tsx) render ABOVE everything:
+   the File menu, and any future dropdown/tooltip/toast that must escape a scaled-stage
+   or `overflow:hidden` ancestor. A very high z-index keeps them over the title bar
+   (z 30) and every panel; the component sets `position:fixed` + coords, so the reused
+   `.menu` look must NOT re-apply its own absolute offset. */
+.popover { z-index: 1000; }
+.popover > .menu { position: static; top: auto; left: auto; z-index: auto; }
 .status { flex: 1; text-align: right; padding-right: 4px; }
 .filebtn:focus-visible, .mini:focus-visible, .rm:focus-visible, select:focus-visible { outline: 2px solid #9c2f22; outline-offset: 1px; }
 
@@ -248,6 +255,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    24px gap column that holds the drawer handle, then the playlist card (fixed width). No
    reflow at any size/zoom — the whole stage scales. Widths match App.tsx `LAYOUT`
    (deckW 560, gap 24, panelW 428). */
+/* ux-006 review-1 — FIXED-size composition: the panel column is a fixed 428px (no elastic
+   wide-window growth). The whole stage is shown at one fit scale. */
 .shell { flex: 1 1 auto; min-height: 0; overflow: visible;
   grid-template-columns: 560px 24px 428px; grid-template-rows: minmax(0, 1fr);
   gap: 0; padding: 10px 16px 16px; align-items: stretch; }
@@ -257,18 +266,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .shell > .card { align-self: stretch; }
 .shell > .drawer { align-self: center; }
 
-/* Window resize grips for the frameless window (bug: cannot resize). Transparent,
-   thin, along the window edges/corners; they hand off to the OS resize loop. */
-.grip { position: fixed; z-index: 90; }
-.grip-North, .grip-South { left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
-.grip-East, .grip-West { top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
-.grip-North { top: 0; } .grip-South { bottom: 0; }
-.grip-West { left: 0; } .grip-East { right: 0; }
-.grip-NorthWest, .grip-NorthEast, .grip-SouthWest, .grip-SouthEast { width: 12px; height: 12px; z-index: 91; }
-.grip-NorthWest { top: 0; left: 0; cursor: nwse-resize; }
-.grip-SouthEast { bottom: 0; right: 0; cursor: nwse-resize; }
-.grip-NorthEast { top: 0; right: 0; cursor: nesw-resize; }
-.grip-SouthWest { bottom: 0; left: 0; cursor: nesw-resize; }
+/* (ux-006 review-1) The window is a fixed size — no resize grips. */
 .card { transition: transform .22s cubic-bezier(.65,0,.35,1), opacity .22s, visibility 0s; }
 .shell.closed .card { transform: translateX(-40px); opacity: 0; visibility: hidden;
   transition: transform .2s cubic-bezier(.65,0,.35,1), opacity .2s, visibility 0s .2s; }
@@ -294,10 +292,13 @@ body.moving, body.moving * { cursor: move !important; }
 .dd-btn:focus-visible { outline: 2px solid #9c2f22; outline-offset: 1px; }
 .dd-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dd-caret { flex: none; opacity: .6; }
-.dd-list { position: absolute; z-index: 40; top: 33px; left: 0; right: 0; max-height: 220px; overflow: auto; margin: 0; padding: 4px; list-style: none; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 6px; box-shadow: 0 12px 28px rgba(0,0,0,.3); }
+.dd-list { position: absolute; z-index: 40; top: 33px; left: 0; right: 0; max-height: 220px; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 4px; list-style: none; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 6px; box-shadow: 0 12px 28px rgba(0,0,0,.3); }
 .dd-list li { padding: 7px 8px; border-radius: 4px; font: 12.5px "DM Mono", monospace; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dd-list li.sel { font-weight: 600; }
 .dd-list li.hi { background: #2a2622; color: #f3ead9; }
+/* ux-006 #1 — open UPWARD when there isn't room below (set by Dropdown.tsx), so a long
+   list near the window bottom stays fully on screen instead of being clipped/covered. */
+.dd-list.up { top: auto; bottom: 33px; }
 
 /* ---- playlist selection + drag-to-reorder ---- */
 .list [data-sel=true] button.row { background: rgba(42,38,34,.14); }

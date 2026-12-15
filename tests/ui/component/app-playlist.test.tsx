@@ -412,31 +412,21 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     expect(offenders, `Vietnamese chars in UI: ${JSON.stringify(offenders)}`).toEqual([]);
   });
 
-  // Bug: "Text should scale with the zoom level." Ctrl +/-/0 zoom the whole UI and
-  // the factor is persisted (and re-applied via the root `zoom` / `--zoom`).
-  it("Ctrl +/-/0 change and persist the UI zoom (fix #4)", async () => {
+  // ux-006 review-1 (Hoai 2026-12-15 22:01): the window is a FIXED size — zoom is DISABLED.
+  // Ctrl +/-/0 and Ctrl+wheel must NOT change the composition scale (and nothing is persisted).
+  it("zoom is disabled: Ctrl +/-/0 and Ctrl+wheel do not change the scale (fixed size)", async () => {
     await renderApp();
-    const z = () => parseFloat(localStorage.getItem("tt.zoom") ?? "1");
-    const varZoom = () => parseFloat(document.documentElement.style.getPropertyValue("--zoom") || "1");
-    expect(z()).toBeCloseTo(1, 5);
+    const scale = () => document.documentElement.style.getPropertyValue("--ui-scale");
+    const before = scale();
     act(() => { fireEvent.keyDown(document.body, { key: "=", ctrlKey: true }); });
-    await waitFor(() => expect(z()).toBeCloseTo(1.1, 5));
-    expect(varZoom()).toBeCloseTo(1.1, 5);
     act(() => { fireEvent.keyDown(document.body, { key: "-", ctrlKey: true }); });
-    await waitFor(() => expect(z()).toBeCloseTo(1.0, 5));
-    act(() => { fireEvent.keyDown(document.body, { key: "=", ctrlKey: true }); });
-    act(() => { fireEvent.keyDown(document.body, { key: "0", ctrlKey: true }); }); // reset
-    await waitFor(() => expect(z()).toBeCloseTo(1.0, 5));
-  });
-
-  it("Ctrl+wheel zooms and clamps within limits (fix #4)", async () => {
-    await renderApp();
-    const z = () => parseFloat(localStorage.getItem("tt.zoom") ?? "1");
-    // zoom out past the 0.6 floor: many steps, then assert it clamped.
-    for (let i = 0; i < 12; i++) act(() => { fireEvent.wheel(document.body, { deltaY: 100, ctrlKey: true }); });
-    await waitFor(() => expect(z()).toBeCloseTo(0.6, 5));
-    for (let i = 0; i < 30; i++) act(() => { fireEvent.wheel(document.body, { deltaY: -100, ctrlKey: true }); });
-    await waitFor(() => expect(z()).toBeCloseTo(2.0, 5));
+    act(() => { fireEvent.keyDown(document.body, { key: "0", ctrlKey: true }); });
+    for (let i = 0; i < 6; i++) act(() => { fireEvent.wheel(document.body, { deltaY: -100, ctrlKey: true }); });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(scale(), "the fit scale must not change on a zoom gesture").toBe(before);
+    // No zoom factor is persisted any more.
+    expect(localStorage.getItem("tt.zoom")).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--zoom")).toBe("");
   });
 
   // fix-ux-003 B4/B5/B6: "Add folder…" adds the AUDIO FILES inside the folder (natural

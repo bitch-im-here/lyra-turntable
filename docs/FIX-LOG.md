@@ -20,6 +20,152 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - ux-006 #1c: Pause/resume took 2-3 s to take effect
+- **Symptom (Hoai, real app, 20:24):** pressing Pause kept audio playing for ~2-3 s before it
+  stopped; Resume had the same ~2-3 s delay before sound returned. Speakers (Senary Audio), WASAPI
+  shared, EQ + RG on.
+- **Root cause (how found):** reading `crates/lyra-engine/src/worker.rs` — `WorkerCmd::Pause` only set
+  `self.playing = false`, which stops the worker *refilling* the ring. But the decode-side ring is
+  sized to ~2 s (`two_sec = bytes_per_frame × device_rate × 2` in `wasapi_backend::setup_stream`) and the
+  render/feeder thread keeps draining it to the device after pause. So up to ~2 s of already-decoded
+  audio plays on. Pause never told the OUTPUT to stop — it just stopped the producer. Compared with
+  foobar2000: its WASAPI output calls `IAudioClient::Stop()` on pause (near-instant, short fade) and
+  `Start()` on resume; `Stop` freezes the stream clock + buffers so resume is seamless and the position
+  is exact.
+- **Fix:** make Pause actually stop the WASAPI client, better than the drain-the-ring behaviour.
+  * `SharedStats.paused` (atomic) + `OutputHandle::set_paused` + `AudioSink::set_paused` (no-op for the
+    offline/mock sinks); the worker calls it on `WorkerCmd::Pause`/`Resume` immediately (low latency) and
+    re-asserts it each tick (`update_active`) so a device re-opened while paused comes up frozen. A new
+    `Worker.paused` flag keeps "paused" distinct from "stopped" (stopped still clocks silence, ADR-017).
+  * In the render loop (`wasapi_backend::run_loop`): on the transition to paused, fade the last ~12 ms to
+    zero (click-free, `render_ramp` + `apply_fade`/`scale_sample`, per container format S16/S24/S32/F32),
+    call `stop_stream()`, then idle (short poll, still servicing flushes for a seek-while-paused) until
+    resumed; on resume `start_stream()` + fade back in. `Stop` freezes `frames_played`, so the shown
+    position is preserved exactly and resume continues from where the listener heard pause.
+  * The fade touches samples ONLY on the pause/resume transition — steady-state playback is untouched, so
+    bit-perfect (no DSP) is unchanged. Files: `crates/lyra-output/src/{stats,handle,wasapi_backend}.rs`,
+    `crates/lyra-engine/src/{sink,worker}.rs`.
+- **Alternatives considered:** (1) flush the ring + rewind the decode position on pause (the task's "or")
+  — rejected: `Stop()` already freezes the buffers, so no flush/rewind/re-decode is needed and the
+  position is exact for free. (2) make the ring tiny so the drain is short — rejected: a small ring
+  causes underruns under CPU load (the whole point of the ~2 s cushion). (3) stop on `Pause` AND `Stop`
+  — rejected: a stopped exclusive stream must keep clocking silence (ADR-017 underrun model), so only an
+  explicit Pause freezes the client.
+- **Strengths:** instant pause/resume with the exact position kept and a seamless (no re-prime) resume;
+  mirrors foobar2000; bit-perfect path untouched.
+- **Weaknesses / trade-offs:** detection latency is bounded by one render wake (one device period, ~10 ms
+  shared) + the Stop call — well under the 100 ms target but not literally zero; the ~12 ms fade means
+  the position advances ~one block past the click instant (within the "one block" tolerance); the fade
+  code is per-format and new on the RT path (covered by unit tests). The real end-to-end pause→silence /
+  resume→sound timing on a VB-CABLE loopback needs a desktop+audio session to measure (NOT run here).
+- **Lessons:** "stop feeding" is not "stop playing" when a deep buffer sits between the producer and the
+  device — pause must reach the device (Stop the client), not just the producer.
+- **Evidence:** `lyra-engine` `pause_resume_signals_sink_and_keeps_position` (Pause→set_paused(true),
+  Resume→false, position not rewound); `lyra-output` `fade_tests::*` (6, per-format gain ramp, monotonic
+  fade to/from zero, saturation); full `lyra-engine` (57) + `lyra-output` (59+6) suites green. **Not
+  verified here:** the real-exe loopback timing (needs audio hardware). R50.
+
+## 2026-12-15 - ux-006 #1b: Signal path lied about the output stage in shared mode
+- **Symptom (Hoai, 20:17, FLAC 24/48, EQ on, RG −6 dB, Speakers (Senary Audio), WASAPI shared):** the
+  Signal-path **Output** row read **"bit-perfect"** ("24/48 · WASAPI shared"), and the "What changed"
+  table said Output **"exclusive · no dither"** — both false. In WASAPI shared mode the Windows mixer owns
+  the samples (float mix, maybe a resample to the device mix format, system volume), so the output stage
+  cannot be bit-perfect.
+- **Root cause:** two hard-coded claims. (1) `src-tauri/src/signalpath.rs::build` decided the Output
+  stage's colour from `!bit_perfect && !dsp_processed` — so with any DSP on (EQ here) it marked Output
+  "bit-perfect" regardless of the real open mode. (2) `src/dsp/SignalPath.tsx:94` hard-coded the table's
+  Output value to the string "exclusive · no dither" whenever the stage wasn't "processed". The share
+  mode was never consulted. Compared with foobar2000's wording: it distinguishes "WASAPI (exclusive)" =
+  bit-perfect vs "WASAPI (shared)" = via the mixer.
+- **Fix:** make the share mode the authority. Engine records `output_shared` (from `OutputMode`) and
+  passes it to `BuildCtx`; `build` now marks the Output stage **processed** whenever shared (detail
+  "WASAPI shared · Windows mixer"), keeps the exclusive DSD→PCM / re-quantize logic for exclusive, and
+  says "WASAPI exclusive · no dither" only when truly bit-perfect. The whole-path verdict is forced
+  non-bit-perfect in shared mode (`whole_bit_perfect = bit_perfect && !output_shared`). The frontend
+  Output chip + table now derive from the real backend detail (shared → "shared", DSD → "DSD→PCM",
+  else re-quantized / bit-perfect) — never a hard-coded string. The deck badge already keyed off the
+  engine's honest `bit_perfect` flag (false in shared), so it was already truthful. Files:
+  `src-tauri/src/{engine,signalpath}.rs`, `src/dsp/SignalPath.tsx`.
+- **Alternatives considered:** trust the engine's `bit_perfect` flag alone — it IS false in shared on the
+  real backend, but the signal path's own Output-stage logic still mislabelled the stage when DSP was on,
+  and the frontend still hard-coded "exclusive"; so the fix had to be in the stage logic + the frontend,
+  with the share mode as the explicit input.
+- **Strengths:** honesty is the product — the output stage reflects the real open mode; one authority
+  (`output_shared`) drives both the stage colour and the verdict; the frontend shows the backend's real
+  detail instead of a guess.
+- **Weaknesses / trade-offs:** `output_shared` is captured at engine start; a future live exclusive↔shared
+  switch would need to update it (today a mode change re-opens the engine, which re-captures it).
+- **Lessons:** never hard-code a quality claim ("exclusive · no dither") — derive every honesty label
+  from the real device/open state.
+- **Evidence:** `src-tauri signalpath::tests` (`shared_output_is_never_bit_perfect_even_with_dsp`,
+  `shared_output_with_no_dsp_still_processed`, `exclusive_bit_perfect_output_says_no_dither` — 7 total);
+  `dsp-panels.test.tsx` "shared-mode Output is never shown as bit-perfect / exclusive". **Not verified
+  here:** the real-exe shared-mode assertion (needs the built app). R49.
+
+## 2026-12-15 - ux-006 #2 → review-1: window sizing (wide-window built, then FIXED size chosen)
+- **Symptom (Hoai, ~1600×1040):** a window wider than the fixed ~1.2:1 composition letterboxed, with big
+  empty cream bands left and right.
+- **First approach (ROADMAP 20:12) — wide-window, BUILT then DROPPED:** the deck column scaled with HEIGHT
+  (fixed width) and an ELASTIC right panel column absorbed the extra width up to 1.6× (685 logical), with
+  even margins only past that. It worked (at 1600×1040 the side margin fell from ~195 px to ~47 px) and
+  passed its gates, but the responsive scaling machinery (fit scale + user zoom + elastic panel) was
+  complex and slow to get right across the whole size/zoom matrix.
+- **Final decision (Hoai 2026-12-15 22:01, ROADMAP) — FIXED window size:** scaling took too long, so the
+  wide-window rule AND zoom option A are both dropped. The window is ONE fixed size (1180×760 logical),
+  **not resizable, not maximizable, no Ctrl/wheel zoom, no browser zoom, no maximize button, double-click
+  title bar does not maximize** (`tauri.conf.json` `resizable:false`/`maximizable:false`; the app swallows
+  the zoom gestures). The only variation is a one-time uniform shrink at startup if the monitor work area
+  is smaller than the window (`currentMonitor()` → `setSize`). The composition renders at a single fit
+  scale. **Dead code removed, not left unused:** the zoom state/keys/wheel, the elastic `panelDesignW`,
+  the resize grips + `startResizeDragging`, the maximize button + `toggleMaximize`, and the window geometry
+  persistence (`winGeom`/`saveGeom`/`onResized`) are gone. CSS panel column back to a fixed 428 px.
+- **Alternatives considered:** keep the wide-window elastic panel — rejected by Hoai (too much scaling
+  machinery). Allow programmatic resize to be blocked too — not done: the app itself sizes the window once
+  at startup via the IPC (that is how the small-screen shrink works), so only USER resize/maximize/zoom is
+  blocked; `isResizable()`/`isMaximizable()` are false.
+- **Strengths:** far simpler — one size, one scale, no reflow; nothing to get wrong across sizes/zooms;
+  the whole class of resize/zoom layout bugs cannot occur.
+- **Weaknesses / trade-offs:** the window cannot be enlarged for bigger text (by design); a very small
+  screen gets a uniformly-shrunk (smaller) composition. The visual-regression baselines change (fixed
+  size) and need review.
+- **Lessons:** a fixed composition at a fixed window size removes an entire category of responsive bugs;
+  when scaling cost outweighs the benefit, a fixed size is the simpler, more reliable product choice.
+- **Evidence:** the mandatory layout gate now runs at the FIXED size + the small-work-area fallback
+  (`proportional.spec`, `responsive.spec`, `proportional-real.spec`), per screen × M1/M2/M3 × drawer, with
+  `overlaysOnTop`; new real-exe tests assert the window is not user-resizable/maximizable, zoom is a no-op,
+  double-click does not maximize, and the small-work-area composition fits. `wide-window.spec` deleted. R48.
+
+## 2026-12-15 - ux-006 #1: File menu opened but could not be seen
+- **Symptom (Hoai, High):** clicking **File** showed only a thin line under the button — the dropdown
+  rendered but sat behind/clipped by the title bar.
+- **Root cause:** `src/styles.css` `.titlebar { overflow: hidden; }` (added to clip the M1 feature menu to
+  the bar) also clipped the File dropdown, which is 250 px tall and extends BELOW the 44 px bar; only the
+  top sliver inside the bar showed. ux-005 also made the title bar window-level while the stage uses CSS
+  `zoom` (its own stacking/overflow context), so an in-bar absolute dropdown had no clean way to paint
+  over everything.
+- **Fix:** render the File menu (and any future menu/tooltip/toast that must escape a clipping/scaled
+  ancestor) in a window-level PORTAL. New `src/Popover.tsx`: `createPortal` to `document.body`,
+  `position: fixed`, positioned from the anchor's on-screen rect, with flip/shift to stay fully on screen
+  and a very high z-index. The File menu uses it with full keyboard nav (Enter/Space/↓ open, ↑/↓/Home/End
+  move, Esc/Tab close back to the button). The in-stage dropdowns (playlist / device / preset) scale with
+  the stage, so instead of portaling (which would break their scale) `Dropdown.tsx` gained flip-UP + a
+  height cap so a long list near the window bottom (the EQ preset list) stays on screen instead of being
+  clipped/covered. Files: `src/Popover.tsx` (new), `src/App.tsx`, `src/Dropdown.tsx`, `src/styles.css`.
+- **Alternatives considered:** just drop `overflow:hidden` on `.titlebar` — fixes the clip but not the
+  flip/shift/keyboard/stacking robustness Hoai asked for; portaling is the root-cause fix. Portal the
+  in-stage dropdowns too — rejected: a body portal renders at 1× while the stage is scaled, so the list
+  would mismatch the button size; flip-up keeps them in the scaled stage.
+- **Strengths:** menus/popovers now render above all content at every size/zoom/menu-style with any panel
+  open, stay on screen, and work by keyboard; one reusable primitive.
+- **Weaknesses / trade-offs:** two mechanisms (portal for window-level chrome, flip-up for in-stage
+  dropdowns) — intentional, because of the scaled stage. A new `overlaysOnTop` invariant guards both.
+- **Lessons:** a scaled stage + a clipping title bar create several stacking/overflow traps; window-level
+  overlays belong in a portal, and in-stage ones must flip/clamp within the stage.
+- **Evidence:** `tests/ui/e2e/overlays.spec.ts` (File menu on top + fully visible across every size × zoom
+  × M1/M2/M3; flips at short/min; playlist/device/EQ-preset dropdowns on top); `overlaysOnTop` wired into
+  the T2 random-walk `invariants` (seed 1 green) and the gate. **Not verified here:** the real-exe overlay
+  layer. R47.
+
 ## 2026-12-15 - dsp-ui-001 review-5 (HEARING SAFETY): ReplayGain could boost a silent file by +38 dB
 - **Symptom (controller review-5, from `dsp-replaygain.png`):** a near-silent fixture (`rg-fixture.flac`)
   was measured at **+37.8 dB** gain with PEAK ≈ 0.00 and shown as "digital gain". Prevent-clipping

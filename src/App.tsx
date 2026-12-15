@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getCurrentWindow, LogicalSize, LogicalPosition } from "@tauri-apps/api/window";
+import { getCurrentWindow, LogicalSize, currentMonitor } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -7,6 +7,7 @@ import { open as pick, save as pickSave } from "@tauri-apps/plugin-dialog";
 import { DeckColumn } from "./DeckColumn";
 import { Equalizer } from "./Equalizer";
 import { Dropdown } from "./Dropdown";
+import { Popover } from "./Popover";
 import { FeatureMenu } from "./menu/FeatureMenu";
 import { FEATURES, featureForKey, type PanelId } from "./menu/features";
 import { ComingSoon } from "./menu/ComingSoon";
@@ -46,14 +47,16 @@ const fmt = (s: number) => {
 const inTauri = "__TAURI_INTERNALS__" in window;
 const win = inTauri ? getCurrentWindow() : null;
 
-// Fixed design canvas (logical px) for the proportional-scaling layout (ux-005 #1/#2).
-// The stage is laid out ONCE at these sizes and scaled uniformly to fit the window. The
-// canvas size depends only on the composition, so relative geometry is invariant.
+// Fixed design canvas (logical px). ux-006 review-1 (Hoai 2026-12-15 22:01): the window is
+// ONE FIXED SIZE (not resizable / maximizable / zoomable). The composition is laid out once
+// at these design sizes and shown at a single fixed scale that fits the window; there is NO
+// responsive reflow, NO user zoom, and NO wide-window elastic panel. The ONLY variation is a
+// one-time uniform shrink at startup if the monitor work area is smaller than the window.
 const LAYOUT = {
   titlebar: 44,
   pad: 16,          // stage inner padding around the content
   gap: 24,          // deck ↔ right-column gap (holds the drawer handle)
-  deckW: 560,       // deck column — dominant (deck + VU) per the design (#2)
+  deckW: 560,       // deck column — dominant (deck + VU) per the design
   panelW: 428,      // playlist card / feature panel / EQ panel width (same for every view)
   // ONE content height for every view (main, feature panels, EQ). Tall enough for the EQ
   // (kicker+title+toggle+tabs+chart+10 faders+preamp+preset+status). Keeping it constant
@@ -63,17 +66,12 @@ const LAYOUT = {
   contentH: 828,
   railW: 56,        // M3 side-rail band
   dockH: 58,        // M2 bottom-dock band
-  // Minimum window size. Below this the OS stops shrinking; at the minimum the whole app
-  // renders at ~0.77× (smallest body text ~10–11px), which stays legible. Must match
-  // tauri.conf.json minWidth/minHeight.
-  minW: 800,
-  minH: 680,
 } as const;
 
-// The stage's logical W×H for the current composition. It depends ONLY on the menu style
-// and whether the right column (playlist card / feature panel / EQ panel) is present — NOT
-// on which panel it is — so every screen scales identically. The window title bar is NOT
-// part of the stage (review-1 #4): it is window-level, so the stage height excludes it.
+// The stage's logical W×H for the current composition. It depends ONLY on the menu style and
+// whether the right column (playlist card / feature panel / EQ panel) is present — NOT on
+// which panel it is — so every screen is the SAME size. The window title bar is window-level,
+// so the stage height excludes it.
 function stageSize(opts: { menu: string; right: boolean }): { w: number; h: number } {
   let w = LAYOUT.pad * 2 + LAYOUT.deckW + (opts.right ? LAYOUT.gap + LAYOUT.panelW : LAYOUT.gap);
   let h = LAYOUT.contentH + LAYOUT.pad * 2;
@@ -134,6 +132,28 @@ export default function App() {
   backendRef.current = backend;
   const [pinned, setPinned] = useState(false);
   const [menu, setMenu] = useState(false);
+  // File menu (ux-006 #1): the dropdown is rendered in a window-level portal (Popover)
+  // so no scaled-stage / title-bar `overflow:hidden` can clip it. Keyboard nav moves
+  // focus between items; Esc closes back to the File button.
+  const fileBtnRef = useRef<HTMLButtonElement>(null);
+  const fileMenuRef = useRef<HTMLUListElement>(null);
+  const moveFileFocus = (dir: 1 | -1 | "first" | "last") => {
+    const list = Array.from(fileMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') ?? []);
+    if (!list.length) return;
+    const cur = list.indexOf(document.activeElement as HTMLButtonElement);
+    let next: number;
+    if (dir === "first") next = 0;
+    else if (dir === "last") next = list.length - 1;
+    else if (cur < 0) next = dir === 1 ? 0 : list.length - 1;
+    else next = (cur + dir + list.length) % list.length;
+    list[next]?.focus();
+  };
+  // Focus the first item when the menu opens (keyboard users land inside it).
+  useEffect(() => {
+    if (!menu) return;
+    const t = setTimeout(() => fileMenuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]')?.focus(), 0);
+    return () => clearTimeout(t);
+  }, [menu]);
   const [ask, setAsk] = useState<Ask>(null);
   const [dropping, setDropping] = useState(false);
   const [toast, setToast] = useState("");
@@ -207,48 +227,32 @@ export default function App() {
     saveAppearance(patch);
   }, []);
 
-  // --- Proportional scaling (ux-005 #1/#2) --------------------------------------
-  // The WHOLE app is a FIXED design composition (the ".stage") scaled UNIFORMLY to fit
-  // the window — scale = min(w/W, h/H) — and centred, with the extra space as an even
-  // margin in the app's own opaque background. Nothing inside the stage reflows: every
-  // element keeps its size and its position relative to every other element at every
-  // window size and zoom (Hoai's rule). No single-column / short / menu-compact reflow
-  // remains — the documented trade-off is that a narrow window shows a smaller WHOLE
-  // layout, not a reflowed one. The canvas size depends ONLY on the composition (menu
-  // style, drawer open/collapsed, feature panel / EQ view), never on the window, so the
-  // relative geometry is invariant by construction. Ctrl +/- / 0 and Ctrl+wheel multiply
-  // the fit scale (persisted), so the user can still make the whole thing bigger/smaller.
-  const ZOOM_KEY = "tt.zoom";
-  const ZMIN = 0.6, ZMAX = 2.0, ZSTEP = 0.1;
-  const clampZoom = (z: number) => Math.max(ZMIN, Math.min(ZMAX, Math.round(z * 100) / 100));
-  const [zoom, setZoom] = useState<number>(() => clampZoom(parseFloat(store.get(ZOOM_KEY, "1")) || 1));
-  const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? LAYOUT.minH : window.innerHeight));
-  const [winW, setWinW] = useState<number>(() => (typeof window === "undefined" ? LAYOUT.minW : window.innerWidth));
+  // --- Fixed-size layout (ux-006 review-1, Hoai 2026-12-15 22:01) -----------------
+  // The whole app is ONE fixed design composition (the ".stage") shown at a SINGLE fixed
+  // scale that fits the window — scale = min(w/W, (h-titlebar)/H) — and centred. There is
+  // NO user zoom and NO responsive reflow. The window is a fixed size (tauri.conf
+  // resizable:false / maximizable:false), so winW/winH only ever change for the one-time
+  // startup shrink when the monitor work area is smaller than the window (handled below).
+  const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? 760 : window.innerHeight));
+  const [winW, setWinW] = useState<number>(() => (typeof window === "undefined" ? 1180 : window.innerWidth));
   useEffect(() => {
     const onResize = () => { setWinH(window.innerHeight); setWinW(window.innerWidth); };
     onResize();
     addEventListener("resize", onResize);
     return () => removeEventListener("resize", onResize);
   }, []);
-  const zoomBy = useCallback((d: number) => setZoom((z) => clampZoom(z + d)), []);
-  const zoomReset = useCallback(() => setZoom(1), []);
+  // Disable ALL zoom (Hoai: no Ctrl +/- / 0, no Ctrl+wheel, no browser zoom). Swallow the
+  // gestures so the WebView never scales the page.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-      // Ctrl and Ctrl+Shift both work for +/-, like every browser and editor.
-      if (e.key === "+" || e.key === "=" || (e.code === "NumpadAdd")) { e.preventDefault(); zoomBy(ZSTEP); }
-      else if (e.key === "-" || e.key === "_" || (e.code === "NumpadSubtract")) { e.preventDefault(); zoomBy(-ZSTEP); }
-      else if (e.key === "0" || e.code === "Numpad0") { e.preventDefault(); zoomReset(); }
+      if (["+", "=", "-", "_", "0"].includes(e.key) || ["NumpadAdd", "NumpadSubtract", "Numpad0"].includes(e.code)) e.preventDefault();
     };
-    const onWheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      e.preventDefault(); // stop the WebView's own page zoom fighting ours
-      zoomBy(e.deltaY < 0 ? ZSTEP : -ZSTEP);
-    };
+    const onWheel = (e: WheelEvent) => { if (e.ctrlKey || e.metaKey) e.preventDefault(); };
     addEventListener("keydown", onKey);
     addEventListener("wheel", onWheel, { passive: false });
     return () => { removeEventListener("keydown", onKey); removeEventListener("wheel", onWheel); };
-  }, [zoomBy, zoomReset]);
+  }, []);
 
   // Confirm the persisted backend choice from the Rust settings file (the initial
   // render used the localStorage mirror). A restart thus honours the saved choice.
@@ -342,105 +346,47 @@ export default function App() {
     }
   }, [backend]);
 
-  // Sidebar: the card slides out of a drawer tab on the turntable's right edge. Closed, the window shrinks
-  // by the card's width so no transparent strip covers the desktop. The window is now user-resizable
-  // (bug: "I can't make the window bigger/smaller"), so the sidebar resize is a *delta* from the current
-  // width rather than a jump to a fixed width — it works at any size the user has chosen.
+  // The playlist card slides out of a drawer tab on the deck's right edge; collapsing it
+  // narrows the fixed STAGE (deck + handle only) and the whole thing re-scales to fit.
   const [showList, setShowList] = useState(() => store.get("tt.showList", "1") === "1");
-  const [maximized, setMaximized] = useState(false);
-  // Default window size (logical). The layout is proportional (ux-005 #1), so the window
-  // size only sets the scale — the composition never reflows. The default fills the design
-  // canvas comfortably at ~1×.
+  // The window is a FIXED size (Hoai 2026-12-15 22:01): 1180×760 logical, not resizable or
+  // maximizable (tauri.conf.json). Shrunk uniformly ONCE at startup if the monitor work
+  // area is smaller, so the whole composition still fits a small screen.
   const DEFW = 1180, DEFH = 760;
-  // Minimum window size. Below this the OS stops shrinking; at the minimum the whole app
-  // renders at ~0.74× and stays legible. Must match tauri.conf.json minWidth/minHeight.
-  const MINW = LAYOUT.minW, MINH = LAYOUT.minH;
   useEffect(() => {
     store.set("tt.showList", showList ? "1" : "0");
   }, [showList]);
 
-  // Logical size/position of the window (DPI-independent), for persistence.
-  const winGeom = useCallback(async () => {
-    if (!win || typeof win.scaleFactor !== "function") return null;
-    try {
-      const sf = await win.scaleFactor();
-      const sz = await win.innerSize();
-      const pos = await win.outerPosition();
-      return { w: Math.round(sz.width / sf), h: Math.round(sz.height / sf), x: Math.round(pos.x / sf), y: Math.round(pos.y / sf) };
-    } catch {
-      return null;
-    }
-  }, []);
-
-  // Restore the last window geometry on start (remember size + position + maximized).
-  // Falls back to the old deck-only width when there is nothing saved and the card is hidden.
+  // Size the window once on start: the default, or a uniform shrink to fit a small work
+  // area (keeps the 1180:760 aspect so the composition just scales down, no new letterbox).
   useEffect(() => {
     if (!win) return;
     void (async () => {
-      let restored = false;
+      let w = DEFW, h = DEFH;
       try {
-        const raw = store.get("tt.win", "");
-        if (raw) {
-          const g = JSON.parse(raw);
-          if (g && g.w >= MINW && g.h >= MINH) {
-            await win.setSize(new LogicalSize(g.w, g.h));
-            if (typeof g.x === "number" && typeof g.y === "number") await win.setPosition(new LogicalPosition(g.x, g.y));
-            if (g.max) { await win.maximize(); setMaximized(true); }
-            restored = true;
-          }
+        const mon = await currentMonitor();
+        if (mon && typeof mon.scaleFactor === "number" && mon.size) {
+          const sf = mon.scaleFactor || 1;
+          const availW = mon.size.width / sf;
+          const availH = mon.size.height / sf;
+          const MARGIN = 48; // leave room for the taskbar + a little breathing space
+          const shrink = Math.min(1, (availW - MARGIN) / DEFW, (availH - MARGIN) / DEFH);
+          if (shrink < 1) { w = Math.round(DEFW * shrink); h = Math.round(DEFH * shrink); }
         }
-      } catch { /* ignore a corrupt saved geometry */ }
-      if (!restored) await win.setSize(new LogicalSize(DEFW, DEFH));
+      } catch { /* monitor unavailable: use the default size */ }
+      try { await win.setSize(new LogicalSize(w, h)); await win.center(); } catch { /* window gone */ }
     })();
   }, []);
 
-  // Persist geometry whenever the window is resized/moved (debounced). There is no
-  // dedicated move event, so onResized covers resize and corner-drag moves; a pure
-  // title-drag move is saved when the window-move gesture ends (below).
-  const saveGeom = useCallback(async () => {
-    if (!win) return;
-    try {
-      const max = await win.isMaximized();
-      setMaximized(max);
-      const g = await winGeom();
-      if (g) store.set("tt.win", JSON.stringify({ ...g, max }));
-    } catch { /* window gone */ }
-  }, [winGeom]);
-  useEffect(() => {
-    if (!win || typeof win.onResized !== "function") return;
-    let t: number | undefined;
-    let un: (() => void) | undefined;
-    void win.onResized(() => { window.clearTimeout(t); t = window.setTimeout(() => void saveGeom(), 400); }).then((u) => (un = u)).catch(() => {});
-    return () => { window.clearTimeout(t); un?.(); };
-  }, [saveGeom]);
-
-  const toggleMaximize = async () => {
-    if (!win || typeof win.toggleMaximize !== "function") return;
-    try { await win.toggleMaximize(); await saveGeom(); } catch { /* window gone */ }
-  };
-  // Frameless windows have no OS resize border, so we draw thin edge/corner grips
-  // that hand off to Windows' own resize loop (works at every display scale).
-  type Dir = "North" | "South" | "East" | "West" | "NorthEast" | "NorthWest" | "SouthEast" | "SouthWest";
-  const startResize = (dir: Dir) => (e: React.PointerEvent) => {
-    if (e.button !== 0 || !win) return;
-    e.preventDefault();
-    e.stopPropagation();
-    void win.startResizeDragging(dir);
-  };
-  const GRIPS: Dir[] = ["North", "South", "East", "West", "NorthEast", "NorthWest", "SouthEast", "SouthWest"];
-
-  // Collapse / expand the playlist card. With the proportional layout the window is NOT
-  // resized (ux-005 #1): collapsing narrows the fixed STAGE (deck + handle only) and the
-  // whole thing re-scales to fit, so the deck+handle group stays centred with even margins
-  // and the handle never strands in an empty band. Just flip the state.
+  // Collapse / expand the playlist card: just flip the state (the stage re-fits).
   const toggleSidebar = () => setShowList((v) => !v);
 
-  // Hold the left button and drag (past a few pixels) anywhere to move the whole window.
-  // A short press stays a normal click. Controls that drag on their own are left alone.
+  // Hold the left button and drag (past a few pixels) anywhere to MOVE the window (it is a
+  // frameless, fixed-size window — no resize grips). Controls that drag on their own are
+  // left alone.
   useEffect(() => {
     if (!win) return;
-    // Resize grips (.grip) and controls that drag on their own are left alone.
-    const OWN_DRAG = "input,select,textarea,[role=slider],.menu,.dialog,.dd,.list,.grip";
+    const OWN_DRAG = "input,select,textarea,[role=slider],.menu,.dialog,.dd,.list";
     let start: { x: number; y: number } | null = null;
     const down = (e: PointerEvent) => {
       if (e.button !== 0 || (e.target as Element).closest(OWN_DRAG)) return;
@@ -450,9 +396,7 @@ export default function App() {
       if (!start || !(e.buttons & 1)) return;
       if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 5) return;
       start = null;
-      void win.startDragging(); // Windows' own move loop: follows the cursor at any display scale
-      // The OS owns the move loop; capture the new position once it has settled.
-      window.setTimeout(() => void saveGeom(), 350);
+      void win.startDragging(); // Windows' own move loop (fixed size: move only)
     };
     const up = () => (start = null);
     const noMenu = (e: MouseEvent) => e.preventDefault();
@@ -466,7 +410,7 @@ export default function App() {
       removeEventListener("pointerup", up);
       removeEventListener("contextmenu", noMenu);
     };
-  }, [saveGeom]);
+  }, []);
 
   // Startup: make sure "Default Playlist" exists and is empty (unless the user filled it, or it is playing).
   // Everything that opens files waits for this, so files opened via "Open with" land in a clean Default.
@@ -747,49 +691,47 @@ export default function App() {
   const shellClass =
     "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
 
-  // Proportional-scaling stage (ux-005 #1/#2): the fixed canvas for the CURRENT
-  // composition, scaled uniformly to fit the window and centred (even margins). The
-  // right column is present for a feature panel, the EQ view, or the open playlist card;
-  // collapsing the drawer narrows the canvas so the deck+handle group is centred with no
-  // empty band. `--ui-scale` is exposed on the root for the layout invariants to divide by.
+  // Fixed-size stage (ux-006 review-1): the fixed canvas for the CURRENT composition, shown
+  // at ONE scale that fits the window and centred. The right column is present for a feature
+  // panel, the EQ view, or the open playlist card; collapsing the drawer narrows the canvas
+  // so the deck+handle group stays centred. `--ui-scale` is exposed on the root for the
+  // layout invariants to divide by. The window is a fixed size, so this scale is effectively
+  // constant (it only changes for the one-time startup small-work-area shrink).
   const rightPresent = eqOpen || inFeature || showList;
   const stage = stageSize({ menu: appearance.menu, right: rightPresent });
-  // The scaled stage fills the area BELOW the window-level title bar (review-1 #4), so the
-  // fit height is the window height minus the title bar.
-  const fitScale = Math.min(winW / stage.w, Math.max(1, winH - LAYOUT.titlebar) / stage.h);
-  // Zoom = Hoai's decision OPTION A (hoai-zoom-decision.md, 2026-12-15): zoom-in is CAPPED at
-  // fit — no crop, no scrollbars, no reflow. The app already fills the window at zoom 1 (one
-  // axis exactly), so the applied scale is the fit scale × zoom, capped at the fit scale:
-  // zoom-in enlarges a shrunk app back up to filling the window and then stops; zoom-out adds
-  // margin. To get larger text beyond fill, enlarge the window. (Option B — zoom-in enlarges
-  // content and the layout reflows/scrolls — is explicitly BACKLOG; do not implement.)
-  const applied = Math.max(0.2, Math.min(fitScale, Math.round(fitScale * zoom * 1000) / 1000));
-  // The M1 feature menu lives in the WINDOW-level title bar (not scaled, review-1 #4), so at a
-  // narrow window its labels drop to icons (keyed off the physical window width) to keep File +
+  // Single fit scale: fit the composition in the window below the title bar. No user zoom.
+  const applied = Math.max(0.2, Math.min(winW / stage.w, Math.max(1, winH - LAYOUT.titlebar) / stage.h));
+  // The M1 feature menu lives in the WINDOW-level title bar. At a small window (only the
+  // startup small-work-area shrink makes it narrow) its labels drop to icons to keep File +
   // menu + the window controls all inside the bar (R19). The 1–7 keys still reach every feature.
   const menuCompact = winW < 1120;
   useEffect(() => {
-    store.set(ZOOM_KEY, String(zoom));
-    // `--ui-scale` is the APPLIED scale (fit × user zoom, capped) the layout invariants
-    // divide by; `--zoom` exposes the USER zoom factor on its own (persisted, re-applied).
+    // `--ui-scale` is the fit scale the layout invariants divide by to recover logical px.
     document.documentElement.style.setProperty("--ui-scale", String(applied));
-    document.documentElement.style.setProperty("--zoom", String(zoom));
-  }, [zoom, applied]);
+  }, [applied]);
 
   return (
     <div className={"appframe menu-" + appearance.menu + (eqOpen ? " eq-open" : "") + (menuCompact ? " menu-compact" : "")}>
-      {inTauri && GRIPS.map((d) => (
-        <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
-      ))}
-      {/* R19 + review-1 #4: ONE window-level title bar — spans the FULL WINDOW width (the
-          drag region) with the window controls at the window's top-right CORNER. It is NOT
-          inside the scaled stage, so in the letterboxed state the controls stay at the
-          window corner and never shrink/move with the canvas. */}
+      {/* R19: ONE window-level title bar — spans the FULL WINDOW width (the drag region)
+          with the window controls at the top-right CORNER. The window is a fixed size, so
+          there are no resize grips and no maximize control. */}
       <header className="titlebar" data-tauri-drag-region onClick={() => setMenu(false)}>
         <div className="menuwrap" onClick={(e) => e.stopPropagation()}>
-          <button className={"filebtn " + (menu ? "on" : "")} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>File ▾</button>
-          {menu && (
-            <ul className="menu" role="menu">
+          <button ref={fileBtnRef} className={"filebtn " + (menu ? "on" : "")} aria-haspopup="menu" aria-expanded={menu}
+            onClick={() => setMenu(!menu)}
+            onKeyDown={(e) => {
+              if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !menu) { e.preventDefault(); setMenu(true); }
+              else if (e.key === "Escape" && menu) { e.preventDefault(); setMenu(false); }
+            }}>File ▾</button>
+          <Popover anchorRef={fileBtnRef} open={menu} onClose={() => setMenu(false)} placement="bottom-start" className="menu-pop">
+            <ul ref={fileMenuRef} className="menu" role="menu" aria-label="File"
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") { e.preventDefault(); moveFileFocus(1); }
+                else if (e.key === "ArrowUp") { e.preventDefault(); moveFileFocus(-1); }
+                else if (e.key === "Home") { e.preventDefault(); moveFileFocus("first"); }
+                else if (e.key === "End") { e.preventDefault(); moveFileFocus("last"); }
+                else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); setMenu(false); fileBtnRef.current?.focus(); }
+              }}>
               {items.map((it, i) =>
                 it ? (
                   <li key={i} role="none">
@@ -803,7 +745,7 @@ export default function App() {
                 ),
               )}
             </ul>
-          )}
+          </Popover>
         </div>
         {appearance.menu === "m1" && (
           <FeatureMenu style="m1" active={menuActive} on={featureOn} onSelect={selectPanel} />
@@ -814,7 +756,6 @@ export default function App() {
           <button className={"wb " + (pinned ? "on" : "")} title={pinned ? "Unpin" : "Always on top"} aria-label={pinned ? "Unpin" : "Always on top"} aria-pressed={pinned}
             onClick={async () => { await win?.setAlwaysOnTop(!pinned); setPinned(!pinned); }}>⊤</button>
           <button className="wb" title="Minimize" aria-label="Minimize" onClick={() => win?.minimize()}>–</button>
-          <button className="wb" title={maximized ? "Restore" : "Maximize"} aria-label={maximized ? "Restore" : "Maximize"} aria-pressed={maximized} onClick={toggleMaximize}>{maximized ? "❐" : "▢"}</button>
           <button className="wb close" title="Close window" aria-label="Close window" onClick={() => win?.close()}>×</button>
         </div>
       </header>

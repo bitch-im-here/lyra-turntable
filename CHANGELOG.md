@@ -13,8 +13,11 @@ This project follows [Semantic Versioning](https://semver.org/).
   menu style (M1/M2/M3) and the drawer open or collapsed. The old single-column / short-window /
   compact-menu reflow is gone (a narrow window now shows a smaller WHOLE layout). The **turntable
   + VU meters dominate the left column** (~0.80 of the stack) as in the design; the Now-playing
-  card is secondary. Minimum window **800×680** (the app renders at ~0.77× there); user zoom can
-  shrink the app but never enlarges it past filling the window (which would crop).
+  card is secondary. The **window title bar spans the full window width** with the minimize /
+  maximize / close controls at the window's own top-right corner (it is window chrome, not part of
+  the scaled canvas). Minimum window **800×680** (the app renders at ~0.77× there). **Zoom**: Ctrl
+  +/−/0 enlarge or shrink the whole app but only up to the point it still FILLS the window — never a
+  crop, scrollbar or reflow (Hoai's decision, option A).
 - **Quality verdict tags on the playlist (ux-005 #3).** Each playlist row whose file has a cached
   quality verdict shows a small colour-coded pill (same palette as the Library legend) before the
   duration, with the reason as its tooltip; no pill for a not-yet-analysed file. Rows never wrap

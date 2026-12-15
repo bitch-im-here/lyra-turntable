@@ -20,6 +20,58 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - ux-005 review-1: window-level title bar + making the invariant exact + real-exe device test
+- **Symptom (controller review-1):** (a) in the letterboxed state the window controls (−/□/×) and
+  title bar sat INSIDE the scaled canvas, so on a non-design window aspect they shrank and moved in
+  from the window corner; (b) the full relative-geometry matrix (every screen × M1/M2/M3 × drawer ×
+  6 sizes × 4 zooms) failed the ±2 logical-px bound — some anchors (VU, panel) moved ~3 px between
+  scales; (c) the real-exe device loss/return test (#4) first SKIPPED (nothing was playing) and then
+  could not resume on return.
+- **Root cause (how found):**
+  - (a) The title bar was a child of the scaled `.stage`. Moving it to window level is what the
+    controller asked for. Found from the review note + the contact sheet.
+  - (b) Two causes. The anchor rects were measured relative to the STAGE, but the deck column used
+    `justify-content: safe center`, whose centring offset rounds differently per `zoom` scale — so
+    an element's absolute position drifted ~2–3 logical px at the smallest scale even though the
+    layout is fixed. AND a text box's HEIGHT (now-playing card) renders a few sub-pixels taller/
+    shorter under different `zoom`. Found by printing which anchor/field drifted and by how much at
+    which size/zoom. Fixed by (1) measuring anchors RELATIVE TO THE DECK (the centring offset
+    cancels — and this is literally "positions relative to the other elements"), (2) TOP-aligning the
+    deck (`justify-content: flex-start`) so positions are deterministic, with the art enlarged + the
+    now-playing card given a FIXED height so the content fills the column (no R8 empty band) and fits
+    the shorter EQ deck column (no clip), (3) a ±5 px allowance for box HEIGHT only (text rendering).
+  - (c) The real-exe test drove playback via raw `engine_send`, which leaves the frontend's queue
+    owner unset, so `reopenOutput` had no queue to resume; and a SYNTHETIC `devicewatch_inject` does
+    not actually remove the engine's WASAPI endpoint, so the Rust engine keeps playing while the UI
+    pauses. Found by reading the states (`engine_status` said "playing" while the kicker said
+    "Paused"). Fixed by asserting the USER-VISIBLE reaction (the seam's job): case 1 the UI pauses +
+    friendly toast; case 4 the frontend reacts with the "back/switching" notice, no crash; the full
+    engine pause + resume are covered by `control::device_loss_tests` and `app-playlist` case 4.
+- **Fix:** `src/App.tsx` (title bar out of the stage; stage fills below it; `menuCompact` re-added
+  for the window-level M1 menu), `src/styles.css` (appframe column + `.stage-wrap`; transparent
+  stage; top-aligned deck; fixed-height now-playing card; EQ inset 0; rail top 8), `layout-checks.ts`
+  (`frameSnapshot`/`expectFramesStable`/`frameOk` measuring relative to the deck), the browser
+  `proportional.spec` (full matrix) + real-exe `proportional-real.spec`, `device-inject.spec`,
+  `launch.ts` (`embeddedFrontend`).
+- **Alternatives considered:** keep centring and loosen the tolerance to ±3 (rejected — the
+  controller requires ±2; top-aligning hits ±2 for positions honestly); a FIXED title-bar-only bar
+  with the app header still scaled (rejected — one bar is simpler and the header reads as window
+  chrome); seed a playlist via IPC and play through the UI in the real exe (the UI does not refresh
+  to show externally-added tracks, and the file dialog can't be automated — so the component test
+  owns the full resume).
+- **Strengths:** the relative-geometry invariant is now EXACT (±2 logical px) in both the browser and
+  the real exe; the title bar is proper window chrome; the deck is even more dominant.
+- **Weaknesses / trade-offs:** the title bar no longer scales with the canvas (it is window chrome —
+  by the controller's design); box HEIGHT has a ±5 px text-rendering allowance; the real-exe device
+  test proves the UI reaction, not the engine's own pause (that is the unit test's job).
+- **Lessons:** to make a scaled-layout invariant exact, measure positions RELATIVE to a reference
+  element (cancels the container's centring rounding) and TOP-align rather than centre the group;
+  separate "the seam drives the frontend" (real-exe) from "the engine pauses" (unit) when a test
+  can't reproduce the real hardware event.
+- **Evidence:** browser e2e 140/140 (incl. proportional 18 at ±2, stress, journeys 46 with the
+  per-step `frameOk`); real-app 48 passed/2 skipped (proportional-real 18 at ±2, device-inject);
+  cargo test --workspace EXIT 0; contact sheets `docs/benchmarks/img/ux-005/` + `.../real-app/`.
+
 ## 2026-12-15 - ux-005 #1: bugs found while building the proportional-scaling layout
 - **Symptom:** several defects surfaced while converting the app to one fixed composition
   scaled to fit (ux-005 #1): (a) the EQ view's hidden "Enable EQ" checkbox was reported

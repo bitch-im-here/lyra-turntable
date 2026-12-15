@@ -688,13 +688,12 @@ export default function App() {
   // The scaled stage fills the area BELOW the window-level title bar (review-1 #4), so the
   // fit height is the window height minus the title bar.
   const fitScale = Math.min(winW / stage.w, Math.max(1, winH - LAYOUT.titlebar) / stage.h);
-  // Zoom (review-1 #3): user zoom enlarges or shrinks the whole app, but only UP TO the point
-  // where the fixed composition still fits the window — past that it would crop, which ux-005
-  // #1 forbids (no element may be clipped). The app already fills the window at zoom 1 (one
-  // axis exactly), so the applied scale is the fit scale × zoom, CAPPED at the fit scale:
+  // Zoom = Hoai's decision OPTION A (hoai-zoom-decision.md, 2026-12-15): zoom-in is CAPPED at
+  // fit — no crop, no scrollbars, no reflow. The app already fills the window at zoom 1 (one
+  // axis exactly), so the applied scale is the fit scale × zoom, capped at the fit scale:
   // zoom-in enlarges a shrunk app back up to filling the window and then stops; zoom-out adds
-  // margin. (Hoai's "text grows with zoom" rule is pending her decision; until then this keeps
-  // zoom-in allowed with no crop. To get larger text beyond fill, enlarge the window.)
+  // margin. To get larger text beyond fill, enlarge the window. (Option B — zoom-in enlarges
+  // content and the layout reflows/scrolls — is explicitly BACKLOG; do not implement.)
   const applied = Math.max(0.2, Math.min(fitScale, Math.round(fitScale * zoom * 1000) / 1000));
   // The M1 feature menu lives in the WINDOW-level title bar (not scaled, review-1 #4), so at a
   // narrow window its labels drop to icons (keyed off the physical window width) to keep File +

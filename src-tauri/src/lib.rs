@@ -34,6 +34,7 @@ mod quality;
 mod replaygain;
 mod settings;
 mod signalpath;
+mod soulseek;
 mod volume;
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -278,6 +279,7 @@ pub fn run() {
         .manage(replaygain::ReplayGainState::default())
         .manage(albums::AlbumsState::default())
         .manage(devicewatch::DeviceWatchSeam::default())
+        .manage(soulseek::SoulseekState::default())
         .invoke_handler(tauri::generate_handler![
             // foobar2000 backend (unchanged)
             fb_add,
@@ -348,6 +350,14 @@ pub fn run() {
             albums::albums_facets,
             albums::albums_detail,
             albums::album_cover,
+            // Soulseek plugin (S10 / ADR-014); off by default.
+            soulseek::soulseek_status,
+            soulseek::soulseek_enable,
+            soulseek::soulseek_disable,
+            soulseek::soulseek_set_credentials,
+            soulseek::soulseek_search,
+            soulseek::soulseek_download,
+            soulseek::soulseek_cancel,
         ])
         .setup(|app| {
             // Under the real-app test harness (LYRA_E2E=1) skip the HKCU "Open with"
@@ -438,6 +448,8 @@ pub fn run() {
             dop_restore::restore_if_armed(app);
             // Release the audio device and join the event thread before we go.
             engine::shutdown_on_exit(app);
+            // Stop the Soulseek sidecar + its poll threads (kill only what we started).
+            soulseek::shutdown_on_exit(&app.state::<soulseek::SoulseekState>());
             if STARTED_BY_APP.load(Ordering::SeqCst) {
                 let _ = Command::new(FOOBAR).arg("/exit").creation_flags(CREATE_NO_WINDOW).status();
             }

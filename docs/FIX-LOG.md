@@ -20,6 +20,47 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-16 - p9-soulseek: slskd refuses download/incomplete dirs with '..' in the path
+- **Symptom:** the real-slskd smoke test spawned slskd (a pid was assigned) but the REST API never
+  answered; `wait_ready` timed out after ~40 s with "error sending request … /api/v0/application".
+- **Root cause (how found):** read slskd's own captured log (`target/soulseek-tmp/data/slskd/slskd.log`),
+  which said: *"The Incomplete/Downloads field contains one or more unsafe path traversal segments
+  ('.' or '..')"*. slskd validates its configured directories and refuses any path containing a `.`/`..`
+  segment, then exits before binding the web server. The smoke test built its data dir with
+  `manifest.join("..").join("..")`, which embeds literal `..` segments in the generated YAML.
+- **Fix (`crates/lyra-soulseek/tests/smoke_real.rs`):** build the tmp root with `Path::parent()` twice
+  (`crates/lyra-soulseek` → repo root) so the path has no `..` segments. The smoke test then booted
+  slskd, got `server.state="None"` + `version="0.26.2.0"` on loopback, and stopped it cleanly.
+- **Alternatives considered:** `std::fs::canonicalize` — works but returns a `\\?\` UNC-prefixed path on
+  Windows that slskd may also dislike, and needs the path to already exist. Using `parent()` is simpler
+  and keeps a plain drive path. Rejected canonicalize.
+- **Strengths:** the fix is a clean absolute path; the insight (slskd rejects `..`) is now documented, and
+  production's data dir comes from `settings::config_dir` (an absolute, `..`-free app-config path), so the
+  real app is unaffected.
+- **Weaknesses / trade-offs:** if a user ever points `LYRA_CONFIG_DIR` (test override) at a relative path
+  containing `..`, slskd would reject it the same way. Not a production path; noted for the frontend/test
+  harness. A future hardening could normalise the data dir in the Tauri `data_dir()` helper.
+- **Lessons:** a sidecar validates its own inputs — when it dies silently, read ITS log first (we capture
+  it, redacted) instead of guessing. Don't feed `..` paths to external tools even when the OS would resolve them.
+- **Evidence:** `crates/lyra-soulseek/tests/smoke_real.rs` passing with `--ignored` (slskd 0.26.2 booted on
+  127.0.0.1:5030, answered, stopped); log excerpt above.
+
+## 2026-12-16 - p9-soulseek: config "no secrets" test tripped on the word "password" in a comment
+- **Symptom:** `config::tests::yaml_has_loopback_and_no_secrets` failed: `assert!(!yaml.contains("password"))`.
+- **Root cause:** the generated YAML's explanatory comments contained the lowercase word "password"
+  ("Username/password come from …", "Secrets (Soulseek username/password …)"). The test is a tripwire that
+  the config never contains that string at all — a deliberately strict guard — so the comment wording tripped it.
+- **Fix (`crates/lyra-soulseek/src/config.rs`):** reworded the comments to "Soulseek login" and
+  "SLSKD_SLSK_PASSWORD" (uppercase env-var name), so the file never contains the literal lowercase "password".
+  Kept the strict test.
+- **Alternatives considered:** relax the test to only check for secret *values*. Rejected — the strict
+  "the config file never contains the string 'password'" guard is cheap and catches accidental secret writes.
+- **Strengths:** strong, simple invariant on the generated config; still readable comments.
+- **Weaknesses / trade-offs:** the guard is string-based, so a future comment reintroducing the word would
+  trip it again (by design).
+- **Lessons:** when a test asserts a string is absent, keep that string out of comments too.
+- **Evidence:** `cargo test -p lyra-soulseek config::` green.
+
 ## 2026-12-16 - ux-007: fixed window too wide — ~150px empty side bands
 - **Symptom (Hoai, installed ux-006 build, screenshot, M3 rail, Windows ~150%):** the composition
   was ~885 logical px wide (rail → right panel edge) but the window was 1180 wide, so there were

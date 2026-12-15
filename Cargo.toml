@@ -12,6 +12,7 @@ members = [
     "crates/lyra-library",
     "crates/lyra-analysis",
     "crates/lyra-plugin",
+    "crates/lyra-soulseek",
     "tools/lyra-probe",
     "tools/lyra-play",
     "tools/lyra-fuzz",

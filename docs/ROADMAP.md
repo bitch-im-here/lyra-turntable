@@ -15,10 +15,17 @@ design + stress tests (CLAUDE.md "Definition of done").
 | Feature menu (header / bottom dock / side rail) + better quality charts | Design-005 done. **Decision (Hoai 2026-12-13): let the user choose** — implement all options as a setting, default = controller recommendation: per-track chart A1 spectrogram / A2 average spectrum / A3 ruler (default **A2 + A3 summary**), library chart B1 donut / B2 scatter / B3 worst-first list (default **B1 + B3**), menu M1 header bar / M2 bottom dock / M3 side rail (default **M1**). Next after fix-ux-001 merges |
 
 ## Next (design first, then build) — chosen by Hoai 2026-12-13
-1. **ReplayGain** (track / album), preferably applied as device volume so samples stay untouched.
+1. **ReplayGain** (track / album) — **Done (dsp-ui-001, 2026-12-15): option B** = digital gain in
+   the 64-bit-float DSP stage (badge amber, signal path "digital gain −X dB"). Option A (device-volume,
+   bit-perfect) is backlog (see 2026-12-15 decision below). **Hearing safety (review-5):** a silent /
+   below-−70 LUFS-gate file applies 0 dB ("silent"); any positive boost (RG + preamp) is clamped to
+   **+12 dB** (`lyra_core::MAX_BOOST_DB`, shown as "capped"), whatever the tags/scan say — so a quiet or
+   mistagged file can never blast noise. (foobar2000 caps its realtime scanner at +20 dB; we use +12.)
 2. **Signal path** view (file → decode → DSP → device; green = bit-perfect, amber = processed),
-   extending the existing badge.
-3. **Crossfeed** for headphones (in the EQ DSP stage).
+   extending the existing badge — **Done (dsp-ui-001, 2026-12-15)**: live chain + "what changed vs the
+   file" rows, updates as EQ / crossfeed / ReplayGain change.
+3. **Crossfeed** for headphones (in the DSP stage) — **Done (dsp-ui-001, 2026-12-15)**: Natural /
+   Classic / Strong / Custom, per-output, shown by default and off (Natural pre-selected).
 4. **Album library** (cover grid, filters by format/resolution, "Hi-Res" group, artist/composer views),
    building on the Library mode of the quality scan.
 
@@ -45,7 +52,9 @@ Decisions by Hoai (2026-12-13):
   hardware digital loopback; free VB-CABLE resamples at a fixed 48 kHz.
 - **CPU vs foobar2000** — Lyra ~0.2 % vs foobar2000 0.02–0.08 %; profile and reduce.
 - **Pre-convert the first DSD block** to cut DSD start latency under heavy CPU load (~400 ms).
-- **Harden the flaky test** `coalesced_reloads_flush_and_reprime_once`.
+- ~~**Harden the flaky test** `coalesced_reloads_flush_and_reprime_once`.~~ **Done (dsp-ui-001
+  review-3, 2026-12-15):** deterministic two-phase barrier (`#[cfg(test)] WorkerCmd::Sync`); 50/50
+  isolated runs green, `cargo test --workspace` clean. See FIX-LOG.
 - **Soak report**: raw/suppressed underrun fields read 0 in `lyra-play` output — make them real.
 - **P9 Soulseek** search/download (branch `feature/p9-soulseek`, not merged).
 

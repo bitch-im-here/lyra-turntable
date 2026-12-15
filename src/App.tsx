@@ -13,6 +13,9 @@ import { ComingSoon } from "./menu/ComingSoon";
 import { SettingsPanel } from "./settings/SettingsPanel";
 import { QualityTrack } from "./quality/QualityTrack";
 import { QualityLibrary } from "./quality/QualityLibrary";
+import { Crossfeed } from "./dsp/Crossfeed";
+import { ReplayGain, isAlbumInOrder as rgAlbumInOrder, type RgMode } from "./dsp/ReplayGain";
+import { SignalPathPanel } from "./dsp/SignalPath";
 import { usePlaylistVerdicts } from "./quality/usePlaylistVerdicts";
 import { verdictMeta } from "./quality/types";
 import { loadAppearance, saveAppearance, type Appearance } from "./appearance";
@@ -149,6 +152,16 @@ export default function App() {
   // duration, tooltip = reason; no pill for a not-yet-analysed file).
   const { verdictFor } = usePlaylistVerdicts();
   const [eq, setEq] = useState<EqConfig>(flatConfig);
+  // DSP feature state (dsp-ui-001): the menu dot/badge follow these. Crossfeed is
+  // per-output (on for the active device); ReplayGain is on when its mode ≠ off.
+  const [cfOn, setCfOn] = useState(false);
+  const [rgMode, setRgMode] = useState<RgMode>("off");
+  // The active output the DSP panels edit (device + mode), loaded from settings and
+  // kept in step when Settings applies a change (A1). Mode drives whether ReplayGain
+  // can stay bit-perfect via device volume (exclusive) or falls back to digital.
+  const [audioOut, setAudioOut] = useState<{ deviceId: string; deviceName: string; mode: string }>({ deviceId: "", deviceName: "", mode: "exclusive" });
+  const audioOutRef = useRef(audioOut);
+  audioOutRef.current = audioOut;
   const eqTimer = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLOListElement>(null);
   // Playlist card selection + drag-to-reorder (foobar2000-style: click selects, double-click plays).
@@ -257,6 +270,43 @@ export default function App() {
       .then((cfg) => cfg && setEq({ ...flatConfig(), ...cfg }))
       .catch(() => {});
   }, []);
+
+  // Load the active output (device + mode) and the DSP on-states (crossfeed per
+  // device, ReplayGain mode) so the menu dots and the panels are right from first
+  // paint. Re-read on backend switch (the native engine owns the device).
+  useEffect(() => {
+    if (!inTauri) return;
+    void invoke<{ deviceId?: string; deviceName?: string; mode?: string }>("settings_get")
+      .then((s) => {
+        const deviceId = s?.deviceId ?? "";
+        setAudioOut({ deviceId, deviceName: s?.deviceName ?? "", mode: s?.mode ?? "exclusive" });
+        void invoke<{ enabled: boolean }>("crossfeed_get", { deviceId: deviceId || null })
+          .then((c) => setCfOn(!!c?.enabled)).catch(() => {});
+      })
+      .catch(() => {});
+    void invoke<{ mode?: RgMode }>("replaygain_get")
+      .then((r) => setRgMode((r?.mode as RgMode) ?? "off")).catch(() => {});
+  }, [backend]);
+
+  // Apply ReplayGain for the current track so the deck badge + signal path reflect it
+  // live (ADR-021). Option B (Hoai 2026-12-15): leveling is realized as DIGITAL gain in
+  // the float DSP stage — not bit-perfect. So we resolve with `deviceVolumeAvailable:
+  // false`: `replaygain_apply` records the source as "digital" and pushes the gain to the
+  // engine (`SetGain`), the deck badge turns amber and the signal path shows "digital gain
+  // −X dB" (never "via volume"). Device-volume (bit-perfect) leveling is backlog/planned.
+  const applyRgForTrack = useCallback(async () => {
+    if (!inTauri || backendRef.current !== "native") return;
+    const path = pRef.current.track?.path;
+    if (!path) return;
+    const tracks = pRef.current.list.map((t) => ({ title: t.title, path: t.path ?? "", album: t.album || undefined }));
+    await invoke("replaygain_apply", {
+      path,
+      isAlbumInOrder: rgAlbumInOrder(tracks),
+      deviceVolumeAvailable: false,
+    }).catch(() => { /* unreadable file / engine not up */ });
+  }, []);
+  // Re-apply on every track change (native backend) so RG follows the queue.
+  useEffect(() => { void applyRgForTrack(); }, [p.track?.path, applyRgForTrack]);
 
   // Edit the EQ: update the UI at once, and debounce the persist + live-apply so a
   // fader drag does not spam `eq_set` (each call re-tunes the engine off the RT path).
@@ -646,6 +696,9 @@ export default function App() {
     : activePanel === "playlists"
       ? (showList ? "playlists" : null)
       : activePanel;
+  // Which features show the amber "on" dot in the menu: EQ enabled, crossfeed on for
+  // the active output, ReplayGain mode ≠ off.
+  const featureOn: Partial<Record<PanelId, boolean>> = { equalizer: eq.enabled, crossfeed: cfOn, replaygain: rgMode !== "off" };
   const csFeat = FEATURES.find((f) => f.id === activePanel);
   const featurePanel =
     activePanel === "settings" ? (
@@ -660,6 +713,10 @@ export default function App() {
           // keeping the current track + position (foobar2000 re-opens immediately).
           // Only the native engine owns a device; foobar2000 manages its own output.
           if (cfg.backend === "native") void nativeP.reopenOutput?.({ deviceId: cfg.deviceId, mode: cfg.mode, dsdMode: cfg.dsdMode });
+          // Keep the DSP panels + ReplayGain application in step with the new output.
+          setAudioOut({ deviceId: cfg.deviceId, deviceName: cfg.deviceName ?? "", mode: cfg.mode });
+          void invoke<{ enabled: boolean }>("crossfeed_get", { deviceId: cfg.deviceId || null })
+            .then((c) => setCfOn(!!c?.enabled)).catch(() => {});
         }}
         openDeviceName={backend === "native" ? nativeP.openDevice?.name ?? null : null}
         appearance={appearance}
@@ -669,6 +726,18 @@ export default function App() {
       <QualityTrack trackPath={trackPath} trackLabel={trackLabel} chart={appearance.trackChart} onOpenLibrary={() => setActivePanel("library")} />
     ) : activePanel === "library" ? (
       <QualityLibrary chart={appearance.libChart} />
+    ) : activePanel === "crossfeed" ? (
+      <Crossfeed deviceId={audioOut.deviceId} deviceName={audioOut.deviceName || "System default"} onEnabledChange={setCfOn} />
+    ) : activePanel === "replaygain" ? (
+      <ReplayGain
+        tracks={p.list.map((t) => ({ title: t.title, path: t.path ?? "", album: t.album || undefined }))}
+        deviceVolumeAvailable={false}
+        onModeChange={setRgMode}
+        onChanged={applyRgForTrack}
+        onToast={say}
+      />
+    ) : activePanel === "signalpath" ? (
+      <SignalPathPanel eqConfig={eq} />
     ) : csFeat && csFeat.comingSoon ? (
       <ComingSoon title={csFeat.label} icon={csFeat.icon} />
     ) : null;
@@ -737,7 +806,7 @@ export default function App() {
           )}
         </div>
         {appearance.menu === "m1" && (
-          <FeatureMenu style="m1" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />
+          <FeatureMenu style="m1" active={menuActive} on={featureOn} onSelect={selectPanel} />
         )}
         <span className={"status " + (p.connected ? "ok" : "")} title={p.status}>{p.connected ? (backend === "native" ? "Lyra" : "foobar2000") : "waiting…"}</span>
         {/* Settings is reached via the feature menu entry (no duplicate gear, R1 #4). */}
@@ -756,7 +825,7 @@ export default function App() {
       <div className="stage" style={{ width: stage.w, height: stage.h, zoom: applied }}>
 
       {appearance.menu === "m3" && (
-        <FeatureMenu style="m3" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />
+        <FeatureMenu style="m3" active={menuActive} on={featureOn} onSelect={selectPanel} />
       )}
 
       <div className={shellClass} onClick={() => setMenu(false)}>
@@ -898,7 +967,7 @@ export default function App() {
       </div>{/* shell */}
 
       {appearance.menu === "m2" && (
-        <FeatureMenu style="m2" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />
+        <FeatureMenu style="m2" active={menuActive} on={featureOn} onSelect={selectPanel} />
       )}
 
       {/* The EQ view is a full-frame overlay INSIDE the stage, so it scales + letterboxes

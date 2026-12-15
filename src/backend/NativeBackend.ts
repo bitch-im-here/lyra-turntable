@@ -82,6 +82,7 @@ export function trackFromEvent(ev: Extract<EngineEvent, { kind: "track" }>): Tra
 // DTO's own `it.key` is the real FILE PATH, kept byte-exact as `path` so the quality
 // verdict pill (ux-005 #3) and queue look-ups match (never shown to the user).
 function trackFromDto(it: TrackDto, key: string): Track {
+  // it.key is the real file path; `key` is the composite React list key.
   return { title: nfc(it.title), artist: nfc(it.artist), album: nfc(it.album), length: it.length, key, path: it.key };
 }
 

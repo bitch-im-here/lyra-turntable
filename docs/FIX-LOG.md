@@ -20,6 +20,162 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - dsp-ui-001 review-5 (HEARING SAFETY): ReplayGain could boost a silent file by +38 dB
+- **Symptom (controller review-5, from `dsp-replaygain.png`):** a near-silent fixture (`rg-fixture.flac`)
+  was measured at **+37.8 dB** gain with PEAK ≈ 0.00 and shown as "digital gain". Prevent-clipping
+  cannot limit this (its cap is +∞ when the peak is ~0). On a real very-quiet file (fade-in, room noise,
+  a quiet classical passage, a hidden track) Lyra would boost noise by ~38 dB into headphones. High.
+- **Root cause (how found + compared with foobar2000 / the spec):** `gain_from_loudness` returns
+  `REFERENCE_LUFS − integrated_lufs`; a file measured at ~−56 LUFS yields +38 dB, and nothing clamped it.
+  Research: foobar2000's ReplayGain DSP has a **maximum-gain cap** for its realtime scanner (default
+  **+20 dB**); and under EBU R128 / ReplayGain 2.0 the integrated loudness is **undefined** below the
+  −70 LUFS absolute gate (implementations return "no loudness" / −inf), so a gated-out file must not
+  produce a finite huge gain.
+- **Fix (lyra-core `resolve`, the single place all gain is decided — covers scan AND foreign tags):**
+  (1) **Silent / below-gate:** a file whose peak ≤ `SILENT_PEAK` (≈ −60 dBFS) applies **0 dB**, basis
+  `Silent`, shown as **"silent"**. (2) **Hard safety cap:** any positive (ReplayGain + preamp) gain is
+  clamped to **`MAX_BOOST_DB` = +12 dB**, whatever the tags/scan say, flagged `capped` and shown as
+  **"capped +12 dB"**. Both are named constants (documented in ROADMAP + the panel copy: "any boost is
+  limited to +12 dB"). The DTO carries `capped`/`silent`; the panel table shows the labels. Files:
+  `crates/lyra-core/src/replaygain.rs` (+ `lib.rs` re-export), `src-tauri/src/replaygain.rs`,
+  `src/dsp/ReplayGain.tsx`, `src/styles.css`, `tests/ui/e2e/install-mocks.ts`.
+- **Alternatives considered:** (1) only prevent-clipping — rejected, it does nothing at peak ~0. (2) cap
+  in the scanner only — rejected, foreign tags (any tool) bypass it; capping in `resolve` covers every
+  path. (3) +20 dB like foobar2000 — chose **+12 dB** (safer for headphones; Hoai's number).
+- **Strengths:** one clamp in the one place gain is resolved, so tags and scans are both safe; silent
+  files read honestly; named/documented constants.
+- **Weaknesses / trade-offs:** "silent" uses a peak threshold, not the loudness gate directly (a loud
+  file with a true 0 peak does not exist, so this is fine); the +12 dB cap is a fixed policy, not
+  user-tunable (intentional — a safety floor).
+- **Lessons:** a normalization gain derived from loudness is unbounded; always clamp the *applied* boost,
+  and treat below-gate/silent as "no gain", never a finite huge number.
+- **Evidence:** `lyra-core replaygain::tests` (silent, below-gate, +40 dB tag → +12, cap-includes-preamp
+  — 20/20) + `lyra-library` `silent_file_scans_and_resolves_to_no_boost`; `dsp-panels.test.tsx`
+  (silent/capped labels); real exe `dsp-panels.spec.ts` (`replaygain_apply(rg-fixture).gainDb ≤ 12`,
+  flagged silent/capped). R46.
+
+## 2026-12-15 - dsp-ui-001 review-4: ReplayGain table empty after a scan; "Processed" shown while Off
+- **Symptom (controller review-4, from `dsp-replaygain.png`):** after a successful scan (bar 2/2,
+  toast "Wrote ReplayGain tags to 2 file(s)") the PER-TRACK LEVELING table still read "—" for GAIN,
+  PEAK and APPLIED AS — looked like the scan did nothing. Separately, an amber "Processed · ReplayGain"
+  status card was shown even while the mode was **Off** (Off is bit-perfect, so that is misleading).
+- **Root cause (how found):** (1) the table's GAIN/PEAK came from the *resolved applied* gain
+  (`ResolvedGain.gain_db`/`peak`), which is 0/none when the mode is Off — the **measured** values were
+  never surfaced; and the resolve effect's deps did not include "a scan finished", so the rows were
+  never re-resolved after a scan (they'd been resolved once, with the mode Off, to "—"). (2) the
+  how-applied card was hard-coded to the amber "Processed" variant regardless of mode.
+- **Fix:** the Tauri `replaygain_resolve`/`_apply` DTO now also carries the **raw measured** values
+  (`trackGainDb`, `albumGainDb`, `trackPeak`, `albumPeak`, `measured`) — read from the store/tags in
+  `resolve_core`. The table shows those regardless of mode; a `refreshKey` bumped when a scan finishes
+  re-resolves the rows (no reopen); a file with no value reads **"not measured"**, not "—"; "Applied
+  as" is "off" (neutral) when Off, else "digital gain" / "preamp −N". The status card is neutral
+  **"Off · bit-perfect"** when Off and amber **"Processed · ReplayGain"** only when on. `src-tauri/src/
+  replaygain.rs`, `src/dsp/ReplayGain.tsx`, `src/styles.css`, `tests/ui/e2e/install-mocks.ts`.
+- **Alternatives considered:** (1) a separate `replaygain_values(path)` command — rejected, an extra
+  round-trip per row when `resolve` already loads the values. (2) always resolve as a fixed mode to
+  get numbers — rejected, conflates "measured" with "applied". (3) refresh the table on a timer —
+  rejected, the scan's `finished` event is the exact signal.
+- **Strengths:** the table tells the truth (measured vs applied are distinct); one extra command field,
+  no new command; the Off state is honestly bit-perfect.
+- **Weaknesses / trade-offs:** "not measured" does not yet distinguish silent vs unreadable (the store
+  has no reason field) — a future nicety.
+- **Lessons:** a readout that mixes "what was measured" with "what is applied" will read wrong in a
+  valid state (mode Off); keep them separate. An async table must re-query on the event that changed
+  its data, not only on prop/state changes.
+- **Evidence:** `dsp-panels.test.tsx` (measured-when-Off, not-measured, re-resolve-on-scan,
+  neutral-vs-processed — 17 RG/CF/SP tests green); real exe `dsp-panels.spec.ts` scans then asserts a
+  numeric GAIN + PEAK; R45.
+
+## 2026-12-15 - dsp-ui-001 review-3: flaky `coalesced_reloads_flush_and_reprime_once` made deterministic
+- **Symptom:** `lyra-engine tests::coalesced_reloads_flush_and_reprime_once` failed intermittently
+  (≈1 in 4–5 isolated runs; also failed on main after the ux-005 merge). It asserts that two
+  back-to-back reloads (`Load(b)`, `Load(c)`) plus `Shutdown` coalesce to **one** ring flush.
+- **Root cause (how found):** the worker's `main_loop` does `recv_timeout` then drains the rest of
+  the batch with `try_recv`, and `coalesce` drops a `Load` only when a later `Load` is in the **same**
+  batch. The test fired `Load(b)`, `Load(c)`, `Shutdown` in quick succession and relied on timing for
+  all three to land in one wake. Under scheduler jitter the worker could wake on `Load(b)` alone
+  (flush #1), then wake again on `Load(c)` + `Shutdown` (flush #2) → `flush_count == 2`, assertion
+  fails. It was the batch boundary that was racy, not the coalescer.
+- **Fix:** a **test-only** two-phase barrier command `#[cfg(test)] WorkerCmd::Sync(parked, release)`.
+  The worker signals `parked` (proving it has drained the current batch and is held in `handle`), then
+  blocks on `release`. The test enqueues `Load(b)`, `Load(c)`, `Shutdown` **while the worker is held**,
+  then opens `release` — so the worker drains all three in ONE wake and coalesces b+c to a single
+  flush, every time. No sleeps, no longer timeouts. `crates/lyra-engine/src/worker.rs` (enum variant +
+  `handle` arm; `coalesce`'s existing `_` passes it through), `crates/lyra-engine/src/tests.rs` (drive
+  the barrier).
+- **Alternatives considered:** (1) a single `Barrier` — rejected: the worker could still pull `Load(b)`
+  into the `Sync` batch before parking (the same split race, one step earlier). Two phases guarantee
+  the worker is parked *after* draining its batch, before the test enqueues anything. (2) longer
+  `wait_until` timeouts / sleeps — rejected (the controller's ask, and they only paper over the race).
+  (3) coalescing reloads **across** wakes in production — rejected: a real behaviour change to fix a
+  test's timing, with its own risks.
+- **Strengths:** deterministic by construction (barrier rendezvous, not timing); the seam is
+  `#[cfg(test)]` so production builds are byte-identical; `coalesce` needed no change.
+- **Weaknesses / trade-offs:** adds a test-only enum variant (one `#[cfg(test)]` arm in `handle`).
+- **Lessons:** a test that depends on "several messages arrive within one wake" must *force* the batch
+  boundary (park the consumer, enqueue, release), not hope the scheduler cooperates.
+- **Evidence:** 50/50 consecutive isolated runs green (`cargo test -p lyra-engine --lib
+  coalesced_reloads_flush_and_reprime_once`); full `lyra-engine --lib` 56/56.
+
+## 2026-12-15 - dsp-ui-001 review-3: crossfeed per-output name truncated to a single letter
+- **Symptom (controller review-3 #3):** in the narrow Crossfeed panel a long output name showed as
+  "X…" — a tooltip held the full name but the visible text was one letter.
+- **Root cause:** `.cf-output-name` used single-line `white-space: nowrap` + `text-overflow: ellipsis`
+  inside a flex row, so at a narrow panel width the name was clamped to whatever fit on one line —
+  one character for a very long VB-CABLE name.
+- **Fix:** the per-output row is now a 2-column grid (name column + a right-pinned on/off chip); the
+  name WRAPS (`overflow-wrap: anywhere`, `-webkit-line-clamp: 2`) to two lines instead of truncating,
+  and the kind label sits under it. The full name is still the element's text + `title`. `src/styles.css`.
+- **Alternatives considered:** keep nowrap but widen the panel — rejected (ux-005 owns panel widths;
+  per review-3 #4 don't tune to the current layout). Marquee/scroll — rejected (fussy).
+- **Strengths:** readable at every size without depending on panel width; ≥ ~12 chars visible at min.
+- **Weaknesses / trade-offs:** a very long name still clips after two lines (acceptable per the ask).
+- **Lessons:** for user-supplied strings that can be long, prefer wrapping to single-line truncation.
+- **Evidence:** R44; real-exe assertion in `dsp-panels.spec.ts` (name not clipped to a letter at min).
+
+## 2026-12-15 - dsp-ui-001: playlist rows carried no file path, so ReplayGain couldn't address files
+- **Symptom:** the ReplayGain panel's per-track leveling table was empty and "Scan missing
+  ReplayGain tags" / "Write tags to files…" had no files to act on, even with a full playlist on
+  screen. Only the *currently playing* track had a usable path.
+- **Root cause (how found):** reading `NativeBackend.loadList`, every playlist row is mapped with a
+  composite React key (`` `${id}:${i}` ``) that OVERWRITES the real file path (`TrackDto.key`), so the
+  UI `Track` had no `path`. The composite key is deliberate (duplicate paths must stay distinct React
+  keys), but it meant the path was dropped for every row except the current track (whose `Track` is
+  built from the engine `track` event, which carries `ev.path`).
+- **Fix:** added an optional `path?: string` to `Track` (PlayerBackend.ts) and populated it in both
+  backends without touching the React `key` — native `trackFromDto` sets `path: it.key`, native
+  `trackFromEvent` sets `path: ev.path`, foobar `toTrack` sets `path: c[4]` (its `%filename%` column).
+  The ReplayGain panel reads `t.path` for the table, scan and write-tags.
+- **Alternatives considered:** (1) make `Track.key` the path again — rejected, duplicate paths would
+  collide as React keys (the very reason it was changed). (2) have the panel re-fetch paths via
+  `playlists_items` — rejected, duplicates the backend and couples the panel to the native store.
+- **Strengths:** one additive, backend-agnostic field; no behaviour change for existing code; the de-dup
+  React key stays intact.
+- **Weaknesses / trade-offs:** `path` is `undefined` for streams/URLs (correct — they aren't files), so
+  the RG table silently skips them.
+- **Lessons:** when a value is deliberately replaced for one purpose (unique keys), check whether other
+  consumers still need the original; add a parallel field rather than overloading one.
+- **Evidence:** `dsp-panels.test.tsx` (leveling table renders from `t.path`), component suite 115/115.
+
+## 2026-12-15 - dsp-ui-001: async settings load could clobber a fast user edit on the DSP panels
+- **Symptom:** a component test that toggled Crossfeed ON immediately after mount sometimes saw the
+  toggle snap back OFF; same shape possible for ReplayGain if the user changes a control within the
+  first frames.
+- **Root cause (how found):** the panels load their persisted settings on mount
+  (`crossfeed_get` / `replaygain_get`) and `setCf`/`setRg` from the resolved promise. If the user edits
+  before that promise resolves, the late load overwrites the edit. Surfaced as a flaky assertion in the
+  jsdom test, where the click and the mount microtask race by construction.
+- **Fix:** a `touched` ref set by every `commit`; the mount-load only applies its result when
+  `!touched.current` (and resets on device change for Crossfeed). The load still fills the panel on a
+  clean mount; a user edit always wins.
+- **Alternatives considered:** disabling the controls until the load resolves (worse UX, flicker);
+  awaiting the load before first paint (couples render to IPC latency).
+- **Strengths:** tiny, local, no UX cost; also hardens the real app against a genuinely-slow first load.
+- **Weaknesses / trade-offs:** none meaningful; the guard is per-mount so re-opening the panel re-loads.
+- **Lessons:** any "load on mount → setState" effect that coexists with user input needs a dirty guard,
+  or the async result races the user.
+- **Evidence:** `dsp-panels.test.tsx` "turning it on commits + reports up" is now deterministic.
+
 ## 2026-12-15 - ux-005 review-2: full real-exe matrix, deck-across-screens, device case 3, exploratory
 - **Symptom (controller review-2):** (1) the real-exe relative-geometry matrix was REDUCED (3 sizes ×
   2 zooms) vs the browser's 6×4 — the gate needs the SAME matrix in both layers; (2) a resize the OS

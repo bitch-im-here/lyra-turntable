@@ -124,10 +124,27 @@ pub struct ResolvedGainDto {
     pub basis: &'static str,
     /// `true` when the clipping cap reduced the gain.
     pub clipping_prevented: bool,
+    /// `true` when the +12 dB hearing-safety cap limited the boost.
+    pub capped: bool,
+    /// `true` when the file is silent / below the loudness gate (0 dB applied).
+    pub silent: bool,
     /// Linear scalar for `gain_db` (`10^(dB/20)`), e.g. for an endpoint-volume target.
     pub linear: f64,
     /// The dB the engine should apply digitally (0 for device-volume / none).
     pub digital_db: f64,
+    // --- The RAW measured/stored values (from a Lyra scan or the file's tags), shown in
+    // the per-track leveling table regardless of the mode. `measured` is true when ANY of
+    // them is known (so the table can say "not measured" instead of "—" otherwise). ---
+    /// Measured track gain (dB), if known.
+    pub track_gain_db: Option<f64>,
+    /// Measured album gain (dB), if known.
+    pub album_gain_db: Option<f64>,
+    /// Measured track peak (linear), if known.
+    pub track_peak: Option<f64>,
+    /// Measured album peak (linear), if known.
+    pub album_peak: Option<f64>,
+    /// `true` when the file has any stored/tagged ReplayGain value.
+    pub measured: bool,
 }
 
 /// Resolve the gain to apply for a track given the current mode/preamps and the queue
@@ -146,8 +163,8 @@ pub fn replaygain_resolve(
     is_album_in_order: Option<bool>,
     device_volume_available: Option<bool>,
 ) -> Result<ResolvedGainDto, String> {
-    let r = resolve_core(&app, &state, &path, is_album_in_order, device_volume_available)?;
-    Ok(to_dto(&r))
+    let (values, r) = resolve_core(&app, &state, &path, is_album_in_order, device_volume_available)?;
+    Ok(to_dto(&values, &r))
 }
 
 /// Resolve the gain for a track **and apply it** to the running engine: push the
@@ -164,8 +181,8 @@ pub fn replaygain_apply(
     is_album_in_order: Option<bool>,
     device_volume_available: Option<bool>,
 ) -> Result<ResolvedGainDto, String> {
-    let r = resolve_core(&app, &rg_state, &path, is_album_in_order, device_volume_available)?;
-    let dto = to_dto(&r);
+    let (values, r) = resolve_core(&app, &rg_state, &path, is_album_in_order, device_volume_available)?;
+    let dto = to_dto(&values, &r);
     crate::engine::apply_replaygain(&app, &engine_state, dto.source, r.gain_db, r.digital_db());
     Ok(dto)
 }
@@ -178,22 +195,23 @@ fn resolve_core(
     path: &str,
     is_album_in_order: Option<bool>,
     device_volume_available: Option<bool>,
-) -> Result<lyra_core::ResolvedGain, String> {
+) -> Result<(lyra_core::TrackGain, lyra_core::ResolvedGain), String> {
     let cfg = settings::load(app).replaygain.to_core();
     let p = PathBuf::from(path);
     let values = with_store(app, state, |store| store.get(&p).map_err(|e| e.to_string()))?
         .or_else(|| read_tags(&p).ok().map(|m| read_tag_values(&m)))
         .unwrap_or_default();
-    Ok(resolve_replaygain(
+    let resolved = resolve_replaygain(
         &cfg,
         &values,
         is_album_in_order.unwrap_or(false),
         device_volume_available.unwrap_or(true),
-    ))
+    );
+    Ok((values, resolved))
 }
 
-/// Convert a core [`lyra_core::ResolvedGain`] into the webview DTO.
-fn to_dto(r: &lyra_core::ResolvedGain) -> ResolvedGainDto {
+/// Convert a core [`lyra_core::ResolvedGain`] (+ the raw measured values) into the DTO.
+fn to_dto(values: &lyra_core::TrackGain, r: &lyra_core::ResolvedGain) -> ResolvedGainDto {
     let source = match r.source {
         GainSource::None => "none",
         GainSource::DeviceVolume => "deviceVolume",
@@ -204,15 +222,27 @@ fn to_dto(r: &lyra_core::ResolvedGain) -> ResolvedGainDto {
         lyra_core::GainBasis::Track => "track",
         lyra_core::GainBasis::Album => "album",
         lyra_core::GainBasis::Untagged => "untagged",
+        lyra_core::GainBasis::Silent => "silent",
     };
+    let measured = values.track_gain_db.is_some()
+        || values.album_gain_db.is_some()
+        || values.track_peak.is_some()
+        || values.album_peak.is_some();
     ResolvedGainDto {
         gain_db: r.gain_db,
         peak: r.peak,
         source,
         basis,
         clipping_prevented: r.clipping_prevented,
+        capped: r.capped,
+        silent: matches!(r.basis, lyra_core::GainBasis::Silent),
         linear: r.linear(),
         digital_db: r.digital_db(),
+        track_gain_db: values.track_gain_db,
+        album_gain_db: values.album_gain_db,
+        track_peak: values.track_peak,
+        album_peak: values.album_peak,
+        measured,
     }
 }
 

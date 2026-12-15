@@ -13,7 +13,7 @@ const toTrack = (c: string[], key: string): Track => {
   const title = c[1] || c[4] || "Unknown title";
   const album = c[2] && c[2] !== "?" && c[2] !== title ? c[2] : "";
   // NFC-normalize display text so NFD tags render with precomposed glyphs.
-  return { artist: nfc(c[0] && c[0] !== "?" ? c[0] : ""), title: nfc(title), album: nfc(album), length: +c[3] || 0, key };
+  return { artist: nfc(c[0] && c[0] !== "?" ? c[0] : ""), title: nfc(title), album: nfc(album), length: +c[3] || 0, key, path: c[4] || undefined };
 };
 const dbToLin = (db: number) => Math.max(0, Math.min(1, Math.pow(10, db / 40)));
 const linToDb = (v: number, min: number) => (v <= 0.001 ? min : Math.max(min, 40 * Math.log10(v)));

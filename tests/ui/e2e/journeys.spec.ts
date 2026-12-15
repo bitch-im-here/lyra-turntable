@@ -132,8 +132,33 @@ async function doAction(page: Page, name: string, rng: () => number): Promise<vo
   switch (name) {
     case "switchPanel": {
       await page.locator("body").click({ position: { x: 5, y: 5 } }).catch(() => {});
-      await page.keyboard.press(pick(rng, ["1", "5", "6", "7", ",", "7"]));
+      // 2/3/4 open the DSP panels (Crossfeed / ReplayGain / Signal path), dsp-ui-001.
+      await page.keyboard.press(pick(rng, ["1", "2", "3", "4", "5", "6", "7", ",", "7"]));
       await page.keyboard.press("Escape").catch(() => {}); // close EQ overlay if it opened
+      return;
+    }
+    // dsp-ui-001 — exercise the DSP panels (open, toggle crossfeed, change preset, RG
+    // mode, scan + cancel). Every step is best-effort; invariants run after it.
+    case "dspInteract": {
+      const which = pick(rng, ["crossfeed", "replaygain", "signalpath"]);
+      if (which === "crossfeed") {
+        await page.keyboard.press("2"); await page.waitForTimeout(40);
+        if (rng() < 0.6) await page.locator('input[aria-label="Crossfeed on"]').click({ force: true }).catch(() => {});
+        const preset = page.getByRole("tab", { name: pick(rng, ["Natural", "Classic", "Strong", "Custom"]) });
+        if (await preset.count()) await preset.first().click({ force: true }).catch(() => {});
+      } else if (which === "replaygain") {
+        await page.keyboard.press("3"); await page.waitForTimeout(40);
+        const mode = page.getByRole("tab", { name: pick(rng, ["Off", "Track", "Album", "Auto"]) });
+        if (await mode.count()) await mode.first().click({ force: true }).catch(() => {});
+        if (rng() < 0.4) {
+          await page.getByRole("button", { name: /Scan missing ReplayGain tags/ }).click({ force: true }).catch(() => {});
+          const cancel = page.getByRole("button", { name: /Cancel scan/ });
+          if (await cancel.count()) await cancel.first().click({ force: true }).catch(() => {});
+        }
+      } else {
+        await page.keyboard.press("4"); await page.waitForTimeout(40); // Signal path (read-only)
+      }
+      await page.keyboard.press("Escape").catch(() => {});
       return;
     }
     case "openEq": { await page.keyboard.press("1"); await page.waitForTimeout(30); await page.keyboard.press("Escape"); return; }
@@ -244,10 +269,10 @@ async function setMenuStyle(page: Page, style: (typeof MENU_STYLES)[number]) {
 }
 
 const ACTIONS = [
-  "switchPanel", "switchPanel", "openEq", "toggleDrawer", "playPause", "next", "prev", "seek",
-  "volume", "addFiles", "addFolder", "addFolder", "removeRow", "clear", "createPlaylist",
-  "switchPlaylist", "scanFolder", "resize", "resize", "zoom", "zoom", "changeMenuStyle",
-  "changeMenuStyle", "changeChartStyle", "deviceUnplug", "restart",
+  "switchPanel", "switchPanel", "openEq", "dspInteract", "dspInteract", "toggleDrawer", "playPause",
+  "next", "prev", "seek", "volume", "addFiles", "addFolder", "addFolder", "removeRow", "clear",
+  "createPlaylist", "switchPlaylist", "scanFolder", "resize", "resize", "zoom", "zoom",
+  "changeMenuStyle", "changeMenuStyle", "changeChartStyle", "deviceUnplug", "restart",
 ] as const;
 
 // ---- T2: seeded monkey ------------------------------------------------------------

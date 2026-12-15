@@ -61,6 +61,32 @@ let endpointVolume = 0.5;
 let defaultTouched = false;
 let cur = { ...settings };
 
+// dsp-ui-001: per-device crossfeed, ReplayGain settings and a live signal path so the
+// Crossfeed / ReplayGain / Signal path panels render deterministically in the matrix.
+const crossfeedDefault = { enabled: false, preset: "natural", cutFreqHz: 700, feedDb: -4 };
+const crossfeed: Record<string, typeof crossfeedDefault> = {};
+let rgSettings = { mode: "off", preampWithRgDb: 0, preampWithoutRgDb: -6, preventClipping: true };
+function signalPath() {
+  const eqOn = false;
+  const cf = crossfeed[cur.deviceId] ?? crossfeed[""] ?? crossfeedDefault;
+  const cfOn = cf.enabled;
+  const rgOn = rgSettings.mode !== "off";
+  // Option B: ReplayGain is applied as digital gain (processed) whenever it is on.
+  const processed = eqOn || cfOn || rgOn;
+  return {
+    bitPerfect: !processed,
+    stages: [
+      { name: "Source", format: "FLAC 24/96", detail: null, quality: "bitPerfect" },
+      { name: "Decoder", format: null, detail: "Symphonia", quality: "bitPerfect" },
+      { name: "ReplayGain", format: null, detail: rgOn ? "digital -6.2 dB" : "off", quality: rgOn ? "processed" : "off" },
+      { name: "EQ", format: null, detail: eqOn ? "active" : "off", quality: eqOn ? "processed" : "off" },
+      { name: "Crossfeed", format: null, detail: cfOn ? "Natural" : "off", quality: cfOn ? "processed" : "off" },
+      { name: "Output", format: "24/96", detail: "WASAPI exclusive", quality: "bitPerfect" },
+      { name: "Device", format: null, detail: "XMOS USB DAC", quality: processed ? "processed" : "bitPerfect" },
+    ],
+  };
+}
+
 // fix-ux-003 test support. Default-empty so existing specs are unaffected; the journeys
 // spec sets these via the helpers below to exercise folders, drag-drop and the cached
 // Library restore (B3/B4/B6).
@@ -157,6 +183,31 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
         verdict: "upsampled", verdictConfidence: 0.88, reason: "Content ends near 22 kHz but the file is declared 96 kHz — upsampled.",
         analysisMs: 42,
       };
+    // dsp-ui-001 — Crossfeed (per output), ReplayGain, Signal path.
+    case "crossfeed_get": return crossfeed[(args.deviceId as string) ?? ""] ?? { ...crossfeedDefault };
+    case "crossfeed_set": crossfeed[(args.deviceId as string) ?? ""] = args.crossfeed as typeof crossfeedDefault; return null;
+    case "replaygain_get": return rgSettings;
+    case "replaygain_set": rgSettings = args.settingsIn as typeof rgSettings; return null;
+    case "replaygain_resolve":
+    case "replaygain_apply": {
+      // The RAW measured values are always present (as after a scan), shown in the table
+      // regardless of the mode; "Applied as" follows the mode. Option B: digital when on.
+      const measured = { trackGainDb: -6.2, albumGainDb: -6.2, trackPeak: 0.97, albumPeak: 0.97, measured: true, capped: false, silent: false };
+      return rgSettings.mode === "off"
+        ? { gainDb: 0, peak: null, source: "none", basis: "none", clippingPrevented: false, linear: 1, digitalDb: 0, ...measured }
+        : { gainDb: -6.2, peak: 0.97, source: "digital", basis: "album", clippingPrevented: false, linear: 0.49, digitalDb: -6.2, ...measured };
+    }
+    case "replaygain_scanning": return false;
+    case "replaygain_cancel": return null;
+    case "replaygain_scan": {
+      const paths = (args.paths as string[]) ?? [];
+      paths.forEach((p, i) => void emit("replaygain://progress", { done: i + 1, total: paths.length, path: p, trackGainDb: -6.2, finished: false, cancelled: false }));
+      void emit("replaygain://progress", { done: paths.length, total: paths.length, path: "", trackGainDb: null, finished: true, cancelled: false });
+      return paths.length;
+    }
+    case "replaygain_write_tags":
+      return ((args.paths as string[]) ?? []).map((p) => ({ path: p, written: true, error: null }));
+    case "signal_path_get": return signalPath();
     case "plugin:dialog|open": {
       // Gated file/folder picker fixtures (journeys spec sets __mockDialog). Returns the
       // same shapes the real plugin does: a string, or an array when `multiple`.

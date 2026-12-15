@@ -255,13 +255,18 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    24px gap column that holds the drawer handle, then the playlist card (fixed width). No
    reflow at any size/zoom — the whole stage scales. Widths match App.tsx `LAYOUT`
    (deckW 560, gap 24, panelW 428). */
-/* ux-006 review-1 — FIXED-size composition: the panel column is a fixed 428px (no elastic
-   wide-window growth). The whole stage is shown at one fit scale. */
+/* ux-006 review-1 / ux-007 — FIXED-size composition. The stage is ONE uniform width for every
+   menu style (App.tsx stageSize), so the panel column is a `1fr` track that fills whatever the
+   deck (560) + gap (24) + the menu-band padding leave: it lands on 428 when the M3 rail reserves
+   its band (padding-left below) and ~484 when there is no rail (M1/M2), so the deck is identical
+   across styles and the panel quietly absorbs the rail's width ("let the right panel column take
+   the few spare px"). It does NOT grow with the window — the window is a fixed size. */
 .shell { flex: 1 1 auto; min-height: 0; overflow: visible;
-  grid-template-columns: 560px 24px 428px; grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: 560px 24px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
   gap: 0; padding: 10px 16px 16px; align-items: stretch; }
-/* Drawer collapsed: the STAGE itself is narrowed (App.tsx stageSize), so the deck + handle
-   just fill it — drop the card column to 0, keep the handle flush on the deck's right edge. */
+/* Drawer collapsed: the STAGE itself narrows (App.tsx stageSize drops the panel column), so the
+   deck + handle group is shown CENTRED as a focus-on-the-turntable view — drop the card column
+   to 0, keep the handle flush on the deck's right edge. */
 .shell.closed { grid-template-columns: 560px 24px 0; }
 .shell > .card { align-self: stretch; }
 .shell > .drawer { align-self: center; }
@@ -554,12 +559,22 @@ body.moving, body.moving * { cursor: move !important; }
   background: #e2952a; box-shadow: 0 0 0 1.5px #ded2b8; }
 .featmenu-btn.active .featmenu-dot { box-shadow: 0 0 0 1.5px #2a2622; }
 
-/* M1 — header icon bar inside the title bar */
+/* M1 — header icon bar inside the title bar. ux-007: the fixed window is 948 wide, too narrow
+   for eight LABELLED buttons + File + the window controls (the labels alone want ~820px and
+   would push the controls off-screen), so M1 is ICON-ONLY at the fixed size (App.tsx
+   menuCompact, winW < 930) — each icon keeps its tooltip and the 1–7 keys still select it. The
+   icon buttons are a touch tighter so eight + File + controls sit comfortably in the bar. */
+.featmenu-m1 .featmenu-btn { padding: 0 7px; }
 .featmenu-m1 { display: flex; min-width: 0; overflow: hidden; }
 .featmenu-m1 .featmenu-inner { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
-/* The M1 title bar is window-level and NOT scaled (review-1 #4), so at a narrow window it
-   drops its labels to icons to keep File + menu + window controls inside the bar (R19). */
-.appframe.menu-compact .featmenu-m1 .featmenu-label { display: none; }
+/* The M1 title bar is window-level and NOT scaled (review-1 #4), so at the fixed (narrow) window
+   it drops its labels to icons to keep File + menu + window controls inside the bar (R19). The
+   label is hidden VISUALLY but kept for the accessibility tree (sr-only, like the M3 rail), so
+   each icon still exposes its name "Settings"/"Quality"/… to screen readers and name-based
+   locators — NOT `display:none`, which would drop the name to the tooltip "Settings (7)". */
+.appframe.menu-compact .featmenu-m1 .featmenu-label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
 
 /* M2 — bottom dock (engraved hardware buttons). Absolute WITHIN the stage (ux-005 #1),
    so it scales + stays positioned relative to the content; the stage reserves its band. */

@@ -280,7 +280,7 @@ test("Crossfeed per-output name is readable at min size — wraps, never clipped
   // The visible name (across up to two wrapped lines) shows far more than a single letter —
   // ≥ ~12 chars — so a long device name is readable at min size, not clipped to "X…".
   expect(info!.visibleChars, `name shows ≥ 12 chars (fits ${info!.visibleChars})`).toBeGreaterThanOrEqual(12);
-  await setWindowSize(page, 1180, 760); // restore for later tests
+  await setWindowSize(page, 948, 760); // restore for later tests
 });
 
 // The deck badge's fill colour (green = bit-perfect, amber = processed). The badge is an

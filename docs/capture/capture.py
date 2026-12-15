@@ -71,10 +71,10 @@ def handle(route):
 
 
 def page_for(browser, video=False):
-    opts = dict(viewport={"width": 1040, "height": 560}, device_scale_factor=2)
+    opts = dict(viewport={"width": 948, "height": 760}, device_scale_factor=2)
     if video:
-        opts = dict(viewport={"width": 1040, "height": 560}, record_video_dir=str(OUT / "_video"),
-                    record_video_size={"width": 1040, "height": 560})
+        opts = dict(viewport={"width": 948, "height": 760}, record_video_dir=str(OUT / "_video"),
+                    record_video_size={"width": 948, "height": 760})
     ctx = browser.new_context(**opts)
     ctx.route("http://localhost:8880/**", handle)
     page = ctx.new_page()

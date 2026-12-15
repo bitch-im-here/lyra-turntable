@@ -5,6 +5,18 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## 1.1.0 — unreleased
 
+### Fixed (ux-007, 2026-12-16)
+- **The window now wraps the composition (no more empty side bands).** The fixed window was 1180×760
+  but the composition is only ~916 logical px wide, so there were ~150 px empty cream bands on the
+  left and right. The window is now **948×760**, so the side margins are **~16 logical px** on both
+  sides — matching the already-tight top and bottom. All three menu styles (M1/M2/M3), with the
+  playlist open or collapsed, wrap at the same tight margin. The turntable, VU meters and panels are
+  **unchanged** — only the window width and margins changed. The playlist drawer, collapsed, still
+  shows the turntable centred as a focus view. The window stays a fixed size (not resizable /
+  maximizable, no zoom) with the same shrink-to-fit on a small screen.
+  - Side effect: the **M1 header menu is now icon-only** (with tooltips + the 1–7 keys) at the fixed
+    width — eight labelled buttons no longer fit next to the window controls in the narrower bar.
+
 ### Fixed (ux-006, 2026-12-15)
 - **File menu is visible again (R47).** Clicking **File** used to show only a thin line — the
   dropdown was clipped by the title bar and sat under the scaled stage. Menus, dropdowns, tooltips

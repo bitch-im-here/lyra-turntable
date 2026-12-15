@@ -32,10 +32,10 @@ async function setMenu(page: Page, style: "m1" | "m2" | "m3") {
   await page.keyboard.press("Escape");
 }
 
-// ux-006 review-1: fixed window size (1180×760) + the small-work-area fallback (1280×680).
+// ux-007: fixed window size (948×760) + the small-work-area fallback (820×658, same aspect).
 const SIZES = [
-  { name: "default", width: 1180, height: 760 },
-  { name: "small", width: 1280, height: 680 },
+  { name: "default", width: 948, height: 760 },
+  { name: "small", width: 820, height: 658 },
 ];
 // Every screen × M1/M2/M3 at the fixed size (opened via the feature buttons).
 const PANELS: Array<[string, RegExp | string]> = [
@@ -45,7 +45,7 @@ const PANELS: Array<[string, RegExp | string]> = [
 
 for (const menu of ["m1", "m2", "m3"] as const) {
   test(`contact shots — ${menu}`, async ({ page }) => {
-    await page.setViewportSize({ width: 1180, height: 760 });
+    await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
     await setMenu(page, menu);
 
@@ -56,7 +56,7 @@ for (const menu of ["m1", "m2", "m3"] as const) {
       await page.waitForTimeout(80);
       await page.screenshot({ path: `${OUT}/${menu}-main-${s.name}.png` });
     }
-    await page.setViewportSize({ width: 1180, height: 760 });
+    await page.setViewportSize({ width: 948, height: 760 });
     // EQ (overlay).
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();

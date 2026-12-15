@@ -1010,9 +1010,33 @@ export async function overlaysOnTop(page: Page, itemSel: string, where = ""): Pr
  *  "small work area" fallback (the composition shrinks uniformly to fit a small screen). Specs
  *  that used to sweep a big matrix now validate the fixed composition at these two scales. */
 export const SIZE_MATRIX = [
-  { name: "fixed", width: 1180, height: 760 },            // the one window size
-  { name: "small-work-area", width: 1280, height: 680 },  // shrunk-to-fit fallback case
+  { name: "fixed", width: 948, height: 760 },             // ux-007: the one window size (wraps the composition)
+  { name: "small-work-area", width: 820, height: 658 },   // shrunk-to-fit fallback (keeps the 948:760 aspect)
 ] as const;
+
+/** ux-007 (Hoai 2026-12-15 23:11) — the fixed window WRAPS the composition: each outer side
+ *  margin (the cream band between the scaled `.stage` and the window edge) is 10–20 logical px
+ *  (target 16) and the two sides are equal within 2 px, for EVERY screen × menu style × the
+ *  fixed/shrunk size. These margins are WINDOW-level (not divided by the stage scale) and the
+ *  webview reports getBoundingClientRect in CSS = logical px, so the check is DPR-independent.
+ *  The ONE exception is the drawer-COLLAPSED deck-focus view: a deck-only canvas can only be
+ *  centred or left with a dead slot, so we centre it with symmetric breathing room (R8 allows
+ *  breathing room around one focal element) — there only the L≈R equality is required. */
+export async function tightSideMargins(page: Page, where = "", collapsed = false): Promise<void> {
+  const m = await page.evaluate(() => {
+    const stage = document.querySelector(".stage") as HTMLElement | null;
+    if (!stage) return null;
+    const sr = stage.getBoundingClientRect();
+    return { left: sr.left, right: window.innerWidth - sr.right };
+  });
+  if (!m) return; // no stage (not the app)
+  expect(Math.abs(m.left - m.right), `stage not centred ${where} (L ${Math.round(m.left)} vs R ${Math.round(m.right)})`).toBeLessThanOrEqual(2);
+  if (collapsed) return; // deck-focus view: centred breathing room, not the tight 16px band (R8)
+  for (const [side, v] of [["left", m.left], ["right", m.right]] as const) {
+    expect(Math.round(v), `${side} outer margin ${Math.round(v)}px logical not in [10,20] ${where}`).toBeGreaterThanOrEqual(10);
+    expect(Math.round(v), `${side} outer margin ${Math.round(v)}px logical not in [10,20] ${where}`).toBeLessThanOrEqual(20);
+  }
+}
 
 /** Zoom is disabled (fixed-size window). Kept as a single no-op level so matrix loops still
  *  iterate once; the app ignores Ctrl+/- / wheel entirely. */

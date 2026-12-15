@@ -20,6 +20,61 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-16 - ux-007: fixed window too wide — ~150px empty side bands
+- **Symptom (Hoai, installed ux-006 build, screenshot, M3 rail, Windows ~150%):** the composition
+  was ~885 logical px wide (rail → right panel edge) but the window was 1180 wide, so there were
+  empty cream bands of ~150 logical px on the left and right. Top/bottom were already tight (~10–15 px).
+- **Root cause (how found):** measured the real render with a Playwright script (`target/cc-runs/ux-007/measure.mjs`).
+  The stage (the fixed composition) is scaled to fit the window height — the fit is height-limited —
+  so at 1180×760 the composition rendered ~916 px wide (M3), leaving (1180−916)/2 = 132 px each side.
+  The window width (1180) was just never tightened to the composition after the fixed-size switch (ux-006).
+  A second finding: the three menu styles render at DIFFERENT widths (M2's bottom dock makes its stage
+  taller → smaller fit scale → ~100 px narrower than M3's rail), so one window could not wrap all three
+  with equal margins without more than just a width change.
+- **Fix (`src/App.tsx`, `src/styles.css`, `src-tauri/tauri.conf.json`):**
+  * Window 1180×760 → **948×760** (`DEFW`), so `window = composition(916) + 16 px` each side.
+  * Made every menu style's canvas RENDER at the same width by keeping the ratio `stageW/stageH` equal
+    across styles (the height-limited render width is then menu-independent): the base width always
+    reserves the M3 rail band, and M2 (taller for its dock) gets its width scaled up by the same factor.
+    The playlist/feature column is now a `1fr` grid track that absorbs the spare width ("let the right
+    panel take the few spare px"), so NO deck/panel proportion changes and every deck scale is exactly
+    ux-006's. Result: M1/M2/M3 × open all wrap at 16 px.
+  * Drawer **collapsed** stays a centred deck-focus view (symmetric breathing room, R8) — a deck-only
+    canvas can only be centred or left with a dead slot, and centred reads as intentional.
+  * M1 header menu is **icon-only at the fixed size** (`menuCompact` threshold 960): eight LABELLED
+    buttons + File + the window controls want ~1000 px and don't fit in 948 (labels pushed the window
+    controls off-screen). Icons keep tooltips + the 1–7 keys. Labels would only fit on a ≥~1120 window.
+  * Recomputed the small-work-area shrink for 948:760; SIZE_MATRIX fixed 948×760 + small 820×658.
+- **Alternatives considered:**
+  * *Squeeze M2 to the same height as M1/M3 (so no extra width needed):* measured — the M2 EQ view then
+    clips (dock + status strip + deck stack don't fit in the shorter height). Rejected.
+  * *One uniform envelope (reserve both bands in every style):* gives M1/M3 a ~48 px empty dock band at
+    the bottom, breaking the "tight top/bottom" Hoai liked. Rejected.
+  * *Keep collapsed tight (deck left, card slot empty):* a large dead slot on one side (ugly, R8). Rejected.
+  * *Keep M1 labels by shrinking font/padding:* only "barely" fits at 948 and is fragile per-font. Rejected
+    in favour of icon-only.
+- **Strengths:** the reported empty bands are gone (16 px, like top/bottom) in every open state and menu
+  style; decks/panels are untouched (byte-identical scales); the collapsed deck-focus view is cleaner than
+  before; one deterministic formula (`stageW/stageH` constant) makes margins menu-independent and testable.
+- **Weaknesses / trade-offs:** (1) M1 is icon-only at the fixed size (labels only ≥~1120) — a change to the
+  default menu's look, flagged for Hoai. (2) The collapsed deck-focus view has large (but symmetric) side
+  margins — intentional breathing room, not the tight 16 px; the new margin invariant exempts only that
+  state. (3) The real-exe (CDP) layer could not be run here (WebView2 remote-debugging refused — no usable
+  desktop session), so the installer (rebuilt per the controller's 00:47 scope) is NOT verified in the real
+  window — a real-window check is still owed.
+- **Follow-up slip (sr-only labels):** hiding the M1 compact label with `display:none` dropped each button's
+  accessible name from "Settings" to its tooltip "Settings (7)", so the browser layout tests' `getByRole(name
+  exact)` clicks timed out (6 M1 panel tests). Fixed by hiding the label **sr-only** (clip, like the M3 rail)
+  so the name is preserved for screen readers and tests; visually identical. Commit `8720fcd`. Lesson:
+  icon-only ≠ nameless — keep the text for a11y, hide it visually.
+- **Lessons:** measure the real render before changing geometry (the "885 vs 1180" was exactly the
+  height-limited fit); when styles have different chrome footprints, equalise the *rendered* width via a
+  shared ratio instead of distorting content; a tighter window has knock-on effects on window-level chrome
+  (the M1 header bar) that the scaled stage hides.
+- **Evidence:** `target/cc-runs/ux-007/measure.mjs` output (all six states 916 px / 16 px margins);
+  `tests/ui/e2e/proportional.spec.ts` (30 passed incl. the new `tightSideMargins`); regenerated baselines +
+  contact sheets; screenshots in `target/cc-runs/ux-007/shots/`.
+
 ## 2026-12-15 - ux-006 #1c: Pause/resume took 2-3 s to take effect
 - **Symptom (Hoai, real app, 20:24):** pressing Pause kept audio playing for ~2-3 s before it
   stopped; Resume had the same ~2-3 s delay before sound returned. Speakers (Senary Audio), WASAPI

@@ -11,8 +11,8 @@ import {
 } from "../real-app/layout-checks";
 
 const URL = "/tests/ui/e2e/index.html";
-// A representative subset of the matrix (min → large) to keep the run bounded.
-const SIZES = SIZE_MATRIX.filter((s) => ["min", "default", "1440x900", "1920x1080"].includes(s.name));
+// ux-007: the window is ONE fixed size plus the small-work-area fallback — run both.
+const SIZES = SIZE_MATRIX;
 
 async function load(page: Page) {
   await page.goto(URL, { waitUntil: "domcontentloaded" });
@@ -82,12 +82,12 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       await expect(page.getByRole("button", { name: "Reset" })).toBeVisible();
       // The left column (VU) must never crop when the panel scrolls (R11).
       await fullyVisible(page, ".vu-panel, .deck-svg, .np-card");
-      if (s.width >= 1180) await noWideDeckGap(page, "settings");
+      if (s.name === "fixed") await noWideDeckGap(page, "settings");
       // R8 (review-2 #4): the deck column fills its height in every feature view too.
-      if (s.width >= 1040) await noLargeEmptyBands(page, ".shell.feature > .deck");
+      if (s.name === "fixed") await noLargeEmptyBands(page, ".shell.feature > .deck");
       // review-3 #1: the panel header (and Apply footer) stay visible at >= 1280x800.
       // Settings' long form scrolls in its BODY with a fixed header + Apply bar — both visible.
-      if (s.width >= 1280 && s.height >= 800) {
+      if (s.name === "fixed") {
         await headerVisible(page, ".set-head", `settings @ ${s.name}`);
         await expect(page.locator(".set-applybar")).toBeVisible();
       }
@@ -103,10 +103,10 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       await noOverflowBeyondWindow(page, ".featpanel, .q-ruler, .q-metrics, .q-decldet, .q-reason, .q-hero");
       await fullyVisible(page, ".q-ruler, .vu-panel, .np-card");
       await atMostLines(page, ".featpanel-title", 2);
-      if (s.width >= 1180) await noWideDeckGap(page, "quality");
-      if (s.width >= 1040) await noLargeEmptyBands(page, ".shell.feature > .deck");
+      if (s.name === "fixed") await noWideDeckGap(page, "quality");
+      if (s.name === "fixed") await noLargeEmptyBands(page, ".shell.feature > .deck");
       // review-3 #1: Quality panel header visible + no internal scroll at >= 1280x800.
-      if (s.width >= 1280 && s.height >= 800) {
+      if (s.name === "fixed") {
         await headerVisible(page, ".q-track-head", `quality @ ${s.name}`);
         await noPanelScroll(page, ".q-track", `quality @ ${s.name}`);
       }
@@ -117,10 +117,10 @@ test.describe("menu-001 feature panels — layout matrix", () => {
       await windowControlsInTitleBar(page);
       await noHorizontalScroll(page, `library @ ${s.name}`);
       await noOverflowBeyondWindow(page, ".featpanel, .q-scanbar, .q-empty");
-      if (s.width >= 1180) await noWideDeckGap(page, "library");
-      if (s.width >= 1040) await noLargeEmptyBands(page, ".shell.feature > .deck");
+      if (s.name === "fixed") await noWideDeckGap(page, "library");
+      if (s.name === "fixed") await noLargeEmptyBands(page, ".shell.feature > .deck");
       // review-3 #1: Library panel header visible + no internal scroll at >= 1280x800.
-      if (s.width >= 1280 && s.height >= 800) {
+      if (s.name === "fixed") {
         await headerVisible(page, ".q-library .featpanel-head", `library @ ${s.name}`);
         await noPanelScroll(page, ".q-library", `library @ ${s.name}`);
       }
@@ -128,7 +128,7 @@ test.describe("menu-001 feature panels — layout matrix", () => {
   }
 
   test("menu styles M1 / M2 / M3 render without horizontal scroll", async ({ page }) => {
-    await page.setViewportSize({ width: 1040, height: 724 });
+    await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
     // Open Settings → Appearance and switch the menu style; each must render.
     await page.getByRole("button", { name: "Settings" }).first().click();
@@ -160,7 +160,7 @@ test.describe("menu-001 feature panels — layout matrix", () => {
   // controls must not move between views. The EQ used to be a full-window overlay
   // that covered the title bar and grew its own window controls (review-2 #1).
   test("title bar stays visible, unobscured and fixed across every panel (R19)", async ({ page }) => {
-    await page.setViewportSize({ width: 1040, height: 724 });
+    await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
 
     // Each control must be reachable by a real click at its own centre: the top

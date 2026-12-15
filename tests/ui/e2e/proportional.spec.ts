@@ -5,7 +5,7 @@
 // handle attached (≤4 px), deck+VU ≥ the design ratio. One page per screen/menu; resize + zoom
 // inside the test for speed. The same invariants run inside the T2 random walk (journeys.spec).
 import { test, expect, type Page } from "@playwright/test";
-import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates, overlaysOnTop, type Frame } from "../real-app/layout-checks";
+import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates, overlaysOnTop, tightSideMargins, type Frame } from "../real-app/layout-checks";
 
 const URL = "/tests/ui/e2e/index.html";
 // ux-006 review-1: the window is a FIXED size, so there is no zoom sweep — the ONE level
@@ -75,7 +75,7 @@ async function openScreen(page: Page, screen: Screen) {
 for (const menu of ["m1", "m2", "m3"] as const) {
   for (const screen of SCREENS) {
     test(`relative-geometry invariant — ${screen} × ${menu} × sizes × zoom`, async ({ page }) => {
-      await page.setViewportSize({ width: 1180, height: 760 });
+      await page.setViewportSize({ width: 948, height: 760 });
       await load(page);
       await setMenu(page, menu);
 
@@ -90,6 +90,9 @@ for (const menu of ["m1", "m2", "m3"] as const) {
           await setZoom(page, z);
           await page.waitForTimeout(40);
           frames.push({ where: `${menu}/${screen}@${s.name}z${z}`, frame: await frameSnapshot(page) });
+          // ux-007: the window wraps the composition — each side margin is 10–20 logical px
+          // (collapsed is the deck-focus view: centred breathing room, L≈R only).
+          await tightSideMargins(page, `${menu}/${screen}@${s.name}`, screen === "collapsed");
         }
       }
       await setZoom(page, 1);
@@ -102,7 +105,7 @@ for (const menu of ["m1", "m2", "m3"] as const) {
       if (screen !== "collapsed") await deckVuDominates(page, 0.72, `${menu}/${screen}`);
       // ux-006 #1 (new mandatory gate): with THIS screen open, the File menu renders above
       // all content and fully on screen (every item inside the window + clickable).
-      await page.setViewportSize({ width: 1180, height: 760 });
+      await page.setViewportSize({ width: 948, height: 760 });
       await page.waitForTimeout(80);
       await page.locator(".filebtn").click();
       await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
@@ -120,7 +123,7 @@ for (const menu of ["m1", "m2", "m3"] as const) {
   // review-2 #3 — the deck STAYS at the same position when you switch screens (main, drawer
   // collapsed, and EVERY panel) and no panel covers it; the handle stays attached where shown.
   test(`deck stays put across screens (main/collapsed + every panel) — ${menu}`, async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
     await setMenu(page, menu);
     const frames: { where: string; frame: Frame | null }[] = [];

@@ -8,7 +8,7 @@
 // larger than the monitor is still requested (the OS may clamp — we snapshot the actual size).
 import { test, expect, type Page } from "@playwright/test";
 import { launchRealApp, setWindowSize, findAppExe, type RealApp } from "./launch";
-import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates, overlaysOnTop, noViewportOverflow, frameOk, type Frame } from "./layout-checks";
+import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates, overlaysOnTop, noViewportOverflow, frameOk, tightSideMargins, type Frame } from "./layout-checks";
 
 // In a gate run (LYRA_GATE=1) a missing exe is a FAILURE (launchRealApp throws → suite fails),
 // never a skip. Outside a gate run, skip so a fresh checkout stays green.
@@ -70,7 +70,7 @@ for (const menu of ["m1", "m2", "m3"] as const) {
   for (const screen of SCREENS) {
     test(`real-exe relative geometry — ${screen} × ${menu} × sizes × zoom`, async () => {
       test.setTimeout(180_000);
-      await resize(1180, 760);
+      await resize(948, 760);
       await setMenu(menu);
       await openScreen(screen);
       const frames: { where: string; frame: Frame | null }[] = [];
@@ -83,6 +83,9 @@ for (const menu of ["m1", "m2", "m3"] as const) {
           await setZoom(z);
           await page.waitForTimeout(60);
           frames.push({ where: `real/${menu}/${screen}@${s.name}z${z}(${aw}×${ah})`, frame: await frameSnapshot(page) });
+          // ux-007: the real window wraps the composition — each side margin is 10–20 logical px
+          // (collapsed is the deck-focus view: centred breathing room, L≈R only).
+          if (z === 1) await tightSideMargins(page, `real/${menu}/${screen}@${s.name}`, screen === "collapsed");
         }
         await setZoom(1);
       }
@@ -92,7 +95,7 @@ for (const menu of ["m1", "m2", "m3"] as const) {
       if (screen !== "collapsed") await deckVuDominates(page, 0.72, `real/${menu}/${screen}`);
       // ux-006 #1 (new mandatory gate): the File menu renders above all content, fully on
       // screen + clickable, with THIS screen open, at the fixed size.
-      await resize(1180, 760);
+      await resize(948, 760);
       await page.locator(".filebtn").click();
       await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
       await overlaysOnTop(page, ".popover [role=menuitem]", `real File @ ${menu}/${screen}`);
@@ -103,7 +106,7 @@ for (const menu of ["m1", "m2", "m3"] as const) {
   // review-2 #3 — the deck stays put across screens (main/collapsed + every panel) in the real exe.
   test(`real-exe deck stays put across screens — ${menu}`, async () => {
     test.setTimeout(120_000);
-    await resize(1280, 800);
+    await resize(948, 760);
     await setMenu(menu);
     const frames: { where: string; frame: Frame | null }[] = [];
     for (const screen of SCREENS) {
@@ -166,8 +169,8 @@ test("the window is fixed: not user-resizable / maximizable, no zoom, no maximiz
 test("small work area: the composition shrinks to fit, invariants hold (M1/M2/M3)", async () => {
   test.setTimeout(120_000);
   // Simulate a small work area by sizing the window small (the app's startup does the same
-  // via a one-time uniform shrink). 1280×680 is a common small laptop work area.
-  await resize(1280, 680);
+  // via a one-time uniform shrink). 820×658 keeps the 948:760 aspect — a plausible shrunk window.
+  await resize(820, 658);
   for (const menu of ["m1", "m2", "m3"] as const) {
     await setMenu(menu);
     for (const screen of ["main", "eq", "library"] as const) {
@@ -177,5 +180,5 @@ test("small work area: the composition shrinks to fit, invariants hold (M1/M2/M3
       await frameOk(page, `small/${menu}/${screen}`);
     }
   }
-  await resize(1180, 760);
+  await resize(948, 760);
 });

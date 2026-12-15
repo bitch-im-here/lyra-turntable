@@ -17,7 +17,8 @@ async function load(page: Page) {
 
 const shot = { animations: "disabled" as const, maxDiffPixelRatio: 0.02 };
 
-for (const [name, w, h] of [["default", 1040, 724], ["min", 480, 780], ["wide", 1520, 1080]] as const) {
+// ux-007: the window is ONE fixed size (948×760) plus the small-work-area shrink (820×658).
+for (const [name, w, h] of [["default", 948, 760], ["small", 820, 658]] as const) {
   test(`main @ ${name}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     await load(page);
@@ -25,8 +26,8 @@ for (const [name, w, h] of [["default", 1040, 724], ["min", 480, 780], ["wide", 
   });
 }
 
-test("EQ graphic @ 1280", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 820 });
+test("EQ graphic @ fixed", async ({ page }) => {
+  await page.setViewportSize({ width: 948, height: 760 });
   await load(page);
   await page.getByRole("button", { name: /open the equalizer/i }).click();
   await page.getByLabel(/enable eq/i).check({ force: true });

@@ -71,13 +71,14 @@ function signalPath() {
   const cf = crossfeed[cur.deviceId] ?? crossfeed[""] ?? crossfeedDefault;
   const cfOn = cf.enabled;
   const rgOn = rgSettings.mode !== "off";
-  const processed = eqOn || cfOn || (rgOn && cur.mode !== "exclusive");
+  // Option B: ReplayGain is applied as digital gain (processed) whenever it is on.
+  const processed = eqOn || cfOn || rgOn;
   return {
     bitPerfect: !processed,
     stages: [
       { name: "Source", format: "FLAC 24/96", detail: null, quality: "bitPerfect" },
       { name: "Decoder", format: null, detail: "Symphonia", quality: "bitPerfect" },
-      { name: "ReplayGain", format: null, detail: rgOn ? "via device volume -6.2 dB" : "off", quality: rgOn ? "bitPerfect" : "off" },
+      { name: "ReplayGain", format: null, detail: rgOn ? "digital -6.2 dB" : "off", quality: rgOn ? "processed" : "off" },
       { name: "EQ", format: null, detail: eqOn ? "active" : "off", quality: eqOn ? "processed" : "off" },
       { name: "Crossfeed", format: null, detail: cfOn ? "Natural" : "off", quality: cfOn ? "processed" : "off" },
       { name: "Output", format: "24/96", detail: "WASAPI exclusive", quality: "bitPerfect" },
@@ -189,9 +190,9 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "replaygain_set": rgSettings = args.settingsIn as typeof rgSettings; return null;
     case "replaygain_resolve":
     case "replaygain_apply":
-      // Device volume (bit-perfect) in exclusive mode; digital gain otherwise.
-      return cur.mode === "exclusive"
-        ? { gainDb: -6.2, peak: 0.97, source: "deviceVolume", basis: "album", clippingPrevented: false, linear: 0.49, digitalDb: 0 }
+      // Option B: leveling resolves to DIGITAL gain (never device volume) when on.
+      return rgSettings.mode === "off"
+        ? { gainDb: 0, peak: null, source: "none", basis: "none", clippingPrevented: false, linear: 1, digitalDb: 0 }
         : { gainDb: -6.2, peak: 0.97, source: "digital", basis: "album", clippingPrevented: false, linear: 0.49, digitalDb: -6.2 };
     case "replaygain_scanning": return false;
     case "replaygain_cancel": return null;

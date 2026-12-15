@@ -78,15 +78,20 @@ export function isAlbumInOrder(tracks: RgTrack[]): boolean {
   return tracks.every((t) => t.album === album);
 }
 
+// Option B (Hoai 2026-12-15): leveling is applied as digital gain, never device volume.
+// `deviceVolume` should not occur (the app resolves with deviceVolumeAvailable=false), but
+// map it to "digital gain" too so the table can never claim a bit-perfect device-volume path.
 const sourceLabel: Record<ResolvedGain["source"], string> = {
   none: "—",
-  deviceVolume: "device volume",
+  deviceVolume: "digital gain",
   digital: "digital gain",
 };
 
 export function ReplayGain({
   tracks,
-  deviceVolumeAvailable = true,
+  // Option B (Hoai 2026-12-15): leveling is realized as digital gain, so resolve never
+  // chooses the device-volume path. Device-volume leveling is backlog (planned).
+  deviceVolumeAvailable = false,
   onModeChange,
   onChanged,
   onToast,
@@ -95,7 +100,8 @@ export function ReplayGain({
 }: {
   /** The current playlist's tracks, for the per-track leveling table + "Write tags". */
   tracks: RgTrack[];
-  /** Whether the active output has endpoint-volume headroom (exclusive = yes). */
+  /** Option A hook (device-volume leveling) — kept for the planned bit-perfect path.
+   *  Ships false for option B: leveling resolves to digital gain. */
   deviceVolumeAvailable?: boolean;
   /** Report the mode up so the menu dot follows (on when mode ≠ off). */
   onModeChange?: (mode: RgMode) => void;
@@ -252,15 +258,13 @@ export function ReplayGain({
         </p>
       </div>
 
-      {/* how it is applied (the one colour story) */}
-      <div className="rg-applied">
-        <div className="rg-applied-card ok">
-          <span className="rg-applied-pill ok">Bit-perfect · RG via volume</span>
-          <p><b>Preferred.</b> Set as the <b>device volume</b> when the endpoint has headroom — samples reach the DAC untouched, badge stays green.</p>
-        </div>
+      {/* how it is applied (option B — Hoai 2026-12-15: digital gain in the float DSP
+          stage; device-volume leveling is planned/backlog, so the copy is honest). */}
+      <div className="rg-applied rg-applied-one">
         <div className="rg-applied-card proc">
           <span className="rg-applied-pill proc">Processed · ReplayGain{digitalExample ? ` ${digitalExample.r.gainDb.toFixed(1)} dB` : ""}</span>
-          <p><b>Fallback.</b> No headroom (shared mode or boosted track) → <b>digital gain</b> in 32-bit float. Badge turns amber.</p>
+          <p>Leveling is applied as <b>digital gain</b> in the 64-bit-float DSP stage, so the signal is processed — the deck badge turns <b>amber</b> while it is on. Turn the mode Off for a bit-perfect path.</p>
+          <p className="rg-planned">Bit-perfect leveling via device volume — <b>planned</b>.</p>
         </div>
       </div>
 
@@ -326,7 +330,7 @@ export function ReplayGain({
                   <td className="mono">{r.source === "none" ? "—" : `${r.gainDb.toFixed(1)} dB`}</td>
                   <td className="mono">{r.peak != null ? r.peak.toFixed(2) : "—"}</td>
                   <td>
-                    <span className={"rg-applied-chip rg-" + r.source}>
+                    <span className={"rg-applied-chip rg-" + (r.source === "none" ? "none" : "digital")}>
                       {r.basis === "untagged" ? `preamp ${rg.preampWithoutRgDb}` : sourceLabel[r.source]}
                     </span>
                   </td>

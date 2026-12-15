@@ -2,14 +2,14 @@
 // opened from the deck badge: Source → Decoder → DSP (EQ · Crossfeed · ReplayGain)
 // → Output → Device, each step with its format/detail and a quality dot. One colour
 // story (design-004): green = samples untouched to the DAC, amber = processed in
-// 32-bit float, grey = a stage that exists but is off. It is a read model only — it
-// renders the live path from the engine and never sends a command.
+// 32/64-bit float, grey = a stage that exists but is off. It is a read model only —
+// it renders the live path from the engine and never sends a command.
 //
-// The artboard shows two states side by side (fully bit-perfect vs EQ + crossfeed)
-// for comparison; the real panel shows the ONE live state and updates as DSP toggles
-// change (`useSignalPath` follows the `signal_path` channel).
+// ReplayGain ships as option B (Hoai 2026-12-15): digital gain in the float DSP stage,
+// so the ReplayGain step is amber "digital gain −X dB" when on — never "via volume".
 
 import { useSignalPath, type SignalPath, type SignalStage } from "./useSignalPath";
+import type { EqConfig } from "../eq-dsp";
 
 const DOT: Record<SignalStage["quality"], { cls: string; label: string }> = {
   bitPerfect: { cls: "sp-dot-green", label: "lossless" },
@@ -17,46 +17,86 @@ const DOT: Record<SignalStage["quality"], { cls: string; label: string }> = {
   off: { cls: "sp-dot-grey", label: "off" },
 };
 
-// The small chip shown next to a step name. Source/Decoder say "lossless" when green;
-// the DSP steps say their own state; Device says "DAC".
+// The small chip shown next to a step name.
 function stageTag(s: SignalStage): string | null {
   if (s.name === "Device") return "DAC";
   if (s.quality === "off") return "off";
-  if (s.name === "ReplayGain") {
-    const d = (s.detail ?? "").toLowerCase();
-    if (d.includes("device volume")) return "via volume";
-    if (d.includes("digital")) return "digital";
-  }
-  if (s.quality === "processed") {
-    if (s.name === "Output") return "re-quantized";
-    return "processed";
-  }
+  if (s.name === "ReplayGain") return "digital"; // option B: always digital when on
+  if (s.quality === "processed") return s.name === "Output" ? "re-quantized" : "processed";
   if (s.name === "Output") return "bit-perfect";
   return "lossless";
 }
 
-// "What changed vs the file" — a compact summary derived from the live stages, so the
-// user sees the honest diff (design-004 lower card).
-function changedRows(path: SignalPath): { k: string; v: string; processed: boolean }[] {
-  const by = (n: string) => path.stages.find((s) => s.name === n);
-  const rows: { k: string; v: string; processed: boolean }[] = [];
-  const eq = by("EQ");
-  if (eq && eq.quality === "processed") rows.push({ k: "Equalizer", v: "24/32-bit → 32-bit float", processed: true });
-  const cf = by("Crossfeed");
-  if (cf && cf.quality === "processed") rows.push({ k: "Crossfeed", v: "adds delayed cross-channel", processed: true });
-  const rg = by("ReplayGain");
-  if (rg && rg.quality !== "off") {
-    const viaVol = (rg.detail ?? "").toLowerCase().includes("device volume");
-    rows.push({ k: "ReplayGain", v: viaVol ? "device volume (no sample change)" : "digital gain in 32-bit float", processed: !viaVol });
+// A short description of the EQ stage, for the per-step line + "what changed".
+function eqDesc(eq?: EqConfig): string {
+  if (!eq) return "active → 64-bit float";
+  if (eq.mode === "parametric") {
+    const n = eq.filters.filter((f) => f.enabled).length;
+    return `Parametric · ${n} filter${n === 1 ? "" : "s"} → 64-bit float`;
   }
-  const out = by("Output");
-  if (out) rows.push({ k: "Output", v: out.quality === "processed" ? (out.detail ?? "re-quantized") : "exclusive · no dither", processed: out.quality === "processed" });
-  if (!rows.some((r) => r.processed)) rows.unshift({ k: "DSP stages", v: "none active", processed: false });
+  return `${eq.graphicGainsDb.length}-band graphic → 64-bit float`;
+}
+
+// The per-step format/detail line, enriched for the DSP steps (the backend sends a
+// terse detail; here we spell it out like the design).
+function stepLine(s: SignalStage, eq?: EqConfig): string | null {
+  if (s.quality === "off") return "off";
+  if (s.name === "EQ") return eqDesc(eq);
+  if (s.name === "Crossfeed") return `${s.detail ?? "on"} · delayed cross-channel · 32-bit float`;
+  if (s.name === "ReplayGain") return (s.detail ?? "digital gain").replace(/^digital\b(?! gain)/i, "digital gain");
+  return [s.format, s.detail].filter(Boolean).join(" · ") || null;
+}
+
+// Parse a format like "FLAC 24/96" or "24/96" → { bits, rateKHz }; DSD → marked.
+function parseFmt(fmt: string | null): { bits: number | null; rate: number | null; dsd: boolean } {
+  if (!fmt) return { bits: null, rate: null, dsd: false };
+  if (/\bDSD/i.test(fmt)) return { bits: null, rate: null, dsd: true };
+  const m = fmt.match(/(\d+)\s*\/\s*(\d+(?:\.\d+)?)/);
+  return m ? { bits: +m[1], rate: +m[2], dsd: false } : { bits: null, rate: null, dsd: false };
+}
+
+type ChangeRow = { k: string; v: string; processed: boolean };
+
+// "What changed vs the file" — the full row set from the design, with real values read
+// from the live chain: bit depth, sample rate, channels, DSP stages, each active DSP
+// stage, and the output.
+function changedRows(path: SignalPath, eq?: EqConfig): ChangeRow[] {
+  const by = (n: string) => path.stages.find((s) => s.name === n);
+  const src = parseFmt(by("Source")?.format ?? null);
+  const out = parseFmt(by("Output")?.format ?? null);
+  const eqOn = by("EQ")?.quality === "processed";
+  const cf = by("Crossfeed");
+  const cfOn = cf?.quality === "processed";
+  const rg = by("ReplayGain");
+  const rgOn = !!rg && rg.quality !== "off";
+  const dsp = [eqOn, cfOn, rgOn].filter(Boolean).length;
+  const outStage = by("Output");
+  const outProcessed = outStage?.quality === "processed";
+
+  const rows: ChangeRow[] = [];
+  // Bit depth.
+  if (src.dsd) rows.push({ k: "Bit depth", v: "1-bit DSD → PCM", processed: true });
+  else if (src.bits != null) rows.push({ k: "Bit depth", v: dsp ? `${src.bits}-bit → float` : `${src.bits}-bit · unchanged`, processed: dsp > 0 });
+  // Sample rate.
+  if (src.rate != null) {
+    const changed = out.rate != null && out.rate !== src.rate;
+    rows.push({ k: "Sample rate", v: changed ? `${src.rate} → ${out.rate} kHz` : `${src.rate} kHz · unchanged`, processed: changed });
+  }
+  // Channels (DSP never changes the channel count here).
+  rows.push({ k: "Channels", v: "stereo · unchanged", processed: false });
+  // DSP stages summary.
+  rows.push({ k: "DSP stages", v: dsp ? `${dsp} active` : "none active", processed: dsp > 0 });
+  // Each active DSP stage.
+  if (eqOn) rows.push({ k: "Equalizer", v: eqDesc(eq), processed: true });
+  if (cfOn) rows.push({ k: "Crossfeed", v: `${cf?.detail ?? "on"} · adds delayed cross-channel`, processed: true });
+  if (rgOn) rows.push({ k: "ReplayGain", v: (rg?.detail ?? "digital gain").replace(/^digital\b(?! gain)/i, "digital gain"), processed: true });
+  // Output.
+  rows.push({ k: "Output", v: outProcessed ? (outStage?.detail ?? "re-quantized") : "exclusive · no dither", processed: outProcessed });
   return rows;
 }
 
 /** Pure view (injected path) — the panel shell for tests and the live wrapper. */
-export function SignalPathView({ path }: { path: SignalPath | null }) {
+export function SignalPathView({ path, eqConfig }: { path: SignalPath | null; eqConfig?: EqConfig }) {
   const hasPath = !!path && path.stages.length > 0;
   return (
     <section className="featpanel sp-panel" aria-label="Signal path">
@@ -81,6 +121,7 @@ export function SignalPathView({ path }: { path: SignalPath | null }) {
             {path!.stages.map((s, i) => {
               const d = DOT[s.quality];
               const tag = stageTag(s);
+              const line = stepLine(s, eqConfig);
               return (
                 <li key={s.name + i} className={"sp-step " + d.cls} title={s.format ?? undefined}>
                   <span className="sp-dot" aria-hidden />
@@ -89,9 +130,7 @@ export function SignalPathView({ path }: { path: SignalPath | null }) {
                       <b>{s.name}</b>
                       {tag && <span className={"sp-chip sp-chip-" + s.quality}>{tag}</span>}
                     </p>
-                    {(s.format || s.detail) && (
-                      <p className="sp-step-fmt">{[s.format, s.detail].filter(Boolean).join(" · ")}</p>
-                    )}
+                    {line && <p className="sp-step-fmt">{line}</p>}
                   </div>
                   <span className="sr">{d.label}</span>
                 </li>
@@ -103,7 +142,7 @@ export function SignalPathView({ path }: { path: SignalPath | null }) {
             <p className="sp-changed-h">What changed vs the file</p>
             <table className="sp-changed-t">
               <tbody>
-                {changedRows(path!).map((r, i) => (
+                {changedRows(path!, eqConfig).map((r, i) => (
                   <tr key={i} className={r.processed ? "proc" : "ok"}>
                     <td className="sp-changed-k">{r.k}</td>
                     <td className="sp-changed-v">{r.v}</td>
@@ -127,8 +166,8 @@ export function SignalPathView({ path }: { path: SignalPath | null }) {
   );
 }
 
-/** Live panel: follows the engine's signal path. */
-export function SignalPathPanel() {
+/** Live panel: follows the engine's signal path. `eqConfig` enriches the EQ step line. */
+export function SignalPathPanel({ eqConfig }: { eqConfig?: EqConfig }) {
   const path = useSignalPath();
-  return <SignalPathView path={path} />;
+  return <SignalPathView path={path} eqConfig={eqConfig} />;
 }

@@ -301,29 +301,20 @@ export default function App() {
   }, [backend]);
 
   // Apply ReplayGain for the current track so the deck badge + signal path reflect it
-  // live (ADR-021). `replaygain_apply` resolves the gain, pushes the DIGITAL part to the
-  // engine (`SetGain`; 0 dB for the device-volume / off paths) and records the source so
-  // the signal path shows ReplayGain honestly. `deviceVolumeAvailable` follows the mode
-  // (exclusive = a bit-perfect device-volume decision is preferred; shared = digital).
-  //
-  // NOTE (flagged to Hoai, dsp-ui-001): the webview does NOT itself drive the endpoint
-  // volume to realize the device-volume path. The manual volume knob is LIVE on the same
-  // endpoint volume even in exclusive mode (Turntable.tsx: "the knob is live by default"),
-  // so composing RG-via-device-volume WITH the user's volume is a product/engine decision
-  // (and ties into the pending hardware benchmark "device-volume RG"). Until that lands,
-  // the digital path (shared mode / headroom-less tracks) is realized by the engine, and
-  // the exclusive device-volume path is shown as intended in the signal path but not yet
-  // applied to the endpoint — so the knob is never clobbered.
+  // live (ADR-021). Option B (Hoai 2026-12-15): leveling is realized as DIGITAL gain in
+  // the float DSP stage — not bit-perfect. So we resolve with `deviceVolumeAvailable:
+  // false`: `replaygain_apply` records the source as "digital" and pushes the gain to the
+  // engine (`SetGain`), the deck badge turns amber and the signal path shows "digital gain
+  // −X dB" (never "via volume"). Device-volume (bit-perfect) leveling is backlog/planned.
   const applyRgForTrack = useCallback(async () => {
     if (!inTauri || backendRef.current !== "native") return;
     const path = pRef.current.track?.path;
     if (!path) return;
-    const exclusive = audioOutRef.current.mode === "exclusive";
     const tracks = pRef.current.list.map((t) => ({ title: t.title, path: t.path ?? "", album: t.album || undefined }));
     await invoke("replaygain_apply", {
       path,
       isAlbumInOrder: rgAlbumInOrder(tracks),
-      deviceVolumeAvailable: exclusive,
+      deviceVolumeAvailable: false,
     }).catch(() => { /* unreadable file / engine not up */ });
   }, []);
   // Re-apply on every track change (native backend) so RG follows the queue.
@@ -765,13 +756,13 @@ export default function App() {
     ) : activePanel === "replaygain" ? (
       <ReplayGain
         tracks={p.list.map((t) => ({ title: t.title, path: t.path ?? "", album: t.album || undefined }))}
-        deviceVolumeAvailable={audioOut.mode === "exclusive"}
+        deviceVolumeAvailable={false}
         onModeChange={setRgMode}
         onChanged={applyRgForTrack}
         onToast={say}
       />
     ) : activePanel === "signalpath" ? (
-      <SignalPathPanel />
+      <SignalPathPanel eqConfig={eq} />
     ) : csFeat && csFeat.comingSoon ? (
       <ComingSoon title={csFeat.label} icon={csFeat.icon} />
     ) : null;

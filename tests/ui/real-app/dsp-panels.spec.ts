@@ -121,6 +121,17 @@ test("Crossfeed toggle flips the signal path + bit-perfect badge, and back (real
   await expect.poll(async () => (await inv<SigPath>(page, "signal_path_get", {})).bitPerfect, { timeout: 10_000, intervals: [250] }).toBe(true);
   expect(stage(await inv<SigPath>(page, "signal_path_get", {}), "Crossfeed")?.quality).toBe("off");
 
+  // Option B (Hoai 2026-12-15): turning ReplayGain on makes the signal path's ReplayGain
+  // step DIGITAL (amber) — never "via volume" — and the whole path not bit-perfect.
+  await page.getByRole("button", { name: /ReplayGain/ }).first().click();
+  await expect(page.getByRole("region", { name: "ReplayGain" })).toBeVisible();
+  await page.getByRole("tab", { name: "Track" }).click({ force: true });
+  await expect.poll(async () => stage(await inv<SigPath>(page, "signal_path_get", {}), "ReplayGain")?.quality, { timeout: 10_000, intervals: [250] }).toBe("processed");
+  const rgPath = await inv<SigPath>(page, "signal_path_get", {});
+  expect(stage(rgPath, "ReplayGain")?.detail ?? "", "RG step is digital, never via volume").toMatch(/digital/i);
+  expect(stage(rgPath, "ReplayGain")?.detail ?? "").not.toMatch(/via (device )?volume/i);
+  await page.getByRole("tab", { name: "Off" }).click({ force: true }); // restore
+
   await inv(page, "engine_shutdown", {}).catch(() => {}); // leave no cable streaming
   await inv(page, "crossfeed_set", { deviceId: cab.id, crossfeed: { enabled: false, preset: "natural", cutFreqHz: 700, feedDb: -4 } }).catch(() => {});
 });

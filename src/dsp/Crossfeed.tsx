@@ -315,23 +315,38 @@ function Fader({
   );
 }
 
-// Top-down head: near-ear direct (solid) + far-ear delayed/low-passed (dashed).
+// Top-down head (design-004): near-ear DIRECT feed (red, solid) + far-ear CROSS feed
+// (amber, dashed, curved under the chin — delayed + low-passed). L/R source boxes on the
+// sides, arrowheads on every path. The cross paths brighten when crossfeed is on.
 function HeadDiagram({ on }: { on: boolean }) {
   return (
-    <svg className={"cf-head" + (on ? " on" : "")} viewBox="0 0 300 150" width="100%" aria-hidden>
-      <ellipse cx="150" cy="78" rx="52" ry="58" className="cf-head-shape" />
-      <ellipse cx="98" cy="86" rx="12" ry="20" className="cf-ear" />
-      <ellipse cx="202" cy="86" rx="12" ry="20" className="cf-ear" />
-      <rect x="30" y="64" width="40" height="30" rx="6" className="cf-chan" />
-      <text x="50" y="84" textAnchor="middle" className="cf-chan-t">L</text>
-      <rect x="230" y="64" width="40" height="30" rx="6" className="cf-chan" />
-      <text x="250" y="84" textAnchor="middle" className="cf-chan-t">R</text>
-      {/* direct paths */}
-      <path d="M70 79 L92 84" className="cf-direct" />
-      <path d="M230 79 L208 84" className="cf-direct" />
-      {/* cross paths (delayed + low-passed) */}
-      <path d="M70 84 Q150 150 200 92" className="cf-cross" fill="none" />
-      <path d="M230 84 Q150 150 100 92" className="cf-cross" fill="none" />
+    <svg className={"cf-head" + (on ? " on" : "")} viewBox="0 0 320 170" width="100%" aria-hidden
+      preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <marker id="cf-ah-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" className="cf-ah-red" />
+        </marker>
+        <marker id="cf-ah-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" className="cf-ah-amber" />
+        </marker>
+      </defs>
+      {/* head + ears */}
+      <ellipse cx="160" cy="80" rx="58" ry="64" className="cf-head-shape" />
+      <ellipse cx="104" cy="88" rx="11" ry="20" className="cf-ear" />
+      <ellipse cx="216" cy="88" rx="11" ry="20" className="cf-ear" />
+      {/* nose (orientation) */}
+      <path d="M160 16 l-7 12 h14 z" className="cf-nose" />
+      {/* L / R source boxes */}
+      <rect x="20" y="70" width="40" height="32" rx="7" className="cf-chan" />
+      <text x="40" y="91" textAnchor="middle" className="cf-chan-t">L</text>
+      <rect x="260" y="70" width="40" height="32" rx="7" className="cf-chan" />
+      <text x="280" y="91" textAnchor="middle" className="cf-chan-t">R</text>
+      {/* direct (near-ear) paths — solid red, straight */}
+      <path d="M60 84 L92 88" className="cf-direct" markerEnd="url(#cf-ah-red)" fill="none" />
+      <path d="M260 84 L228 88" className="cf-direct" markerEnd="url(#cf-ah-red)" fill="none" />
+      {/* cross (far-ear) paths — dashed amber, curved under the chin */}
+      <path d="M60 94 Q160 176 206 94" className="cf-cross" markerEnd="url(#cf-ah-amber)" fill="none" />
+      <path d="M260 94 Q160 176 114 94" className="cf-cross" markerEnd="url(#cf-ah-amber)" fill="none" />
     </svg>
   );
 }

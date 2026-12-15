@@ -28,6 +28,7 @@ import { Crossfeed, defaultCrossfeed, deviceKind, type CrossfeedSettings } from 
 import { ReplayGain, defaultRg, isAlbumInOrder, type RgSettings, type ResolvedGain } from "../../../src/dsp/ReplayGain";
 import { SignalPathView } from "../../../src/dsp/SignalPath";
 import type { SignalPath } from "../../../src/dsp/useSignalPath";
+import { flatConfig } from "../../../src/eq-dsp";
 
 // ---- Crossfeed -------------------------------------------------------------
 
@@ -95,7 +96,8 @@ describe("Crossfeed panel", () => {
 // ---- ReplayGain ------------------------------------------------------------
 
 function resolved(over: Partial<ResolvedGain> = {}): ResolvedGain {
-  return { gainDb: -6.2, peak: 0.97, source: "deviceVolume", basis: "album", clippingPrevented: false, linear: 0.49, digitalDb: 0, ...over };
+  // Option B: leveling resolves to digital gain, never device volume.
+  return { gainDb: -6.2, peak: 0.97, source: "digital", basis: "album", clippingPrevented: false, linear: 0.49, digitalDb: -6.2, ...over };
 }
 
 function rgIo(initial: RgSettings = defaultRg) {
@@ -133,14 +135,26 @@ describe("ReplayGain panel", () => {
     expect(onModeChange).toHaveBeenCalledWith("album");
   });
 
-  it("renders the per-track leveling table (read-only resolve, no tag write)", async () => {
+  it("renders the per-track leveling table as digital gain (option B), read-only", async () => {
     const { io, resolve, writeTags } = rgIo({ ...defaultRg, mode: "album" });
     render(<ReplayGain tracks={twoAlbumTracks} io={io} />);
     await waitFor(() => expect(resolve).toHaveBeenCalled());
     expect(await screen.findByText("Part I")).toBeTruthy();
-    // device-volume chip (bit-perfect) shown for a resolved row
-    expect(screen.getAllByText("device volume").length).toBeGreaterThan(0);
+    // option B: "digital gain" chips — NEVER "device volume"
+    expect(screen.getAllByText("digital gain").length).toBeGreaterThan(0);
+    expect(screen.queryByText("device volume")).toBeNull();
     expect(writeTags).not.toHaveBeenCalled();
+  });
+
+  it("the how-applied copy is honest for option B (digital, badge amber, device-volume planned)", async () => {
+    const { io } = rgIo({ ...defaultRg, mode: "track" });
+    render(<ReplayGain tracks={twoAlbumTracks} io={io} />);
+    expect(await screen.findByText(/applied as/i)).toBeTruthy();
+    expect(screen.getAllByText(/digital gain/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/planned/i)).toBeTruthy();
+    // never claims bit-perfect / device-volume leveling as the shipping behaviour
+    expect(screen.queryByText(/RG via volume/i)).toBeNull();
+    expect(screen.queryByText(/samples reach the DAC untouched/i)).toBeNull();
   });
 
   it("scans, follows progress, and is cancellable", async () => {
@@ -182,7 +196,7 @@ const livePath: SignalPath = {
   stages: [
     { name: "Source", format: "FLAC 24/96", detail: null, quality: "bitPerfect" },
     { name: "Decoder", format: null, detail: "Symphonia", quality: "bitPerfect" },
-    { name: "ReplayGain", format: null, detail: "via device volume -6.2 dB", quality: "bitPerfect" },
+    { name: "ReplayGain", format: null, detail: "digital -6.2 dB", quality: "processed" },
     { name: "EQ", format: null, detail: "active", quality: "processed" },
     { name: "Crossfeed", format: null, detail: "Natural", quality: "processed" },
     { name: "Output", format: "24/96", detail: "WASAPI exclusive", quality: "bitPerfect" },
@@ -198,16 +212,27 @@ describe("Signal path panel", () => {
     expect(screen.getByText(/Play a track to see its signal path/)).toBeTruthy();
   });
 
-  it("renders the live chain with the one colour story + processed badge", () => {
-    const { container } = render(<SignalPathView path={livePath} />);
+  it("renders the live chain with the one colour story + processed badge (option B RG = digital)", () => {
+    const eq = { ...flatConfig(), enabled: true, mode: "graphic" as const };
+    const { container } = render(<SignalPathView path={livePath} eqConfig={eq} />);
     expect(container.querySelectorAll(".sp-step").length).toBe(7);
-    // EQ + Crossfeed are processed (amber), Source is bit-perfect (green)
-    expect(container.querySelectorAll(".sp-dot-amber").length).toBeGreaterThanOrEqual(2);
+    // EQ + Crossfeed + ReplayGain are processed (amber), Source is bit-perfect (green)
+    expect(container.querySelectorAll(".sp-dot-amber").length).toBeGreaterThanOrEqual(3);
     expect(container.querySelectorAll(".sp-dot-green").length).toBeGreaterThanOrEqual(2);
     // not bit-perfect → amber summary badge
     expect(screen.getByText(/Processed · not bit-identical/)).toBeTruthy();
-    // device-volume ReplayGain reads "via volume" (bit-perfect) in the chain
-    expect(screen.getByText("via volume")).toBeTruthy();
+    // option B: ReplayGain is DIGITAL in the chain, never "via volume"
+    expect(screen.getAllByText("digital").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/via volume/i)).toBeNull();
+    // the EQ step spells out the real stage ("10-band graphic → 64-bit float"), both in
+    // the chain and in the "what changed" Equalizer row.
+    expect(screen.getAllByText(/10-band graphic → 64-bit float/).length).toBeGreaterThan(0);
+    // "What changed vs the file" lists the full rows with real values
+    expect(screen.getByText("Bit depth")).toBeTruthy();
+    expect(screen.getByText("Sample rate")).toBeTruthy();
+    expect(screen.getByText("Channels")).toBeTruthy();
+    expect(screen.getByText("DSP stages")).toBeTruthy();
+    expect(screen.getByText(/96 kHz · unchanged/)).toBeTruthy();
   });
 
   it("shows the green badge when the whole path is bit-perfect", () => {

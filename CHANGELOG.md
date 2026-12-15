@@ -11,9 +11,10 @@ This project follows [Semantic Versioning](https://semver.org/).
   **Crossfeed**: a headphone stage (Bauer / Chu Moy) with presets **Natural / Classic / Strong /
   Custom**, cut-frequency + feed-level faders, a head diagram and a cross-channel response curve,
   remembered **per output** (on for headphones, off for speakers); off keeps the path bit-perfect
-  (green), on turns it amber. **ReplayGain**: modes **Off / Track / Album / Auto**, tagged +
-  untagged preamp, prevent-clipping, applied **preferably as device volume** so samples stay
-  bit-perfect (only a boosted/headroom-less track falls back to digital gain). A **Scan** measures
+  (green), on turns it amber. **ReplayGain** (option B, Hoai 2026-12-15): modes **Off / Track /
+  Album / Auto**, tagged + untagged preamp, prevent-clipping, applied as **digital gain in the
+  64-bit-float DSP stage** — the deck badge turns amber and the signal path shows `digital gain
+  −X dB` while on (bit-perfect leveling via device volume is planned/backlog). A **Scan** measures
   loudness into Lyra's library **read-only** (your audio files are never changed); a separate
   **"Write tags to files…"** action writes `REPLAYGAIN_*` tags only behind a confirmation that
   names the files — never implicit. **Signal path**: a live Roon-style chain (Source → Decoder →

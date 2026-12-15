@@ -99,3 +99,4 @@ Audio
 Process
 - User-journey design (planned after features).
 - Exploratory gate for the exclusive-mode path on real hardware.
+- 2026-12-16 00:30 (Hoai): stopped ux-007 (side padding 10-20 px; WIP on branch fix/ux-007 e221f4d, unverified - executor had found M2 EQ clipped ~45 px when narrowing). New rule: test only what the change touches (CLAUDE.md 'Test scope').

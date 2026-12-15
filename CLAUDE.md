@@ -197,3 +197,6 @@ Still never:
 - Plan, ADRs, phases, log: `C:\Users\LENOVO\OneDrive\Desktop\learning_code\lyra-engine`.
 - Known weaknesses and parked items: `docs/BACKLOG-polish.md`.
 - Use UTF-8 safe edits (Edit tool, or node scripts); never PowerShell `Set-Content` on source files.
+
+## Test scope (Hoai 2026-12-16 00:30 - overrides the full release gate for small changes)
+Test only what the change touches: run the tests related to the files/feature you changed (e.g. a padding/CSS change -> the layout checks for the affected screens + a quick visual check; an engine change -> that crate's tests + the related real-exe test). Do NOT re-run the whole release gate (full matrix, all suites, exploratory, every contact sheet) for small fixes. The full gate is only for a real release, when the controller or Hoai asks for it.

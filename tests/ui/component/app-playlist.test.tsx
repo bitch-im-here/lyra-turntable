@@ -222,6 +222,41 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     expect(lis.length).toBe(3);
   });
 
+  it("device unplugged mid-play pauses keeping place; replug resumes it (ux-005 #4 cases 1 & 4)", async () => {
+    await renderApp();
+    await act(async () => h.emitEngine({ kind: "state", state: "playing" }));
+    await waitFor(() => expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Now playing"));
+    // Case 1: the output device is pulled mid-stream → PAUSE (keep place), friendly toast.
+    await act(async () => h.emitEngine({ kind: "deviceLost", message: "Sony Audio was disconnected — playback paused." }));
+    await waitFor(() => expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Paused"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/disconnected/i));
+    // Case 4: the device returns → the engine re-opens (engine_start) to resume on it.
+    h.calls.length = 0;
+    await act(async () => h.emitEngine({ kind: "deviceReturned", message: "Sony Audio is back — switching to it." }));
+    await waitFor(() => expect(calledWith("engine_start").length).toBeGreaterThan(0));
+  });
+
+  it("Play while the device is still gone re-opens on an available device (ux-005 #4 case 2)", async () => {
+    await renderApp();
+    await act(async () => h.emitEngine({ kind: "state", state: "playing" }));
+    await act(async () => h.emitEngine({ kind: "deviceLost", message: "Sony Audio was disconnected — playback paused." }));
+    await waitFor(() => expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Paused"));
+    // Pressing Play while auto-paused routes through the device re-open (engine_start),
+    // which falls back to whatever device is available — not a plain resume on the dead one.
+    h.calls.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(calledWith("engine_start").length).toBeGreaterThan(0));
+  });
+
+  it("a start-time device fallback keeps playing (not paused) (ux-005 #4 case 2 at launch)", async () => {
+    await renderApp();
+    await act(async () => h.emitEngine({ kind: "state", state: "playing" }));
+    // deviceFallback (missing at start → playing on default) must NOT pause.
+    await act(async () => h.emitEngine({ kind: "deviceFallback", message: "Sony Audio isn't connected — playing on Speakers." }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/playing on/i));
+    expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Now playing");
+  });
+
   it("click selects a row; Ctrl-click adds; Shift-click extends a range", async () => {
     const lis = await renderApp();
     const row = (i: number) => lis[i].querySelector("button.row") as HTMLElement;

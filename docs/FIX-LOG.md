@@ -20,6 +20,44 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - ux-005 #4: device unplugged mid-play STOPPED (lost the place) instead of pausing
+- **Symptom:** Hoai's decided behaviour (docs/runs/ux-004-review-2-pending.md): unplugging the output
+  device while playing should PAUSE keeping position, so plugging it back resumes from the same spot.
+  The engine instead raised a hard "device lost" error and went to **Stopped**, which (a) showed the UI
+  as stopped, not paused, and (b) lost the resume point — so "plug back → resume" (case 4) could not work
+  (`reopenOutput` only resumes when the prior state was not "stopped").
+- **Root cause (how found):** `control.rs`'s `WorkerEvt::DeviceLost` arm emitted
+  `EngineEvent::Error("device lost")` and `set_state(Stopped)`. The webview's `error` handler turns any
+  device error into `setState("stopped")`. Found by tracing the mid-stream device-loss path from
+  `lyra-output` (`AUDCLNT_E_DEVICE_INVALIDATED`) → worker `DeviceLost` → control → webview.
+- **Fix:** (1) `control.rs`: `DeviceLost` now `set_state(Paused)` keeping position, no hard error.
+  (2) The hot-plug watcher's "lost" notice is a new `EnginePayload::DeviceLost` (distinct from
+  `DeviceFallback`, which is the start-time "playing on the default" case that must KEEP playing).
+  (3) `NativeBackend.ts` handles `deviceLost` → paused + remembers an auto-pause; `deviceReturned` →
+  re-opens on the saved device and resumes (cases 3 & 4); pressing Play while auto-paused re-opens on an
+  available device via `reopenOutput` (case 2). (4) A `devicewatch_inject` command (a test seam that
+  feeds synthetic events down the real notify path, never touching a real device) lets the real-app
+  suite drive all four cases. Files: `crates/lyra-engine/src/control.rs`, `src-tauri/src/engine.rs`,
+  `src-tauri/src/devicewatch.rs`, `src-tauri/src/lib.rs`, `src/backend/NativeBackend.ts`.
+- **Alternatives considered:** (a) keep emitting an error but special-case it in the webview to pause —
+  rejected: the engine state would still be Stopped, and "device lost" would still read as an error in
+  logs/benchmarks; the engine is the right authority for transport state. (b) Reuse `DeviceFallback`
+  for the mid-stream loss — rejected: the start-time fallback must KEEP PLAYING on the default, so the
+  two cases must be distinct events or the UI can't tell "pause" from "play on default".
+- **Strengths:** matches Hoai's decision exactly; position survives an unplug; the four cases share one
+  small set of events; a Rust unit test pins the pause-not-stop behaviour; the notifier seam makes the
+  real-app device tests possible without ever disabling a device or changing the Windows default.
+- **Weaknesses / trade-offs:** the real-app proof of the four cases needs a desktop session + the seam
+  (blocked in a headless run — see the ux-005 report); the engine's own `AUDCLNT_E_DEVICE_INVALIDATED`
+  path is only exercised with a real device, so the headless coverage is the control-thread unit test
+  plus the policy + frontend tests, not the live WASAPI invalidation.
+- **Lessons:** when a hardware event has a user-facing policy decision attached, model the policy as a
+  first-class event and make the transport state match the decision; don't fold "pause" into a generic
+  error that another layer rewrites.
+- **Evidence:** `cargo test -p lyra-engine control::device_loss_tests` (pause, no error, no stop);
+  `cargo test -p turntable --lib` (50 pass incl. `devicewatch::*` + `device_lost_payload_tag_is_camel_case`);
+  `app-playlist.test.tsx` device cases 1/2/4 (24 pass).
+
 ## 2026-12-15 - ux-005: flaky "click selects a row; Ctrl-click…; Shift-click…" made deterministic
 - **Symptom:** `tests/ui/component/app-playlist.test.tsx > "click selects a row; Ctrl-click adds;
   Shift-click extends a range"` failed intermittently (≈1 in 4, FIX-LOG 2026-12-14): the first

@@ -225,6 +225,14 @@ pub enum EnginePayload {
         /// (Senary Audio)."
         message: String,
     },
+    /// The output device was unplugged / disabled DURING playback (hot-plug watcher).
+    /// Per Hoai's decision (ux-005 #4 case 1) the UI PAUSES, keeping position, so
+    /// plugging the device back resumes from the same spot (case 4). Distinct from
+    /// [`Self::DeviceFallback`] (a start-time fallback that keeps playing on the default).
+    DeviceLost {
+        /// Friendly message, e.g. "Sony Audio was disconnected — playback paused."
+        message: String,
+    },
     /// The saved output device became available again (hot-plug watcher). The webview
     /// switches playback back to it. The Windows default is **not** changed.
     DeviceReturned {
@@ -947,5 +955,14 @@ mod device_fallback {
         let j = serde_json::to_value(&p).unwrap();
         assert_eq!(j["kind"], "deviceFallback");
         assert_eq!(j["message"], "x isn’t connected — playing on y.");
+    }
+
+    #[test]
+    fn device_lost_payload_tag_is_camel_case() {
+        // ux-005 #4: the pause-on-unplug event the webview listens for as `deviceLost`.
+        let p = EnginePayload::DeviceLost { message: "Sony Audio was disconnected — playback paused.".into() };
+        let j = serde_json::to_value(&p).unwrap();
+        assert_eq!(j["kind"], "deviceLost");
+        assert_eq!(j["message"], "Sony Audio was disconnected — playback paused.");
     }
 }

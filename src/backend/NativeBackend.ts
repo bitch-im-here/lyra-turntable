@@ -40,6 +40,7 @@ type EngineEvent =
   | { kind: "underrun"; count: number }
   | { kind: "meter"; peakL: number; peakR: number; rmsL: number; rmsR: number }
   | { kind: "deviceFallback"; message: string }
+  | { kind: "deviceLost"; message: string }
   | { kind: "deviceReturned"; message: string }
   | { kind: "deviceOpened"; deviceId: string; deviceName: string }
   | { kind: "error"; message: string };
@@ -166,6 +167,11 @@ export function useNativeBackend(): PlayerBackend {
   const queueOwner = useRef<string | null>(null); // playlist id those paths came from
   const stateRef = useRef<EngineState>("stopped");
   stateRef.current = state;
+  // ux-005 #4: true while playback is auto-paused because the output device was
+  // unplugged mid-stream (case 1). Pressing Play while it is still gone re-opens on
+  // whatever device is available (case 2); the saved device returning resumes on it
+  // (case 4). Cleared once we re-open on any device.
+  const autoPausedByLoss = useRef(false);
   const posRef = useRef(0); // latest position (seconds), for resume-after-device-switch
   posRef.current = pos;
   const trackPath = useRef<string>(""); // current track path, for artwork fetches
@@ -381,15 +387,26 @@ export function useNativeBackend(): PlayerBackend {
           setLevel({ peakL: ev.peakL, peakR: ev.peakR, rmsL: ev.rmsL, rmsR: ev.rmsR });
           break;
         case "deviceFallback":
-          // Not an error: the engine fell back to the default device (missing at start)
-          // or the saved device was lost during playback. Friendly info toast + status.
+          // Not an error: the engine fell back to the default device because the saved
+          // one was missing AT START (case 2 at launch). Friendly info toast + status;
+          // playback proceeds on the default, so no state change.
           setStatus(ev.message);
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
           break;
-        case "deviceReturned":
-          // The saved device is back: switch playback back to it automatically.
+        case "deviceLost":
+          // ux-005 #4 case 1: the device was unplugged mid-stream → PAUSE, keeping
+          // position (NOT stop/error), so plugging it back resumes from the same spot.
+          // Remember it was auto-paused so a manual Play re-opens on an available device.
           setStatus(ev.message);
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
+          if (stateRef.current !== "stopped") { autoPausedByLoss.current = true; setState("paused"); }
+          break;
+        case "deviceReturned":
+          // ux-005 #4 cases 3 & 4: the saved device is back → switch playback to it and
+          // keep going (whether we were paused by the unplug or playing on the fallback).
+          setStatus(ev.message);
+          setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
+          autoPausedByLoss.current = false;
           void resumeOnSavedDevice();
           break;
         case "deviceOpened":
@@ -443,7 +460,18 @@ export function useNativeBackend(): PlayerBackend {
     selected,
     list,
     current: playingPl && playingPl === selected ? playingIdx : -1,
-    playPause: () => void transport(stateRef.current === "playing" ? "pause" : "play"),
+    playPause: () => {
+      // ux-005 #4 case 2: pressing Play while auto-paused by an unplug re-opens on
+      // whatever device is now available (the saved one is still gone → the engine
+      // falls back to the default), keeping position — instead of trying to resume on
+      // the dead endpoint. Any other Play/Pause is the normal transport.
+      if (stateRef.current !== "playing" && autoPausedByLoss.current) {
+        autoPausedByLoss.current = false;
+        void reopenOutput();
+        return;
+      }
+      void transport(stateRef.current === "playing" ? "pause" : "play");
+    },
     next: () => void transport("next"),
     prev: () => void transport("prev"),
     seek: (s) => {

@@ -97,7 +97,7 @@ test.describe("window-size matrix — layout never breaks", () => {
   for (const s of SIZE_MATRIX) {
     test(`main + EQ at ${s.name} (${s.width}×${s.height})`, async () => {
       const ok = await setWindowSize(page, s.width, s.height);
-      test.skip(!ok, "could not resize the real window via Tauri IPC — size matrix is covered by the browser e2e");
+      expect(ok, `the OS REFUSED to resize the real window to ${s.width}×${s.height} (review-2 #2: a resize failure is a gate failure, not a skip)`).toBe(true);
       await page.waitForTimeout(300);
       await resetZoom();
 
@@ -171,7 +171,7 @@ test.describe("zoom matrix — type scales, no sliver card / broken words (revie
   for (const sz of [{ w: 1040, h: 724 }, { w: 440, h: 600 }]) {
     test(`Ctrl +/- zoom at ${sz.w}×${sz.h} keeps the layout intact`, async () => {
       const ok = await setWindowSize(page, sz.w, sz.h);
-      test.skip(!ok, "could not resize the real window — covered by the browser matrix");
+      expect(ok, `the OS REFUSED to resize the real window to ${sz.w}×${sz.h}`).toBe(true);
       await resetZoom();
       for (const z of ZOOM_MATRIX) {
         await resetZoom();

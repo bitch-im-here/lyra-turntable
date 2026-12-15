@@ -248,6 +248,19 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     await waitFor(() => expect(calledWith("engine_start").length).toBeGreaterThan(0));
   });
 
+  it("chosen device plugged in while playing on the fallback switches to it and keeps playing (ux-005 #4 case 3)", async () => {
+    await renderApp();
+    await act(async () => h.emitEngine({ kind: "state", state: "playing" }));
+    // Playing on the fallback (speakers): a start-time fallback notice, still playing.
+    await act(async () => h.emitEngine({ kind: "deviceFallback", message: "Sony Audio isn't connected — playing on Speakers." }));
+    await waitFor(() => expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Now playing"));
+    // The chosen device is plugged in → switch to it (engine re-opens) and KEEP playing.
+    h.calls.length = 0;
+    await act(async () => h.emitEngine({ kind: "deviceReturned", message: "Sony Audio is back — switching to it." }));
+    await waitFor(() => expect(calledWith("engine_start").length).toBeGreaterThan(0));
+    expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Now playing");
+  });
+
   it("a start-time device fallback keeps playing (not paused) (ux-005 #4 case 2 at launch)", async () => {
     await renderApp();
     await act(async () => h.emitEngine({ kind: "state", state: "playing" }));

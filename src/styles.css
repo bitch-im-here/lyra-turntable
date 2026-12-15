@@ -73,7 +73,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    max-width caps them instead. */
 /* ux-005 #2 — the deck + VU DOMINATE the left column (fixed sizes on the fixed canvas).
    The whole stage scales uniformly, so these never need to flex to the window. */
-.deck-svg { height: 470px; aspect-ratio: 640 / 500; width: auto; max-width: 100%; flex: none; display: block; }
+.deck-svg { height: 455px; aspect-ratio: 640 / 500; width: auto; max-width: 100%; flex: none; display: block; }
 .vu-panel { height: 134px; aspect-ratio: 520 / 130; width: auto; max-width: 100%; flex: none; display: block; }
 
 /* Now playing card (approved design-left-column.md geometry) */
@@ -319,7 +319,10 @@ body.moving, body.moving * { cursor: move !important; }
    (`--frameh`) so on a tall logical layout the width-limited deck/VU grow to FILL the
    taller column instead of leaving a big empty band (R8/R21); it stays 430 px at the
    design height and never eats more than ~560 px of the EQ panel. */
-.eq-overlay { position: absolute; inset: 0; z-index: 20; display: grid; grid-template-columns: 560px 1fr; grid-template-rows: minmax(0,1fr) auto;
+/* Inset to the SHELL's padding (10 top / 16 sides / 16 bottom) so the EQ deck column lines up
+   EXACTLY with the main deck — the deck must not move when you open the EQ (review-2 #3). The
+   M3 rail / M2 dock overrides below widen the left / bottom inset to clear the menu band. */
+.eq-overlay { position: absolute; inset: 10px 16px 16px 16px; z-index: 20; display: grid; grid-template-columns: 560px 1fr; grid-template-rows: minmax(0,1fr) auto;
   /* Fully OPAQUE (alpha 1) — the EQ view must not let the hidden main view ghost through
      (review-4 #2); the shell underneath is also visibility:hidden while the EQ is open. An
      opaque background-COLOR sits behind the gradient so the panel is opaque even where the
@@ -533,7 +536,9 @@ body.moving, body.moving * { cursor: move !important; }
 .shell.menu-m3 { padding-left: 72px; }
 /* The EQ view is a full-frame overlay inside the stage; inset it by the same bands so no
    EQ content is ever under the rail/dock (A2). */
-.stage.menu-m3 .eq-overlay, .appframe.menu-m3 .eq-overlay { left: 64px; }
+/* Match the shell's M3 inset (padding-left:72) so the EQ deck column lines up EXACTLY with
+   the main deck column — the deck must not move 8 px when you open the EQ (review-2 #3). */
+.stage.menu-m3 .eq-overlay, .appframe.menu-m3 .eq-overlay { left: 72px; }
 .stage.menu-m2 .eq-overlay, .appframe.menu-m2 .eq-overlay { bottom: 74px; }
 
 /* ---- feature menu (shared) ---- */

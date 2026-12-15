@@ -5,7 +5,7 @@
 // handle attached (≤4 px), deck+VU ≥ the design ratio. One page per screen/menu; resize + zoom
 // inside the test for speed. The same invariants run inside the T2 random walk (journeys.spec).
 import { test, expect, type Page } from "@playwright/test";
-import { SIZE_MATRIX, frameSnapshot, expectFramesStable, deckVuDominates, type Frame } from "../real-app/layout-checks";
+import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates, type Frame } from "../real-app/layout-checks";
 
 const URL = "/tests/ui/e2e/index.html";
 const ZOOMS = [1.0, 0.8, 1.25, 1.5] as const;
@@ -80,6 +80,7 @@ for (const menu of ["m1", "m2", "m3"] as const) {
       const frames: { where: string; frame: Frame | null }[] = [];
       for (const s of SIZE_MATRIX) {
         await page.setViewportSize({ width: s.width, height: s.height });
+        await page.waitForTimeout(120); // let the React resize handler re-fit the stage before measuring
         for (const z of ZOOMS) {
           await setZoom(page, z);
           await page.waitForTimeout(40);
@@ -96,4 +97,19 @@ for (const menu of ["m1", "m2", "m3"] as const) {
       if (screen !== "collapsed") await deckVuDominates(page, 0.72, `${menu}/${screen}`);
     });
   }
+
+  // review-2 #3 — the deck STAYS at the same position when you switch screens (main, drawer
+  // collapsed, and EVERY panel) and no panel covers it; the handle stays attached where shown.
+  test(`deck stays put across screens (main/collapsed + every panel) — ${menu}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await load(page);
+    await setMenu(page, menu);
+    const frames: { where: string; frame: Frame | null }[] = [];
+    for (const screen of SCREENS) {
+      await openScreen(page, screen);
+      await page.waitForTimeout(80);
+      frames.push({ where: `${menu}/${screen}`, frame: await frameSnapshot(page) });
+    }
+    expectDeckStableAcrossScreens(frames, 2);
+  });
 }

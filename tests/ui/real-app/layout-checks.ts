@@ -764,6 +764,9 @@ export function expectStableAnchors(samples: { where: string; boxes: Awaited<Ret
 export type Frame = {
   scale: number;
   anchors: Record<string, { x: number; y: number; w: number; h: number }>;
+  // The deck's LOGICAL box relative to the stage top-left — used to prove the deck stays at
+  // the SAME position when you switch screens (main / collapsed / each panel), review-2 #3.
+  deckInStage: { x: number; y: number; w: number; h: number } | null;
   margins: { left: number; right: number };
   viol: string[];
 };
@@ -843,8 +846,27 @@ export async function frameSnapshot(page: Page): Promise<Frame | null> {
     };
     under(rail, "M3 rail");
     under(dock, "M2 dock");
-    return { scale, anchors, margins: { left: sr.left, right: W - sr.right }, viol: [...new Set(viol)] };
+    const deckInStage = phys.deck ? { x: (phys.deck.left - sr.left) / scale, y: (phys.deck.top - sr.top) / scale, w: phys.deck.width / scale, h: phys.deck.height / scale } : null;
+    return { scale, anchors, deckInStage, margins: { left: sr.left, right: W - sr.right }, viol: [...new Set(viol)] };
   });
+}
+
+/** review-2 #3 — the deck stays at the SAME position (relative to the stage) when you switch
+ *  screens: main, collapsed, and every panel (EQ/Settings/Quality/Library). `frames` are one
+ *  snapshot per screen at a fixed size/zoom/menu. Each must also have NO violations (so a panel
+ *  never covers the deck, the handle is attached when present). ±tol logical px. */
+export function expectDeckStableAcrossScreens(frames: { where: string; frame: Frame | null }[], tol = 2): void {
+  const valid = frames.filter((f) => f.frame && f.frame.deckInStage) as { where: string; frame: Frame }[];
+  expect(valid.length, "no deck frames collected").toBeGreaterThan(1);
+  for (const f of valid) expect(f.frame.viol, `layout violation at ${f.where}`).toEqual([]);
+  const ref = valid[0];
+  for (const s of valid.slice(1)) {
+    for (const f of ["x", "y", "w", "h"] as const) {
+      const d = Math.abs(s.frame.deckInStage![f] - ref.frame.deckInStage![f]);
+      const lim = f === "h" ? tol + 5 : tol;
+      expect(d, `deck "${f}" moved ${d.toFixed(1)} logical px between ${ref.where} and ${s.where} (switching screens should NOT move the deck)`).toBeLessThanOrEqual(lim);
+    }
+  }
 }
 
 /** review-1 #1 — per-state proportional check for the T2 random walk: the current frame has

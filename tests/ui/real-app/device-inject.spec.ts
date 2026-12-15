@@ -31,7 +31,8 @@ function silentWav(path: string, seconds = 20, sr = 48_000): void {
   writeFileSync(path, b);
 }
 
-type Status = { running: boolean; openDeviceId: string; state: string; positionMs: number };
+type Status = { running: boolean; openDeviceId: string; openDeviceName?: string; state: string; positionMs: number };
+type Dev = { id: string; name: string };
 
 let app: RealApp;
 let page: Page;
@@ -99,4 +100,39 @@ test("unplug → pause (keep place); replug → resume on the chosen device (ux-
   await page.getByRole("button", { name: "Play", exact: true }).first().click().catch(() => page.keyboard.press(" "));
   await page.waitForTimeout(600);
   await expect.poll(async () => (await page.locator(".toast").textContent().catch(() => "")) ?? "").not.toMatch(/os error|\{0\.0\.0|endpoint with id/i);
+});
+
+test("CASE 3 — chosen device plugged in while playing on another device → switch to it, keep playing (ux-005 #4)", async () => {
+  test.setTimeout(120_000);
+  // Needs ≥2 safe (silent VB-CABLE) endpoints so we can PLAY on A and switch to the chosen B
+  // without ever touching a real speaker or the Windows default.
+  const devs = await inv<Dev[]>(page, "devices", {}).catch(() => [] as Dev[]);
+  const cables = devs.filter((d) => /CABLE/i.test(d.name));
+  test.skip(cables.length < 2, "needs ≥2 VB-Audio CABLE endpoints to switch safely (silent) — case 3 is also proven by the unit + component tests");
+  const [a, b] = cables;
+
+  // Play a silent clip on A (the current/fallback device) via the real IPC + the selected playlist.
+  const dir = mkdtempSync(join(tmpdir(), "lyra-dev3-"));
+  const file = join(dir, "silent.wav"); silentWav(file);
+  await inv(page, "engine_start", { config: { deviceId: a.id, mode: "shared", dsdMode: "auto" } });
+  const pl = await inv<{ id: string }[]>(page, "playlists_list", {}).then((l) => l[0]?.id).catch(() => undefined);
+  if (pl) await inv(page, "playlists_add", { id: pl, paths: [file] }).catch(() => {});
+  await inv(page, "engine_send", { cmd: { type: "setQueue", paths: [file] } }).catch(() => {});
+  await inv(page, "engine_send", { cmd: { type: "playAt", index: 0 } }).catch(() => {});
+  await expect.poll(async () => (await inv<Status>(page, "engine_status", {}).catch(() => ({} as Status))).openDeviceId, { timeout: 12_000, intervals: [300] }).toBe(a.id);
+
+  // The CHOSEN device is B. Make the frontend know (its re-open reads the webview's settings
+  // mirror), then inject B becoming available → switch to B and KEEP PLAYING.
+  const settings = (await inv<Record<string, unknown>>(page, "settings_get", {}).catch(() => ({}))) as Record<string, unknown>;
+  await page.evaluate((s) => localStorage.setItem("tt.settings", JSON.stringify(s)), { ...settings, backend: "native", deviceId: b.id, deviceName: b.name });
+  await inv(page, "settings_set", { settings: { ...settings, backend: "native", deviceId: b.id, deviceName: b.name } }).catch(() => {});
+
+  await inv(page, "devicewatch_inject", { action: "active", id: b.id });
+  // Engine switches to B and keeps playing (position past 0).
+  await expect.poll(async () => (await inv<Status>(page, "engine_status", {}).catch(() => ({} as Status))).openDeviceId, { timeout: 15_000, intervals: [300] }).toBe(b.id);
+  const st = await inv<Status>(page, "engine_status", {});
+  expect(st.state, "still playing after switching to the chosen device").toBe("playing");
+  // "Playing on" updates to B (Settings panel shows the endpoint actually playing).
+  await page.getByRole("button", { name: "Settings" }).first().click().catch(() => {});
+  await expect(page.locator(".set-playing-on")).toContainText(b.name.slice(0, 8), { timeout: 6000 });
 });

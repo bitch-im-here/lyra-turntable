@@ -291,6 +291,18 @@ mod tests {
     }
 
     #[test]
+    fn chosen_device_plugged_in_while_playing_switches_to_it() {
+        // Hoai's CASE 3: already playing (on the speakers / a fallback), and the chosen
+        // headphones/device is plugged in → switch to it and keep playing. The policy is the
+        // same "returned" as case 4 regardless of WHICH device is currently open — the
+        // frontend's `deviceReturned` handler re-opens on the saved device either way.
+        let n = decide(SAVED, "Headphones", true, &DeviceEvent::Active(SAVED.into())).unwrap();
+        assert_eq!(n.kind, "returned", "the chosen device appearing always says 'returned'");
+        assert!(n.message.to_lowercase().contains("switching") || n.message.to_lowercase().contains("back"));
+        assert!(n.message.contains("Headphones"));
+    }
+
+    #[test]
     fn other_devices_are_ignored() {
         assert!(decide(SAVED, "Sony Audio", true, &DeviceEvent::Gone("{other}".into())).is_none());
         assert!(decide(SAVED, "Sony Audio", true, &DeviceEvent::Active("{other}".into())).is_none());

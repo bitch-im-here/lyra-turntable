@@ -21,8 +21,8 @@ const SIZES = [
   { name: "min", w: 460, h: 600 },
 ] as const;
 const ZOOMS = [1, 1.5] as const;
-// Every panel reachable from the menu (EQ overlay, the three "coming soon" feature
-// panels, Quality, Library, Settings, Playlists) — the full A2 panel set.
+// Every panel reachable from the menu (EQ overlay, the three DSP panels Crossfeed /
+// ReplayGain / Signal path, Quality, Library, Settings, Playlists) — the full panel set.
 const PANELS = [
   "Equalizer", "Crossfeed", "ReplayGain", "Signal path", "Quality", "Library", "Settings", "Playlists",
 ] as const;

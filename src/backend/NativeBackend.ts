@@ -72,13 +72,15 @@ export function trackFromEvent(ev: Extract<EngineEvent, { kind: "track" }>): Tra
     album: nfc(ev.album && ev.album !== ev.title ? ev.album : ""),
     length: ev.durationSeconds ?? 0,
     key: ev.path,
+    path: ev.path,
   };
 }
 
 // NFC-normalize a playlist-item DTO's display text (title/artist/album) before it
 // reaches the UI; the `key` (path) is left byte-exact so look-ups still match.
 function trackFromDto(it: TrackDto, key: string): Track {
-  return { title: nfc(it.title), artist: nfc(it.artist), album: nfc(it.album), length: it.length, key };
+  // it.key is the real file path; `key` is the composite React list key.
+  return { title: nfc(it.title), artist: nfc(it.artist), album: nfc(it.album), length: it.length, key, path: it.key };
 }
 
 // Status line shown next to the transport: the format badge once negotiated.

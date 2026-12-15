@@ -6,6 +6,20 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 1.1.0 — unreleased
 
 ### Added
+- **Crossfeed, ReplayGain and Signal path panels (dsp-ui-001, design-004).** The three "coming
+  soon" feature entries are now real panels wired to the engine (ADR-020/021/022).
+  **Crossfeed**: a headphone stage (Bauer / Chu Moy) with presets **Natural / Classic / Strong /
+  Custom**, cut-frequency + feed-level faders, a head diagram and a cross-channel response curve,
+  remembered **per output** (on for headphones, off for speakers); off keeps the path bit-perfect
+  (green), on turns it amber. **ReplayGain**: modes **Off / Track / Album / Auto**, tagged +
+  untagged preamp, prevent-clipping, applied **preferably as device volume** so samples stay
+  bit-perfect (only a boosted/headroom-less track falls back to digital gain). A **Scan** measures
+  loudness into Lyra's library **read-only** (your audio files are never changed); a separate
+  **"Write tags to files…"** action writes `REPLAYGAIN_*` tags only behind a confirmation that
+  names the files — never implicit. **Signal path**: a live Roon-style chain (Source → Decoder →
+  DSP → Output → Device) with the one green/amber/grey colour story and a "what changed vs the
+  file" summary; it updates as DSP toggles change. The feature-menu amber dot now follows crossfeed
+  (per active output) and ReplayGain (mode ≠ off).
 - **Feature menu + Quality UI + Settings-as-a-panel (menu-001, design-005).** A user-selectable
   **feature menu** reaches Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library,
   Playlists and Settings; its style is chosen in Settings → Appearance — **M1 header icon bar**
@@ -19,8 +33,9 @@ This project follows [Semantic Versioning](https://semver.org/).
   **Quality UI** is wired to the `quality_*` commands — a per-track panel (A3 frequency+bit ruler
   summary over a selectable A1 spectrogram / A2 average-spectrum hero) and a Library mode (B1
   verdict donut + B3 worst-first list, selectable B2 scatter) with scan progress + cancel, cached
-  results and **read-only** on the files. Crossfeed / ReplayGain / Signal path open a "coming
-  soon" panel until their engine merges. Empty states are **useful**, not blank: the Quality
+  results and **read-only** on the files. (Crossfeed / ReplayGain / Signal path opened a "coming
+  soon" panel in menu-001; they are now real panels — see the dsp-ui-001 entry above.) Empty
+  states are **useful**, not blank: the Quality
   panel with nothing playing explains what analysis finds and offers "Scan library"; the empty
   playlist shows a drop zone + Add files / Add folder / Open playlist actions. The per-track
   panel leads with a **Declared (tags) vs Detected (signal)** card and a verdict pill; the

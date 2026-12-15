@@ -4,8 +4,8 @@
 //
 // Keyboard shortcuts (design notes, open question 7): keys `1`–`7` for the first
 // seven features and `,` for Settings, active only when no text input is focused;
-// `Esc` always returns to the playlist. Engine-less features (Crossfeed,
-// ReplayGain, Signal path) open a "coming soon" panel until feat-engine-002 lands.
+// `Esc` always returns to the playlist. Crossfeed, ReplayGain and Signal path are
+// wired to the engine (dsp-ui-001); their panels live in `src/dsp/`.
 
 import type { IconKey } from "./icons";
 
@@ -32,9 +32,9 @@ export type Feature = {
 
 export const FEATURES: Feature[] = [
   { id: "equalizer", label: "Equalizer", icon: "equalizer", shortcut: "1" },
-  { id: "crossfeed", label: "Crossfeed", icon: "crossfeed", shortcut: "2", comingSoon: true },
-  { id: "replaygain", label: "ReplayGain", icon: "replaygain", shortcut: "3", comingSoon: true },
-  { id: "signalpath", label: "Signal path", icon: "signalpath", shortcut: "4", comingSoon: true },
+  { id: "crossfeed", label: "Crossfeed", icon: "crossfeed", shortcut: "2" },
+  { id: "replaygain", label: "ReplayGain", icon: "replaygain", shortcut: "3" },
+  { id: "signalpath", label: "Signal path", icon: "signalpath", shortcut: "4" },
   { id: "quality", label: "Quality", icon: "quality", shortcut: "5" },
   { id: "library", label: "Library", icon: "library", shortcut: "6" },
   { id: "playlists", label: "Playlists", icon: "playlists", shortcut: "7" },

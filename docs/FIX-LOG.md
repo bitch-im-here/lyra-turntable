@@ -20,6 +20,49 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - dsp-ui-001: playlist rows carried no file path, so ReplayGain couldn't address files
+- **Symptom:** the ReplayGain panel's per-track leveling table was empty and "Scan missing
+  ReplayGain tags" / "Write tags to files…" had no files to act on, even with a full playlist on
+  screen. Only the *currently playing* track had a usable path.
+- **Root cause (how found):** reading `NativeBackend.loadList`, every playlist row is mapped with a
+  composite React key (`` `${id}:${i}` ``) that OVERWRITES the real file path (`TrackDto.key`), so the
+  UI `Track` had no `path`. The composite key is deliberate (duplicate paths must stay distinct React
+  keys), but it meant the path was dropped for every row except the current track (whose `Track` is
+  built from the engine `track` event, which carries `ev.path`).
+- **Fix:** added an optional `path?: string` to `Track` (PlayerBackend.ts) and populated it in both
+  backends without touching the React `key` — native `trackFromDto` sets `path: it.key`, native
+  `trackFromEvent` sets `path: ev.path`, foobar `toTrack` sets `path: c[4]` (its `%filename%` column).
+  The ReplayGain panel reads `t.path` for the table, scan and write-tags.
+- **Alternatives considered:** (1) make `Track.key` the path again — rejected, duplicate paths would
+  collide as React keys (the very reason it was changed). (2) have the panel re-fetch paths via
+  `playlists_items` — rejected, duplicates the backend and couples the panel to the native store.
+- **Strengths:** one additive, backend-agnostic field; no behaviour change for existing code; the de-dup
+  React key stays intact.
+- **Weaknesses / trade-offs:** `path` is `undefined` for streams/URLs (correct — they aren't files), so
+  the RG table silently skips them.
+- **Lessons:** when a value is deliberately replaced for one purpose (unique keys), check whether other
+  consumers still need the original; add a parallel field rather than overloading one.
+- **Evidence:** `dsp-panels.test.tsx` (leveling table renders from `t.path`), component suite 115/115.
+
+## 2026-12-15 - dsp-ui-001: async settings load could clobber a fast user edit on the DSP panels
+- **Symptom:** a component test that toggled Crossfeed ON immediately after mount sometimes saw the
+  toggle snap back OFF; same shape possible for ReplayGain if the user changes a control within the
+  first frames.
+- **Root cause (how found):** the panels load their persisted settings on mount
+  (`crossfeed_get` / `replaygain_get`) and `setCf`/`setRg` from the resolved promise. If the user edits
+  before that promise resolves, the late load overwrites the edit. Surfaced as a flaky assertion in the
+  jsdom test, where the click and the mount microtask race by construction.
+- **Fix:** a `touched` ref set by every `commit`; the mount-load only applies its result when
+  `!touched.current` (and resets on device change for Crossfeed). The load still fills the panel on a
+  clean mount; a user edit always wins.
+- **Alternatives considered:** disabling the controls until the load resolves (worse UX, flicker);
+  awaiting the load before first paint (couples render to IPC latency).
+- **Strengths:** tiny, local, no UX cost; also hardens the real app against a genuinely-slow first load.
+- **Weaknesses / trade-offs:** none meaningful; the guard is per-mount so re-opening the panel re-loads.
+- **Lessons:** any "load on mount → setState" effect that coexists with user input needs a dirty guard,
+  or the async result races the user.
+- **Evidence:** `dsp-panels.test.tsx` "turning it on commits + reports up" is now deterministic.
+
 ## 2026-12-14 - ux-004: device change didn't move the sound; rail/footer/active-item/fixture UI bugs (A1–A5)
 - **Symptom (Hoai's re-test of the ux-003 installer):**
   - **A1 (High, audio).** Headphones plugged in, but sound stayed on the laptop speakers. Settings

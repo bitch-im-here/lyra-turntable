@@ -76,7 +76,7 @@ export function SettingsPanel({
   /** Report the unsaved-changes state up so App can guard navigation away. */
   onDirty?: (dirty: boolean) => void;
   /** Applied output config changed (device/mode/DSD) — re-open the stream now (A1). */
-  onOutputApply?: (cfg: { backend: Backend; deviceId: string; mode: Mode; dsdMode: DsdMode }) => void;
+  onOutputApply?: (cfg: { backend: Backend; deviceId: string; deviceName: string; mode: Mode; dsdMode: DsdMode }) => void;
   /** The endpoint the engine is ACTUALLY playing on, for the honest "Playing on …" line (A1). */
   openDeviceName?: string | null;
   appearance: Appearance;
@@ -152,7 +152,7 @@ export function SettingsPanel({
     if (inTauri) void invoke("settings_set", { settings: draft }).catch(() => {});
     onBackendChange?.(draft.backend);
     onVuChange?.(draft.vuMeters);
-    if (outputChanged) onOutputApply?.({ backend: draft.backend, deviceId: draft.deviceId, mode: draft.mode, dsdMode: draft.dsdMode });
+    if (outputChanged) onOutputApply?.({ backend: draft.backend, deviceId: draft.deviceId, deviceName: draft.deviceName, mode: draft.mode, dsdMode: draft.dsdMode });
     onToast?.(S.settingsApplied);
   };
   const reset = () => setDraft(saved);

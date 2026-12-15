@@ -2,7 +2,10 @@
 // FoobarBackend (foobar2000 + Beefweb, today's path) and, from P4, NativeBackend.
 // The UI (App.tsx, Turntable.tsx) must only ever speak this surface.
 
-export type Track = { title: string; artist: string; album: string; length: number; key: string };
+// `key` is a stable, unique React list key (a composite for native so duplicate
+// paths stay distinct); `path` is the real file path when known (used by the
+// ReplayGain panel to scan / resolve / write tags). `path` is absent for streams.
+export type Track = { title: string; artist: string; album: string; length: number; key: string; path?: string };
 export type Playlist = { id: string; title: string; isCurrent: boolean; itemCount: number };
 
 export type PlayerBackend = {

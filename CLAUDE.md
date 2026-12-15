@@ -1,4 +1,4 @@
-# Lyra Turntable – working rules (read first)
+﻿# Lyra Turntable – working rules (read first)
 
 These are Hoai's standing rules for all work on Lyra (set 2026-12-12). They apply to every
 Claude Code session in this repo, including headless runs started by the controller.
@@ -128,7 +128,7 @@ green**, and the report must show each gate's result. Build the installer **last
 | Real-app suite | `npm run test:responsive` **and** `npm run test:real-app` (size/zoom matrix incl. short heights + ~1500×1080, real drags, device unplug/replug) | all pass |
 | Heuristic audit | `playwright … heuristic-audit` (axe-core a11y, hit targets, alignment) + `… visual-regression` (baselines) + `web-design-guidelines` skill on `src/` | **0 serious/critical a11y; baselines unchanged or reviewed; guideline violations fixed** |
 | Regression catalog | every row in `docs/UI-REGRESSIONS.md` (R1–R19) has an automated check that passes | all pass |
-| **Layout & size (mandatory, Hoai 2026-12-15)** | relative-geometry tests for **every screen** (main + every panel) × menu styles M1/M2/M3 × drawer open/collapsed × sizes (min, short, 1280×800, 1520×1080, 1920×1080, 2560×1440) × zoom (0.8/1/1.25/1.5), in the browser layer **and** the real exe: same proportions and same positions relative to the other elements at every scale (normalised rects ±2 logical px), equal left/right margins, no overlap, nothing clipped or under the menu, drawer handle attached, deck+VU ≥ design ratio; also checked inside the random walk | **all pass — a task/feature is NOT done and no installer is built unless these exist for every new screen and pass. Never skip, weaken or delete them** |
+| **Layout & size (mandatory; Hoai 2026-12-15 22:01: FIXED window size)** | The window has ONE fixed size (no resize, no maximize, no Ctrl-zoom; shrunk uniformly once only if the monitor work area is smaller). Relative-geometry + no-overlap/clip/under-menu + overlays-on-top tests for **every screen** (main + every panel) x menu styles M1/M2/M3 x drawer open/collapsed at the fixed size, in the browser layer **and** the real exe, plus tests that resize/maximize/zoom are impossible and the small-work-area fallback fits. Never skip, weaken or delete them; a task is not done unless they pass. |
 | Visual review | open EVERY screenshot + the contact sheet (`docs/benchmarks/img/real-app/contact-sheet.png`); list any clipping/overlap/cropping | **empty list** |
 | Exploratory | a full exploratory session (`lyra-user-test` + `exploratory-test`) in the real states (long/Vietnamese/DSD title, EQ on, processed badge, empty + long playlist) | **0 open Critical/High bugs** |
 

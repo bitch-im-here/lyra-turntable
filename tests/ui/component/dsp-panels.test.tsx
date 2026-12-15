@@ -314,4 +314,43 @@ describe("Signal path panel", () => {
     render(<SignalPathView path={{ bitPerfect: true, stages: [{ name: "Source", format: "FLAC 24/96", detail: null, quality: "bitPerfect" }] }} />);
     expect(screen.getByText("Bit-perfect to the DAC")).toBeTruthy();
   });
+
+  // ux-006 #1b — honesty is the product. In WASAPI shared mode the Windows mixer owns
+  // the samples, so the Output step must NEVER say bit-perfect / exclusive / no-dither,
+  // and the whole-path verdict can never be "Bit-perfect". This is the frontend half of
+  // the fix (the Rust `build()` now emits the shared Output stage + processed verdict).
+  it("shared-mode Output is never shown as bit-perfect / exclusive (R49)", () => {
+    const sharedPath: SignalPath = {
+      bitPerfect: false,
+      stages: [
+        { name: "Source", format: "FLAC 24/48", detail: null, quality: "bitPerfect" },
+        { name: "Decoder", format: null, detail: "Symphonia", quality: "bitPerfect" },
+        { name: "ReplayGain", format: null, detail: "digital -6.0 dB", quality: "processed" },
+        { name: "EQ", format: null, detail: "active", quality: "processed" },
+        { name: "Crossfeed", format: null, detail: "off", quality: "off" },
+        { name: "Output", format: "24/48", detail: "WASAPI shared · Windows mixer", quality: "processed" },
+        { name: "Device", format: null, detail: "Speakers (Senary Audio)", quality: "processed" },
+      ],
+    };
+    const eq = { ...flatConfig(), enabled: true, mode: "graphic" as const };
+    const { container } = render(<SignalPathView path={sharedPath} eqConfig={eq} />);
+    // The Output step names shared mode + the mixer, and its chip is "shared" — never
+    // "bit-perfect" / "exclusive".
+    const steps = [...container.querySelectorAll(".sp-step")];
+    const outStep = steps.find((s) => s.querySelector(".sp-step-name b")?.textContent === "Output")!;
+    expect(outStep).toBeTruthy();
+    const outText = outStep.textContent ?? "";
+    expect(outText).toMatch(/shared/i);
+    expect(outText).toMatch(/Windows mixer/i);
+    expect(outText).not.toMatch(/bit-perfect/i);
+    expect(outText).not.toMatch(/exclusive/i);
+    expect(outText).not.toMatch(/no dither/i);
+    // The "What changed" Output row shows the shared detail, not the old hardcoded string.
+    const outRow = [...container.querySelectorAll(".sp-changed-t tr")].find((tr) => tr.querySelector(".sp-changed-k")?.textContent === "Output")!;
+    expect(outRow.textContent).toMatch(/shared/i);
+    expect(outRow.textContent).not.toMatch(/exclusive · no dither/i);
+    // The whole-path verdict is Processed — never Bit-perfect in shared mode.
+    expect(screen.getByText(/Processed · not bit-identical/)).toBeTruthy();
+    expect(screen.queryByText("Bit-perfect to the DAC")).toBeNull();
+  });
 });

@@ -50,6 +50,11 @@ struct Shared {
     rg_db: Mutex<f64>,
     /// Output mode + device labels for the signal path, set at engine start.
     output_mode_label: Mutex<String>,
+    /// `true` when the output opened in WASAPI **shared** mode — the Windows mixer
+    /// owns the samples (float mix, possible resample to the device mix format,
+    /// system volume), so the output stage can never be bit-perfect (ux-006 #1b).
+    /// Set at engine start from the configured mode.
+    output_shared: AtomicBool,
     /// Friendly name of the device shown in the signal path. Set at start to the
     /// configured device, then overwritten on `DeviceOpened` with the endpoint actually
     /// opened — so "Playing on …" tells the truth even after a fallback (ux-004 A1).
@@ -443,6 +448,7 @@ fn emit_signal_path(app: &AppHandle, shared: &Shared) {
         rg_source: &rg_source,
         rg_db,
         output_mode_label: &mode_label,
+        output_shared: shared.output_shared.load(Ordering::Relaxed),
         device_name: &device_name,
         bit_perfect: snap.bit_perfect,
     };
@@ -531,12 +537,14 @@ fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig
     let eq_enabled = config.eq.enabled;
     let crossfeed_label = crossfeed_preset_label(&config.crossfeed);
     let mode_label = output_mode_label(config.mode).to_string();
+    let output_shared = matches!(config.mode, lyra_core::OutputMode::WasapiShared);
     let device_name = device_label(&config.device);
     let (handle, rx) = Engine::new(config).map_err(|e| e.to_string())?;
     let shared = Arc::new(Shared::default());
     shared.eq_enabled.store(eq_enabled, Ordering::Relaxed);
     *shared.crossfeed_label.lock().unwrap() = crossfeed_label;
     *shared.output_mode_label.lock().unwrap() = mode_label;
+    shared.output_shared.store(output_shared, Ordering::Relaxed);
     *shared.device_name.lock().unwrap() = device_name;
     let thread_shared = Arc::clone(&shared);
     let app = app.clone();

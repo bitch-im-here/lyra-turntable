@@ -63,6 +63,12 @@ pub struct BuildCtx<'a> {
     pub rg_db: f64,
     /// Output mode label, e.g. `"WASAPI exclusive"`.
     pub output_mode_label: &'a str,
+    /// `true` when the output opened in WASAPI **shared** mode. The Windows mixer then
+    /// owns the samples (float mix, maybe a resample to the device mix format, system
+    /// volume), so the output stage can never be bit-perfect regardless of DSP (ux-006
+    /// #1b). In exclusive mode this is `false` and the old DSD→PCM / re-quantize logic
+    /// decides the output colour.
+    pub output_shared: bool,
     /// Device name.
     pub device_name: &'a str,
     /// The engine's authoritative bit-perfect flag for the whole path.
@@ -108,19 +114,29 @@ pub fn build(ctx: &BuildCtx<'_>) -> SignalPathDto {
     };
     stages.push(SignalStageDto { name: "Crossfeed".into(), format: None, detail: cf_detail, quality: cf_quality });
 
-    // Output. If the engine reports not bit-perfect but no DSP stage is processed,
-    // the amber is a format conversion (DSD→PCM or a re-quantized output): mark it
-    // here so the chain's colours stay consistent with the badge.
+    // Output. The output STAGE's own honesty is independent of the DSP stages
+    // (ux-006 #1b — "honesty is the product"):
+    //   * WASAPI **shared**: the Windows mixer owns the samples (float mix, possible
+    //     resample, system volume) — never bit-perfect, whatever DSP is on.
+    //   * WASAPI **exclusive**: bit-perfect unless the engine reports otherwise with
+    //     no DSP stage to explain it (a DSD→PCM conversion or a re-quantized output).
+    // The old code decided this purely from `!bit_perfect && !dsp_processed`, so with
+    // EQ on it printed the Output step "bit-perfect / exclusive · no dither" even in
+    // shared mode (Hoai's bug). The share mode is now the authority.
     let dsp_processed = ctx.eq_enabled || ctx.crossfeed_label.is_some() || ctx.rg_source == "digital";
-    let output_processed = !ctx.bit_perfect && !dsp_processed;
-    let out_detail = if output_processed {
+    let output_processed = ctx.output_shared || (!ctx.bit_perfect && !dsp_processed);
+    let out_detail = if ctx.output_shared {
+        // Shared mode: name the mixer, never claim no-dither / bit-perfect.
+        Some(format!("{} · Windows mixer", ctx.output_mode_label))
+    } else if output_processed {
         if ctx.source_is_dsd {
             Some(format!("{} · DSD→PCM", ctx.output_mode_label))
         } else {
             Some(format!("{} · re-quantized", ctx.output_mode_label))
         }
     } else {
-        Some(ctx.output_mode_label.to_string())
+        // Exclusive, bit-perfect: samples reach the DAC untouched, no dither.
+        Some(format!("{} · no dither", ctx.output_mode_label))
     };
     stages.push(SignalStageDto {
         name: "Output".into(),
@@ -129,15 +145,17 @@ pub fn build(ctx: &BuildCtx<'_>) -> SignalPathDto {
         quality: if output_processed { PROCESSED } else { BITPERFECT },
     });
 
-    // Device.
+    // Device. In shared mode the final verdict can never be bit-perfect (the mixer
+    // already altered the samples), so the DAC dot follows the honest whole-path flag.
+    let whole_bit_perfect = ctx.bit_perfect && !ctx.output_shared;
     stages.push(SignalStageDto {
         name: "Device".into(),
         format: None,
         detail: Some(ctx.device_name.to_string()),
-        quality: if ctx.bit_perfect { BITPERFECT } else { PROCESSED },
+        quality: if whole_bit_perfect { BITPERFECT } else { PROCESSED },
     });
 
-    SignalPathDto { stages, bit_perfect: ctx.bit_perfect }
+    SignalPathDto { stages, bit_perfect: whole_bit_perfect }
 }
 
 /// Return the current (cached) signal path, or an empty one if nothing has played.
@@ -161,9 +179,57 @@ mod tests {
             rg_source: "none",
             rg_db: 0.0,
             output_mode_label: "WASAPI exclusive",
+            output_shared: false,
             device_name: "DAC",
             bit_perfect: true,
         }
+    }
+
+    fn out(p: &SignalPathDto) -> &SignalStageDto {
+        p.stages.iter().find(|s| s.name == "Output").unwrap()
+    }
+
+    #[test]
+    fn exclusive_bit_perfect_output_says_no_dither() {
+        let p = build(&ctx());
+        let o = out(&p);
+        assert_eq!(o.quality, BITPERFECT);
+        assert!(o.detail.as_deref().unwrap().contains("exclusive"));
+        assert!(o.detail.as_deref().unwrap().contains("no dither"));
+    }
+
+    #[test]
+    fn shared_output_is_never_bit_perfect_even_with_dsp() {
+        // ux-006 #1b: shared mode + EQ on. The engine may even report bit_perfect=true
+        // (some mock paths do when the mix format matches), but the Windows mixer still
+        // owns the samples, so the Output stage AND the whole-path verdict are processed.
+        let c = BuildCtx {
+            eq_enabled: true,
+            output_mode_label: "WASAPI shared",
+            output_shared: true,
+            bit_perfect: true, // deliberately "true" upstream — must be overridden
+            ..ctx()
+        };
+        let p = build(&c);
+        assert!(!p.bit_perfect, "shared mode can never be bit-perfect");
+        let o = out(&p);
+        assert_eq!(o.quality, PROCESSED);
+        let d = o.detail.as_deref().unwrap();
+        assert!(d.contains("shared"), "output detail names shared mode: {d}");
+        assert!(d.contains("Windows mixer"), "output detail names the mixer: {d}");
+        assert!(!d.contains("no dither"), "shared output must not claim no-dither: {d}");
+        assert!(!d.contains("exclusive"), "shared output must not claim exclusive: {d}");
+        // The DAC dot is processed too.
+        let dev = p.stages.iter().find(|s| s.name == "Device").unwrap();
+        assert_eq!(dev.quality, PROCESSED);
+    }
+
+    #[test]
+    fn shared_output_with_no_dsp_still_processed() {
+        let c = BuildCtx { output_mode_label: "WASAPI shared", output_shared: true, bit_perfect: false, ..ctx() };
+        let p = build(&c);
+        assert!(!p.bit_perfect);
+        assert_eq!(out(&p).quality, PROCESSED);
     }
 
     #[test]

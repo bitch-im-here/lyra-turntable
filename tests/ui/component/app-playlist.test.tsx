@@ -166,6 +166,17 @@ async function renderApp() {
   render(<App />);
   // wait for the native backend to connect and the Mixtape to load
   await waitFor(() => expect(document.querySelectorAll(".list > li").length).toBe(3));
+  // Then wait for the selection-invalidating inputs to SETTLE before any test
+  // interacts. The App clears the row selection whenever `p.selected` or
+  // `p.list.length` changes (correct in production). During initial load those
+  // settle asynchronously (connect → select "mix" → load 3 items → init refresh),
+  // so a click fired right after the rows appear could be wiped by a late reset —
+  // the flaky race recorded in FIX-LOG 2026-12-14. The playlist dropdown shows the
+  // selected playlist's settled label ("Mixtape · 3") only once `p.selected` AND the
+  // item count have committed; past that point neither dependency changes again in
+  // these tests, so the reset effect can no longer fire. Waiting on that real
+  // settle signal (not a fixed delay) makes every renderApp-based test deterministic.
+  await waitFor(() => expect(document.querySelector(".plhead .dd-val")?.textContent).toBe("Mixtape · 3"));
   return layoutRows();
 }
 

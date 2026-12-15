@@ -20,6 +20,38 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - ux-005: flaky "click selects a row; Ctrl-click…; Shift-click…" made deterministic
+- **Symptom:** `tests/ui/component/app-playlist.test.tsx > "click selects a row; Ctrl-click adds;
+  Shift-click extends a range"` failed intermittently (≈1 in 4, FIX-LOG 2026-12-14): the first
+  `fireEvent.click(row(0))` left `data-sel="false"` instead of `"true"`, so the whole range assertion
+  then failed. Re-running passed, which is the signature of a timing race, not a logic bug.
+- **Root cause (how found):** App clears the row selection in an effect whenever `p.selected` or
+  `p.list.length` changes — correct in production (switching playlist / changing the list invalidates
+  the selection). During initial load those settle asynchronously: the native backend connects, selects
+  "mix", loads its 3 items, then the init effect runs a refresh. `renderApp()` only waited for the 3
+  `.list > li` to appear (`p.list.length === 3`), which can commit on a render where `p.selected` is
+  still transitioning. The click's `setSel` then raced the trailing reset effect (triggered by the late
+  `p.selected`/`itemCount` settle), and when the reset ran last the selection was wiped. Found by
+  reading the `[p.selected, p.list.length]` effect against the backend's load order.
+- **Fix:** `renderApp()` now also waits for the playlist dropdown to show the selected playlist's
+  *settled* label (`.plhead .dd-val` === `"Mixtape · 3"`). That text renders only once `p.selected`
+  is "mix" AND the item count has committed; past that point neither reset dependency changes again in
+  these tests, so the effect can no longer fire after a click. It is a real settle signal, not a fixed
+  `sleep`. All renderApp-based tests benefit. `tests/ui/component/app-playlist.test.tsx`.
+- **Alternatives considered:** (a) a fixed `await act(() => sleep(0))` — rejected, it is the exact
+  fixed-delay anti-pattern flagged last time and still racy under load; (b) retry the click until
+  `data-sel` sticks — hides a real ordering problem and could mask a future regression; (c) change the
+  product so the reset effect ignores the initial settle — riskier (the clear-on-change behaviour is
+  correct and covered elsewhere), and the flake is a test-timing issue, not a product defect.
+- **Strengths:** deterministic by waiting on a meaningful UI state; no product change; hardens every
+  test that uses `renderApp`.
+- **Weaknesses / trade-offs:** couples the helper to the dropdown's rendered label text; if the fixture
+  playlist/count changes the literal `"Mixtape · 3"` must change with it.
+- **Lessons:** when a load settles across several async steps, gate interaction on the LAST
+  user-visible signal of "fully loaded", not the first one that happens to satisfy the DOM assertion.
+- **Evidence:** the targeted file run passed 12/12 consecutive runs (was ≈1-in-4 flaky); full
+  `npm run test:ui` green (see ux-005 report).
+
 ## 2026-12-14 - ux-004: device change didn't move the sound; rail/footer/active-item/fixture UI bugs (A1–A5)
 - **Symptom (Hoai's re-test of the ux-003 installer):**
   - **A1 (High, audio).** Headphones plugged in, but sound stayed on the laptop speakers. Settings

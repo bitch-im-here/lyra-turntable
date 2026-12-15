@@ -157,11 +157,28 @@ test("ReplayGain scan is byte-identical; Write tags writes only after the confir
   await page.waitForTimeout(1000);
   await page.getByRole("button", { name: /ReplayGain/ }).first().click();
   await expect(page.getByRole("region", { name: "ReplayGain" })).toBeVisible();
+  await page.getByRole("tab", { name: "Track" }).click({ force: true }); // a non-Off mode
 
   // SCAN (read-only): stores loudness in Lyra's library, never the file.
   await page.getByRole("button", { name: /Scan missing ReplayGain tags/ }).click({ force: true });
   await expect.poll(async () => inv<boolean>(page, "replaygain_scanning", {}), { timeout: 40_000, intervals: [400] }).toBe(false);
   expect(sha256(flac), "scan leaves the file byte-identical").toBe(h0);
+
+  // review-4 #1: after the scan the per-track table shows the MEASURED gain + peak (not "—"),
+  // without reopening the panel. Poll because the table re-resolves asynchronously.
+  await expect.poll(async () => page.evaluate(() => {
+    const row = document.querySelector(".rg-level-t tbody tr");
+    const g = row?.querySelectorAll("td")[2]?.textContent?.trim() ?? "";
+    return /-?\d+(\.\d+)? dB/.test(g); // a numeric dB value, not "—" / "not measured"
+  }), { timeout: 15_000, intervals: [400] }).toBe(true);
+  const cells = await page.evaluate(() => {
+    const row = document.querySelector(".rg-level-t tbody tr")!;
+    const tds = Array.from(row.querySelectorAll("td")).map((td) => (td.textContent ?? "").trim());
+    return { gain: tds[2], peak: tds[3] };
+  });
+  expect(cells.gain, "GAIN shows a measured dB value").toMatch(/-?\d+(\.\d+)? dB/);
+  expect(cells.peak, "PEAK shows a measured number").toMatch(/^\d+(\.\d+)?$/);
+  await page.screenshot({ path: `${SHOTS}/dsp-replaygain.png` }); // evidence: the POPULATED table
 
   // WRITE TAGS requires the confirmation dialog — nothing is written on open or Cancel.
   await page.getByRole("button", { name: /Write tags to files/ }).click({ force: true });
@@ -176,7 +193,6 @@ test("ReplayGain scan is byte-identical; Write tags writes only after the confir
   await expect(page.getByRole("alertdialog", { name: /Write ReplayGain tags/ })).toBeVisible();
   await page.getByRole("button", { name: "Write tags", exact: true }).click({ force: true });
   await expect.poll(() => sha256(flac), { timeout: 15_000, intervals: [400] }).not.toBe(h0);
-  await page.screenshot({ path: `${SHOTS}/dsp-replaygain.png` });
 });
 
 test("Crossfeed per-output name is readable at min size — wraps, never clipped to a letter (R44)", async () => {

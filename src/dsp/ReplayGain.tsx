@@ -35,6 +35,12 @@ export type ResolvedGain = {
   clippingPrevented: boolean;
   linear: number;
   digitalDb: number;
+  // Raw measured/stored values (scan or tags) — shown in the table regardless of mode.
+  trackGainDb: number | null;
+  albumGainDb: number | null;
+  trackPeak: number | null;
+  albumPeak: number | null;
+  measured: boolean;
 };
 
 export type RgTrack = { title: string; path: string; album?: string };
@@ -120,6 +126,9 @@ export function ReplayGain({
   const [done, setDone] = useState(0);
   const [total, setTotal] = useState(0);
   const [writeConfirm, setWriteConfirm] = useState<string[] | null>(null);
+  // Bumped after a scan or a tag write so the per-track table RE-RESOLVES and shows the
+  // freshly measured gain/peak without the user reopening the panel (review-4 #1).
+  const [refreshKey, setRefreshKey] = useState(0);
   const lastMode = useRef<RgMode | null>(null);
   // Guards the async initial load from clobbering a user edit that landed first.
   const touched = useRef(false);
@@ -161,7 +170,7 @@ export function ReplayGain({
     })();
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rg.mode, rg.preampWithRgDb, rg.preampWithoutRgDb, rg.preventClipping, tracks, deviceVolumeAvailable]);
+  }, [rg.mode, rg.preampWithRgDb, rg.preampWithoutRgDb, rg.preventClipping, tracks, deviceVolumeAvailable, refreshKey]);
 
   // Follow scan progress for the panel's lifetime.
   useEffect(() => {
@@ -174,6 +183,7 @@ export function ReplayGain({
       if (p.total) setTotal(p.total);
       if (p.finished) {
         setScanning(false);
+        if (!p.cancelled) setRefreshKey((k) => k + 1); // re-resolve so the table shows the new values
         onToast?.(p.cancelled ? "ReplayGain scan cancelled." : `Scanned ${p.done} file(s) — stored in Lyra's library.`);
       }
     });
@@ -259,11 +269,21 @@ export function ReplayGain({
       </div>
 
       {/* how it is applied (option B — Hoai 2026-12-15: digital gain in the float DSP
-          stage; device-volume leveling is planned/backlog, so the copy is honest). */}
+          stage). When the mode is Off the path is bit-perfect, so the status is NEUTRAL,
+          not amber "Processed" (review-4 #2); it turns amber only when on. */}
       <div className="rg-applied rg-applied-one">
-        <div className="rg-applied-card proc">
-          <span className="rg-applied-pill proc">Processed · ReplayGain{digitalExample ? ` ${digitalExample.r.gainDb.toFixed(1)} dB` : ""}</span>
-          <p>Leveling is applied as <b>digital gain</b> in the 64-bit-float DSP stage, so the signal is processed — the deck badge turns <b>amber</b> while it is on. Turn the mode Off for a bit-perfect path.</p>
+        <div className={"rg-applied-card " + (rg.mode === "off" ? "off" : "proc")}>
+          {rg.mode === "off" ? (
+            <>
+              <span className="rg-applied-pill off">Off · bit-perfect</span>
+              <p><b>Off</b> — every track plays at its own level; the signal stays bit-perfect (badge green). When you turn ReplayGain on, leveling is applied as <b>digital gain</b> in the 64-bit-float DSP stage (badge amber).</p>
+            </>
+          ) : (
+            <>
+              <span className="rg-applied-pill proc">Processed · ReplayGain{digitalExample ? ` ${digitalExample.r.gainDb.toFixed(1)} dB` : ""}</span>
+              <p>Leveling is applied as <b>digital gain</b> in the 64-bit-float DSP stage, so the signal is processed — the deck badge turns <b>amber</b> while it is on. Turn the mode Off for a bit-perfect path.</p>
+            </>
+          )}
           <p className="rg-planned">Bit-perfect leveling via device volume — <b>planned</b>.</p>
         </div>
       </div>
@@ -323,19 +343,31 @@ export function ReplayGain({
               <tr><th>#</th><th>Track</th><th>Gain</th><th>Peak</th><th>Applied as</th></tr>
             </thead>
             <tbody>
-              {rows.map(({ t, r }, i) => (
-                <tr key={t.path + i}>
-                  <td className="mono">{i + 1}</td>
-                  <td className="rg-level-title" title={t.title}>{t.title}</td>
-                  <td className="mono">{r.source === "none" ? "—" : `${r.gainDb.toFixed(1)} dB`}</td>
-                  <td className="mono">{r.peak != null ? r.peak.toFixed(2) : "—"}</td>
-                  <td>
-                    <span className={"rg-applied-chip rg-" + (r.source === "none" ? "none" : "digital")}>
-                      {r.basis === "untagged" ? `preamp ${rg.preampWithoutRgDb}` : sourceLabel[r.source]}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+              {rows.map(({ t, r }, i) => {
+                // Measured (scan/tags) values — shown regardless of the mode, so the table
+                // never reads "—" after a successful scan (review-4 #1).
+                const measuredGain = r.trackGainDb ?? r.albumGainDb;
+                const measuredPeak = r.trackPeak ?? r.albumPeak;
+                // "Applied as" depends on the MODE: Off = nothing applied (neutral); on =
+                // digital gain (or the untagged preamp for a file with no measured value).
+                const appliedOff = rg.mode === "off";
+                const applied = appliedOff ? "off" : r.basis === "untagged" ? `preamp ${rg.preampWithoutRgDb}` : sourceLabel[r.source];
+                return (
+                  <tr key={t.path + i}>
+                    <td className="mono">{i + 1}</td>
+                    <td className="rg-level-title" title={t.title}>{t.title}</td>
+                    <td className="mono">
+                      {r.measured
+                        ? (measuredGain != null ? `${measuredGain.toFixed(1)} dB` : "—")
+                        : <span className="rg-notmeasured" title="No ReplayGain value yet — run the scan or the file has tags removed">not measured</span>}
+                    </td>
+                    <td className="mono">{measuredPeak != null ? measuredPeak.toFixed(2) : "—"}</td>
+                    <td>
+                      <span className={"rg-applied-chip rg-" + (appliedOff ? "none" : "digital")}>{applied}</span>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}

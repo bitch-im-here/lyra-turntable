@@ -20,6 +20,38 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - dsp-ui-001 review-4: ReplayGain table empty after a scan; "Processed" shown while Off
+- **Symptom (controller review-4, from `dsp-replaygain.png`):** after a successful scan (bar 2/2,
+  toast "Wrote ReplayGain tags to 2 file(s)") the PER-TRACK LEVELING table still read "—" for GAIN,
+  PEAK and APPLIED AS — looked like the scan did nothing. Separately, an amber "Processed · ReplayGain"
+  status card was shown even while the mode was **Off** (Off is bit-perfect, so that is misleading).
+- **Root cause (how found):** (1) the table's GAIN/PEAK came from the *resolved applied* gain
+  (`ResolvedGain.gain_db`/`peak`), which is 0/none when the mode is Off — the **measured** values were
+  never surfaced; and the resolve effect's deps did not include "a scan finished", so the rows were
+  never re-resolved after a scan (they'd been resolved once, with the mode Off, to "—"). (2) the
+  how-applied card was hard-coded to the amber "Processed" variant regardless of mode.
+- **Fix:** the Tauri `replaygain_resolve`/`_apply` DTO now also carries the **raw measured** values
+  (`trackGainDb`, `albumGainDb`, `trackPeak`, `albumPeak`, `measured`) — read from the store/tags in
+  `resolve_core`. The table shows those regardless of mode; a `refreshKey` bumped when a scan finishes
+  re-resolves the rows (no reopen); a file with no value reads **"not measured"**, not "—"; "Applied
+  as" is "off" (neutral) when Off, else "digital gain" / "preamp −N". The status card is neutral
+  **"Off · bit-perfect"** when Off and amber **"Processed · ReplayGain"** only when on. `src-tauri/src/
+  replaygain.rs`, `src/dsp/ReplayGain.tsx`, `src/styles.css`, `tests/ui/e2e/install-mocks.ts`.
+- **Alternatives considered:** (1) a separate `replaygain_values(path)` command — rejected, an extra
+  round-trip per row when `resolve` already loads the values. (2) always resolve as a fixed mode to
+  get numbers — rejected, conflates "measured" with "applied". (3) refresh the table on a timer —
+  rejected, the scan's `finished` event is the exact signal.
+- **Strengths:** the table tells the truth (measured vs applied are distinct); one extra command field,
+  no new command; the Off state is honestly bit-perfect.
+- **Weaknesses / trade-offs:** "not measured" does not yet distinguish silent vs unreadable (the store
+  has no reason field) — a future nicety.
+- **Lessons:** a readout that mixes "what was measured" with "what is applied" will read wrong in a
+  valid state (mode Off); keep them separate. An async table must re-query on the event that changed
+  its data, not only on prop/state changes.
+- **Evidence:** `dsp-panels.test.tsx` (measured-when-Off, not-measured, re-resolve-on-scan,
+  neutral-vs-processed — 17 RG/CF/SP tests green); real exe `dsp-panels.spec.ts` scans then asserts a
+  numeric GAIN + PEAK; R45.
+
 ## 2026-12-15 - dsp-ui-001 review-3: flaky `coalesced_reloads_flush_and_reprime_once` made deterministic
 - **Symptom:** `lyra-engine tests::coalesced_reloads_flush_and_reprime_once` failed intermittently
   (≈1 in 4–5 isolated runs; also failed on main after the ux-005 merge). It asserts that two

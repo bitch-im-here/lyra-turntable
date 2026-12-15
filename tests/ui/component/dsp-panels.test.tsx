@@ -96,15 +96,25 @@ describe("Crossfeed panel", () => {
 // ---- ReplayGain ------------------------------------------------------------
 
 function resolved(over: Partial<ResolvedGain> = {}): ResolvedGain {
-  // Option B: leveling resolves to digital gain, never device volume.
-  return { gainDb: -6.2, peak: 0.97, source: "digital", basis: "album", clippingPrevented: false, linear: 0.49, digitalDb: -6.2, ...over };
+  // Option B: leveling resolves to digital gain, never device volume. The raw measured
+  // values are always present (as after a scan), shown regardless of mode.
+  return {
+    gainDb: -6.2, peak: 0.97, source: "digital", basis: "album", clippingPrevented: false, linear: 0.49, digitalDb: -6.2,
+    trackGainDb: -6.2, albumGainDb: -6.2, trackPeak: 0.97, albumPeak: 0.97, measured: true, ...over,
+  };
+}
+
+// A resolve result for the mode being OFF: nothing applied, but the measured values stand.
+function resolvedOff(over: Partial<ResolvedGain> = {}): ResolvedGain {
+  return resolved({ gainDb: 0, peak: null, source: "none", basis: "none", digitalDb: 0, linear: 1, ...over });
 }
 
 function rgIo(initial: RgSettings = defaultRg) {
   let cur = { ...initial };
   const set = vi.fn(async (s: RgSettings) => { cur = { ...s }; });
   const get = vi.fn(async () => ({ ...cur }));
-  const resolve = vi.fn(async (_p: string, _a: boolean, _d: boolean) => resolved());
+  // Mode-aware, like the real resolve: measured values always present; "applied" is none when Off.
+  const resolve = vi.fn(async (_p: string, _a: boolean, _d: boolean) => (cur.mode === "off" ? resolvedOff() : resolved()));
   const scan = vi.fn(async (paths: string[]) => paths.length);
   const cancel = vi.fn(async () => undefined);
   const writeTags = vi.fn(async (paths: string[]) => paths.map((p) => ({ path: p, written: true, error: null })));
@@ -155,6 +165,54 @@ describe("ReplayGain panel", () => {
     // never claims bit-perfect / device-volume leveling as the shipping behaviour
     expect(screen.queryByText(/RG via volume/i)).toBeNull();
     expect(screen.queryByText(/samples reach the DAC untouched/i)).toBeNull();
+  });
+
+  // review-4 #2: Off is bit-perfect — no amber "Processed" status; on → processed.
+  it("the status is neutral (not Processed) when the mode is Off, processed when on", async () => {
+    const { io, set } = rgIo({ ...defaultRg, mode: "off" });
+    const { container } = render(<ReplayGain tracks={twoAlbumTracks} io={io} />);
+    // Off: the applied card is NOT the amber "proc" variant, and says bit-perfect.
+    await waitFor(() => expect(container.querySelector(".rg-applied-card")).toBeTruthy());
+    expect(container.querySelector(".rg-applied-card.proc")).toBeNull();
+    expect(container.querySelector(".rg-applied-card.off")).toBeTruthy();
+    expect(screen.getByText(/Off · bit-perfect/)).toBeTruthy();
+    // Turn it on → the amber "Processed" status appears.
+    fireEvent.click(screen.getByRole("tab", { name: "Track" }));
+    await waitFor(() => expect(set.mock.calls.at(-1)![0].mode).toBe("track"));
+    await waitFor(() => expect(container.querySelector(".rg-applied-card.proc")).toBeTruthy());
+    expect(screen.getByText(/Processed · ReplayGain/)).toBeTruthy();
+  });
+
+  // review-4 #1: the table shows the MEASURED gain + peak regardless of mode (even Off),
+  // so a successful scan never reads "—"; "Applied as" is neutral "off" when Off.
+  it("shows measured gain + peak in the table even when Off; Applied as = off", async () => {
+    const { io } = rgIo({ ...defaultRg, mode: "off" });
+    render(<ReplayGain tracks={twoAlbumTracks} io={io} />);
+    expect(await screen.findByText("Part I")).toBeTruthy();
+    // measured values are shown (−6.2 dB gain, 0.97 peak), NOT "—" / "not measured"
+    expect(screen.getAllByText("-6.2 dB").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("0.97").length).toBeGreaterThan(0);
+    expect(screen.queryByText("not measured")).toBeNull();
+    // Applied-as chip reads "off" (neutral) while the mode is Off
+    expect(screen.getAllByText("off").length).toBeGreaterThan(0);
+  });
+
+  // review-4 #1: a file with no measured value shows "not measured", not "—".
+  it("shows 'not measured' for a file with no ReplayGain value", async () => {
+    const r = rgIo({ ...defaultRg, mode: "track" });
+    r.resolve.mockImplementation(async () => resolved({ measured: false, trackGainDb: null, albumGainDb: null, trackPeak: null, albumPeak: null, basis: "untagged" }));
+    render(<ReplayGain tracks={[{ title: "Lonely", path: "C:/m/x.flac" }]} io={r.io} />);
+    expect(await screen.findByText("not measured")).toBeTruthy();
+  });
+
+  // review-4 #1: the table RE-RESOLVES after a scan finishes (no reopen needed).
+  it("re-resolves the table when a scan finishes (shows fresh values)", async () => {
+    const r = rgIo({ ...defaultRg, mode: "track" });
+    render(<ReplayGain tracks={twoAlbumTracks} io={r.io} />);
+    await waitFor(() => expect(r.resolve).toHaveBeenCalled());
+    const before = r.resolve.mock.calls.length;
+    await act(async () => { h.emit("replaygain://progress", { done: 2, total: 2, path: "", finished: true, cancelled: false }); });
+    await waitFor(() => expect(r.resolve.mock.calls.length).toBeGreaterThan(before));
   });
 
   it("scans, follows progress, and is cancellable", async () => {

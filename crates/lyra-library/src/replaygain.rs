@@ -368,6 +368,26 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    // review-5 (hearing safety): a silent file scans to a ~0 peak (so resolve can detect
+    // it) and resolves to NO boost — never a huge finite gain.
+    #[test]
+    fn silent_file_scans_and_resolves_to_no_boost() {
+        let dir = tmp("silence");
+        let p = dir.join("silence.wav");
+        std::fs::write(&p, wav_tone(44_100, 0)).unwrap(); // amplitude 0 = pure silence
+
+        let mut store = mem();
+        let v = scan_track(&mut store, &p).unwrap();
+        let peak = v.track_peak.unwrap_or(0.0);
+        assert!(peak <= lyra_core::SILENT_PEAK, "a silent file has a ~0 peak (got {peak})");
+
+        let cfg = lyra_core::ReplayGainConfig { mode: lyra_core::ReplayGainMode::Track, ..Default::default() };
+        let r = lyra_core::resolve_replaygain(&cfg, &v, false, false);
+        assert_eq!(r.basis, lyra_core::GainBasis::Silent, "silent, not a +XX dB boost");
+        assert_eq!(r.gain_db, 0.0, "no boost applied to silence");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn louder_track_gets_more_attenuation() {
         let dir = tmp("loud");

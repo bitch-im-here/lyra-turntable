@@ -17,7 +17,10 @@ design + stress tests (CLAUDE.md "Definition of done").
 ## Next (design first, then build) — chosen by Hoai 2026-12-13
 1. **ReplayGain** (track / album) — **Done (dsp-ui-001, 2026-12-15): option B** = digital gain in
    the 64-bit-float DSP stage (badge amber, signal path "digital gain −X dB"). Option A (device-volume,
-   bit-perfect) is backlog (see 2026-12-15 decision below).
+   bit-perfect) is backlog (see 2026-12-15 decision below). **Hearing safety (review-5):** a silent /
+   below-−70 LUFS-gate file applies 0 dB ("silent"); any positive boost (RG + preamp) is clamped to
+   **+12 dB** (`lyra_core::MAX_BOOST_DB`, shown as "capped"), whatever the tags/scan say — so a quiet or
+   mistagged file can never blast noise. (foobar2000 caps its realtime scanner at +20 dB; we use +12.)
 2. **Signal path** view (file → decode → DSP → device; green = bit-perfect, amber = processed),
    extending the existing badge — **Done (dsp-ui-001, 2026-12-15)**: live chain + "what changed vs the
    file" rows, updates as EQ / crossfeed / ReplayGain change.

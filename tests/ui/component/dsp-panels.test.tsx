@@ -99,7 +99,8 @@ function resolved(over: Partial<ResolvedGain> = {}): ResolvedGain {
   // Option B: leveling resolves to digital gain, never device volume. The raw measured
   // values are always present (as after a scan), shown regardless of mode.
   return {
-    gainDb: -6.2, peak: 0.97, source: "digital", basis: "album", clippingPrevented: false, linear: 0.49, digitalDb: -6.2,
+    gainDb: -6.2, peak: 0.97, source: "digital", basis: "album", clippingPrevented: false, capped: false, silent: false,
+    linear: 0.49, digitalDb: -6.2,
     trackGainDb: -6.2, albumGainDb: -6.2, trackPeak: 0.97, albumPeak: 0.97, measured: true, ...over,
   };
 }
@@ -195,6 +196,22 @@ describe("ReplayGain panel", () => {
     expect(screen.queryByText("not measured")).toBeNull();
     // Applied-as chip reads "off" (neutral) while the mode is Off
     expect(screen.getAllByText("off").length).toBeGreaterThan(0);
+  });
+
+  // review-5 (hearing safety): a silent file shows "silent" (never a huge boost), and a
+  // capped boost shows "capped +12 dB" in the table.
+  it("shows 'silent' for a silent file and 'capped +12 dB' when the boost cap acts", async () => {
+    const r = rgIo({ ...defaultRg, mode: "track" });
+    r.resolve.mockImplementation(async (p: string) =>
+      p.includes("silent")
+        ? resolved({ silent: true, basis: "silent", source: "none", gainDb: 0, trackGainDb: 38, trackPeak: 0.0003 })
+        : resolved({ capped: true, basis: "track", source: "digital", gainDb: 12, trackGainDb: 38, trackPeak: 0.3 }),
+    );
+    render(<ReplayGain tracks={[{ title: "Quiet", path: "C:/m/silent.flac" }, { title: "Loud tag", path: "C:/m/loud.flac" }]} io={r.io} />);
+    expect((await screen.findAllByText("silent")).length).toBeGreaterThan(0); // the silent row's GAIN + chip
+    expect(screen.getByText("capped +12 dB")).toBeTruthy();           // the capped row's APPLIED AS
+    // the panel documents the cap
+    expect(screen.getByText(/limited to/i)).toBeTruthy();
   });
 
   // review-4 #1: a file with no measured value shows "not measured", not "—".

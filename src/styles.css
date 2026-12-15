@@ -938,6 +938,8 @@ body.moving, body.moving * { cursor: move !important; }
 .rg-deviceVolume { background: #e4efe2; color: #2f6b3a; }
 .rg-digital { background: #f6ecd7; color: #9c6a1e; }
 .rg-none { background: #eee8db; color: #8a7f72; }
+/* the +12 dB hearing-safety cap acted — a stronger amber to flag it */
+.rg-capped { background: #f3dcc0; color: #8a4a12; font-weight: 600; }
 .rg-write-files { list-style: none; margin: 8px 0; padding: 8px 10px; background: #faf3e4; border: 1px solid #e6dcc5; border-radius: 6px; max-height: 160px; overflow: auto; }
 .rg-write-files li { font-size: 12px; padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

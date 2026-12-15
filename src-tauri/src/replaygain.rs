@@ -124,6 +124,10 @@ pub struct ResolvedGainDto {
     pub basis: &'static str,
     /// `true` when the clipping cap reduced the gain.
     pub clipping_prevented: bool,
+    /// `true` when the +12 dB hearing-safety cap limited the boost.
+    pub capped: bool,
+    /// `true` when the file is silent / below the loudness gate (0 dB applied).
+    pub silent: bool,
     /// Linear scalar for `gain_db` (`10^(dB/20)`), e.g. for an endpoint-volume target.
     pub linear: f64,
     /// The dB the engine should apply digitally (0 for device-volume / none).
@@ -218,6 +222,7 @@ fn to_dto(values: &lyra_core::TrackGain, r: &lyra_core::ResolvedGain) -> Resolve
         lyra_core::GainBasis::Track => "track",
         lyra_core::GainBasis::Album => "album",
         lyra_core::GainBasis::Untagged => "untagged",
+        lyra_core::GainBasis::Silent => "silent",
     };
     let measured = values.track_gain_db.is_some()
         || values.album_gain_db.is_some()
@@ -229,6 +234,8 @@ fn to_dto(values: &lyra_core::TrackGain, r: &lyra_core::ResolvedGain) -> Resolve
         source,
         basis,
         clipping_prevented: r.clipping_prevented,
+        capped: r.capped,
+        silent: matches!(r.basis, lyra_core::GainBasis::Silent),
         linear: r.linear(),
         digital_db: r.digital_db(),
         track_gain_db: values.track_gain_db,

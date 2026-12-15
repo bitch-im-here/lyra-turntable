@@ -192,7 +192,7 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "replaygain_apply": {
       // The RAW measured values are always present (as after a scan), shown in the table
       // regardless of the mode; "Applied as" follows the mode. Option B: digital when on.
-      const measured = { trackGainDb: -6.2, albumGainDb: -6.2, trackPeak: 0.97, albumPeak: 0.97, measured: true };
+      const measured = { trackGainDb: -6.2, albumGainDb: -6.2, trackPeak: 0.97, albumPeak: 0.97, measured: true, capped: false, silent: false };
       return rgSettings.mode === "off"
         ? { gainDb: 0, peak: null, source: "none", basis: "none", clippingPrevented: false, linear: 1, digitalDb: 0, ...measured }
         : { gainDb: -6.2, peak: 0.97, source: "digital", basis: "album", clippingPrevented: false, linear: 0.49, digitalDb: -6.2, ...measured };

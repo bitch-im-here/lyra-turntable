@@ -164,21 +164,28 @@ test("ReplayGain scan is byte-identical; Write tags writes only after the confir
   await expect.poll(async () => inv<boolean>(page, "replaygain_scanning", {}), { timeout: 40_000, intervals: [400] }).toBe(false);
   expect(sha256(flac), "scan leaves the file byte-identical").toBe(h0);
 
-  // review-4 #1: after the scan the per-track table shows the MEASURED gain + peak (not "—"),
-  // without reopening the panel. Poll because the table re-resolves asynchronously.
-  await expect.poll(async () => page.evaluate(() => {
-    const row = document.querySelector(".rg-level-t tbody tr");
-    const g = row?.querySelectorAll("td")[2]?.textContent?.trim() ?? "";
-    return /-?\d+(\.\d+)? dB/.test(g); // a numeric dB value, not "—" / "not measured"
-  }), { timeout: 15_000, intervals: [400] }).toBe(true);
-  const cells = await page.evaluate(() => {
-    const row = document.querySelector(".rg-level-t tbody tr")!;
+  // review-4 #1: after the scan the per-track table shows the MEASURED gain + peak for an
+  // audible track (not "—"), without reopening. Poll — the table re-resolves asynchronously.
+  await expect.poll(async () => page.evaluate(() =>
+    Array.from(document.querySelectorAll(".rg-level-t tbody tr")).some((row) =>
+      /-?\d+(\.\d+)? dB/.test(row.querySelectorAll("td")[2]?.textContent?.trim() ?? "")),
+  ), { timeout: 15_000, intervals: [400] }).toBe(true);
+
+  // review-5 (HEARING SAFETY): the near-silent rg-fixture must NEVER be applied as a huge
+  // boost. The engine's resolved gain for it is ≤ +12 dB, and it is flagged silent or capped.
+  const applied = await inv<{ gainDb: number; capped: boolean; silent: boolean }>(page, "replaygain_apply", { path: flac, isAlbumInOrder: false, deviceVolumeAvailable: false });
+  expect(applied.gainDb, `rg-fixture must not be boosted past +12 dB (got ${applied.gainDb})`).toBeLessThanOrEqual(12.001);
+  expect(applied.silent || applied.capped, "rg-fixture is flagged silent or capped").toBe(true);
+  const fixtureRow = await page.evaluate(() => {
+    const row = Array.from(document.querySelectorAll(".rg-level-t tbody tr")).find((r) => (r.textContent ?? "").includes("rg-fixture"));
+    if (!row) return null;
     const tds = Array.from(row.querySelectorAll("td")).map((td) => (td.textContent ?? "").trim());
-    return { gain: tds[2], peak: tds[3] };
+    return { gain: tds[2], applied: tds[4] };
   });
-  expect(cells.gain, "GAIN shows a measured dB value").toMatch(/-?\d+(\.\d+)? dB/);
-  expect(cells.peak, "PEAK shows a measured number").toMatch(/^\d+(\.\d+)?$/);
-  await page.screenshot({ path: `${SHOTS}/dsp-replaygain.png` }); // evidence: the POPULATED table
+  expect(fixtureRow, "the rg-fixture row is present").not.toBeNull();
+  expect(fixtureRow!.gain === "silent" || /capped|silent/.test(fixtureRow!.applied),
+    `rg-fixture shown safely (gain=${fixtureRow?.gain}, applied=${fixtureRow?.applied})`).toBe(true);
+  await page.screenshot({ path: `${SHOTS}/dsp-replaygain.png` }); // evidence: the populated + safe table
 
   // WRITE TAGS requires the confirmation dialog — nothing is written on open or Cancel.
   await page.getByRole("button", { name: /Write tags to files/ }).click({ force: true });

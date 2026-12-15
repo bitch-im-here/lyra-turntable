@@ -33,6 +33,10 @@ export type ResolvedGain = {
   source: "none" | "deviceVolume" | "digital";
   basis: "none" | "track" | "album" | "untagged";
   clippingPrevented: boolean;
+  // Hearing safety (review-5): `capped` = the +12 dB boost cap limited the gain;
+  // `silent` = the file is silent / below the loudness gate (0 dB applied).
+  capped: boolean;
+  silent: boolean;
   linear: number;
   digitalDb: number;
   // Raw measured/stored values (scan or tags) — shown in the table regardless of mode.
@@ -348,22 +352,29 @@ export function ReplayGain({
                 // never reads "—" after a successful scan (review-4 #1).
                 const measuredGain = r.trackGainDb ?? r.albumGainDb;
                 const measuredPeak = r.trackPeak ?? r.albumPeak;
-                // "Applied as" depends on the MODE: Off = nothing applied (neutral); on =
-                // digital gain (or the untagged preamp for a file with no measured value).
+                // "Applied as" depends on the MODE + safety: Off = nothing (neutral); a
+                // silent file = "silent" (0 dB); a boost that hit the +12 dB cap = "capped";
+                // otherwise digital gain (or the untagged preamp).
                 const appliedOff = rg.mode === "off";
-                const applied = appliedOff ? "off" : r.basis === "untagged" ? `preamp ${rg.preampWithoutRgDb}` : sourceLabel[r.source];
+                const applied = appliedOff ? "off"
+                  : r.silent ? "silent"
+                  : r.capped ? "capped +12 dB"
+                  : r.basis === "untagged" ? `preamp ${rg.preampWithoutRgDb}` : sourceLabel[r.source];
+                const chipCls = appliedOff || r.silent ? "rg-none" : r.capped ? "rg-capped" : "rg-digital";
                 return (
                   <tr key={t.path + i}>
                     <td className="mono">{i + 1}</td>
                     <td className="rg-level-title" title={t.title}>{t.title}</td>
                     <td className="mono">
-                      {r.measured
-                        ? (measuredGain != null ? `${measuredGain.toFixed(1)} dB` : "—")
-                        : <span className="rg-notmeasured" title="No ReplayGain value yet — run the scan or the file has tags removed">not measured</span>}
+                      {r.silent
+                        ? <span className="rg-notmeasured" title="Silent / below the −70 LUFS loudness gate — no gain applied">silent</span>
+                        : r.measured
+                          ? (measuredGain != null ? `${measuredGain.toFixed(1)} dB` : "—")
+                          : <span className="rg-notmeasured" title="No ReplayGain value yet — run the scan or the file has tags removed">not measured</span>}
                     </td>
                     <td className="mono">{measuredPeak != null ? measuredPeak.toFixed(2) : "—"}</td>
                     <td>
-                      <span className={"rg-applied-chip rg-" + (appliedOff ? "none" : "digital")}>{applied}</span>
+                      <span className={"rg-applied-chip " + chipCls}>{applied}</span>
                     </td>
                   </tr>
                 );
@@ -371,7 +382,7 @@ export function ReplayGain({
             </tbody>
           </table>
         )}
-        <p className="hint">A boosted track with no headroom uses digital gain; an untagged file uses the untagged preamp.</p>
+        <p className="hint">A boosted track with no headroom uses digital gain; an untagged file uses the untagged preamp. For your hearing, any boost is limited to <b>+12 dB</b> (shown as "capped"), and a silent file is never boosted.</p>
       </div>
 
       {/* write-tags confirmation (names the files + tags; never implicit) */}

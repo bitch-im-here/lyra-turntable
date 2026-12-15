@@ -22,6 +22,18 @@
 /// The ReplayGain reference loudness (LUFS) — ReplayGain 2.0 / EBU R128.
 pub const REFERENCE_LUFS: f64 = -18.0;
 
+/// **Hearing-safety cap.** The maximum positive gain (ReplayGain + preamp) Lyra will
+/// EVER apply, whatever the tags or scan say. A near-silent or mistagged file can ask
+/// for +30…+40 dB, which clipping-prevention cannot limit when the peak is ~0 — that
+/// would blast noise into headphones. We clamp to +12 dB (safer than foobar2000's
+/// +20 dB realtime-scanner default) and flag the track as "capped".
+pub const MAX_BOOST_DB: f64 = 12.0;
+
+/// A sample peak at or below this (≈ −60 dBFS) is treated as **silent**: the file is
+/// effectively silence (or below the −70 LUFS loudness gate), so no gain is applied
+/// (0 dB) and it is shown as "silent" rather than a huge finite boost.
+pub const SILENT_PEAK: f64 = 0.001;
+
 /// How ReplayGain leveling is chosen for the current track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReplayGainMode {
@@ -121,6 +133,8 @@ pub enum GainBasis {
     Album,
     /// No stored value — the untagged flat preamp was used.
     Untagged,
+    /// The file is silent / below the loudness gate (peak ≈ 0): no gain applied.
+    Silent,
 }
 
 /// The outcome of [`resolve`]: the gain to apply and how.
@@ -136,13 +150,15 @@ pub struct ResolvedGain {
     pub basis: GainBasis,
     /// `true` when the clipping cap reduced the gain below what was requested.
     pub clipping_prevented: bool,
+    /// `true` when the +[`MAX_BOOST_DB`] hearing-safety cap limited a positive gain.
+    pub capped: bool,
 }
 
 impl ResolvedGain {
     /// Unity (no change). Bit-perfect.
     #[must_use]
     pub fn unity() -> Self {
-        Self { gain_db: 0.0, peak: None, source: GainSource::None, basis: GainBasis::None, clipping_prevented: false }
+        Self { gain_db: 0.0, peak: None, source: GainSource::None, basis: GainBasis::None, clipping_prevented: false, capped: false }
     }
 
     /// The linear scalar for [`Self::gain_db`] (`10^(dB/20)`).
@@ -224,6 +240,21 @@ pub fn resolve(
         }
     };
 
+    // HEARING SAFETY — silent / below-gate files. A peak at or below SILENT_PEAK means
+    // the file is effectively silence (or everything was below the −70 LUFS gate). Its
+    // measured "gain" is a meaningless huge number that clipping-prevention cannot limit
+    // (clip cap is +∞ at peak 0), so apply NOTHING (0 dB) and mark it silent.
+    if matches!(peak, Some(p) if p <= SILENT_PEAK) {
+        return ResolvedGain {
+            gain_db: 0.0,
+            peak,
+            source: GainSource::None,
+            basis: GainBasis::Silent,
+            clipping_prevented: false,
+            capped: false,
+        };
+    }
+
     // Base gain: tagged → RG value + the "with RG" preamp; untagged → the flat
     // "without RG" preamp alone.
     let mut gain_db = match rg_db {
@@ -243,6 +274,15 @@ pub fn resolve(
         }
     }
 
+    // HEARING-SAFETY CAP — never boost by more than +MAX_BOOST_DB, whatever the tags or
+    // scan asked for (clipping-prevention does not help when the peak is tiny). This is
+    // the backstop that stops a quiet/mistagged file blasting noise into headphones.
+    let mut capped = false;
+    if gain_db > MAX_BOOST_DB {
+        gain_db = MAX_BOOST_DB;
+        capped = true;
+    }
+
     // Choose the application path.
     let source = if gain_db.abs() < 1e-9 {
         GainSource::None
@@ -254,7 +294,7 @@ pub fn resolve(
         GainSource::Digital
     };
 
-    ResolvedGain { gain_db, peak, source, basis, clipping_prevented }
+    ResolvedGain { gain_db, peak, source, basis, clipping_prevented, capped }
 }
 
 #[cfg(test)]
@@ -364,5 +404,61 @@ mod tests {
         let v = TrackGain { track_gain_db: Some(-6.0), track_peak: Some(0.5), ..Default::default() };
         let r = resolve(&cfg, &v, false, true);
         assert!((r.gain_db + 3.0).abs() < 1e-9, "−6 + 3 = −3 dB");
+    }
+
+    // --- Hearing safety (review-5) -------------------------------------------
+
+    #[test]
+    fn silent_file_gets_no_boost() {
+        // A near-silent file (peak ≈ 0) that "measures" a huge +38 dB gain must apply
+        // NOTHING, not blast noise. prevent_clipping cannot help (clip cap is +∞ at peak 0).
+        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, prevent_clipping: true, ..Default::default() };
+        let v = TrackGain { track_gain_db: Some(38.0), track_peak: Some(0.0005), ..Default::default() };
+        let r = resolve(&cfg, &v, false, false);
+        assert_eq!(r.basis, GainBasis::Silent);
+        assert_eq!(r.gain_db, 0.0, "silent → 0 dB, no boost");
+        assert_eq!(r.source, GainSource::None);
+        assert!(!r.capped);
+    }
+
+    #[test]
+    fn below_gate_untagged_but_silent_peak_is_silent_not_preamp() {
+        // No stored gain (below the −70 LUFS gate → None) but a known ~0 peak: silent, not
+        // the untagged preamp boost.
+        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, ..Default::default() };
+        let v = TrackGain { track_gain_db: None, track_peak: Some(0.0), ..Default::default() };
+        let r = resolve(&cfg, &v, false, true);
+        assert_eq!(r.basis, GainBasis::Silent);
+        assert_eq!(r.gain_db, 0.0);
+    }
+
+    #[test]
+    fn huge_positive_tag_gain_is_capped_to_12db() {
+        // A +40 dB tag (from any tool) on an audible file is clamped to +12 dB.
+        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, prevent_clipping: false, ..Default::default() };
+        let v = TrackGain { track_gain_db: Some(40.0), track_peak: Some(0.3), ..Default::default() };
+        let r = resolve(&cfg, &v, false, false);
+        assert!(r.capped, "a +40 dB request is capped");
+        assert!((r.gain_db - MAX_BOOST_DB).abs() < 1e-9, "clamped to +12 dB");
+        assert_eq!(r.source, GainSource::Digital);
+    }
+
+    #[test]
+    fn cap_includes_the_preamp() {
+        // Tag +6 dB + preamp +10 dB = +16 dB → capped to +12 dB.
+        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, preamp_with_rg_db: 10.0, prevent_clipping: false, ..Default::default() };
+        let v = TrackGain { track_gain_db: Some(6.0), track_peak: Some(0.2), ..Default::default() };
+        let r = resolve(&cfg, &v, false, false);
+        assert!(r.capped);
+        assert!((r.gain_db - MAX_BOOST_DB).abs() < 1e-9);
+    }
+
+    #[test]
+    fn normal_gain_is_not_capped() {
+        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, prevent_clipping: false, ..Default::default() };
+        let v = TrackGain { track_gain_db: Some(-6.0), track_peak: Some(0.9), ..Default::default() };
+        let r = resolve(&cfg, &v, false, true);
+        assert!(!r.capped);
+        assert_ne!(r.basis, GainBasis::Silent);
     }
 }

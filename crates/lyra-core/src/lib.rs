@@ -46,7 +46,8 @@ pub use error::{LyraError, Result};
 pub use event::{EngineEvent, PlayState};
 pub use replaygain::{
     clip_cap_db, gain_from_loudness, resolve as resolve_replaygain, GainBasis, GainSource,
-    ReplayGainConfig, ReplayGainMode, ResolvedGain, TrackGain, REFERENCE_LUFS,
+    ReplayGainConfig, ReplayGainMode, ResolvedGain, TrackGain, MAX_BOOST_DB, REFERENCE_LUFS,
+    SILENT_PEAK,
 };
 pub use signalpath::{SignalPath, SignalStage, StageQuality};
 pub use spec::{DsdRate, DsdSpec, Frames, PcmSpec, SampleFormat, StreamSpec};

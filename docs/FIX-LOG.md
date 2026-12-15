@@ -20,6 +20,40 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - dsp-ui-001 review-5 (HEARING SAFETY): ReplayGain could boost a silent file by +38 dB
+- **Symptom (controller review-5, from `dsp-replaygain.png`):** a near-silent fixture (`rg-fixture.flac`)
+  was measured at **+37.8 dB** gain with PEAK ≈ 0.00 and shown as "digital gain". Prevent-clipping
+  cannot limit this (its cap is +∞ when the peak is ~0). On a real very-quiet file (fade-in, room noise,
+  a quiet classical passage, a hidden track) Lyra would boost noise by ~38 dB into headphones. High.
+- **Root cause (how found + compared with foobar2000 / the spec):** `gain_from_loudness` returns
+  `REFERENCE_LUFS − integrated_lufs`; a file measured at ~−56 LUFS yields +38 dB, and nothing clamped it.
+  Research: foobar2000's ReplayGain DSP has a **maximum-gain cap** for its realtime scanner (default
+  **+20 dB**); and under EBU R128 / ReplayGain 2.0 the integrated loudness is **undefined** below the
+  −70 LUFS absolute gate (implementations return "no loudness" / −inf), so a gated-out file must not
+  produce a finite huge gain.
+- **Fix (lyra-core `resolve`, the single place all gain is decided — covers scan AND foreign tags):**
+  (1) **Silent / below-gate:** a file whose peak ≤ `SILENT_PEAK` (≈ −60 dBFS) applies **0 dB**, basis
+  `Silent`, shown as **"silent"**. (2) **Hard safety cap:** any positive (ReplayGain + preamp) gain is
+  clamped to **`MAX_BOOST_DB` = +12 dB**, whatever the tags/scan say, flagged `capped` and shown as
+  **"capped +12 dB"**. Both are named constants (documented in ROADMAP + the panel copy: "any boost is
+  limited to +12 dB"). The DTO carries `capped`/`silent`; the panel table shows the labels. Files:
+  `crates/lyra-core/src/replaygain.rs` (+ `lib.rs` re-export), `src-tauri/src/replaygain.rs`,
+  `src/dsp/ReplayGain.tsx`, `src/styles.css`, `tests/ui/e2e/install-mocks.ts`.
+- **Alternatives considered:** (1) only prevent-clipping — rejected, it does nothing at peak ~0. (2) cap
+  in the scanner only — rejected, foreign tags (any tool) bypass it; capping in `resolve` covers every
+  path. (3) +20 dB like foobar2000 — chose **+12 dB** (safer for headphones; Hoai's number).
+- **Strengths:** one clamp in the one place gain is resolved, so tags and scans are both safe; silent
+  files read honestly; named/documented constants.
+- **Weaknesses / trade-offs:** "silent" uses a peak threshold, not the loudness gate directly (a loud
+  file with a true 0 peak does not exist, so this is fine); the +12 dB cap is a fixed policy, not
+  user-tunable (intentional — a safety floor).
+- **Lessons:** a normalization gain derived from loudness is unbounded; always clamp the *applied* boost,
+  and treat below-gate/silent as "no gain", never a finite huge number.
+- **Evidence:** `lyra-core replaygain::tests` (silent, below-gate, +40 dB tag → +12, cap-includes-preamp
+  — 20/20) + `lyra-library` `silent_file_scans_and_resolves_to_no_boost`; `dsp-panels.test.tsx`
+  (silent/capped labels); real exe `dsp-panels.spec.ts` (`replaygain_apply(rg-fixture).gainDb ≤ 12`,
+  flagged silent/capped). R46.
+
 ## 2026-12-15 - dsp-ui-001 review-4: ReplayGain table empty after a scan; "Processed" shown while Off
 - **Symptom (controller review-4, from `dsp-replaygain.png`):** after a successful scan (bar 2/2,
   toast "Wrote ReplayGain tags to 2 file(s)") the PER-TRACK LEVELING table still read "—" for GAIN,

@@ -37,6 +37,8 @@ async function setMenu(page: Page, style: "m1" | "m2" | "m3") {
 async function openScreen(page: Page, screen: "main" | "collapsed" | "settings" | "eq") {
   // Always start from the playlist.
   await page.keyboard.press("Escape");
+  const cardHidden = () =>
+    page.locator("#sidebar.card").evaluate((e) => getComputedStyle(e).visibility === "hidden").catch(() => true);
   if (screen === "settings") {
     await page.getByRole("button", { name: "Settings" }).first().click();
     await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
@@ -44,11 +46,21 @@ async function openScreen(page: Page, screen: "main" | "collapsed" | "settings" 
     await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();
     await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
   } else if (screen === "collapsed") {
-    // Collapse the playlist card via the drawer handle (if open).
-    const open = await page.locator("#sidebar.card").evaluate((e) => getComputedStyle(e).visibility !== "hidden").catch(() => false);
-    if (open) await page.locator(".drawer").click();
+    // Ensure the card is COLLAPSED deterministically (toggling races the measurement under
+    // load): click the drawer only if visible, then WAIT for the card to reach hidden.
+    for (let i = 0; i < 3 && !(await cardHidden()); i++) {
+      await page.locator(".drawer").click();
+      await page.waitForTimeout(280);
+    }
+    await page.waitForFunction(() => { const c = document.querySelector("#sidebar.card"); return !c || getComputedStyle(c).visibility === "hidden"; }, { timeout: 3000 }).catch(() => {});
+  } else {
+    // "main" = the OPEN playlist card; ensure it is expanded (a prior run may have collapsed it).
+    for (let i = 0; i < 3 && (await cardHidden()); i++) {
+      await page.locator(".drawer").click();
+      await page.waitForTimeout(280);
+    }
+    await page.waitForFunction(() => { const c = document.querySelector("#sidebar.card"); return !!c && getComputedStyle(c).visibility !== "hidden"; }, { timeout: 3000 }).catch(() => {});
   }
-  // "main" = the default open playlist.
 }
 
 for (const menu of ["m1", "m2", "m3"] as const) {

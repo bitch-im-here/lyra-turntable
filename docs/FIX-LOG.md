@@ -20,6 +20,54 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - ux-005 #1: bugs found while building the proportional-scaling layout
+- **Symptom:** several defects surfaced while converting the app to one fixed composition
+  scaled to fit (ux-005 #1): (a) the EQ view's hidden "Enable EQ" checkbox was reported
+  "outside of the viewport" by Playwright even though it was clearly on screen; (b) the
+  now-playing card was clipped at the bottom of the deck column; (c) the EQ overlay sat too
+  low and its status strip fell below the window; (d) the Settings Apply bar intercepted
+  clicks on the Test DoP button near the panel bottom.
+- **Root cause (how found, each):**
+  - (a) The stage was first scaled with `transform: scale()`. A transform leaves the
+    element's LAYOUT box at full (unscaled) size, so for a canvas larger than the window the
+    layout box overflows and Playwright's `scrollIntoViewIfNeeded` (which uses layout
+    geometry) decides the element is off-screen; a sub-pixel (1px × fractional-scale) hidden
+    input made it worse. Found by measuring the element (on-screen at y≈133) while the click
+    kept timing out. Fixed by scaling with CSS `zoom` instead (Chromium `zoom` scales the
+    LAYOUT, so geometry stays consistent) and by making the hidden sr-only inputs COVER their
+    control (a real-sized transparent target) instead of a 1px dot.
+  - (b) The deck art heights were larger than the deck column, so the now-playing card
+    overflowed the column's `overflow:hidden`. Measured the column vs content and trimmed the
+    art to fit with margin.
+  - (c) `.appframe` used `display:grid; place-items:center`; a grid auto-row GROWS to an
+    oversized item, so the stage was top-aligned and the transform/zoom pushed it down past
+    the window. Switched to `display:flex; align-items:center; justify-content:center`, which
+    centres an oversized item against a definite-height container.
+  - (d) The Apply bar was `position: sticky; bottom: 0`, so it overlaid the bottom of the
+    scroll viewport; Playwright scrolls a control to the viewport bottom, landing it under the
+    sticky bar. Found from the "set-applybar intercepts pointer events" log. Fixed by making
+    the panel a flex column with a SCROLLING body and the Apply bar as a real (non-overlay)
+    footer below it — still always visible (A3/R31), never covering content.
+- **Fix:** `src/styles.css` (stage uses `zoom`, flex-centred appframe, fixed deck art,
+  covering sr-only inputs, flex Settings footer), `src/App.tsx` (apply `zoom`, cap the scale
+  at the fit so zoom never crops). Tests normalise by `--ui-scale`.
+- **Alternatives considered:** keep `transform` and give Playwright explicit coordinates
+  (brittle, hides a real geometry mismatch); keep the sticky footer and add
+  `scroll-padding-bottom` (Chromium honours it, but Playwright's `scrollIntoViewIfNeeded`
+  does not, so the click still failed — verified by test).
+- **Strengths:** `zoom` keeps layout == visual geometry, so every tool (Playwright, the
+  invariants, scroll-into-view) agrees; the fixes are systemic (all toggles, the whole
+  Settings panel), not per-test.
+- **Weaknesses / trade-offs:** `zoom` is a non-standard property (fine in WebView2/Chromium,
+  which is the only target); the min window is larger (800×680) so the whole app stays
+  legible; user zoom can only shrink the app (enlarging past fill would crop).
+- **Lessons:** to scale a whole fixed-size UI, prefer CSS `zoom` over `transform: scale` —
+  the latter desyncs layout and visual geometry and breaks hit-testing of elements that are
+  actually on screen. Centre an oversized scaled box with flex, not grid auto-rows.
+- **Evidence:** responsive 14/14, menu-screens, proportional invariant 5/5, stress 45/45
+  (Test DoP green after the footer fix), heuristic-audit; contact sheet
+  `docs/benchmarks/img/ux-005/contact-sheet.png`.
+
 ## 2026-12-15 - ux-005 #4: device unplugged mid-play STOPPED (lost the place) instead of pausing
 - **Symptom:** Hoai's decided behaviour (docs/runs/ux-004-review-2-pending.md): unplugging the output
   device while playing should PAUSE keeping position, so plugging it back resumes from the same spot.

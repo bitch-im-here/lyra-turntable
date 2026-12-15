@@ -50,6 +50,18 @@ processed badge, DSD, Vietnamese title, empty playlist, long playlist). See CLAU
 
 Add a row for every new bug, the same day it is found, with its check.
 
+**ux-005 proportional scaling supersedes the single-column aspects of R8/R11/R13/R21/R22/R23/R24.**
+Those rows described (and guarded) the OLD responsive layout, which reflowed to a single column /
+shrank the deck / capped-and-centred the frame below the design size. ux-005 #1 replaced all of that
+with ONE fixed composition scaled uniformly to fit (R34): there is no single-column mode, nothing
+reflows, and the deck never shrinks independently — so the behaviours those rows forbade (sliver
+card, broken words, crop at the top, empty bands, stranded drawer handle, card under the rail) cannot
+occur by construction, and are now covered by R34's `relativeGeometryStable` + `deckVuDominates` +
+`noClip`/`notCoveredByMenu` across the full matrix (`tests/ui/e2e/proportional.spec.ts`). The old
+checks were updated for the stage model (normalised by `--ui-scale`, measured against `.stage`); the
+`cardWidthAtLeast`/`noBrokenWords` guards still run at every zoom and the "narrow window" check now
+asserts the deck + card stay side-by-side (no reflow) with even margins.
+
 **R23–R28 automated checks (fix-ux-003):** the shared invariants `drawerInsideWindow`,
 `notCoveredByMenu`, `dockClearance`, `countsMatchRows`, `noRawError` (in
 `tests/ui/real-app/layout-checks.ts`) run after EVERY step of the model-based monkey walk and in

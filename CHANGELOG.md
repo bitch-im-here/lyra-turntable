@@ -5,6 +5,25 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## 1.1.0 — unreleased
 
+### Added (ui-007, 2026-12-16)
+- **Transport moved into the Now-playing card.** PREV · PLAY/PAUSE · NEXT now sit on the right of
+  the title row in the Now-playing card (same cream-key look, keyboard focus rings, aria-labels and
+  shortcuts). The card gets **no extra height**; a long title truncates with an ellipsis. The keys
+  were removed from the deck plinth.
+- **Deck “E Q / ON” key removed.** The Equalizer is opened only from the side-rail / header **EQ**
+  button (the plinth key was a duplicate). The freed lower-left corner now holds the 33/45 speed
+  switch + POWER lamp; nothing else on the deck moved.
+- **New Player style: Cassette deck.** Settings → **Player** lets you pick the left-column player:
+  **Turntable** (default) or **Cassette**, with a **Colour** (Orange — default — / Black + red, shown
+  only for Cassette) and **Meters** (Needle VU / Segmented LED; LED is the default when Cassette is
+  chosen). All three follow the Apply / Cancel flow and are persisted. The cassette is **original
+  art** — a flat 1980s-style deck with a charcoal shell, a white index strip (the handwritten track
+  title), a bold orange (or black) band and our own **LYRA / C-90** lettering; no real brand name or
+  logo. Reels spin only while playing and freeze on pause. It is a **cosmetic skin** — the decode →
+  output path and the bit-perfect badge are unchanged.
+- **Segmented LED meters** (green → amber → red, peak-hold) as an alternative to the needle VU,
+  driven by the same level data. Both the reels and the LED meter honour `prefers-reduced-motion`.
+
 ### Fixed (ux-007, 2026-12-16)
 - **The window now wraps the composition (no more empty side bands).** The fixed window was 1180×760
   but the composition is only ~916 logical px wide, so there were ~150 px empty cream bands on the

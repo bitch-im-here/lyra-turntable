@@ -567,9 +567,14 @@ body.moving, body.moving * { cursor: move !important; }
 .featmenu-m1 .featmenu-btn { padding: 0 7px; }
 .featmenu-m1 { display: flex; min-width: 0; overflow: hidden; }
 .featmenu-m1 .featmenu-inner { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
-/* The M1 title bar is window-level and NOT scaled (review-1 #4), so at a narrow window it
-   drops its labels to icons to keep File + menu + window controls inside the bar (R19). */
-.appframe.menu-compact .featmenu-m1 .featmenu-label { display: none; }
+/* The M1 title bar is window-level and NOT scaled (review-1 #4), so at the fixed (narrow) window
+   it drops its labels to icons to keep File + menu + window controls inside the bar (R19). The
+   label is hidden VISUALLY but kept for the accessibility tree (sr-only, like the M3 rail), so
+   each icon still exposes its name "Settings"/"Quality"/… to screen readers and name-based
+   locators — NOT `display:none`, which would drop the name to the tooltip "Settings (7)". */
+.appframe.menu-compact .featmenu-m1 .featmenu-label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
 
 /* M2 — bottom dock (engraved hardware buttons). Absolute WITHIN the stage (ux-005 #1),
    so it scales + stays positioned relative to the content; the stage reserves its band. */

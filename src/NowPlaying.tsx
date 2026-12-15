@@ -18,10 +18,26 @@ export type NowPlayingProps = {
   nextArtist: string | null;
   seekable: boolean;
   onSeek: (frac: number) => void;
+  // Transport (ui-007 / design-006, Option A): PREV · PLAY/PAUSE · NEXT moved off the
+  // deck plinth onto the title row of this card. Same cream-key look; the card gets no
+  // extra height. Omitted (e.g. in a bare preview) hides the transport.
+  playing?: boolean;
+  onPrev?: () => void;
+  onPlayPause?: () => void;
+  onNext?: () => void;
 };
 
+// Transport icons (cream-key glyphs), drawn as small inline SVGs so the keys match the
+// deck's old piano keys. 14×14 viewBox, stroked + filled in the key colour.
+const ICONS = {
+  prev: "M 14 1 L 5 7 L 14 13 Z M 3 1 L 3 13",
+  play: "M 4 1 L 13 7 L 4 13 Z",
+  pause: "M 4 1 L 4 13 M 10 1 L 10 13",
+  next: "M 1 1 L 10 7 L 1 13 Z M 12 1 L 12 13",
+} as const;
+
 export function NowPlaying(props: NowPlayingProps) {
-  const { title, artist, album, elapsed, total, format, pct, nextTitle, nextArtist, seekable, onSeek } = props;
+  const { title, artist, album, elapsed, total, format, pct, nextTitle, nextArtist, seekable, onSeek, playing, onPrev, onPlayPause, onNext } = props;
   const barRef = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
 
@@ -49,11 +65,33 @@ export function NowPlaying(props: NowPlayingProps) {
   const upNext = nextTitle ? `Up next · ${nextTitle}${nextArtist ? ` — ${nextArtist}` : ""}` : "Up next · —";
   const pctStr = `${(Math.max(0, Math.min(1, pct)) * 100).toFixed(2)}%`;
 
+  const hasTransport = !!(onPrev && onPlayPause && onNext);
+
   return (
     <div className="np-card">
-      <p className="np-kicker mono">{S.nowPlayingLabel}</p>
-      <p className="np-title">{title}</p>
-      {sub && <p className="np-sub">{sub}</p>}
+      <div className="np-head">
+        <div className="np-headtext">
+          <p className="np-kicker mono">{S.nowPlayingLabel}</p>
+          <p className="np-title">{title}</p>
+          {sub && <p className="np-sub">{sub}</p>}
+        </div>
+        {hasTransport && (
+          <div className="np-transport" role="group" aria-label="Transport">
+            <button type="button" className="np-key" aria-label="Previous" onClick={onPrev}>
+              <svg viewBox="0 0 16 14" aria-hidden><path d={ICONS.prev} /></svg>
+              <span aria-hidden>PREV</span>
+            </button>
+            <button type="button" className="np-key np-key-main" aria-label={playing ? "Pause" : "Play"} onClick={onPlayPause}>
+              <svg viewBox="0 0 16 14" aria-hidden><path d={playing ? ICONS.pause : ICONS.play} /></svg>
+              <span aria-hidden>{playing ? "PAUSE" : "PLAY"}</span>
+            </button>
+            <button type="button" className="np-key" aria-label="Next" onClick={onNext}>
+              <svg viewBox="0 0 16 14" aria-hidden><path d={ICONS.next} /></svg>
+              <span aria-hidden>NEXT</span>
+            </button>
+          </div>
+        )}
+      </div>
       <div
         ref={barRef}
         className={"np-bar" + (seekable ? "" : " disabled")}

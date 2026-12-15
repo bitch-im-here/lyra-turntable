@@ -179,6 +179,19 @@ const vi = {
   chartB1: "Vòng kết luận",
   chartB2: "Phân tán khai báo–thực",
   chartB3: "Danh sách tệ nhất trước",
+
+  // Player style (ui-007) — cosmetic skin for the left column, applied with Apply/Cancel.
+  playerLabel: "Trình phát",
+  playerStyleLabel: "Kiểu trình phát",
+  playerTurntable: "Mâm đĩa",
+  playerCassette: "Băng cassette",
+  playerColourLabel: "Màu (cassette)",
+  playerColourOrange: "Cam",
+  playerColourBlack: "Đen + đỏ",
+  playerMetersLabel: "Đồng hồ",
+  playerMetersVu: "Kim VU",
+  playerMetersLed: "LED thanh",
+  playerHint: "Chỉ là lớp vỏ ngoài — không ảnh hưởng đường âm thanh hay bit-perfect.",
 };
 
 const en: typeof vi = {
@@ -333,6 +346,19 @@ const en: typeof vi = {
   chartB1: "Verdict donut",
   chartB2: "Declared-vs-real scatter",
   chartB3: "Worst-first list",
+
+  // Player style (ui-007).
+  playerLabel: "Player",
+  playerStyleLabel: "Player style",
+  playerTurntable: "Turntable",
+  playerCassette: "Cassette",
+  playerColourLabel: "Colour (cassette)",
+  playerColourOrange: "Orange",
+  playerColourBlack: "Black + red",
+  playerMetersLabel: "Meters",
+  playerMetersVu: "Needle VU",
+  playerMetersLed: "Segmented LED",
+  playerHint: "A cosmetic skin — the audio path and the bit-perfect badge are unchanged.",
 };
 
 const tables = { vi, en };

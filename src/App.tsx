@@ -20,6 +20,7 @@ import { SignalPathPanel } from "./dsp/SignalPath";
 import { usePlaylistVerdicts } from "./quality/usePlaylistVerdicts";
 import { verdictMeta } from "./quality/types";
 import { loadAppearance, saveAppearance, type Appearance } from "./appearance";
+import { readPlayerSync, normalizePlayer, type PlayerPrefs } from "./player";
 import { S } from "./strings";
 import { type EqConfig, flatConfig } from "./eq-dsp";
 import { isDefault } from "./backend/PlayerBackend";
@@ -184,6 +185,10 @@ export default function App() {
   const [confirmNav, setConfirmNav] = useState<PanelId | null>(null);
   const [eqOpen, setEqOpen] = useState(false);
   const [vuMeters, setVuMeters] = useState(true);
+  // ui-007: the left-column player skin (turntable / cassette + colour + meter style).
+  // Persisted in the Rust settings file; read synchronously from the localStorage mirror
+  // for the first paint, confirmed by `settings_get` below. Applied via Settings Apply.
+  const [player, setPlayer] = useState<PlayerPrefs>(readPlayerSync);
   // ux-005 #3: cached quality verdicts for the playlist rows (small pill before the
   // duration, tooltip = reason; no pill for a not-yet-analysed file).
   const { verdictFor } = usePlaylistVerdicts();
@@ -274,10 +279,11 @@ export default function App() {
   // render used the localStorage mirror). A restart thus honours the saved choice.
   useEffect(() => {
     if (!inTauri) return;
-    void invoke<{ backend?: string; vuMeters?: boolean }>("settings_get")
+    void invoke<{ backend?: string; vuMeters?: boolean; playerStyle?: string; cassetteColour?: string; meterStyle?: string }>("settings_get")
       .then((s) => {
         setBackend(s?.backend === "foobar" ? "foobar" : "native");
         if (s && typeof s.vuMeters === "boolean") setVuMeters(s.vuMeters);
+        if (s) setPlayer(normalizePlayer(s));
       })
       .catch(() => {});
   }, []);
@@ -667,6 +673,7 @@ export default function App() {
       <SettingsPanel
         onBackendChange={setBackend}
         onVuChange={setVuMeters}
+        onPlayerChange={setPlayer}
         onOpenEq={() => { setActivePanel("playlists"); setEqOpen(true); }}
         onToast={say}
         onDirty={setSettingsDirty}
@@ -791,7 +798,7 @@ export default function App() {
       <div className={shellClass} onClick={() => setMenu(false)}>
 
       <section className="deck" aria-label="Turntable">
-        <DeckColumn p={p} eqOn={eq.enabled} onEq={() => setEqOpen(true)} vuOn={vuMeters} />
+        <DeckColumn p={p} vuOn={vuMeters} player={player} />
       </section>
 
       {inFeature && <div className="rightpanel">{featurePanel}</div>}
@@ -938,7 +945,7 @@ export default function App() {
           onChange={applyEq}
           nowPlaying={p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null}
           importDialog={importEqFile}
-          deck={<DeckColumn p={p} eqOn={eq.enabled} vuOn={vuMeters} />}
+          deck={<DeckColumn p={p} vuOn={vuMeters} player={player} />}
           statusInfo={{ title: p.track?.title ?? null, artist: p.track?.artist ?? null, format: p.format ?? null }}
         />
       )}

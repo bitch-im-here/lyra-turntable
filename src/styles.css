@@ -102,6 +102,32 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .np-next { margin-top: 10px; padding-top: 9px; border-top: 1px solid #e2d7c3; font-size: 11px; color: #6b6258; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mono { font-family: "DM Mono", monospace; }
 
+/* Transport on the Now-playing title row (ui-007 / design-006, Option A). The keys sit
+   to the RIGHT of the title/artist block; the card gets NO extra height. A short title
+   shares the row with the fixed-width keys and truncates with an ellipsis (min-width:0). */
+.np-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.np-headtext { flex: 1; min-width: 0; }
+.np-transport { flex: none; display: flex; gap: 5px; padding: 5px; border-radius: 8px; background: #2c2926; }
+.np-key { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  width: 44px; height: 42px; padding: 0; border-radius: 5px; background: #efeae0; border: 1px solid #b5ae9f;
+  color: #2c2926; cursor: pointer; }
+.np-key > svg { width: 16px; height: 14px; display: block; }
+.np-key > svg path { stroke: #2c2926; stroke-width: 2.2; fill: #2c2926; stroke-linejoin: round; }
+.np-key > span { font-family: "DM Mono", monospace; font-size: 7.5px; letter-spacing: .09em; color: #6b655b; }
+.np-key:hover { background: #fffaf0; }
+.np-key:active { transform: translateY(1.5px); }
+.np-key-main { background: #f7ecd9; border-color: #c9a86a; } /* primary play/pause key (warmer) */
+.np-key:focus-visible { outline: 2px solid #9c2f22; outline-offset: 2px; }
+
+/* Cassette reels (ui-007): spin while playing, freeze on pause. The LED meter's motion
+   is handled in JS; the platter + reels honour prefers-reduced-motion below. */
+.reel { animation: reelspin 2.6s linear infinite; }
+.reel.paused { animation-play-state: paused; }
+@keyframes reelspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .reel, .spin { animation: none; }
+}
+
 .spin { animation: spin 1.8s linear infinite; }
 .spin.paused { animation-play-state: paused; }
 @keyframes spin { to { transform: rotate(360deg); } }

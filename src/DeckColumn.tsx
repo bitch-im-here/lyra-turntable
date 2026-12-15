@@ -1,7 +1,10 @@
 import type { PlayerView } from "./backend/PlayerBackend";
 import { Turntable } from "./Turntable";
+import { CassetteDeck } from "./CassetteDeck";
 import { VuMeter } from "./VuMeter";
+import { LedMeter } from "./LedMeter";
 import { NowPlaying } from "./NowPlaying";
+import { DEFAULT_PLAYER, type PlayerPrefs } from "./player";
 
 // The shared Lyra left column (feat-ui-002, approved design-left-column.md):
 // stereo VU meters on top, the deck in the middle, the "Now playing" card below.
@@ -27,16 +30,15 @@ function shortFormat(badge: string | null | undefined): string {
 
 export function DeckColumn({
   p,
-  eqOn,
-  onEq,
   vuOn = true,
   volumeLocked,
+  player = DEFAULT_PLAYER,
 }: {
   p: PlayerView;
-  eqOn?: boolean;
-  onEq?: () => void;
   vuOn?: boolean;
   volumeLocked?: boolean;
+  // ui-007: which player (turntable / cassette), cassette colourway and meter style.
+  player?: PlayerPrefs;
 }) {
   const playing = p.state === "playing";
   const frac = p.duration > 0 ? Math.min(1, p.position / p.duration) : 0;
@@ -44,11 +46,21 @@ export function DeckColumn({
   const next = p.current >= 0 && p.current + 1 < p.list.length ? p.list[p.current + 1] : null;
   // Metering rests the needles unless we are actually playing PCM-decoded audio.
   const lvl = p.level;
+  const active = playing && !!lvl;
 
   return (
     <>
-      {vuOn && <VuMeter levelL={lvl?.peakL ?? 0} levelR={lvl?.peakR ?? 0} active={playing && !!lvl} />}
-      <Turntable p={p} eqOn={eqOn} onEq={onEq} volumeLocked={volumeLocked} />
+      {vuOn &&
+        (player.meters === "led" ? (
+          <LedMeter levelL={lvl?.peakL ?? 0} levelR={lvl?.peakR ?? 0} active={active} />
+        ) : (
+          <VuMeter levelL={lvl?.peakL ?? 0} levelR={lvl?.peakR ?? 0} active={active} />
+        ))}
+      {player.style === "cassette" ? (
+        <CassetteDeck p={p} colour={player.colour} volumeLocked={volumeLocked} />
+      ) : (
+        <Turntable p={p} volumeLocked={volumeLocked} />
+      )}
       <NowPlaying
         title={p.track?.title || (p.connected ? "Nothing playing" : "Starting…")}
         artist={p.track?.artist ?? ""}
@@ -61,6 +73,10 @@ export function DeckColumn({
         nextArtist={next?.artist || null}
         seekable={p.duration > 0}
         onSeek={(f) => p.duration && p.seek(f * p.duration)}
+        playing={playing}
+        onPrev={p.prev}
+        onPlayPause={p.playPause}
+        onNext={p.next}
       />
     </>
   );

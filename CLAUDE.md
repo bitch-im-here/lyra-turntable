@@ -1,4 +1,4 @@
-﻿# Lyra Turntable – working rules (read first)
+# Lyra Turntable – working rules (read first)
 
 These are Hoai's standing rules for all work on Lyra (set 2026-12-12). They apply to every
 Claude Code session in this repo, including headless runs started by the controller.

@@ -90,6 +90,13 @@ pub(crate) trait AudioSink: Send {
     /// pre-`Start` wait can release even for a track shorter than the prime cushion
     /// (ADR-017 Part 2). Default no-op (offline/mocks).
     fn mark_primed(&self) {}
+
+    /// Pause or resume the device almost immediately (ux-006 #1c). The real WASAPI sink
+    /// fades the last/first ~12 ms and calls `IAudioClient::Stop`/`Start`, so the device
+    /// falls silent within a few ms instead of draining the ~2 s ring, keeping the exact
+    /// position (frozen clock) and a seamless resume. Default no-op (offline/mocks: there
+    /// is no device to stop, and the worker already stops feeding on `playing = false`).
+    fn set_paused(&self, _paused: bool) {}
 }
 
 /// Opens an [`AudioSink`] for a requested device [`StreamSpec`]. Boxed so tests can
@@ -253,6 +260,10 @@ mod real {
 
         fn mark_primed(&self) {
             self.handle.mark_primed();
+        }
+
+        fn set_paused(&self, paused: bool) {
+            self.handle.set_paused(paused);
         }
     }
 

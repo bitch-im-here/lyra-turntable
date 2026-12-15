@@ -82,6 +82,19 @@ impl OutputHandle {
         self.stats.active.store(active, Ordering::Release);
     }
 
+    /// Pause or resume the device within a few ms (ux-006 #1c). On pause the render
+    /// thread fades the last ~12 ms to zero and calls `IAudioClient::Stop`, which
+    /// freezes the stream (its clock and buffers stay intact), so the device falls
+    /// silent almost immediately instead of draining the ~2 s decode ring — and
+    /// [`OutputStats::frames_played`](crate::OutputStats::frames_played), hence the
+    /// shown position, is preserved exactly. On resume it calls `Start` and fades back
+    /// in from where the listener heard the pause. The decode ring is **not** flushed,
+    /// so resume is seamless. Call from the worker thread, never the render thread;
+    /// cheap release store.
+    pub fn set_paused(&self, paused: bool) {
+        self.stats.paused.store(paused, Ordering::Release);
+    }
+
     /// Signal that the producer has finished the synchronous ring prime for this
     /// device open (ADR-017 Part 2). The feeder's pre-`Start` wait releases on this
     /// (or on the ring reaching the prime cushion, or a timeout), so a track shorter

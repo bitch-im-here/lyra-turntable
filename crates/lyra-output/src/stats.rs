@@ -36,6 +36,14 @@ pub struct SharedStats {
     pub prime_done: AtomicBool,
     /// Set once if the device was invalidated / removed mid-stream.
     pub device_lost: AtomicBool,
+    /// `true` while playback is **paused**. The owner (worker) sets it on Pause/Resume;
+    /// the render thread reads it and, on the transition to paused, fades the last
+    /// ~12 ms to zero and calls `IAudioClient::Stop` so the device goes silent within a
+    /// few ms instead of draining the ~2 s decode ring (ux-006 #1c). On resume it calls
+    /// `Start` and fades back in. `Stop` freezes the stream clock + buffers, so
+    /// `frames_played` (hence the shown position) is preserved exactly and resume is
+    /// seamless. Only the owner writes it.
+    pub paused: AtomicBool,
     /// Flush generation **requested** by the owner side ([`crate::OutputHandle::flush`]).
     /// The producer bumps this to ask the feeder to discard all unplayed bytes in
     /// the ring. Monotonically increasing; starts at 0.

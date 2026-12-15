@@ -11,7 +11,7 @@ import {
   SIZE_MATRIX,
   noHorizontalScroll, noOverflowBeyondWindow, noOverlap, noOverlapBetween, fullyVisible, noTextClip, noLargeEmptyBands, atMostLines,
   noViewportOverflow, titleControlsHittable, noWideColumnGap, noPanelScroll, noBrokenWords, cardWidthAtLeast,
-  noClip, noGhostUnderPanel, controlsPresent,
+  noClip, noGhostUnderPanel, controlsPresent, tightSideMargins,
 } from "../real-app/layout-checks";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -129,6 +129,8 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       // review-4 #1: no element in either column is clipped (the deck's overflow:hidden must
       // never cut the Now-playing card's bottom; the card scrolls its list internally).
       await noClip(page, ".shell > .deck", `main deck @ ${s.name}`);
+      // ux-007: the window wraps the composition — each outer side margin is 10–20 logical px.
+      await tightSideMargins(page, `main @ ${s.name}`);
       await page.screenshot({ path: `${SHOTS}/main-${s.name}.png` });
 
       // EQ screen in Hoai's real state: EQ ON, a preset with boost (so the processed +
@@ -150,7 +152,9 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       // were removed (R19 — they live in the one title bar), so the kicker + title + tabs are
       // the chrome that must stay visible at the panel top.
       await noViewportOverflow(page, `EQ @ ${s.name}`);
-      if (s.width >= 1280 && s.height >= 800) await noPanelScroll(page, ".eq-overlay > .eq-panel", `EQ @ ${s.name}`);
+      // ux-007: the EQ view also wraps tightly at the fixed window size.
+      await tightSideMargins(page, `EQ @ ${s.name}`);
+      if (s.name === "fixed") await noPanelScroll(page, ".eq-overlay > .eq-panel", `EQ @ ${s.name}`);
       // review-4 #2: the EQ is fully opaque and the main view (shell) is hidden under it —
       // no ghost of the deck/VU/transport shows or is hit-testable through the EQ.
       await noGhostUnderPanel(page, ".eq-overlay", ".shell", `EQ @ ${s.name}`);
@@ -199,7 +203,7 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
 
 test.describe("bundled Vietnamese fonts (bug Round 1 #3)", () => {
   test("the bundled fonts load and the title renders composed (NFC) Vietnamese", async ({ page }) => {
-    await page.setViewportSize({ width: 1040, height: 724 });
+    await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
     const info = await page.evaluate(() => {
       let loaded = 0;
@@ -217,7 +221,7 @@ test.describe("bundled Vietnamese fonts (bug Round 1 #3)", () => {
 // zoom level, assert the zoom gestures do NOTHING (the composition scale never changes).
 test.describe("zoom is disabled (fixed size)", () => {
   test("Ctrl +/- / 0 and Ctrl+wheel do not change the composition scale", async ({ page }) => {
-    await page.setViewportSize({ width: 1180, height: 760 });
+    await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
     const scale = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--ui-scale"));
     const before = await scale();
@@ -235,7 +239,7 @@ test.describe("zoom is disabled (fixed size)", () => {
 
 test.describe("device-missing message (bug #5) — no raw endpoint id", () => {
   test("a device-fallback notice shows a friendly, id-free toast", async ({ page }) => {
-    await page.setViewportSize({ width: 1040, height: 724 });
+    await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
     // The engine emits this when the saved endpoint is missing at start.
     await emit(page, { kind: "deviceFallback", message: "Sony Audio isn’t connected — playing on Speakers (Senary Audio)." });
@@ -255,7 +259,7 @@ test.describe("device-missing message (bug #5) — no raw endpoint id", () => {
   });
 
   test("saved device returning auto-switches back (engine_start) with a friendly toast", async ({ page }) => {
-    await page.setViewportSize({ width: 1040, height: 724 });
+    await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
     await page.evaluate(() => ((window as unknown as { __ipc: { cmd: string }[] }).__ipc.length = 0));
     // The hot-plug watcher emits this when the saved device becomes active again.

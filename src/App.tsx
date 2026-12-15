@@ -68,15 +68,31 @@ const LAYOUT = {
   dockH: 58,        // M2 bottom-dock band
 } as const;
 
-// The stage's logical W×H for the current composition. It depends ONLY on the menu style and
-// whether the right column (playlist card / feature panel / EQ panel) is present — NOT on
-// which panel it is — so every screen is the SAME size. The window title bar is window-level,
-// so the stage height excludes it.
+// ux-007 (Hoai 2026-12-15 23:11): every menu style's canvas is sized so it RENDERS at the same
+// width in the fixed window — hence the SAME tight ~16 logical-px side margins — without
+// touching any deck/panel proportions. The trick: the fit scale is height-limited, so the
+// rendered width is `stageW · (winH−titlebar) / stageH`; keeping the ratio `stageW/stageH`
+// EQUAL across styles makes that rendered width menu-independent. So:
+//   • the base width always reserves the M3 rail band (railW). M1/M2 have no rail, so their
+//     playlist/feature column (a `1fr` grid track, styles.css) simply grows by that width —
+//     "let the right panel column take the few spare px" (the task's own guidance). The deck
+//     stays byte-identical; only the panel is a touch wider without a rail.
+//   • the M2 bottom dock makes M2 taller (dockH); we scale its width up by the SAME factor
+//     (h/hBase) so the ratio is preserved and M2 renders exactly as wide as M1/M3. Its deck
+//     fit scale is unchanged from ux-006 (M2 was always a touch smaller), and nothing is
+//     squeezed — the EQ view keeps its full deck+status-strip+dock height.
+// Collapsing the drawer DOES narrow the canvas (the panel column leaves): the deck+handle group
+// is shown CENTRED as a deliberate "focus on the turntable" view with symmetric breathing room
+// (R8 explicitly allows breathing room around one focal element). That is the one state whose
+// side margins are NOT the tight ~16px — a deck-only view can only be centred or left with a
+// dead slot; centred reads as intentional, so we centre it. The window title bar is
+// window-level, so the stage height excludes it.
 function stageSize(opts: { menu: string; right: boolean }): { w: number; h: number } {
-  let w = LAYOUT.pad * 2 + LAYOUT.deckW + (opts.right ? LAYOUT.gap + LAYOUT.panelW : LAYOUT.gap);
-  let h = LAYOUT.contentH + LAYOUT.pad * 2;
-  if (opts.menu === "m3") w += LAYOUT.railW;
-  if (opts.menu === "m2") h += LAYOUT.dockH;
+  const hBase = LAYOUT.contentH + LAYOUT.pad * 2;
+  const h = hBase + (opts.menu === "m2" ? LAYOUT.dockH : 0);
+  const wBase = LAYOUT.pad * 2 + LAYOUT.deckW + LAYOUT.gap + LAYOUT.railW + (opts.right ? LAYOUT.panelW : 0);
+  // Preserve stageW/stageH so the (height-limited) render width is identical across menu styles.
+  const w = Math.round((wBase * h) / hBase);
   return { w, h };
 }
 const AUDIO = ["flac", "wav", "mp3", "m4a", "aac", "alac", "aiff", "aif", "ape", "wv", "ogg", "opus", "dsf", "dff", "iso", "cue"];
@@ -234,7 +250,7 @@ export default function App() {
   // resizable:false / maximizable:false), so winW/winH only ever change for the one-time
   // startup shrink when the monitor work area is smaller than the window (handled below).
   const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? 760 : window.innerHeight));
-  const [winW, setWinW] = useState<number>(() => (typeof window === "undefined" ? 1180 : window.innerWidth));
+  const [winW, setWinW] = useState<number>(() => (typeof window === "undefined" ? 948 : window.innerWidth));
   useEffect(() => {
     const onResize = () => { setWinH(window.innerHeight); setWinW(window.innerWidth); };
     onResize();
@@ -349,16 +365,18 @@ export default function App() {
   // The playlist card slides out of a drawer tab on the deck's right edge; collapsing it
   // narrows the fixed STAGE (deck + handle only) and the whole thing re-scales to fit.
   const [showList, setShowList] = useState(() => store.get("tt.showList", "1") === "1");
-  // The window is a FIXED size (Hoai 2026-12-15 22:01): 1180×760 logical, not resizable or
-  // maximizable (tauri.conf.json). Shrunk uniformly ONCE at startup if the monitor work
-  // area is smaller, so the whole composition still fits a small screen.
-  const DEFW = 1180, DEFH = 760;
+  // The window is a FIXED size: ux-007 (Hoai 2026-12-15 23:11) tightened it to WRAP the
+  // uniform composition — 948×760 logical (was 1180×760), so the side margins are ~16 logical
+  // px like the top/bottom instead of ~150px empty bands. Not resizable or maximizable
+  // (tauri.conf.json). Shrunk uniformly ONCE at startup if the monitor work area is smaller,
+  // so the whole composition still fits a small screen.
+  const DEFW = 948, DEFH = 760;
   useEffect(() => {
     store.set("tt.showList", showList ? "1" : "0");
   }, [showList]);
 
   // Size the window once on start: the default, or a uniform shrink to fit a small work
-  // area (keeps the 1180:760 aspect so the composition just scales down, no new letterbox).
+  // area (keeps the 948:760 aspect so the composition just scales down, no new letterbox).
   useEffect(() => {
     if (!win) return;
     void (async () => {
@@ -691,20 +709,21 @@ export default function App() {
   const shellClass =
     "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
 
-  // Fixed-size stage (ux-006 review-1): the fixed canvas for the CURRENT composition, shown
-  // at ONE scale that fits the window and centred. The right column is present for a feature
-  // panel, the EQ view, or the open playlist card; collapsing the drawer narrows the canvas
-  // so the deck+handle group stays centred. `--ui-scale` is exposed on the root for the
-  // layout invariants to divide by. The window is a fixed size, so this scale is effectively
-  // constant (it only changes for the one-time startup small-work-area shrink).
-  const rightPresent = eqOpen || inFeature || showList;
-  const stage = stageSize({ menu: appearance.menu, right: rightPresent });
+  // Fixed-size stage (ux-006 review-1, ux-007): one canvas per screen/menu/drawer (see
+  // stageSize), shown at ONE scale that fits the window and centred — the whole point of ux-007
+  // is that the window wraps it tightly (~16px side margins) in the open states. Collapsing the
+  // drawer narrows the canvas to the deck+handle, shown centred as a deck-focus view (symmetric
+  // breathing room). `--ui-scale` is exposed on the root for the layout invariants to divide by.
+  // The window is a fixed size, so this scale is constant (it only changes for the one-time
+  // startup small-work-area shrink).
+  const stage = stageSize({ menu: appearance.menu, right: eqOpen || inFeature || showList });
   // Single fit scale: fit the composition in the window below the title bar. No user zoom.
   const applied = Math.max(0.2, Math.min(winW / stage.w, Math.max(1, winH - LAYOUT.titlebar) / stage.h));
-  // The M1 feature menu lives in the WINDOW-level title bar. At a small window (only the
-  // startup small-work-area shrink makes it narrow) its labels drop to icons to keep File +
-  // menu + the window controls all inside the bar (R19). The 1–7 keys still reach every feature.
-  const menuCompact = winW < 1120;
+  // The M1 feature menu lives in the WINDOW-level (unscaled) title bar. ux-007: the fixed window
+  // (948) is too narrow for eight labelled feature buttons + File + the window controls, so M1 is
+  // ICON-ONLY at and below the fixed size (threshold 960) — the icons keep tooltips and the 1–7
+  // keys still reach every feature. Labels would only fit on a ≥ ~1120-wide window (R19).
+  const menuCompact = winW < 960;
   useEffect(() => {
     // `--ui-scale` is the fit scale the layout invariants divide by to recover logical px.
     document.documentElement.style.setProperty("--ui-scale", String(applied));

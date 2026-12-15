@@ -149,7 +149,7 @@ test("Level 4 — fast switching screens/menus + resize/zoom WHILE PLAYING; fold
   }
 
   // Resize + zoom while playing.
-  for (const [w, h] of [[800, 680], [1520, 1080], [2560, 1440], [1180, 760]] as const) {
+  for (const [w, h] of [[800, 680], [1520, 1080], [2560, 1440], [948, 760]] as const) {
     expect(await setWindowSize(page, w, h), `resize ${w}×${h} while playing`).toBe(true);
     await page.waitForTimeout(250);
     for (const z of [0.8, 1.25, 1.5, 1] as const) {

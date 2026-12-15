@@ -34,7 +34,7 @@ async function setZoom(page: Page, z: number) {
 // popover). It must be visible + clickable at every size × zoom × menu style.
 for (const menu of ["m1", "m2", "m3"] as const) {
   test(`File menu is on top & fully visible — ${menu} × sizes × zoom`, async ({ page }) => {
-    await page.setViewportSize({ width: 1180, height: 760 });
+    await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
     await setMenu(page, menu);
     await page.keyboard.press("Escape");
@@ -71,7 +71,7 @@ test("File menu stays on screen at the min window and flips when needed", async 
 // The in-stage dropdowns (playlist select, device picker, preset) scale with the stage;
 // they too must stay visible + clickable when open.
 test("playlist select dropdown is on top & fully visible across sizes", async ({ page }) => {
-  await page.setViewportSize({ width: 1180, height: 760 });
+  await page.setViewportSize({ width: 948, height: 760 });
   await load(page);
   for (const s of SIZE_MATRIX) {
     await page.setViewportSize({ width: s.width, height: s.height });

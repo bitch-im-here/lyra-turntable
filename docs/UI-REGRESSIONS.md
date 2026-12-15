@@ -50,6 +50,8 @@ processed badge, DSD, Vietnamese title, empty playlist, long playlist). See CLAU
 
 | R38 | 2026-12-15 | In the letterboxed state the window controls (−/□/×) and title bar were INSIDE the scaled canvas — on a non-design window aspect they sat in from the corner and shrank with the scale, instead of at the window's own top-right (controller review-1 #4) | the title bar is WINDOW-LEVEL: it spans the full window width (the drag region) at the window top, with the −/□/× controls at the window's top-right CORNER — NOT inside the scaled stage; the scaled proportional canvas sits below it, centred with even margins (`responsive.spec` asserts `barFull` + `closeToWinRight < 44` + stage below the bar, across the size matrix) |
 
+| R39 | 2026-12-15 | Exploratory (review-2 #5): with a 500+ row playlist + the M2 bottom dock, the under-menu check flagged `.list .t under the M2 dock` — but those were rows SCROLLED OFF the list's `overflow:auto` viewport (still have a getBoundingClientRect far down the page, not actually visible). A test-check false-positive, not an app bug — the real layout clears the dock | the under-menu checks (`frameSnapshot`/`frameOk` and `notCoveredByMenu`) now EXCLUDE any element scrolled out of its scroll/clip ancestor's viewport (`onScreen`), so a long list never false-positives; the exploratory `exploratory.spec.ts` Level 2 (500+ rows, counts match, layout holds, scrolled) and Level 4 (fast menu switch to M2 while playing, with the big list) are the regression |
+
 Add a row for every new bug, the same day it is found, with its check.
 
 **ux-005 proportional scaling supersedes the single-column aspects of R8/R11/R13/R21/R22/R23/R24.**

@@ -20,6 +20,49 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - ux-005 review-2: full real-exe matrix, deck-across-screens, device case 3, exploratory
+- **Symptom (controller review-2):** (1) the real-exe relative-geometry matrix was REDUCED (3 sizes ×
+  2 zooms) vs the browser's 6×4 — the gate needs the SAME matrix in both layers; (2) a resize the OS
+  refused silently `test.skip`-ped; (3) "collapsed" and the deck-stays-put check were only on the main
+  view, not every panel; (4) device CASE 3 (chosen device plugged in while playing on a fallback →
+  switch + keep playing) was missing; (5) no exploratory session on the real exe. Plus, during the
+  exploratory run, a 500+ row list + the M2 dock produced a `.list .t under the M2 dock` violation.
+- **Root cause (how found):**
+  - (1)/(2) `proportional-real.spec`/`ux.spec` used a smaller matrix + `test.skip(!ok)`. Read from the
+    review. (3) `expectDeckStableAcrossScreens` was new. While adding it, the EQ deck was found to sit
+    8–16 px off the main deck (M3 x and all-menu x/y): the EQ overlay inset (`0`) did not match the
+    shell's padding (`10/16/16` + the M3 rail inset `72`), so the deck SHIFTED when the EQ opened —
+    found by measuring the deck's stage-relative x/y in main vs EQ. (4) The policy already returned
+    "returned" for the chosen device; the explicit case-3 tests were missing. (5) The exploratory
+    `.list .t under the M2 dock` was a TEST-CHECK false positive: a 500+ row list scrolls inside
+    `.list { overflow:auto }`; a row scrolled BELOW the viewport still has a getBoundingClientRect far
+    down the page, and the under-dock check counted it. Found by measuring (lowest row at y≈7237, list
+    clientHeight 669) — the real card bottom (702) clears the dock top (709).
+- **Fix:** `proportional-real.spec` runs the FULL 6×4 matrix (sizes larger than the monitor are still
+  requested; an OS clamp is logged, invariants asserted at the actual size); a REFUSED resize now
+  FAILS (`expect(ok).toBe(true)`) in `proportional-real.spec` + `ux.spec`; a missing exe fails a gate
+  run (`LYRA_GATE=1`). `expectDeckStableAcrossScreens` + `deckInStage` prove the deck stays put across
+  main/collapsed/every panel (both layers). The EQ overlay inset is now `10px 16px 16px 16px` (+ M3
+  left 72) to match the shell, and the deck art is 455 to still fit the (shorter) EQ deck column. Device
+  case 3: `devicewatch::tests::chosen_device_plugged_in_while_playing_switches_to_it`, `app-playlist`
+  case 3, and real-exe `device-inject` CASE 3 on two VB-CABLE endpoints ("Playing on" updates). The
+  under-menu checks (`frameSnapshot`/`notCoveredByMenu`) now exclude elements scrolled out of their
+  scroll ancestor's viewport (`onScreen`). Exploratory `exploratory.spec.ts` covers the 500+ list,
+  long/Vietnamese/DSD titles, EQ+badge, fast switching + resize/zoom while playing, folder add + scan.
+- **Alternatives considered:** loosen the deck-across-screens tolerance instead of aligning the EQ
+  (rejected — the deck genuinely shifted; aligning is correct and better UX); keep `test.skip` on
+  resize failure (rejected — the controller requires a failure).
+- **Strengths:** the matrix is now identical and MANDATORY in both layers; the deck provably does not
+  move when you switch screens; the long-list false positive can't recur (regression tests).
+- **Weaknesses / trade-offs:** the real-exe full matrix is slower (~3 min); the device-inject case-3
+  real-exe assertion needs ≥2 VB-CABLE endpoints (present on the laptop; the unit + component tests
+  prove it without hardware).
+- **Lessons:** when a layout check reads getBoundingClientRect, exclude elements scrolled out of a
+  scroll container — their rect is real but they are not on screen. Match a panel overlay's inset to
+  the shell's padding so shared content (the deck) lines up pixel-for-pixel across screens.
+- **Evidence:** browser e2e (proportional 21 incl. 3 cross-screen), real-exe proportional 21, device
+  unit/component/real-exe case 3, exploratory 4/4 (0 Critical/High). Counts in the ux-005 report.
+
 ## 2026-12-15 - ux-005 review-1: window-level title bar + making the invariant exact + real-exe device test
 - **Symptom (controller review-1):** (a) in the letterboxed state the window controls (−/□/×) and
   title bar sat INSIDE the scaled canvas, so on a non-design window aspect they shrank and moved in

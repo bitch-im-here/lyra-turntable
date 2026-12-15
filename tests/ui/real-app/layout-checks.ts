@@ -554,6 +554,19 @@ export async function notCoveredByMenu(page: Page, where = ""): Promise<void> {
     // is `dockClearance`'s job, so the dock is NOT checked against shell content.
     const shellSels = [".card .title", ".card .kicker", ".list .t", ".plhead", ".np-title", ".np-kicker"];
     const out: string[] = [];
+    // A row scrolled out of the list's `overflow:auto` viewport still has a rect but is not
+    // visible — exclude it so a long 500+ row list does not false-positive (review-2 #5).
+    const onScreen = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (/(auto|scroll|hidden|clip)/.test(cs.overflowY)) {
+          const pr = p.getBoundingClientRect();
+          if (r.bottom <= pr.top + 1 || r.top >= pr.bottom - 1) return false;
+        }
+      }
+      return true;
+    };
     const check = (menu: HTMLElement, sels: string[], tag: string) => {
       const mr = menu.getBoundingClientRect();
       for (const sel of sels) {
@@ -561,7 +574,7 @@ export async function notCoveredByMenu(page: Page, where = ""): Promise<void> {
           const cs = getComputedStyle(el);
           if (cs.visibility === "hidden" || cs.display === "none") continue;
           const r = el.getBoundingClientRect();
-          if (r.width < 4 || r.height < 4) continue;
+          if (r.width < 4 || r.height < 4 || !onScreen(el)) continue;
           const ix = Math.min(r.right, mr.right) - Math.max(r.left, mr.left);
           const iy = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);
           if (ix > 2 && iy > 2) out.push(`${sel} under the ${tag} (overlap ${Math.round(ix)}×${Math.round(iy)})`);
@@ -833,11 +846,26 @@ export async function frameSnapshot(page: Page): Promise<Frame | null> {
     const dock = document.querySelector(".featmenu-m2 .featmenu-inner");
     const contentSels = [".card .title", ".card .kicker", ".list .t", ".plhead", ".np-title", ".np-kicker",
       ".eq-overlay .deck-svg", ".eq-overlay .vu-panel", ".eq-overlay .np-card", ".eq-panel", ".featpanel-title", ".featpanel-head", ".set-body"];
+    // An element is "on screen" only if it intersects EVERY scroll/clip ancestor's box —
+    // a playlist row scrolled below the list's `overflow:auto` viewport still has a
+    // getBoundingClientRect (far down the page) but is NOT visible, so it must not count as
+    // "under the dock" (a long 500+ row list would otherwise false-positive — review-2 #5).
+    const onScreen = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (/(auto|scroll|hidden|clip)/.test(cs.overflowY)) {
+          const pr = p.getBoundingClientRect();
+          if (r.bottom <= pr.top + 1 || r.top >= pr.bottom - 1) return false;
+        }
+      }
+      return true;
+    };
     const under = (menu: Element | null, tag: string) => {
       if (!vis(menu)) return;
       const mr = menu.getBoundingClientRect();
       for (const sel of contentSels) for (const el of document.querySelectorAll(sel)) {
-        if (!vis(el)) continue;
+        if (!vis(el) || !onScreen(el)) continue;
         const r = el.getBoundingClientRect();
         const ix = Math.min(r.right, mr.right) - Math.max(r.left, mr.left);
         const iy = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);

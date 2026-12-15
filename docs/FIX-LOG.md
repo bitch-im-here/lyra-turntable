@@ -59,7 +59,14 @@ from it (see CLAUDE.md, "Log every error").
 - **Weaknesses / trade-offs:** (1) M1 is icon-only at the fixed size (labels only ≥~1120) — a change to the
   default menu's look, flagged for Hoai. (2) The collapsed deck-focus view has large (but symmetric) side
   margins — intentional breathing room, not the tight 16 px; the new margin invariant exempts only that
-  state. (3) The real-exe (CDP) layer was not run here (no desktop session) — a BLOCKED gate, so no installer.
+  state. (3) The real-exe (CDP) layer could not be run here (WebView2 remote-debugging refused — no usable
+  desktop session), so the installer (rebuilt per the controller's 00:47 scope) is NOT verified in the real
+  window — a real-window check is still owed.
+- **Follow-up slip (sr-only labels):** hiding the M1 compact label with `display:none` dropped each button's
+  accessible name from "Settings" to its tooltip "Settings (7)", so the browser layout tests' `getByRole(name
+  exact)` clicks timed out (6 M1 panel tests). Fixed by hiding the label **sr-only** (clip, like the M3 rail)
+  so the name is preserved for screen readers and tests; visually identical. Commit `8720fcd`. Lesson:
+  icon-only ≠ nameless — keep the text for a11y, hide it visually.
 - **Lessons:** measure the real render before changing geometry (the "885 vs 1180" was exactly the
   height-limited fit); when styles have different chrome footprints, equalise the *rendered* width via a
   shared ratio instead of distorting content; a tighter window has knock-on effects on window-level chrome

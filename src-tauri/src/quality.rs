@@ -209,6 +209,8 @@ pub struct CachedRow {
     pub path: String,
     /// Verdict label (same values the scan progress ticks use).
     pub verdict: String,
+    /// Human-readable reason (ux-005 #3: the playlist verdict pill's tooltip).
+    pub reason: String,
 }
 
 /// Every previously-analyzed `(path, verdict)` row from the cache, so the Library
@@ -218,8 +220,8 @@ pub struct CachedRow {
 #[tauri::command]
 pub fn quality_cached_results(app: AppHandle, state: State<'_, QualityState>) -> Result<Vec<CachedRow>, String> {
     with_cache(&app, &state, |cache| {
-        let rows = cache.list_verdicts().map_err(|e| e.to_string())?;
-        Ok(rows.into_iter().map(|(path, verdict)| CachedRow { path, verdict }).collect())
+        let rows = cache.list_verdicts_with_reason().map_err(|e| e.to_string())?;
+        Ok(rows.into_iter().map(|(path, verdict, reason)| CachedRow { path, verdict, reason }).collect())
     })
 }
 

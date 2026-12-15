@@ -114,7 +114,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .seekrow input { flex: 1; accent-color: #9c2f22; }
 .list-h { margin-top: 16px; margin-bottom: 6px; }
 .list { flex: 1; overflow: auto; margin: 0; padding: 0; list-style: none; border-top: 1px solid #d8ccb6; }
-.list button { width: 100%; display: grid; grid-template-columns: 24px minmax(0,1fr) auto; gap: 8px; align-items: baseline; text-align: left; padding: 7px 4px; border-bottom: 1px solid #e2d7c3; }
+.list button { width: 100%; display: grid; grid-template-columns: 24px minmax(0,1fr) auto auto; gap: 8px; align-items: baseline; text-align: left; padding: 7px 4px; border-bottom: 1px solid #e2d7c3; }
+/* ux-005 #3: quality verdict pill at the row's right, before the duration. It sits in its
+   own grid column (the title column is minmax(0,1fr) and absorbs the width), so a row never
+   wraps MORE because of it. Same colours as the Library legend (set inline from verdictMeta). */
+.list .row-verdict { align-self: center; flex: none; color: #fff; font: 600 9.5px "DM Mono", monospace;
+  letter-spacing: .02em; padding: 2px 7px; border-radius: 9px; white-space: nowrap; max-width: 92px;
+  overflow: hidden; text-overflow: ellipsis; }
 .list button:hover { background: rgba(156,47,34,.06); }
 .list [data-current=true] button { background: rgba(156,47,34,.12); }
 .list .n, .list .d { font: 11px "DM Mono", monospace; color: #8a7f72; }

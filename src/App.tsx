@@ -13,6 +13,8 @@ import { ComingSoon } from "./menu/ComingSoon";
 import { SettingsPanel } from "./settings/SettingsPanel";
 import { QualityTrack } from "./quality/QualityTrack";
 import { QualityLibrary } from "./quality/QualityLibrary";
+import { usePlaylistVerdicts } from "./quality/usePlaylistVerdicts";
+import { verdictMeta } from "./quality/types";
 import { loadAppearance, saveAppearance, type Appearance } from "./appearance";
 import { S } from "./strings";
 import { type EqConfig, flatConfig } from "./eq-dsp";
@@ -107,6 +109,9 @@ export default function App() {
   const [confirmNav, setConfirmNav] = useState<PanelId | null>(null);
   const [eqOpen, setEqOpen] = useState(false);
   const [vuMeters, setVuMeters] = useState(true);
+  // ux-005 #3: cached quality verdicts for the playlist rows (small pill before the
+  // duration, tooltip = reason; no pill for a not-yet-analysed file).
+  const { verdictFor } = usePlaylistVerdicts();
   const [eq, setEq] = useState<EqConfig>(flatConfig);
   const eqTimer = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLOListElement>(null);
@@ -852,6 +857,16 @@ export default function App() {
                   title="Double-click to play · drag to reorder">
                   <span className="n">{String(i + 1).padStart(2, "0")}</span>
                   <span className="t">{t.title}{(t.artist || t.album) && <em>{[t.artist, t.album].filter(Boolean).join(" — ")}</em>}</span>
+                  {(() => {
+                    const rv = verdictFor(t.path ?? t.key);
+                    if (!rv) return null;
+                    const m = verdictMeta(rv.verdict);
+                    return (
+                      <span className="row-verdict" style={{ background: m.color }} title={rv.reason || m.label} aria-label={`Quality: ${m.label}`}>
+                        {m.tag}
+                      </span>
+                    );
+                  })()}
                   <span className="d">{t.length ? fmt(t.length) : ""}</span>
                 </button>
                 <button className="rm" title="Remove from playlist" aria-label={`Remove ${t.title} from playlist`} onClick={() => void p.removeItems([i])}>×</button>

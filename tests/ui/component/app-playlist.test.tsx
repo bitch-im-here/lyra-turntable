@@ -26,6 +26,10 @@ const h = vi.hoisted(() => {
     def: [],
   };
   let endpointVolume = 0.5;
+  // ux-005 #3: cached quality verdicts for the playlist-row pills. Keyed by the mocked
+  // track key (mk() uses the title as the key). Empty by default so existing tests see
+  // no pills; the verdict-pill test seeds it before rendering.
+  let verdicts: { path: string; verdict: string; reason: string }[] = [];
   // fix-ux-003 B4: folder path -> the audio files inside it, so playlists_add expands
   // it (a folder is never added as one item). nextPick = what the file/folder dialog
   // returns. Mirrors the Rust expand_paths contract.
@@ -76,6 +80,7 @@ const h = vi.hoisted(() => {
         return null;
       }
       case "playlists_clear": items[args.id as string] = []; return null;
+      case "quality_cached_results": return verdicts;
       case "endpoint_volume_get": return endpointVolume;
       case "endpoint_volume_set": endpointVolume = args.level as number; return null;
       default: return null; // engine_send, engine_shutdown, etc.
@@ -92,6 +97,7 @@ const h = vi.hoisted(() => {
   const setSize = vi.fn(async () => {});
   const registerFolder = (dir: string, files: string[]) => { folders[dir] = files; };
   const setPick = (v: string[] | string | null) => { nextPick = v; };
+  const setVerdicts = (v: { path: string; verdict: string; reason: string }[]) => { verdicts = v; };
   const openDialog = vi.fn(async () => nextPick);
   const reset = () => {
     calls.length = 0;
@@ -106,12 +112,13 @@ const h = vi.hoisted(() => {
     items.mix = [mk("Alpha Track"), mk("Bravo Song"), mk("Charlie Tune")];
     items.def = [];
     endpointVolume = 0.5;
+    verdicts = [];
     setSize.mockClear();
     try { localStorage.clear(); } catch { /* ignore */ }
     // seed the native-backend choice so readBackendSync picks native
     try { localStorage.setItem("tt.settings", JSON.stringify(settings)); } catch { /* ignore */ }
   };
-  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, openDialog };
+  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, setVerdicts, openDialog };
 });
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
@@ -187,6 +194,32 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
   it("loads the selected playlist's tracks", async () => {
     const lis = await renderApp();
     expect(lis.map((li) => li.querySelector(".t")?.textContent)).toEqual(["Alpha Track", "Bravo Song", "Charlie Tune"]);
+  });
+
+  it("shows a quality verdict pill only on rows with a cached verdict (ux-005 #3)", async () => {
+    // Row 0 ("Alpha Track") is cached as a lossy transcode; row 1 as genuine; row 2 has
+    // no cached verdict → no pill. Keys are the track titles in this mock.
+    h.setVerdicts([
+      { path: "Alpha Track", verdict: "lossyTranscode", reason: "MP3 brick-wall at 16.0 kHz re-wrapped as FLAC." },
+      { path: "Bravo Song", verdict: "genuine", reason: "Full-bandwidth content to 22.0 kHz." },
+    ]);
+    const lis = await renderApp();
+    // Pills appear on the two analysed rows, never on the third.
+    await waitFor(() => expect(lis[0].querySelector(".row-verdict")).not.toBeNull());
+    const pill0 = lis[0].querySelector(".row-verdict") as HTMLElement;
+    expect(pill0.textContent).toBe("Lossy");
+    expect(pill0.getAttribute("title")).toContain("brick-wall");
+    expect(pill0.style.background).toBe("rgb(156, 47, 34)"); // lossyTranscode colour #9c2f22
+    const pill1 = lis[1].querySelector(".row-verdict") as HTMLElement;
+    expect(pill1.textContent).toBe("Lossless");
+    expect(pill1.style.background).toBe("rgb(47, 107, 58)"); // genuine colour #2f6b3a
+    expect(lis[2].querySelector(".row-verdict")).toBeNull(); // not analysed → no pill
+  });
+
+  it("no verdict pill anywhere when nothing is cached (ux-005 #3)", async () => {
+    const lis = await renderApp();
+    expect(document.querySelectorAll(".row-verdict").length).toBe(0);
+    expect(lis.length).toBe(3);
   });
 
   it("click selects a row; Ctrl-click adds; Shift-click extends a range", async () => {

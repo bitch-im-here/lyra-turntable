@@ -950,9 +950,12 @@ body.moving, body.moving * { cursor: move !important; }
 .cf-outputs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .cf-output { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid #ece2cd; }
 .cf-output:first-child { border-top: 0; }
-.cf-output-name { font: 14px "Newsreader", serif; color: #2a2622; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cf-output-kind { font: 11px "DM Mono", monospace; color: #8a7f72; flex: 1 1 auto; }
-.cf-output-toggle { flex: none; font: 11px "DM Mono", monospace; padding: 3px 11px; border-radius: 10px; border: 1px solid #c9bda7;
+/* The name shrinks + ellipsizes first (min-width:0), the kind keeps its natural width,
+   and the toggle is pinned right — so a very long device name never pushes the kind
+   label under its on/off chip (real VB-CABLE names are long). */
+.cf-output-name { flex: 0 1 auto; min-width: 0; font: 14px "Newsreader", serif; color: #2a2622; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cf-output-kind { flex: 0 0 auto; font: 11px "DM Mono", monospace; color: #8a7f72; white-space: nowrap; }
+.cf-output-toggle { flex: none; margin-left: auto; font: 11px "DM Mono", monospace; padding: 3px 11px; border-radius: 10px; border: 1px solid #c9bda7;
   background: #efe8da; color: #5a5147; cursor: pointer; }
 .cf-output-toggle.on { background: #2f6b3a; color: #fff; border-color: #2f6b3a; }
 .cf-output-toggle:hover:not(:disabled) { border-color: #9c6a1e; }

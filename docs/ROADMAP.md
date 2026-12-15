@@ -64,3 +64,22 @@ Decisions by Hoai (2026-12-13):
 - 2026-12-15 (Hoai): **Zoom (Ctrl +/-) with the proportional layout** - option **A now**: zoom-in is capped at the size where the fixed composition just fills the window (no crop, no reflow); for bigger text the user enlarges/maximizes the window. **Later (backlog, Hoai to decide): option B** - allow zoom beyond fit with the composition larger than the window and scrollbars.
 - 2026-12-15 (Hoai, 20:12): **Wide windows** - margins on both sides stay at the default-size ratio (as at 1200x1014); deck + VU scale with window HEIGHT keeping their proportions; extra WIDTH goes to the right panel column (playlist / EQ / panels) up to a max width, only then do side margins grow evenly. (Replaces pure fit-letterbox on wide windows.) Also: the File menu must open on top of everything at every size/zoom.
 - 2026-12-15 (Hoai, 20:24): Signal path rows are NOT clickable to open panels (no). M3 rail icon tooltips/labels: backlog (later). Pause/resume must take effect within ~100-150 ms (bug: 2-3 s today) -> ux-006.
+
+### ux-006 status (2026-12-15) — Hoai's feedback on the dsp-ui-001 preview build
+Branch `fix/ux-006` (base main baa4aaf). All fixes implemented + tested in the browser, engine AND
+real-exe layers (desktop + VB-CABLE available on the laptop):
+- **#1 File menu / overlays (R47) — DONE.** Window-level portal (`src/Popover.tsx`) for the File
+  menu; in-stage dropdowns flip up + cap height. `overlaysOnTop` invariant added, per screen and in
+  the random walk. Browser + real exe green.
+- **#2 → review-1 FIXED window size (R48) — DONE.** Hoai 22:01 dropped the wide-window + zoom-A work
+  (too much scaling machinery). The window is ONE fixed size (1180×760), not resizable/maximizable, no
+  zoom; small-work-area shrink once at startup. Dead zoom/wide-window/resize/maximize code removed.
+  Layout gate reduced to the fixed size + the fallback (browser + real exe), all green.
+- **#1b Signal path output honesty (R49) — DONE.** Shared mode → "WASAPI shared · Windows mixer",
+  never bit-perfect/exclusive; verified on the real exe in shared mode.
+- **#1c Pause latency (R50) — DONE.** Pause stops the WASAPI client (fade + `IAudioClient::Stop`),
+  exact position kept; resume `Start`s + fades in. Measured on the real exe over VB-CABLE loopback
+  (10 repeats): pause ~44 ms, resume ~10 ms (bias-corrected); position froze instantly in all cycles.
+  Before: ~2000 ms (the 2 s decode ring). Both modes.
+- Decisions kept: signal-path rows NOT clickable; M3 tooltips stay backlog.
+- Open for Hoai: the visual-regression baselines change for the fixed size (reviewed).

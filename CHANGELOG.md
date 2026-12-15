@@ -5,6 +5,27 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## 1.1.0 — unreleased
 
+### Fixed (ux-006, 2026-12-15)
+- **File menu is visible again (R47).** Clicking **File** used to show only a thin line — the
+  dropdown was clipped by the title bar and sat under the scaled stage. Menus, dropdowns, tooltips
+  and toasts now render in a window-level portal **above all content, at every size and zoom, with
+  any panel open**, staying fully on screen (flipping/shifting when near an edge) and fully keyboard
+  navigable. In-stage dropdowns (playlist / device / EQ preset) now flip up when near the window
+  bottom so a long list is never clipped.
+- **Fixed window size (R48, Hoai's decision 2026-12-15 22:01).** The window is now ONE fixed size
+  (1180×760 logical): not resizable, not maximizable, with no zoom (Ctrl +/- / wheel do nothing)
+  and no maximize button. On a small screen the whole composition shrinks uniformly once at startup
+  to fit the monitor work area. (This replaces the earlier wide-window / zoom-to-fit work, which is
+  dropped.) The playlist drawer still collapses/expands and the menu styles M1/M2/M3 stay.
+- **Signal path tells the truth about the output stage (R49).** In WASAPI **shared** mode the Output
+  step and the overall verdict no longer claim "bit-perfect" / "exclusive · no dither" — the Windows
+  mixer owns the samples, so it reads **"WASAPI shared · Windows mixer"** and the path is marked
+  processed. Exclusive mode still reads "exclusive · no dither" only when it is genuinely bit-perfect.
+- **Pause/resume is instant (R50).** Pause used to keep playing for ~2-3 s (the deep decode buffer
+  drained) and resume lagged the same. Pause now **stops the audio device** with a short click-free
+  fade, so sound stops within ~tens of ms and the exact position is kept; resume starts it again
+  seamlessly. Bit-perfect playback (no DSP) is unchanged.
+
 ### Added
 - **Crossfeed, ReplayGain and Signal path panels (dsp-ui-001, design-004).** The three "coming
   soon" feature entries are now real panels wired to the engine (ADR-020/021/022).

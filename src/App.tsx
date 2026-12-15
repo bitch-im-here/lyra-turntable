@@ -16,6 +16,8 @@ import { QualityLibrary } from "./quality/QualityLibrary";
 import { Crossfeed } from "./dsp/Crossfeed";
 import { ReplayGain, isAlbumInOrder as rgAlbumInOrder, type RgMode } from "./dsp/ReplayGain";
 import { SignalPathPanel } from "./dsp/SignalPath";
+import { usePlaylistVerdicts } from "./quality/usePlaylistVerdicts";
+import { verdictMeta } from "./quality/types";
 import { loadAppearance, saveAppearance, type Appearance } from "./appearance";
 import { S } from "./strings";
 import { type EqConfig, flatConfig } from "./eq-dsp";
@@ -43,6 +45,42 @@ const fmt = (s: number) => {
 };
 const inTauri = "__TAURI_INTERNALS__" in window;
 const win = inTauri ? getCurrentWindow() : null;
+
+// Fixed design canvas (logical px) for the proportional-scaling layout (ux-005 #1/#2).
+// The stage is laid out ONCE at these sizes and scaled uniformly to fit the window. The
+// canvas size depends only on the composition, so relative geometry is invariant.
+const LAYOUT = {
+  titlebar: 44,
+  pad: 16,          // stage inner padding around the content
+  gap: 24,          // deck ↔ right-column gap (holds the drawer handle)
+  deckW: 560,       // deck column — dominant (deck + VU) per the design (#2)
+  panelW: 428,      // playlist card / feature panel / EQ panel width (same for every view)
+  // ONE content height for every view (main, feature panels, EQ). Tall enough for the EQ
+  // (kicker+title+toggle+tabs+chart+10 faders+preamp+preset+status). Keeping it constant
+  // means the stage — and therefore the title bar + window controls — is at the SAME place
+  // and size in every screen (R19: the controls never jump when you switch views), while the
+  // deck fills it in the main/feature views.
+  contentH: 828,
+  railW: 56,        // M3 side-rail band
+  dockH: 58,        // M2 bottom-dock band
+  // Minimum window size. Below this the OS stops shrinking; at the minimum the whole app
+  // renders at ~0.77× (smallest body text ~10–11px), which stays legible. Must match
+  // tauri.conf.json minWidth/minHeight.
+  minW: 800,
+  minH: 680,
+} as const;
+
+// The stage's logical W×H for the current composition. It depends ONLY on the menu style
+// and whether the right column (playlist card / feature panel / EQ panel) is present — NOT
+// on which panel it is — so every screen scales identically. The window title bar is NOT
+// part of the stage (review-1 #4): it is window-level, so the stage height excludes it.
+function stageSize(opts: { menu: string; right: boolean }): { w: number; h: number } {
+  let w = LAYOUT.pad * 2 + LAYOUT.deckW + (opts.right ? LAYOUT.gap + LAYOUT.panelW : LAYOUT.gap);
+  let h = LAYOUT.contentH + LAYOUT.pad * 2;
+  if (opts.menu === "m3") w += LAYOUT.railW;
+  if (opts.menu === "m2") h += LAYOUT.dockH;
+  return { w, h };
+}
 const AUDIO = ["flac", "wav", "mp3", "m4a", "aac", "alac", "aiff", "aif", "ape", "wv", "ogg", "opus", "dsf", "dff", "iso", "cue"];
 const PLAYLIST_EXT = ["m3u", "m3u8", "pls", "fpl", "cue"];
 const fbAdd = (paths: string[]) => invoke("fb_add", { paths });
@@ -110,6 +148,9 @@ export default function App() {
   const [confirmNav, setConfirmNav] = useState<PanelId | null>(null);
   const [eqOpen, setEqOpen] = useState(false);
   const [vuMeters, setVuMeters] = useState(true);
+  // ux-005 #3: cached quality verdicts for the playlist rows (small pill before the
+  // duration, tooltip = reason; no pill for a not-yet-analysed file).
+  const { verdictFor } = usePlaylistVerdicts();
   const [eq, setEq] = useState<EqConfig>(flatConfig);
   // DSP feature state (dsp-ui-001): the menu dot/badge follow these. Crossfeed is
   // per-output (on for the active device); ReplayGain is on when its mode ≠ off.
@@ -166,82 +207,29 @@ export default function App() {
     saveAppearance(patch);
   }, []);
 
-  // --- UI zoom (bug: "text should scale with the zoom level") -------------------
-  // Ctrl +/- / 0 and Ctrl+wheel zoom the whole UI; the factor is persisted and
-  // re-applied on start. We scale the shell with the CSS `zoom` property (native in
-  // WebView2/Chromium, exactly like the browser's own Ctrl+/-), on top of whatever
-  // scaling Windows display settings already apply. Clamped so it can never shrink
-  // or blow up past a usable range.
+  // --- Proportional scaling (ux-005 #1/#2) --------------------------------------
+  // The WHOLE app is a FIXED design composition (the ".stage") scaled UNIFORMLY to fit
+  // the window — scale = min(w/W, h/H) — and centred, with the extra space as an even
+  // margin in the app's own opaque background. Nothing inside the stage reflows: every
+  // element keeps its size and its position relative to every other element at every
+  // window size and zoom (Hoai's rule). No single-column / short / menu-compact reflow
+  // remains — the documented trade-off is that a narrow window shows a smaller WHOLE
+  // layout, not a reflowed one. The canvas size depends ONLY on the composition (menu
+  // style, drawer open/collapsed, feature panel / EQ view), never on the window, so the
+  // relative geometry is invariant by construction. Ctrl +/- / 0 and Ctrl+wheel multiply
+  // the fit scale (persisted), so the user can still make the whole thing bigger/smaller.
   const ZOOM_KEY = "tt.zoom";
   const ZMIN = 0.6, ZMAX = 2.0, ZSTEP = 0.1;
   const clampZoom = (z: number) => Math.max(ZMIN, Math.min(ZMAX, Math.round(z * 100) / 100));
   const [zoom, setZoom] = useState<number>(() => clampZoom(parseFloat(store.get(ZOOM_KEY, "1")) || 1));
-  // R21 (scale-to-fit): above the design size the whole UI scales UP so a big/maximized
-  // window is filled by the app (bigger deck, text and hit targets) instead of a small
-  // panel floating in empty desktop. The fit factor is the min of the width/height ratios
-  // to the ACTIVE VIEW's design size, clamped to >= 1 (below the design size the responsive
-  // layout is used unchanged). Because it is a uniform zoom and the layout then runs at a
-  // logical size >= the design size, the window is filled with no letterbox.
-  //
-  // The EQ view's content is TALLER than the main view (kicker + title + toggle + tabs +
-  // chart + 10 faders + preamp + preset + status strip), so it uses a taller design height.
-  // Using 720 for the EQ scaled it up past the window and clipped the header / window
-  // controls at the top (controller review-6); the per-view height keeps every view inside
-  // the window. Recomputed whenever the active panel (eqOpen) or the window changes, and the
-  // R21 overflow/hit-test check guards it for every view × size.
-  const DESIGN_W = 1280, DESIGN_H_MAIN = 720, DESIGN_H_EQ = 900;
-  const fitFor = (eq: boolean) =>
-    Math.max(1, Math.min(window.innerWidth / DESIGN_W, window.innerHeight / (eq ? DESIGN_H_EQ : DESIGN_H_MAIN)));
-  // The logical width below which the layout switches to a clean single column (R13).
-  const NARROW_LOGICAL = 720;
-  // The logical height below which the left column drops the redundant "Up next" line so the
-  // Now-playing card is never clipped at the bottom (review-4 #1). Tuned just under the design
-  // height (720): a big window whose logical height ≈ 720 (e.g. 2560×1440) and the default
-  // size fit WITH "Up next"; only a tighter logical height (e.g. a high user zoom, ~712) drops it.
-  const SHORT_LOGICAL = 716;
-  const [fit, setFit] = useState<number>(() => (typeof window === "undefined" ? 1 : fitFor(false)));
-  const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? DESIGN_H_MAIN : window.innerHeight));
-  const [winW, setWinW] = useState<number>(() => (typeof window === "undefined" ? DESIGN_W : window.innerWidth));
+  const [winH, setWinH] = useState<number>(() => (typeof window === "undefined" ? LAYOUT.minH : window.innerHeight));
+  const [winW, setWinW] = useState<number>(() => (typeof window === "undefined" ? LAYOUT.minW : window.innerWidth));
   useEffect(() => {
-    const onResize = () => { setFit(fitFor(eqOpen)); setWinH(window.innerHeight); setWinW(window.innerWidth); };
+    const onResize = () => { setWinH(window.innerHeight); setWinW(window.innerWidth); };
     onResize();
     addEventListener("resize", onResize);
     return () => removeEventListener("resize", onResize);
-  }, [eqOpen]);
-  useEffect(() => {
-    store.set(ZOOM_KEY, String(zoom));
-    const root = document.getElementById("root");
-    // The effective scale is the user zoom times the auto-fit factor. `zoom` scales
-    // layout like the browser's own zoom; `--zoom` exposes the USER zoom so rules can
-    // reason about it if ever needed (the fit factor is layout, not user intent).
-    const applied = Math.round(zoom * fit * 1000) / 1000;
-    document.documentElement.style.setProperty("--zoom", String(zoom));
-    document.documentElement.style.setProperty("--ui-scale", String(applied));
-    // The app frame fills the window and is scaled by `applied`, so its LOGICAL size (the
-    // coordinate space the layout runs in) is the window size / applied. The VU + deck scale
-    // to a fraction of `--frameh`; and when the LOGICAL width is narrow we switch to the
-    // single-column layout (R13) — a plain `@media (max-width)` can't see this because CSS
-    // `zoom` does not change the media viewport, so a high user zoom would otherwise squeeze
-    // the playlist card to a sliver with one-character-per-line text (controller review-7).
-    document.documentElement.style.setProperty("--frameh", `${Math.round(winH / applied)}px`);
-    if (root) (root.style as CSSStyleDeclaration & { zoom: string }).zoom = String(applied);
-  }, [zoom, fit, winH, winW]);
-  // The single-column switch keys off the LOGICAL width (window / applied scale), computed
-  // reactively here so it is right at first paint and updates on resize/zoom.
-  const narrow = winW / Math.max(0.001, zoom * fit) < NARROW_LOGICAL;
-  // The "short" class keys off the LOGICAL height (window / applied scale) — like `narrow`
-  // for width — so a high user zoom (which shrinks the logical layout while the physical
-  // window stays tall) still drops the redundant "Up next" line and shrinks the deck so the
-  // left column FITS and never clips the Now-playing card (review-4 #1). A `@media
-  // (max-height)` query can't see the logical height under CSS `zoom`.
-  const short = winH / Math.max(0.001, zoom * fit) < SHORT_LOGICAL;
-  // The M1 header menu drops its text labels to icons below this LOGICAL width, so the
-  // title bar never overflows and clips the window controls at the top-right (R19). Keyed
-  // off the logical width (not a `@media (max-width)`, which CSS `zoom` doesn't move) — a
-  // high user zoom at a mid window (e.g. 1280×800 @ 1.5 ⇒ logical 853) shrinks the layout
-  // below the breakpoint while the physical width is still 1280 (fix-ux-003, monkey seed 1).
-  const MENU_COMPACT_LOGICAL = 1060;
-  const menuCompact = winW / Math.max(0.001, zoom * fit) < MENU_COMPACT_LOGICAL;
+  }, []);
   const zoomBy = useCallback((d: number) => setZoom((z) => clampZoom(z + d)), []);
   const zoomReset = useCallback(() => setZoom(1), []);
   useEffect(() => {
@@ -359,15 +347,14 @@ export default function App() {
   // (bug: "I can't make the window bigger/smaller"), so the sidebar resize is a *delta* from the current
   // width rather than a jump to a fixed width — it works at any size the user has chosen.
   const [showList, setShowList] = useState(() => store.get("tt.showList", "1") === "1");
-  const [sliding, setSliding] = useState(false);
   const [maximized, setMaximized] = useState(false);
-  const WIDE = 1040, NARROW = 690, HEIGHT = 764; // default open / deck-only widths
-  // Minimum window width. Below ~720 px the layout switches to a single column (the
-  // deck stacked above the playlist card, vertically scrollable); 440×560 keeps that
-  // single-column mode usable (deck + controls + card all legible). Must match
-  // tauri.conf.json minWidth.
-  const MINW = 440;
-  const CARD_W = WIDE - NARROW;                    // width the playlist card + gap occupies
+  // Default window size (logical). The layout is proportional (ux-005 #1), so the window
+  // size only sets the scale — the composition never reflows. The default fills the design
+  // canvas comfortably at ~1×.
+  const DEFW = 1180, DEFH = 760;
+  // Minimum window size. Below this the OS stops shrinking; at the minimum the whole app
+  // renders at ~0.74× and stays legible. Must match tauri.conf.json minWidth/minHeight.
+  const MINW = LAYOUT.minW, MINH = LAYOUT.minH;
   useEffect(() => {
     store.set("tt.showList", showList ? "1" : "0");
   }, [showList]);
@@ -395,7 +382,7 @@ export default function App() {
         const raw = store.get("tt.win", "");
         if (raw) {
           const g = JSON.parse(raw);
-          if (g && g.w >= MINW && g.h >= 400) {
+          if (g && g.w >= MINW && g.h >= MINH) {
             await win.setSize(new LogicalSize(g.w, g.h));
             if (typeof g.x === "number" && typeof g.y === "number") await win.setPosition(new LogicalPosition(g.x, g.y));
             if (g.max) { await win.maximize(); setMaximized(true); }
@@ -403,7 +390,7 @@ export default function App() {
           }
         }
       } catch { /* ignore a corrupt saved geometry */ }
-      if (!restored && !showList) await win.setSize(new LogicalSize(NARROW, HEIGHT));
+      if (!restored) await win.setSize(new LogicalSize(DEFW, DEFH));
     })();
   }, []);
 
@@ -442,23 +429,11 @@ export default function App() {
   };
   const GRIPS: Dir[] = ["North", "South", "East", "West", "NorthEast", "NorthWest", "SouthEast", "SouthWest"];
 
-  const toggleSidebar = async () => {
-    if (sliding) return;
-    setSliding(true);
-    const maxed = win && typeof win.isMaximized === "function" ? await win.isMaximized().catch(() => false) : false;
-    const g = await winGeom();
-    const curW = g?.w ?? WIDE, curH = g?.h ?? HEIGHT;
-    if (showList) {
-      setShowList(false);                       // slide the card out first…
-      await new Promise((r) => setTimeout(r, 220));
-      if (win && !maxed) await win.setSize(new LogicalSize(Math.max(MINW, curW - CARD_W), curH)); // …then shrink
-    } else {
-      if (win && !maxed) await win.setSize(new LogicalSize(curW + CARD_W, curH));                  // grow first…
-      setShowList(true);                        // …then slide the card in
-    }
-    await saveGeom();
-    setSliding(false);
-  };
+  // Collapse / expand the playlist card. With the proportional layout the window is NOT
+  // resized (ux-005 #1): collapsing narrows the fixed STAGE (deck + handle only) and the
+  // whole thing re-scales to fit, so the deck+handle group stays centred with even margins
+  // and the handle never strands in an empty band. Just flip the state.
+  const toggleSidebar = () => setShowList((v) => !v);
 
   // Hold the left button and drag (past a few pixels) anywhere to move the whole window.
   // A short press stays a normal click. Controls that drag on their own are left alone.
@@ -772,15 +747,44 @@ export default function App() {
   const shellClass =
     "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
 
+  // Proportional-scaling stage (ux-005 #1/#2): the fixed canvas for the CURRENT
+  // composition, scaled uniformly to fit the window and centred (even margins). The
+  // right column is present for a feature panel, the EQ view, or the open playlist card;
+  // collapsing the drawer narrows the canvas so the deck+handle group is centred with no
+  // empty band. `--ui-scale` is exposed on the root for the layout invariants to divide by.
+  const rightPresent = eqOpen || inFeature || showList;
+  const stage = stageSize({ menu: appearance.menu, right: rightPresent });
+  // The scaled stage fills the area BELOW the window-level title bar (review-1 #4), so the
+  // fit height is the window height minus the title bar.
+  const fitScale = Math.min(winW / stage.w, Math.max(1, winH - LAYOUT.titlebar) / stage.h);
+  // Zoom = Hoai's decision OPTION A (hoai-zoom-decision.md, 2026-12-15): zoom-in is CAPPED at
+  // fit — no crop, no scrollbars, no reflow. The app already fills the window at zoom 1 (one
+  // axis exactly), so the applied scale is the fit scale × zoom, capped at the fit scale:
+  // zoom-in enlarges a shrunk app back up to filling the window and then stops; zoom-out adds
+  // margin. To get larger text beyond fill, enlarge the window. (Option B — zoom-in enlarges
+  // content and the layout reflows/scrolls — is explicitly BACKLOG; do not implement.)
+  const applied = Math.max(0.2, Math.min(fitScale, Math.round(fitScale * zoom * 1000) / 1000));
+  // The M1 feature menu lives in the WINDOW-level title bar (not scaled, review-1 #4), so at a
+  // narrow window its labels drop to icons (keyed off the physical window width) to keep File +
+  // menu + the window controls all inside the bar (R19). The 1–7 keys still reach every feature.
+  const menuCompact = winW < 1120;
+  useEffect(() => {
+    store.set(ZOOM_KEY, String(zoom));
+    // `--ui-scale` is the APPLIED scale (fit × user zoom, capped) the layout invariants
+    // divide by; `--zoom` exposes the USER zoom factor on its own (persisted, re-applied).
+    document.documentElement.style.setProperty("--ui-scale", String(applied));
+    document.documentElement.style.setProperty("--zoom", String(zoom));
+  }, [zoom, applied]);
+
   return (
-    <div className={"appframe menu-" + appearance.menu + (narrow ? " narrow" : "") + (short ? " short" : "") + (menuCompact ? " menu-compact" : "") + (eqOpen ? " eq-open" : "")}>
+    <div className={"appframe menu-" + appearance.menu + (eqOpen ? " eq-open" : "") + (menuCompact ? " menu-compact" : "")}>
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}
-
-      {/* R19: ONE fixed app title bar — File menu (left), the M1 feature menu and
-          status, window controls (top-right). It never moves with the panel and is
-          never inside a scroll area; the whole bar is the window drag region. */}
+      {/* R19 + review-1 #4: ONE window-level title bar — spans the FULL WINDOW width (the
+          drag region) with the window controls at the window's top-right CORNER. It is NOT
+          inside the scaled stage, so in the letterboxed state the controls stay at the
+          window corner and never shrink/move with the canvas. */}
       <header className="titlebar" data-tauri-drag-region onClick={() => setMenu(false)}>
         <div className="menuwrap" onClick={(e) => e.stopPropagation()}>
           <button className={"filebtn " + (menu ? "on" : "")} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>File ▾</button>
@@ -814,6 +818,11 @@ export default function App() {
           <button className="wb close" title="Close window" aria-label="Close window" onClick={() => win?.close()}>×</button>
         </div>
       </header>
+
+      {/* The scaled proportional canvas lives BELOW the window title bar, centred in the
+          remaining area with even letterbox margins (review-1 #4). */}
+      <div className="stage-wrap">
+      <div className="stage" style={{ width: stage.w, height: stage.h, zoom: applied }}>
 
       {appearance.menu === "m3" && (
         <FeatureMenu style="m3" active={menuActive} on={featureOn} onSelect={selectPanel} />
@@ -921,6 +930,16 @@ export default function App() {
                   title="Double-click to play · drag to reorder">
                   <span className="n">{String(i + 1).padStart(2, "0")}</span>
                   <span className="t">{t.title}{(t.artist || t.album) && <em>{[t.artist, t.album].filter(Boolean).join(" — ")}</em>}</span>
+                  {(() => {
+                    const rv = verdictFor(t.path ?? t.key);
+                    if (!rv) return null;
+                    const m = verdictMeta(rv.verdict);
+                    return (
+                      <span className="row-verdict" style={{ background: m.color }} title={rv.reason || m.label} aria-label={`Quality: ${m.label}`}>
+                        {m.tag}
+                      </span>
+                    );
+                  })()}
                   <span className="d">{t.length ? fmt(t.length) : ""}</span>
                 </button>
                 <button className="rm" title="Remove from playlist" aria-label={`Remove ${t.title} from playlist`} onClick={() => void p.removeItems([i])}>×</button>
@@ -951,6 +970,23 @@ export default function App() {
         <FeatureMenu style="m2" active={menuActive} on={featureOn} onSelect={selectPanel} />
       )}
 
+      {/* The EQ view is a full-frame overlay INSIDE the stage, so it scales + letterboxes
+          with everything else and clears the rail/dock (ux-005 #1). */}
+      {eqOpen && (
+        <Equalizer
+          config={eq}
+          onChange={applyEq}
+          nowPlaying={p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null}
+          importDialog={importEqFile}
+          deck={<DeckColumn p={p} eqOn={eq.enabled} vuOn={vuMeters} />}
+          statusInfo={{ title: p.track?.title ?? null, artist: p.track?.artist ?? null, format: p.format ?? null }}
+        />
+      )}
+      </div>{/* stage */}
+      </div>{/* stage-wrap */}
+
+      {/* Window-level overlays: NOT scaled by the stage — centred on the whole window so
+          they stay readable at any size (toast, drop indicator, modal dialogs). */}
       {inFeature && toast && <div className="toast toast-float" role="status">{toast}</div>}
 
       {dropping && <div className="dropzone">Drop to add to playlist</div>}
@@ -966,17 +1002,6 @@ export default function App() {
             </div>
           </div>
         </div>
-      )}
-
-      {eqOpen && (
-        <Equalizer
-          config={eq}
-          onChange={applyEq}
-          nowPlaying={p.track ? [p.track.title, p.track.artist].filter(Boolean).join(" — ") : null}
-          importDialog={importEqFile}
-          deck={<DeckColumn p={p} eqOn={eq.enabled} vuOn={vuMeters} />}
-          statusInfo={{ title: p.track?.title ?? null, artist: p.track?.artist ?? null, format: p.format ?? null }}
-        />
       )}
 
       {ask && (

@@ -30,7 +30,9 @@ async function load(page: Page) {
 // R19: every window control sits inside the one fixed title bar, at the top-right.
 async function windowControlsInTitleBar(page: Page) {
   const r = await page.evaluate(() => {
-    const frame = document.querySelector(".appframe");
+    // ux-005 #1: the visible app is the fixed `.stage` (centred in the full-window
+    // `.appframe` margin), so measure the close button RELATIVE TO THE STAGE.
+    const frame = document.querySelector(".stage");
     const bar = document.querySelector(".titlebar");
     const btns = [...document.querySelectorAll(".winbtns .wb")];
     const close = document.querySelector(".winbtns .wb.close");
@@ -39,8 +41,6 @@ async function windowControlsInTitleBar(page: Page) {
     return {
       hasBar: !!bar,
       allInBar: !!bar && btns.length >= 4 && btns.every((b) => bar.contains(b)),
-      // The app frame (R12) is capped + centred on large windows, so the title bar is
-      // not always at window-top; measure the close button RELATIVE TO THE FRAME.
       closeFromFrameTop: (cr?.top ?? 999) - (fr?.top ?? 0),
       closeToFrameRight: (fr?.right ?? 0) - (cr?.right ?? 0),
     };

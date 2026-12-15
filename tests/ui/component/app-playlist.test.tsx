@@ -26,6 +26,10 @@ const h = vi.hoisted(() => {
     def: [],
   };
   let endpointVolume = 0.5;
+  // ux-005 #3: cached quality verdicts for the playlist-row pills. Keyed by the mocked
+  // track key (mk() uses the title as the key). Empty by default so existing tests see
+  // no pills; the verdict-pill test seeds it before rendering.
+  let verdicts: { path: string; verdict: string; reason: string }[] = [];
   // fix-ux-003 B4: folder path -> the audio files inside it, so playlists_add expands
   // it (a folder is never added as one item). nextPick = what the file/folder dialog
   // returns. Mirrors the Rust expand_paths contract.
@@ -76,6 +80,7 @@ const h = vi.hoisted(() => {
         return null;
       }
       case "playlists_clear": items[args.id as string] = []; return null;
+      case "quality_cached_results": return verdicts;
       case "endpoint_volume_get": return endpointVolume;
       case "endpoint_volume_set": endpointVolume = args.level as number; return null;
       default: return null; // engine_send, engine_shutdown, etc.
@@ -92,6 +97,7 @@ const h = vi.hoisted(() => {
   const setSize = vi.fn(async () => {});
   const registerFolder = (dir: string, files: string[]) => { folders[dir] = files; };
   const setPick = (v: string[] | string | null) => { nextPick = v; };
+  const setVerdicts = (v: { path: string; verdict: string; reason: string }[]) => { verdicts = v; };
   const openDialog = vi.fn(async () => nextPick);
   const reset = () => {
     calls.length = 0;
@@ -106,12 +112,13 @@ const h = vi.hoisted(() => {
     items.mix = [mk("Alpha Track"), mk("Bravo Song"), mk("Charlie Tune")];
     items.def = [];
     endpointVolume = 0.5;
+    verdicts = [];
     setSize.mockClear();
     try { localStorage.clear(); } catch { /* ignore */ }
     // seed the native-backend choice so readBackendSync picks native
     try { localStorage.setItem("tt.settings", JSON.stringify(settings)); } catch { /* ignore */ }
   };
-  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, openDialog };
+  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, setVerdicts, openDialog };
 });
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
@@ -166,6 +173,17 @@ async function renderApp() {
   render(<App />);
   // wait for the native backend to connect and the Mixtape to load
   await waitFor(() => expect(document.querySelectorAll(".list > li").length).toBe(3));
+  // Then wait for the selection-invalidating inputs to SETTLE before any test
+  // interacts. The App clears the row selection whenever `p.selected` or
+  // `p.list.length` changes (correct in production). During initial load those
+  // settle asynchronously (connect → select "mix" → load 3 items → init refresh),
+  // so a click fired right after the rows appear could be wiped by a late reset —
+  // the flaky race recorded in FIX-LOG 2026-12-14. The playlist dropdown shows the
+  // selected playlist's settled label ("Mixtape · 3") only once `p.selected` AND the
+  // item count have committed; past that point neither dependency changes again in
+  // these tests, so the reset effect can no longer fire. Waiting on that real
+  // settle signal (not a fixed delay) makes every renderApp-based test deterministic.
+  await waitFor(() => expect(document.querySelector(".plhead .dd-val")?.textContent).toBe("Mixtape · 3"));
   return layoutRows();
 }
 
@@ -176,6 +194,80 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
   it("loads the selected playlist's tracks", async () => {
     const lis = await renderApp();
     expect(lis.map((li) => li.querySelector(".t")?.textContent)).toEqual(["Alpha Track", "Bravo Song", "Charlie Tune"]);
+  });
+
+  it("shows a quality verdict pill only on rows with a cached verdict (ux-005 #3)", async () => {
+    // Row 0 ("Alpha Track") is cached as a lossy transcode; row 1 as genuine; row 2 has
+    // no cached verdict → no pill. Keys are the track titles in this mock.
+    h.setVerdicts([
+      { path: "Alpha Track", verdict: "lossyTranscode", reason: "MP3 brick-wall at 16.0 kHz re-wrapped as FLAC." },
+      { path: "Bravo Song", verdict: "genuine", reason: "Full-bandwidth content to 22.0 kHz." },
+    ]);
+    const lis = await renderApp();
+    // Pills appear on the two analysed rows, never on the third.
+    await waitFor(() => expect(lis[0].querySelector(".row-verdict")).not.toBeNull());
+    const pill0 = lis[0].querySelector(".row-verdict") as HTMLElement;
+    expect(pill0.textContent).toBe("Lossy");
+    expect(pill0.getAttribute("title")).toContain("brick-wall");
+    expect(pill0.style.background).toBe("rgb(156, 47, 34)"); // lossyTranscode colour #9c2f22
+    const pill1 = lis[1].querySelector(".row-verdict") as HTMLElement;
+    expect(pill1.textContent).toBe("Lossless");
+    expect(pill1.style.background).toBe("rgb(47, 107, 58)"); // genuine colour #2f6b3a
+    expect(lis[2].querySelector(".row-verdict")).toBeNull(); // not analysed → no pill
+  });
+
+  it("no verdict pill anywhere when nothing is cached (ux-005 #3)", async () => {
+    const lis = await renderApp();
+    expect(document.querySelectorAll(".row-verdict").length).toBe(0);
+    expect(lis.length).toBe(3);
+  });
+
+  it("device unplugged mid-play pauses keeping place; replug resumes it (ux-005 #4 cases 1 & 4)", async () => {
+    await renderApp();
+    await act(async () => h.emitEngine({ kind: "state", state: "playing" }));
+    await waitFor(() => expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Now playing"));
+    // Case 1: the output device is pulled mid-stream → PAUSE (keep place), friendly toast.
+    await act(async () => h.emitEngine({ kind: "deviceLost", message: "Sony Audio was disconnected — playback paused." }));
+    await waitFor(() => expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Paused"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/disconnected/i));
+    // Case 4: the device returns → the engine re-opens (engine_start) to resume on it.
+    h.calls.length = 0;
+    await act(async () => h.emitEngine({ kind: "deviceReturned", message: "Sony Audio is back — switching to it." }));
+    await waitFor(() => expect(calledWith("engine_start").length).toBeGreaterThan(0));
+  });
+
+  it("Play while the device is still gone re-opens on an available device (ux-005 #4 case 2)", async () => {
+    await renderApp();
+    await act(async () => h.emitEngine({ kind: "state", state: "playing" }));
+    await act(async () => h.emitEngine({ kind: "deviceLost", message: "Sony Audio was disconnected — playback paused." }));
+    await waitFor(() => expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Paused"));
+    // Pressing Play while auto-paused routes through the device re-open (engine_start),
+    // which falls back to whatever device is available — not a plain resume on the dead one.
+    h.calls.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(calledWith("engine_start").length).toBeGreaterThan(0));
+  });
+
+  it("chosen device plugged in while playing on the fallback switches to it and keeps playing (ux-005 #4 case 3)", async () => {
+    await renderApp();
+    await act(async () => h.emitEngine({ kind: "state", state: "playing" }));
+    // Playing on the fallback (speakers): a start-time fallback notice, still playing.
+    await act(async () => h.emitEngine({ kind: "deviceFallback", message: "Sony Audio isn't connected — playing on Speakers." }));
+    await waitFor(() => expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Now playing"));
+    // The chosen device is plugged in → switch to it (engine re-opens) and KEEP playing.
+    h.calls.length = 0;
+    await act(async () => h.emitEngine({ kind: "deviceReturned", message: "Sony Audio is back — switching to it." }));
+    await waitFor(() => expect(calledWith("engine_start").length).toBeGreaterThan(0));
+    expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Now playing");
+  });
+
+  it("a start-time device fallback keeps playing (not paused) (ux-005 #4 case 2 at launch)", async () => {
+    await renderApp();
+    await act(async () => h.emitEngine({ kind: "state", state: "playing" }));
+    // deviceFallback (missing at start → playing on default) must NOT pause.
+    await act(async () => h.emitEngine({ kind: "deviceFallback", message: "Sony Audio isn't connected — playing on Speakers." }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/playing on/i));
+    expect(document.querySelector("aside.card .kicker")?.textContent).toBe("Now playing");
   });
 
   it("click selects a row; Ctrl-click adds; Shift-click extends a range", async () => {

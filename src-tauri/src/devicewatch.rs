@@ -11,7 +11,55 @@
 //! that can deadlock): they forward a cheap [`DeviceEvent`] over a channel to a worker
 //! thread, which loads settings, consults the policy and emits the webview event.
 
+use std::sync::mpsc::Sender;
+use std::sync::Mutex;
+
 use serde::Serialize;
+
+/// Test seam (ux-005 #4): holds the hot-plug worker's event sender so the
+/// `devicewatch_inject` command can feed SYNTHETIC device add/remove/default-change
+/// events down the exact same path the real COM callbacks use — WITHOUT touching any
+/// real device (it never disables an endpoint or changes the Windows default). Real-app
+/// tests drive the four loss/return cases through this seam. `None` until the watcher
+/// starts (and always `None` on non-Windows, where the watcher is a no-op).
+#[derive(Default)]
+pub struct DeviceWatchSeam {
+    tx: Mutex<Option<Sender<DeviceEvent>>>,
+}
+
+impl DeviceWatchSeam {
+    /// Record the worker's sender once the watcher starts.
+    fn set(&self, tx: Sender<DeviceEvent>) {
+        if let Ok(mut g) = self.tx.lock() {
+            *g = Some(tx);
+        }
+    }
+
+    /// Inject a synthetic device event. `action` is `"active" | "gone" | "default"`.
+    /// Returns `true` if it was delivered (the watcher is running). Never changes any
+    /// Windows audio setting — it only exercises the in-process notify path.
+    #[must_use]
+    pub fn inject(&self, action: &str, id: &str) -> bool {
+        let ev = match action {
+            "active" => DeviceEvent::Active(id.to_string()),
+            "gone" => DeviceEvent::Gone(id.to_string()),
+            "default" => DeviceEvent::DefaultChanged,
+            _ => return false,
+        };
+        self.tx
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|tx| tx.send(ev).is_ok()))
+            .unwrap_or(false)
+    }
+}
+
+/// Tauri command behind the test seam: inject a synthetic device event so real-app
+/// tests can simulate unplug / replug / default-change without any real device change.
+#[tauri::command]
+pub fn devicewatch_inject(state: tauri::State<'_, DeviceWatchSeam>, action: String, id: String) -> bool {
+    state.inject(&action, &id)
+}
 
 /// A device-state change reduced to what the policy cares about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +201,12 @@ mod win {
     pub fn start(app: AppHandle) {
         let (tx, rx) = channel::<DeviceEvent>();
 
+        // Expose the sender via the test seam so `devicewatch_inject` can feed synthetic
+        // events down the same path as the real COM callbacks (ux-005 #4 real-app tests).
+        if let Some(seam) = app.try_state::<super::DeviceWatchSeam>() {
+            seam.set(tx.clone());
+        }
+
         // Worker: policy + emit. Runs off the COM callback thread so it may safely
         // load settings / touch the engine.
         let worker_app = app.clone();
@@ -168,11 +222,12 @@ mod win {
                     if let Some(notice) = decide(&s.device_id, &s.device_name, running, &ev) {
                         // "returned" (a chosen endpoint is back) and "defaultchanged"
                         // (the followed default moved) both re-open the stream on the
-                        // right endpoint; "lost" is a friendly paused notice.
+                        // right endpoint; "lost" PAUSES keeping position (ux-005 #4 case 1,
+                        // a distinct DeviceLost so the UI knows to pause, not keep playing).
                         let payload = if notice.kind == "returned" || notice.kind == "defaultchanged" {
                             EnginePayload::DeviceReturned { message: notice.message }
                         } else {
-                            EnginePayload::DeviceFallback { message: notice.message }
+                            EnginePayload::DeviceLost { message: notice.message }
                         };
                         let _ = worker_app.emit(EVENT_CHANNEL, payload);
                     }
@@ -233,6 +288,18 @@ mod tests {
         assert_eq!(n.kind, "returned");
         assert!(n.message.contains("Sony Audio"));
         assert!(!n.message.contains("0.0.0"));
+    }
+
+    #[test]
+    fn chosen_device_plugged_in_while_playing_switches_to_it() {
+        // Hoai's CASE 3: already playing (on the speakers / a fallback), and the chosen
+        // headphones/device is plugged in → switch to it and keep playing. The policy is the
+        // same "returned" as case 4 regardless of WHICH device is currently open — the
+        // frontend's `deviceReturned` handler re-opens on the saved device either way.
+        let n = decide(SAVED, "Headphones", true, &DeviceEvent::Active(SAVED.into())).unwrap();
+        assert_eq!(n.kind, "returned", "the chosen device appearing always says 'returned'");
+        assert!(n.message.to_lowercase().contains("switching") || n.message.to_lowercase().contains("back"));
+        assert!(n.message.contains("Headphones"));
     }
 
     #[test]

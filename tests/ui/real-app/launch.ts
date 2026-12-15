@@ -118,15 +118,14 @@ export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSe
   if (!exe) {
     throw new Error(
       "No built app exe found. Build it first:\n" +
-        "  production (embeds the frontend, no :1420 needed):  npx tauri build --no-bundle   (then target/release/lyra.exe)\n" +
-        "  dev (loads the dev URL :1420):                       cargo build -p turntable   (then target/debug/turntable.exe)",
+        "  release:  npx tauri build --no-bundle   (then target/release/lyra.exe, frontend EMBEDDED)\n" +
+        "  debug:    cargo build -p turntable       (then target/debug/turntable.exe, needs the :1420 dev server)",
     );
   }
-  // A production `tauri build` EMBEDS the frontend (loads it via `tauri://`), so it does
-  // NOT need a dev server on :1420 — only a plain `cargo build` loads the dev URL. When the
-  // exe is a production build, skip the :1420 serve + foreign-server guard entirely (this is
-  // what lets the suite run while another worktree owns :1420). Opt in via the option or the
-  // LYRA_REALAPP_EMBEDDED=1 env (set when the suite is run against a `tauri build` exe).
+  // A PRODUCTION `tauri build` EMBEDS the frontend in the exe, so no dev server is needed
+  // (and :1420, which a parallel worktree may own, is never touched). Opt in with
+  // `embeddedFrontend` or LYRA_REALAPP_EMBEDDED=1. A `cargo` build loads the dev URL, so there
+  // we still serve the frontend on :1420 first.
   const embedded = opts.embeddedFrontend ?? process.env.LYRA_REALAPP_EMBEDDED === "1";
   const vite = embedded ? null : await ensureFrontend(1420);
   const userData = mkdtempSync(join(tmpdir(), "lyra-webview-"));

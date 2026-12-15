@@ -82,44 +82,44 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
       // R8 (no large empty areas): the deck column must not leave a big empty band
       // around its content at any size.
       await noLargeEmptyBands(page, ".shell > .deck");
-      // R12 (app frame) + R19 (window controls in ONE fixed title bar at the top-right):
-      // the frame encloses the app with visible top/bottom edges, and the controls stay
-      // in the title bar (top) at every size — never pushed down with the panel.
-      // R21 (scale-to-fit): above the design size the whole UI scales UP (root `zoom`) so
-      // the frame FILLS the window — no small panel floating in empty desktop.
-      // ux-005 #1: the visible app is the fixed `.stage`, scaled uniformly and centred in
-      // the full-window `.appframe` margin. The title bar sits at the STAGE's top; the
-      // window controls at the stage's top-right. The stage fills the window in at least one
-      // axis (letterbox) and scales UP above the design size.
+      // review-1 #4: the title bar is WINDOW-level — it spans the full window width (drag
+      // region) at the window TOP, with the window controls at the window's top-right CORNER
+      // (NOT inside the scaled stage). The scaled `.stage` sits below the bar and fills the
+      // remaining area in at least one axis (letterbox), centred with even margins.
       const shell = await page.evaluate(() => {
-        const stage = document.querySelector(".stage")?.getBoundingClientRect();
+        const frame = document.querySelector(".appframe")?.getBoundingClientRect();
         const bar = document.querySelector(".titlebar")?.getBoundingClientRect();
-        const btns = document.querySelector(".titlebar .winbtns")?.getBoundingClientRect();
+        const stage = document.querySelector(".stage")?.getBoundingClientRect();
         const close = document.querySelector(".titlebar .wb.close")?.getBoundingClientRect();
         const uiScale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 1;
         return {
-          hasStage: !!stage, stageTop: Math.round(stage?.top ?? -1), stageRight: Math.round(stage?.right ?? -1),
-          stageBottom: Math.round(stage?.bottom ?? -1), stageLeft: Math.round(stage?.left ?? -1),
+          hasStage: !!stage, hasBar: !!bar,
+          barTop: Math.round((bar?.top ?? 0) - (frame?.top ?? 0)),
+          barFull: bar && frame ? Math.round(bar.width) >= Math.round(frame.width) - 2 : false,
+          closeToWinRight: Math.round((frame?.right ?? 0) - (close?.right ?? 0)),
+          closeTop: Math.round((close?.top ?? 0) - (frame?.top ?? 0)),
+          stageTop: Math.round(stage?.top ?? -1), stageBottom: Math.round(stage?.bottom ?? -1),
+          stageLeft: Math.round(stage?.left ?? -1), stageRight: Math.round(stage?.right ?? -1),
           stageW: Math.round(stage?.width ?? 0), stageH: Math.round(stage?.height ?? 0),
-          barFromStageTop: Math.round((bar?.top ?? 0) - (stage?.top ?? 0)),
-          btnsFromStageTop: Math.round((btns?.top ?? 0) - (stage?.top ?? 0)),
-          closeToStageRight: Math.round((stage?.right ?? 0) - (close?.right ?? 0)),
+          barH: Math.round(bar?.height ?? 0),
           uiScale, W: window.innerWidth, H: window.innerHeight,
         };
       });
       expect(shell.hasStage, "stage present").toBe(true);
-      expect(shell.stageTop, "stage top inside the window").toBeGreaterThanOrEqual(-1);
+      // Title bar: window-level, full width, at the window top, controls at the top-right corner.
+      expect(shell.barTop, "R19: title bar at the window top").toBeLessThanOrEqual(2);
+      expect(shell.barFull, "review-1 #4: title bar spans the full window width (drag region)").toBe(true);
+      expect(shell.closeTop, "review-1 #4: close button at the window top (not scaled down the canvas)").toBeLessThan(shell.barH + 2);
+      expect(shell.closeToWinRight, "review-1 #4: close button at the WINDOW's top-right corner").toBeLessThan(44);
+      // Stage: below the bar, inside the window, fills the remaining area in at least one axis.
+      expect(shell.stageTop, "stage below the title bar").toBeGreaterThanOrEqual(shell.barH - 2);
       expect(shell.stageBottom, "stage bottom inside the window").toBeLessThanOrEqual(shell.H + 1);
       expect(shell.stageRight, "stage right inside the window").toBeLessThanOrEqual(shell.W + 1);
       expect(shell.stageLeft, "stage left inside the window").toBeGreaterThanOrEqual(-1);
-      expect(shell.barFromStageTop, "R19: title bar at the top of the stage").toBeLessThanOrEqual(2);
-      expect(shell.btnsFromStageTop, "R19: window controls in the title bar (top)").toBeLessThan(48 * shell.uiScale + 2);
-      expect(shell.closeToStageRight, "R19: close button at the stage's top-right").toBeLessThan(80 * shell.uiScale + 2);
-      // Letterbox: the stage fills the window in at least one axis (scale = min(w/W, h/H)).
-      const fillW = shell.stageW / shell.W, fillH = shell.stageH / shell.H;
-      expect(Math.max(fillW, fillH), `stage fills the window (w=${(fillW * 100).toFixed(0)}% h=${(fillH * 100).toFixed(0)}%)`).toBeGreaterThanOrEqual(0.95);
+      const fillW = shell.stageW / shell.W, fillH = shell.stageH / (shell.H - shell.barH);
+      expect(Math.max(fillW, fillH), `stage fills the area below the bar (w=${(fillW * 100).toFixed(0)}% h=${(fillH * 100).toFixed(0)}%)`).toBeGreaterThanOrEqual(0.95);
       if (s.width >= 1520 && s.height >= 1080) {
-        expect(shell.uiScale, "the whole UI scales up above the design size (bigger text/controls)").toBeGreaterThan(1.05);
+        expect(shell.uiScale, "the whole UI scales up above the design size (bigger deck/text)").toBeGreaterThan(1.05);
       }
       // R21 (controller review-6): scaling must never overflow the viewport or push the
       // title bar / window controls off-screen, and the deck↔card gap stays tight.

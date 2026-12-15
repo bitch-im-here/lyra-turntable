@@ -69,10 +69,11 @@ const LAYOUT = {
 
 // The stage's logical W×H for the current composition. It depends ONLY on the menu style
 // and whether the right column (playlist card / feature panel / EQ panel) is present — NOT
-// on which panel it is — so every screen scales identically and the title bar stays fixed.
+// on which panel it is — so every screen scales identically. The window title bar is NOT
+// part of the stage (review-1 #4): it is window-level, so the stage height excludes it.
 function stageSize(opts: { menu: string; right: boolean }): { w: number; h: number } {
   let w = LAYOUT.pad * 2 + LAYOUT.deckW + (opts.right ? LAYOUT.gap + LAYOUT.panelW : LAYOUT.gap);
-  let h = LAYOUT.titlebar + LAYOUT.contentH + LAYOUT.pad;
+  let h = LAYOUT.contentH + LAYOUT.pad * 2;
   if (opts.menu === "m3") w += LAYOUT.railW;
   if (opts.menu === "m2") h += LAYOUT.dockH;
   return { w, h };
@@ -684,12 +685,21 @@ export default function App() {
   // empty band. `--ui-scale` is exposed on the root for the layout invariants to divide by.
   const rightPresent = eqOpen || inFeature || showList;
   const stage = stageSize({ menu: appearance.menu, right: rightPresent });
-  const fitScale = Math.min(winW / stage.w, winH / stage.h);
-  // The app ALWAYS fills the window at zoom 1 (one axis exactly), centred with even margins.
-  // User zoom can only SHRINK it (more margin) — enlarging past the fit would crop the fixed
-  // composition, which ux-005 #1 forbids (no element may be clipped). So the applied scale is
-  // the fit scale × zoom, capped at the fit scale. To get bigger text, enlarge the window.
+  // The scaled stage fills the area BELOW the window-level title bar (review-1 #4), so the
+  // fit height is the window height minus the title bar.
+  const fitScale = Math.min(winW / stage.w, Math.max(1, winH - LAYOUT.titlebar) / stage.h);
+  // Zoom (review-1 #3): user zoom enlarges or shrinks the whole app, but only UP TO the point
+  // where the fixed composition still fits the window — past that it would crop, which ux-005
+  // #1 forbids (no element may be clipped). The app already fills the window at zoom 1 (one
+  // axis exactly), so the applied scale is the fit scale × zoom, CAPPED at the fit scale:
+  // zoom-in enlarges a shrunk app back up to filling the window and then stops; zoom-out adds
+  // margin. (Hoai's "text grows with zoom" rule is pending her decision; until then this keeps
+  // zoom-in allowed with no crop. To get larger text beyond fill, enlarge the window.)
   const applied = Math.max(0.2, Math.min(fitScale, Math.round(fitScale * zoom * 1000) / 1000));
+  // The M1 feature menu lives in the WINDOW-level title bar (not scaled, review-1 #4), so at a
+  // narrow window its labels drop to icons (keyed off the physical window width) to keep File +
+  // menu + the window controls all inside the bar (R19). The 1–7 keys still reach every feature.
+  const menuCompact = winW < 1120;
   useEffect(() => {
     store.set(ZOOM_KEY, String(zoom));
     // `--ui-scale` is the APPLIED scale (fit × user zoom, capped) the layout invariants
@@ -699,15 +709,14 @@ export default function App() {
   }, [zoom, applied]);
 
   return (
-    <div className={"appframe menu-" + appearance.menu + (eqOpen ? " eq-open" : "")}>
+    <div className={"appframe menu-" + appearance.menu + (eqOpen ? " eq-open" : "") + (menuCompact ? " menu-compact" : "")}>
       {inTauri && GRIPS.map((d) => (
         <div key={d} className={"grip grip-" + d} onPointerDown={startResize(d)} aria-hidden />
       ))}
-      <div className="stage" style={{ width: stage.w, height: stage.h, zoom: applied }}>
-
-      {/* R19: ONE fixed app title bar — File menu (left), the M1 feature menu and
-          status, window controls (top-right). It never moves with the panel and is
-          never inside a scroll area; the whole bar is the window drag region. */}
+      {/* R19 + review-1 #4: ONE window-level title bar — spans the FULL WINDOW width (the
+          drag region) with the window controls at the window's top-right CORNER. It is NOT
+          inside the scaled stage, so in the letterboxed state the controls stay at the
+          window corner and never shrink/move with the canvas. */}
       <header className="titlebar" data-tauri-drag-region onClick={() => setMenu(false)}>
         <div className="menuwrap" onClick={(e) => e.stopPropagation()}>
           <button className={"filebtn " + (menu ? "on" : "")} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>File ▾</button>
@@ -741,6 +750,11 @@ export default function App() {
           <button className="wb close" title="Close window" aria-label="Close window" onClick={() => win?.close()}>×</button>
         </div>
       </header>
+
+      {/* The scaled proportional canvas lives BELOW the window title bar, centred in the
+          remaining area with even letterbox margins (review-1 #4). */}
+      <div className="stage-wrap">
+      <div className="stage" style={{ width: stage.w, height: stage.h, zoom: applied }}>
 
       {appearance.menu === "m3" && (
         <FeatureMenu style="m3" active={menuActive} on={{ equalizer: eq.enabled }} onSelect={selectPanel} />
@@ -901,6 +915,7 @@ export default function App() {
         />
       )}
       </div>{/* stage */}
+      </div>{/* stage-wrap */}
 
       {/* Window-level overlays: NOT scaled by the stage — centred on the whole window so
           they stay readable at any size (toast, drop indicator, modal dialogs). */}

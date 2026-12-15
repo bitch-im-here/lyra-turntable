@@ -24,20 +24,23 @@ html, body, #root { margin: 0; height: 100%; background: transparent; overflow: 
    zoom — scrolled the whole frame and pushed the fixed title bar + window controls off the
    top (fix-ux-003 R19, monkey seed 1). `clip` forbids all scrolling; the only scroll regions
    are the inner `.shell` / `.featpanel`. */
-/* ux-005 #1 — proportional scaling. `.appframe` is the full-window, OPAQUE margin
-   background that CENTRES the fixed-size `.stage`; the extra space around the stage is an
-   even margin in this background (no transparent area, no click-through). The `.stage` is
-   a fixed design composition (its logical W×H set inline per composition) scaled uniformly
-   to fit via `transform: scale()` — so nothing inside ever reflows. */
+/* ux-005 #1 + review-1 #4 — proportional scaling with a WINDOW-LEVEL title bar.
+   `.appframe` is the whole app: an opaque cream panel with a visible rounded border, laid
+   out as a column — the full-width title bar on top, then `.stage-wrap` below. The scaled
+   proportional canvas (`.stage`) is CENTRED in `.stage-wrap`; the extra space around it is
+   an even margin in the app's own background (no transparent area, no click-through). */
 .appframe { position: relative; width: 100%; height: 100%; overflow: clip;
-  display: flex; align-items: center; justify-content: center; background: #d9cfbb; }
+  display: flex; flex-direction: column;
+  background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
+/* The area below the window title bar; centres the scaled stage with even letterbox margins. */
+.stage-wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: clip; }
 /* The stage is scaled with CSS `zoom` (set inline per render = fit × user-zoom). `zoom`
    scales the LAYOUT (not just paint) in WebView2/Chromium, so getBoundingClientRect and
    scroll-into-view stay consistent — unlike `transform: scale`, which leaves an oversized
-   unscaled layout box that breaks hit-testing of off-screen-looking elements. */
-.stage { position: relative; flex: none; display: flex; flex-direction: column; overflow: hidden;
-  background: #efe7d6; border: 1px solid #b4a78c; border-radius: 12px;
-  box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.55); }
+   unscaled layout box that breaks hit-testing of off-screen-looking elements. The stage is
+   transparent — the content has its own backgrounds; the margin is the app's cream. */
+.stage { position: relative; flex: none; display: flex; flex-direction: column; overflow: hidden; background: transparent; }
 /* R19: ONE fixed title bar at the top — File menu (left), status, window controls
    (top-right) — at every size/layout; the whole bar is the window drag region. */
 .titlebar { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 12px;
@@ -52,7 +55,11 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* `safe center`: centre the left column when it fits, but TOP-align it if it is taller
    than the space (so the VU meters are never cropped at the top when the window shrinks
    — Round 2 bug #3); the deck items also scale down with the window height (above). */
-.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 6px 10px; overflow: hidden; }
+/* TOP-aligned (not centred): the VU/deck/now-playing sit at deterministic logical
+   positions, so the relative-geometry invariant is exact across scales — a centred group's
+   offset rounds differently per `zoom` scale (review-1 #1). The art nearly fills the column,
+   so the small remainder sits below the now-playing card (well under R8's 120px). */
+.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 10px; padding: 8px 10px; overflow: hidden; }
 /* Explicit aspect-ratio so the SVG does not collapse to 0 height as a flex item.
    The max-width grows on large windows (so the deck column is not a sea of empty
    space when maximized) but never below the approved default size. The max-height
@@ -66,15 +73,19 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
    max-width caps them instead. */
 /* ux-005 #2 — the deck + VU DOMINATE the left column (fixed sizes on the fixed canvas).
    The whole stage scales uniformly, so these never need to flex to the window. */
-.deck-svg { height: 430px; aspect-ratio: 640 / 500; width: auto; max-width: 100%; flex: none; display: block; }
-.vu-panel { height: 128px; aspect-ratio: 520 / 130; width: auto; max-width: 100%; flex: none; display: block; }
+.deck-svg { height: 470px; aspect-ratio: 640 / 500; width: auto; max-width: 100%; flex: none; display: block; }
+.vu-panel { height: 134px; aspect-ratio: 520 / 130; width: auto; max-width: 100%; flex: none; display: block; }
 
 /* Now playing card (approved design-left-column.md geometry) */
 /* The Now-playing card FILLS the deck column (up to the 580px cap) so the deck content
    reaches the column's right edge — the drawer tab stays flush on the card's left edge
    (R1 #4) with no wide empty band between the deck content and the card (review-6
    noWideColumnGap). The VU + turntable above stay centred/aspect-capped. */
-.np-card { width: 100%; max-width: 580px; flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
+/* Fixed height (ux-005 review-1 #1): the now-playing card is a DETERMINISTIC size (title
+   clamps to 2 lines), so the deck column's content height — hence every anchor's position —
+   is identical across scales, and it fits both the main column and the shorter EQ deck
+   column without clipping or leaving an R8 empty band. */
+.np-card { width: 100%; max-width: 580px; height: 160px; overflow: hidden; flex: none; box-sizing: border-box; background: #fbf7ef; border: 1px solid #c9bda7; border-radius: 10px; padding: 12px 18px; }
 .np-kicker { margin: 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #9c2f22; }
 /* Long titles (Vietnamese with diacritics) truncate to 2 lines with an ellipsis
    rather than breaking one word per line (bug Hoai hit on the narrow EQ screen). */
@@ -308,7 +319,7 @@ body.moving, body.moving * { cursor: move !important; }
    (`--frameh`) so on a tall logical layout the width-limited deck/VU grow to FILL the
    taller column instead of leaving a big empty band (R8/R21); it stays 430 px at the
    design height and never eats more than ~560 px of the EQ panel. */
-.eq-overlay { position: absolute; inset: 44px 0 0 0; z-index: 20; display: grid; grid-template-columns: 560px 1fr; grid-template-rows: minmax(0,1fr) auto;
+.eq-overlay { position: absolute; inset: 0; z-index: 20; display: grid; grid-template-columns: 560px 1fr; grid-template-rows: minmax(0,1fr) auto;
   /* Fully OPAQUE (alpha 1) — the EQ view must not let the hidden main view ghost through
      (review-4 #2); the shell underneath is also visibility:hidden while the EQ is open. An
      opaque background-COLOR sits behind the gradient so the panel is opaque even where the
@@ -319,7 +330,7 @@ body.moving, body.moving * { cursor: move !important; }
    above/below) at any window aspect — `safe` falls back to top-align (no crop) when the
    column is short. Combined with the height-responsive column width above, the deck is
    both a sensible size and spread to fill (R8/R21). */
-.eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; justify-content: space-between; }
+.eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid #d8ccb6; justify-content: flex-start; }
 /* review-4 #2: while the EQ is open, HIDE the main view (shell) underneath it entirely —
    nothing from the playlist/deck view may show through or be hit-testable under the EQ.
    The EQ renders its own deck column (`.eq-deck`), so this hides only the duplicate below. */
@@ -540,8 +551,9 @@ body.moving, body.moving * { cursor: move !important; }
 /* M1 — header icon bar inside the title bar */
 .featmenu-m1 { display: flex; min-width: 0; overflow: hidden; }
 .featmenu-m1 .featmenu-inner { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
-/* The stage is a fixed width, so the M1 title bar always has room for its labels — no
-   compact/icons-only breakpoint needed any more (the whole stage just scales). */
+/* The M1 title bar is window-level and NOT scaled (review-1 #4), so at a narrow window it
+   drops its labels to icons to keep File + menu + window controls inside the bar (R19). */
+.appframe.menu-compact .featmenu-m1 .featmenu-label { display: none; }
 
 /* M2 — bottom dock (engraved hardware buttons). Absolute WITHIN the stage (ux-005 #1),
    so it scales + stays positioned relative to the content; the stage reserves its band. */
@@ -555,8 +567,9 @@ body.moving, body.moving * { cursor: move !important; }
 .featmenu-m2 .featmenu-btn.active { background: #9c2f22; color: #fff; }
 .featmenu-m2 .featmenu-dot { box-shadow: 0 0 0 1.5px #211d1a; }
 
-/* M3 — slim side rail (icon-only + tooltip). Absolute WITHIN the stage (ux-005 #1). */
-.featmenu-m3 { position: absolute; top: 52px; bottom: 8px; left: 8px; width: 48px; z-index: 49; display: flex; }
+/* M3 — slim side rail (icon-only + tooltip). Absolute WITHIN the stage (ux-005 #1); the
+   title bar is window-level now, so the rail starts near the stage top. */
+.featmenu-m3 { position: absolute; top: 8px; bottom: 8px; left: 8px; width: 48px; z-index: 49; display: flex; }
 .featmenu-m3 .featmenu-inner { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 10px;
   background: #ece2cd; border: 1px solid #d8ccb6; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
 .featmenu-m3 .featmenu-btn { justify-content: center; width: 36px; height: 36px; padding: 0; }

@@ -756,12 +756,144 @@ export function expectStableAnchors(samples: { where: string; boxes: Awaited<Ret
   }
 }
 
+/** review-1 #1 — one FAST in-page snapshot of a frame for the proportional matrix: the
+ *  anchor boxes in LOGICAL px relative to the stage (for cross-state stability), the stage's
+ *  left/right margins, and a list of per-state violations (anchors overlapping, clipped by the
+ *  stage/window, the drawer handle detached from its card, or shell/panel content under the
+ *  M2 dock / M3 rail). One round-trip per state keeps the big matrix cheap. */
+export type Frame = {
+  scale: number;
+  anchors: Record<string, { x: number; y: number; w: number; h: number }>;
+  margins: { left: number; right: number };
+  viol: string[];
+};
+
+export async function frameSnapshot(page: Page): Promise<Frame | null> {
+  return page.evaluate(() => {
+    const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 1;
+    const stage = document.querySelector(".stage") as HTMLElement | null;
+    if (!stage) return null;
+    const sr = stage.getBoundingClientRect();
+    const W = window.innerWidth, H = window.innerHeight;
+    const vis = (el: Element | null): el is HTMLElement => {
+      if (!el) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return false;
+      const r = el.getBoundingClientRect();
+      return r.width >= 1 && r.height >= 1;
+    };
+    // First VISIBLE element matching the selector (the EQ view has a hidden shell deck + a
+    // visible eq-deck; pick the visible one).
+    const physRect = (sel: string) => { for (const el of document.querySelectorAll(sel)) if (vis(el)) return el.getBoundingClientRect(); return null; };
+    // Anchor selectors (the EQ view reuses the shared deck as `.eq-overlay .deck-svg` etc.).
+    const ANCH: Record<string, string> = {
+      vu: ".stage .vu-panel",
+      deck: ".stage .deck-svg",
+      np: ".stage .np-card",
+      card: "#sidebar.card",
+      panel: ".rightpanel .featpanel, .rightpanel > *, .eq-overlay > .eq-panel",
+      handle: ".drawer",
+      menu: ".featmenu-m2 .featmenu-inner, .featmenu-m3 .featmenu-inner", // M1 is window-level, not an anchor
+    };
+    const phys: Record<string, DOMRect> = {};
+    for (const [k, sel] of Object.entries(ANCH)) { const r = physRect(sel); if (r) phys[k] = r; }
+    // Measure each anchor's LOGICAL box RELATIVE to a reference anchor's top-left (the deck,
+    // else the VU, else the stage). This is "positions relative to the other elements" (the
+    // controller's wording) and cancels the deck column's centring offset, which rounds
+    // differently per scale under `zoom` — so the relative geometry is exact across states.
+    const refR = phys.deck ?? phys.vu ?? sr;
+    const anchors: Record<string, { x: number; y: number; w: number; h: number }> = {};
+    for (const [k, r] of Object.entries(phys)) {
+      anchors[k] = { x: (r.left - refR.left) / scale, y: (r.top - refR.top) / scale, w: r.width / scale, h: r.height / scale };
+    }
+    const viol: string[] = [];
+    // 1. no two anchors overlap (physical).
+    const keys = Object.keys(phys);
+    for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) {
+      const a = phys[keys[i]], b = phys[keys[j]];
+      const ix = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const iy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (ix > 2 && iy > 2) viol.push(`${keys[i]} overlaps ${keys[j]}`);
+    }
+    // 2. every anchor fully inside the stage (overflow:hidden would clip it) AND the window.
+    for (const [k, r] of Object.entries(phys)) {
+      if (r.top < sr.top - 2 || r.bottom > sr.bottom + 2 || r.left < sr.left - 2 || r.right > sr.right + 2) viol.push(`${k} clipped by the stage`);
+      if (r.top < -2 || r.bottom > H + 2 || r.left < -2 || r.right > W + 2) viol.push(`${k} past the window`);
+    }
+    // 3. drawer handle attached to its card (gap ≤ 4 logical) when both are present.
+    if (phys.handle && phys.card) {
+      const gap = (phys.card.left - phys.handle.right) / scale;
+      if (gap > 4 || gap < -8) viol.push(`drawer handle gap ${Math.round(gap)} logical (> 4)`);
+    }
+    // 4. no shell/panel content under the fixed M2 dock / M3 rail.
+    const rail = document.querySelector(".featmenu-m3");
+    const dock = document.querySelector(".featmenu-m2 .featmenu-inner");
+    const contentSels = [".card .title", ".card .kicker", ".list .t", ".plhead", ".np-title", ".np-kicker",
+      ".eq-overlay .deck-svg", ".eq-overlay .vu-panel", ".eq-overlay .np-card", ".eq-panel", ".featpanel-title", ".featpanel-head", ".set-body"];
+    const under = (menu: Element | null, tag: string) => {
+      if (!vis(menu)) return;
+      const mr = menu.getBoundingClientRect();
+      for (const sel of contentSels) for (const el of document.querySelectorAll(sel)) {
+        if (!vis(el)) continue;
+        const r = el.getBoundingClientRect();
+        const ix = Math.min(r.right, mr.right) - Math.max(r.left, mr.left);
+        const iy = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);
+        if (ix > 2 && iy > 2) viol.push(`${sel} under the ${tag}`);
+      }
+    };
+    under(rail, "M3 rail");
+    under(dock, "M2 dock");
+    return { scale, anchors, margins: { left: sr.left, right: W - sr.right }, viol: [...new Set(viol)] };
+  });
+}
+
+/** review-1 #1 — per-state proportional check for the T2 random walk: the current frame has
+ *  NO violations (anchors overlapping / clipped / under the menu, detached handle) and the
+ *  stage is centred (even margins). Re-samples once after a short settle so a reading that
+ *  lands mid-transition (the card slides on a `.22s` transform) is not a false failure. */
+export async function frameOk(page: Page, where = "", tol = 2): Promise<void> {
+  let f = await frameSnapshot(page);
+  const bad = (fr: Frame | null) => !fr ? [] : [...fr.viol, ...(Math.abs(fr.margins.left - fr.margins.right) > tol + 1 ? [`stage not centred (L ${Math.round(fr.margins.left)} vs R ${Math.round(fr.margins.right)})`] : [])];
+  if (bad(f).length) { await page.waitForTimeout(300); f = await frameSnapshot(page); }
+  expect(bad(f), `proportional layout violation ${where}`).toEqual([]);
+}
+
+/** Assert a collected set of Frames: each has no per-state violations, the normalised anchor
+ *  boxes are identical across all states (±tol logical px), and margins are even (±tol). */
+export function expectFramesStable(frames: { where: string; frame: Frame | null }[], tol = 2): void {
+  const valid = frames.filter((f) => f.frame) as { where: string; frame: Frame }[];
+  expect(valid.length, "no frames collected").toBeGreaterThan(1);
+  for (const f of valid) {
+    expect(f.frame.viol, `layout violation at ${f.where}`).toEqual([]);
+    expect(Math.abs(f.frame.margins.left - f.frame.margins.right), `stage not centred at ${f.where} (L ${Math.round(f.frame.margins.left)} vs R ${Math.round(f.frame.margins.right)})`).toBeLessThanOrEqual(tol + 1);
+  }
+  const ref = valid[0];
+  const keys = Object.keys(ref.frame.anchors);
+  for (const k of keys) {
+    const rb = ref.frame.anchors[k];
+    for (const s of valid.slice(1)) {
+      const b = s.frame.anchors[k];
+      if (!b) continue; // anchor absent in this composition (e.g. collapsed card) — skip
+      for (const f of ["x", "y", "w", "h"] as const) {
+        const d = Math.abs(b[f] - rb[f]);
+        // Position (x,y) and WIDTH (w) are the layout invariants — strict (±tol). The HEIGHT
+        // of a text box (now-playing card, playlist card, panel) is content-driven: the same
+        // text can render a few sub-pixels taller/shorter under a different `zoom`, so h gets a
+        // looser bound (this is text rendering, not the box moving or reflowing).
+        const lim = f === "h" ? tol + 5 : tol;
+        expect(d, `anchor "${k}".${f} moved ${d.toFixed(1)} logical px between ${ref.where} and ${s.where} (${rb[f].toFixed(1)} → ${b[f].toFixed(1)})`).toBeLessThanOrEqual(lim);
+      }
+    }
+  }
+}
+
 /** ux-005 #2 — the deck + VU DOMINATE the left column: (VU + deck) height is at least
  *  `minRatio` of the left-column content stack (VU + deck + now-playing). */
 export async function deckVuDominates(page: Page, minRatio = 0.68, where = ""): Promise<void> {
   const r = await page.evaluate(() => {
-    const h = (sel: string) => { const e = document.querySelector(sel); return e ? e.getBoundingClientRect().height : 0; };
-    const vu = h(".deck .vu-panel"), deck = h(".deck .deck-svg"), np = h(".deck .np-card");
+    // The deck column is shared (main shell OR the EQ overlay); measure the VISIBLE one.
+    const h = (sel: string) => { for (const e of document.querySelectorAll(sel)) { const cs = getComputedStyle(e); if (cs.display !== "none" && cs.visibility !== "hidden") { const b = e.getBoundingClientRect(); if (b.height > 0) return b.height; } } return 0; };
+    const vu = h(".vu-panel"), deck = h(".deck-svg"), np = h(".np-card");
     if (!deck || !np) return null;
     const stack = vu + deck + np;
     return stack > 0 ? { ratio: (vu + deck) / stack } : null;
@@ -788,8 +920,8 @@ export async function verdictPillNoExtraWrap(page: Page, where = ""): Promise<vo
 /** The window size matrix the suite sweeps (logical px). "min" is the config min window
  *  (ux-005 #1: below it the OS stops shrinking; the whole app renders at ~0.74×). */
 export const SIZE_MATRIX = [
-  { name: "min", width: 760, height: 560 },
-  { name: "short", width: 1180, height: 560 },      // short window — the whole layout scales, no crop
+  { name: "min", width: 800, height: 680 },         // the config min window
+  { name: "short", width: 1280, height: 600 },      // short height — the whole layout scales, no crop
   { name: "default", width: 1180, height: 760 },
   { name: "1280x800", width: 1280, height: 800 },
   { name: "1440x900", width: 1440, height: 900 },

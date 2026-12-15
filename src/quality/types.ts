@@ -52,17 +52,18 @@ export type ScanProgress = {
   cancelled: boolean;
 };
 
-// Verdict display metadata: label, short tag, and the palette slot used by the
-// donut, chips and rulers. Colours match the app's warm palette.
-export const VERDICTS: { key: Verdict; label: string; color: string }[] = [
-  { key: "genuine", label: "Verified lossless", color: "#2f6b3a" },
-  { key: "upsampled", label: "Upsampled", color: "#9c6a1e" },
-  { key: "lossyTranscode", label: "Lossy transcode", color: "#9c2f22" },
-  { key: "bitPadded", label: "Bit-padded", color: "#b08400" },
-  { key: "unknown", label: "Inconclusive", color: "#8a7f72" },
+// Verdict display metadata: full label, compact tag (for the playlist-row pill, which
+// must stay on one line), and the palette slot used by the donut, chips, rulers and the
+// playlist pill. Colours match the app's warm palette (same as the Library legend).
+export const VERDICTS: { key: Verdict; label: string; tag: string; color: string }[] = [
+  { key: "genuine", label: "Verified lossless", tag: "Lossless", color: "#2f6b3a" },
+  { key: "upsampled", label: "Upsampled", tag: "Upsampled", color: "#9c6a1e" },
+  { key: "lossyTranscode", label: "Lossy transcode", tag: "Lossy", color: "#9c2f22" },
+  { key: "bitPadded", label: "Bit-padded", tag: "Bit-padded", color: "#b08400" },
+  { key: "unknown", label: "Inconclusive", tag: "Inconclusive", color: "#8a7f72" },
 ];
 
-export function verdictMeta(v: string): { key: Verdict; label: string; color: string } {
+export function verdictMeta(v: string): { key: Verdict; label: string; tag: string; color: string } {
   return VERDICTS.find((m) => m.key === v) ?? VERDICTS[VERDICTS.length - 1];
 }
 

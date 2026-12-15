@@ -2,7 +2,11 @@
 // FoobarBackend (foobar2000 + Beefweb, today's path) and, from P4, NativeBackend.
 // The UI (App.tsx, Turntable.tsx) must only ever speak this surface.
 
-export type Track = { title: string; artist: string; album: string; length: number; key: string };
+// `key` is a unique React list key (`playlistId:index` for list rows). `path` is the
+// track's real file path when known (native backend) — used to match cached quality
+// verdicts for the playlist-row pill (ux-005 #3). `path` is absent for streams / the
+// foobar2000 backend, which carries no local path here.
+export type Track = { title: string; artist: string; album: string; length: number; key: string; path?: string };
 export type Playlist = { id: string; title: string; isCurrent: boolean; itemCount: number };
 
 export type PlayerBackend = {

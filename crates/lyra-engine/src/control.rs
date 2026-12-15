@@ -161,9 +161,15 @@ impl Control {
                 self.emit(EngineEvent::Underrun { counted, raw, suppressed });
             }
             WorkerEvt::DeviceLost => {
-                self.emit(EngineEvent::Error(LyraError::Device("device lost".into())));
+                // Hoai's decision (ux-005 #4 case 1): a device pulled mid-stream PAUSES,
+                // keeping position, so plugging it back resumes from the same spot
+                // (case 4) — it does NOT stop or raise a hard error (that would set the UI
+                // to "stopped" and lose the resume point). The friendly, device-named
+                // "… disconnected — playback paused." message comes from the hot-plug
+                // watcher (src-tauri `devicewatch`); the dead output is torn down and
+                // rebuilt on the next play / re-open.
                 self.pending_play = false;
-                self.set_state(PlayState::Stopped);
+                self.set_state(PlayState::Paused);
             }
             WorkerEvt::FormatChanged { source, device, bit_perfect } => {
                 // A live EQ change re-negotiated the honesty of the path; re-emit
@@ -306,4 +312,54 @@ fn is_cue_path(path: &str) -> bool {
         .and_then(|e| e.to_str())
         .map(|e| e.eq_ignore_ascii_case("cue"))
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod device_loss_tests {
+    //! ux-005 #4 case 1: a device pulled mid-stream PAUSES (keeping position), it does
+    //! NOT stop or raise a hard error — so plugging it back can resume (case 4).
+    use super::*;
+    use crossbeam_channel::{unbounded, Receiver};
+
+    fn mk() -> (Control, Receiver<EngineEvent>) {
+        let (worker_tx, _worker_cmd_rx) = unbounded::<WorkerCmd>();
+        let (event_tx, event_rx) = unbounded::<EngineEvent>();
+        // Keep the worker-cmd receiver alive for the Control's lifetime by leaking it:
+        // the test only inspects emitted EngineEvents, never the worker commands.
+        std::mem::forget(_worker_cmd_rx);
+        let control = Control {
+            queue: Vec::new(),
+            index: 0,
+            state: PlayState::Stopped,
+            pending_play: false,
+            worker_tx,
+            event_tx,
+        };
+        (control, event_rx)
+    }
+
+    #[test]
+    fn device_lost_pauses_keeping_position_without_error() {
+        let (mut c, events) = mk();
+        c.set_state(PlayState::Playing); // pretend we are mid-stream
+        let _drain: Vec<_> = events.try_iter().collect();
+
+        c.worker_event(WorkerEvt::DeviceLost);
+
+        let got: Vec<_> = events.try_iter().collect();
+        assert!(
+            got.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Paused))),
+            "device loss must PAUSE: {got:?}"
+        );
+        assert!(
+            !got.iter().any(|e| matches!(e, EngineEvent::Error(_))),
+            "device loss must NOT raise a hard error (it would set the UI to stopped): {got:?}"
+        );
+        assert!(
+            !got.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))),
+            "device loss must not STOP (would lose the resume point for case 4): {got:?}"
+        );
+        assert_eq!(c.state, PlayState::Paused);
+        assert!(!c.pending_play);
+    }
 }

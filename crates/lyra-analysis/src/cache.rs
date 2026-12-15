@@ -171,6 +171,34 @@ impl AnalysisCache {
         }
         Ok(out)
     }
+
+    /// Every cached `(path, verdict, reason)` row, for showing the quality verdict tag on
+    /// playlist rows (ux-005 #3): the small pill's tooltip is the human-readable reason.
+    /// The `reason` is pulled straight out of the stored JSON blob with SQLite's
+    /// `json_extract`, so the whole (large) [`Analysis`] is never deserialized here.
+    /// Ordered by path like [`Self::list_verdicts`]. Does not stat or re-read any file.
+    ///
+    /// # Errors
+    /// [`LyraError::Io`] on a database error.
+    pub fn list_verdicts_with_reason(&self) -> Result<Vec<(String, String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT path, verdict, COALESCE(json_extract(json, '$.reason'), '') \
+                 FROM analysis_cache ORDER BY path",
+            )
+            .map_err(|e| db_err("list+reason prepare", &e))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            })
+            .map_err(|e| db_err("list+reason query", &e))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| db_err("list+reason row", &e))?);
+        }
+        Ok(out)
+    }
 }
 
 fn abs_key(path: &Path) -> PathBuf {
@@ -287,6 +315,24 @@ mod tests {
         assert!(rows[0].0.ends_with("a.wav"), "sorted by path: {rows:?}");
         assert!(rows[1].0.ends_with("b.wav"));
         assert!(!rows[0].1.is_empty(), "verdict label present");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn list_verdicts_with_reason_returns_reason_from_json() {
+        // ux-005 #3: the playlist verdict pill's tooltip is the stored reason, pulled via
+        // json_extract without deserializing the whole Analysis blob.
+        let d = tmp("listvr");
+        let mut c = AnalysisCache::open(Path::new(":memory:")).unwrap();
+        let p = d.join("a.wav");
+        std::fs::write(&p, wav(44_100)).unwrap();
+        let a = c.get_or_analyze(&p, AnalyzeOptions::fast(), None).unwrap();
+        let rows = c.list_verdicts_with_reason().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].0.ends_with("a.wav"));
+        assert_eq!(rows[0].1, a.verdict, "verdict matches the stored row");
+        assert_eq!(rows[0].2, a.reason, "reason extracted from the JSON blob");
+        assert!(!rows[0].2.is_empty(), "a real reason string is present");
         std::fs::remove_dir_all(&d).ok();
     }
 

@@ -112,18 +112,22 @@ async function ensureFrontend(port = 1420): Promise<ChildProcess | null> {
  * config dir as settings.json BEFORE launch — used to reproduce "the saved output
  * device is missing at startup" (a bogus deviceId) without touching real settings.
  */
-export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSettings; configDir?: string } = {}): Promise<RealApp> {
+export async function launchRealApp(opts: { port?: number; seedSettings?: SeedSettings; configDir?: string; embeddedFrontend?: boolean } = {}): Promise<RealApp> {
   const port = opts.port ?? 9323;
   const exe = findAppExe();
   if (!exe) {
     throw new Error(
       "No built app exe found. Build it first:\n" +
-        "  release:  npm run tauri build   (then target/release/*.exe)\n" +
-        "  debug:    cargo build -p turntable   (then target/debug/turntable.exe)",
+        "  release:  npx tauri build --no-bundle   (then target/release/lyra.exe, frontend EMBEDDED)\n" +
+        "  debug:    cargo build -p turntable       (then target/debug/turntable.exe, needs the :1420 dev server)",
     );
   }
-  // Serve the frontend (dev URL) so the webview can load it over CDP.
-  const vite = await ensureFrontend(1420);
+  // A PRODUCTION `tauri build` EMBEDS the frontend in the exe, so no dev server is needed
+  // (and :1420, which a parallel worktree may own, is never touched). Opt in with
+  // `embeddedFrontend` or LYRA_REALAPP_EMBEDDED=1. A `cargo` build loads the dev URL, so there
+  // we still serve the frontend on :1420 first.
+  const embedded = opts.embeddedFrontend ?? process.env.LYRA_REALAPP_EMBEDDED === "1";
+  const vite = embedded ? null : await ensureFrontend(1420);
   const userData = mkdtempSync(join(tmpdir(), "lyra-webview-"));
   const appData = mkdtempSync(join(tmpdir(), "lyra-appdata-"));
   const localData = mkdtempSync(join(tmpdir(), "lyra-localappdata-"));

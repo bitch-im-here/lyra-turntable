@@ -6,6 +6,28 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## 1.1.0 — unreleased
 
 ### Added
+- **Proportional scaling at every window size (ux-005 #1/#2).** The whole app is now one fixed
+  design composition scaled uniformly to fit the window (`scale = min(w/W, h/H)`) and centred,
+  with the extra space as an even margin in the app's own background. Elements never reflow,
+  overlap or change position relative to each other at any size or zoom — for every screen, every
+  menu style (M1/M2/M3) and the drawer open or collapsed. The old single-column / short-window /
+  compact-menu reflow is gone (a narrow window now shows a smaller WHOLE layout). The **turntable
+  + VU meters dominate the left column** (~0.80 of the stack) as in the design; the Now-playing
+  card is secondary. The **window title bar spans the full window width** with the minimize /
+  maximize / close controls at the window's own top-right corner (it is window chrome, not part of
+  the scaled canvas). Minimum window **800×680** (the app renders at ~0.77× there). **Zoom**: Ctrl
+  +/−/0 enlarge or shrink the whole app but only up to the point it still FILLS the window — never a
+  crop, scrollbar or reflow (Hoai's decision, option A).
+- **Quality verdict tags on the playlist (ux-005 #3).** Each playlist row whose file has a cached
+  quality verdict shows a small colour-coded pill (same palette as the Library legend) before the
+  duration, with the reason as its tooltip; no pill for a not-yet-analysed file. Rows never wrap
+  more because of it.
+- **Device loss / return behaviour (ux-005 #4).** Unplugging the output device mid-play PAUSES
+  keeping your place; pressing Play while it is gone plays on an available device; plugging the
+  chosen device back switches to it and keeps playing / resumes. The Windows default is never
+  changed.
+
+### Added
 - **Feature menu + Quality UI + Settings-as-a-panel (menu-001, design-005).** A user-selectable
   **feature menu** reaches Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library,
   Playlists and Settings; its style is chosen in Settings → Appearance — **M1 header icon bar**

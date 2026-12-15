@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 // Unique port + no server reuse: parallel worktrees (feat/menu-001, hw-002) run their
 // own Vite on the common ports, and `reuseExistingServer` would otherwise serve THEIR
 // code into our tests (seen as "stale"/foreign elements). This isolates our matrix.
-const PORT = 5273;
+// Overridable (E2E_PORT) so two worktrees can run this suite at the same time without
+// fighting for one port (they'd otherwise serve each other's code / collide on bind).
+const PORT = Number(process.env.E2E_PORT) || 5273;
 // Vite must run from the repo root so /src/** and /tests/ui/e2e/** resolve.
 // Playwright defaults a webServer's cwd to the config directory, which is wrong here.
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");

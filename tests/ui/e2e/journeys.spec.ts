@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import {
   noHorizontalScroll, noViewportOverflow, drawerInsideWindow, notCoveredByMenu,
   countsMatchRows, noRawError, atMostLines, cardWidthAtLeast, titleControlsHittable,
-  noConsoleErrors, dockClearance, footerFullyVisible, menuActiveMatchesShown,
+  noConsoleErrors, dockClearance, footerFullyVisible, menuActiveMatchesShown, frameOk,
 } from "../real-app/layout-checks";
 
 // Cap the per-action timeout: the monkey deliberately attempts actions that may not be
@@ -109,6 +109,7 @@ async function invariants(page: Page, where: string, errors: string[]) {
   await noViewportOverflow(page, where);
   await drawerInsideWindow(page, where);
   await notCoveredByMenu(page, where);        // A2/R30: no panel content under the rail/dock
+  await frameOk(page, where);                 // review-1 #1: proportional layout holds every step
   // footerFullyVisible (A3/R31) and menuActiveMatchesShown (A4/R32) are checked in the
   // SETTLED states of the pairwise matrix (T3) and the dedicated `panels-menu.spec.ts`,
   // not per monkey step: a per-step read can land mid-transition (the card slides via a

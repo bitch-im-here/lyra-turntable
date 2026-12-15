@@ -20,6 +20,219 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-15 - ux-005 review-2: full real-exe matrix, deck-across-screens, device case 3, exploratory
+- **Symptom (controller review-2):** (1) the real-exe relative-geometry matrix was REDUCED (3 sizes ×
+  2 zooms) vs the browser's 6×4 — the gate needs the SAME matrix in both layers; (2) a resize the OS
+  refused silently `test.skip`-ped; (3) "collapsed" and the deck-stays-put check were only on the main
+  view, not every panel; (4) device CASE 3 (chosen device plugged in while playing on a fallback →
+  switch + keep playing) was missing; (5) no exploratory session on the real exe. Plus, during the
+  exploratory run, a 500+ row list + the M2 dock produced a `.list .t under the M2 dock` violation.
+- **Root cause (how found):**
+  - (1)/(2) `proportional-real.spec`/`ux.spec` used a smaller matrix + `test.skip(!ok)`. Read from the
+    review. (3) `expectDeckStableAcrossScreens` was new. While adding it, the EQ deck was found to sit
+    8–16 px off the main deck (M3 x and all-menu x/y): the EQ overlay inset (`0`) did not match the
+    shell's padding (`10/16/16` + the M3 rail inset `72`), so the deck SHIFTED when the EQ opened —
+    found by measuring the deck's stage-relative x/y in main vs EQ. (4) The policy already returned
+    "returned" for the chosen device; the explicit case-3 tests were missing. (5) The exploratory
+    `.list .t under the M2 dock` was a TEST-CHECK false positive: a 500+ row list scrolls inside
+    `.list { overflow:auto }`; a row scrolled BELOW the viewport still has a getBoundingClientRect far
+    down the page, and the under-dock check counted it. Found by measuring (lowest row at y≈7237, list
+    clientHeight 669) — the real card bottom (702) clears the dock top (709).
+- **Fix:** `proportional-real.spec` runs the FULL 6×4 matrix (sizes larger than the monitor are still
+  requested; an OS clamp is logged, invariants asserted at the actual size); a REFUSED resize now
+  FAILS (`expect(ok).toBe(true)`) in `proportional-real.spec` + `ux.spec`; a missing exe fails a gate
+  run (`LYRA_GATE=1`). `expectDeckStableAcrossScreens` + `deckInStage` prove the deck stays put across
+  main/collapsed/every panel (both layers). The EQ overlay inset is now `10px 16px 16px 16px` (+ M3
+  left 72) to match the shell, and the deck art is 455 to still fit the (shorter) EQ deck column. Device
+  case 3: `devicewatch::tests::chosen_device_plugged_in_while_playing_switches_to_it`, `app-playlist`
+  case 3, and real-exe `device-inject` CASE 3 on two VB-CABLE endpoints ("Playing on" updates). The
+  under-menu checks (`frameSnapshot`/`notCoveredByMenu`) now exclude elements scrolled out of their
+  scroll ancestor's viewport (`onScreen`). Exploratory `exploratory.spec.ts` covers the 500+ list,
+  long/Vietnamese/DSD titles, EQ+badge, fast switching + resize/zoom while playing, folder add + scan.
+- **Alternatives considered:** loosen the deck-across-screens tolerance instead of aligning the EQ
+  (rejected — the deck genuinely shifted; aligning is correct and better UX); keep `test.skip` on
+  resize failure (rejected — the controller requires a failure).
+- **Strengths:** the matrix is now identical and MANDATORY in both layers; the deck provably does not
+  move when you switch screens; the long-list false positive can't recur (regression tests).
+- **Weaknesses / trade-offs:** the real-exe full matrix is slower (~3 min); the device-inject case-3
+  real-exe assertion needs ≥2 VB-CABLE endpoints (present on the laptop; the unit + component tests
+  prove it without hardware).
+- **Lessons:** when a layout check reads getBoundingClientRect, exclude elements scrolled out of a
+  scroll container — their rect is real but they are not on screen. Match a panel overlay's inset to
+  the shell's padding so shared content (the deck) lines up pixel-for-pixel across screens.
+- **Evidence:** browser e2e (proportional 21 incl. 3 cross-screen), real-exe proportional 21, device
+  unit/component/real-exe case 3, exploratory 4/4 (0 Critical/High). Counts in the ux-005 report.
+
+## 2026-12-15 - ux-005 review-1: window-level title bar + making the invariant exact + real-exe device test
+- **Symptom (controller review-1):** (a) in the letterboxed state the window controls (−/□/×) and
+  title bar sat INSIDE the scaled canvas, so on a non-design window aspect they shrank and moved in
+  from the window corner; (b) the full relative-geometry matrix (every screen × M1/M2/M3 × drawer ×
+  6 sizes × 4 zooms) failed the ±2 logical-px bound — some anchors (VU, panel) moved ~3 px between
+  scales; (c) the real-exe device loss/return test (#4) first SKIPPED (nothing was playing) and then
+  could not resume on return.
+- **Root cause (how found):**
+  - (a) The title bar was a child of the scaled `.stage`. Moving it to window level is what the
+    controller asked for. Found from the review note + the contact sheet.
+  - (b) Two causes. The anchor rects were measured relative to the STAGE, but the deck column used
+    `justify-content: safe center`, whose centring offset rounds differently per `zoom` scale — so
+    an element's absolute position drifted ~2–3 logical px at the smallest scale even though the
+    layout is fixed. AND a text box's HEIGHT (now-playing card) renders a few sub-pixels taller/
+    shorter under different `zoom`. Found by printing which anchor/field drifted and by how much at
+    which size/zoom. Fixed by (1) measuring anchors RELATIVE TO THE DECK (the centring offset
+    cancels — and this is literally "positions relative to the other elements"), (2) TOP-aligning the
+    deck (`justify-content: flex-start`) so positions are deterministic, with the art enlarged + the
+    now-playing card given a FIXED height so the content fills the column (no R8 empty band) and fits
+    the shorter EQ deck column (no clip), (3) a ±5 px allowance for box HEIGHT only (text rendering).
+  - (c) The real-exe test drove playback via raw `engine_send`, which leaves the frontend's queue
+    owner unset, so `reopenOutput` had no queue to resume; and a SYNTHETIC `devicewatch_inject` does
+    not actually remove the engine's WASAPI endpoint, so the Rust engine keeps playing while the UI
+    pauses. Found by reading the states (`engine_status` said "playing" while the kicker said
+    "Paused"). Fixed by asserting the USER-VISIBLE reaction (the seam's job): case 1 the UI pauses +
+    friendly toast; case 4 the frontend reacts with the "back/switching" notice, no crash; the full
+    engine pause + resume are covered by `control::device_loss_tests` and `app-playlist` case 4.
+- **Fix:** `src/App.tsx` (title bar out of the stage; stage fills below it; `menuCompact` re-added
+  for the window-level M1 menu), `src/styles.css` (appframe column + `.stage-wrap`; transparent
+  stage; top-aligned deck; fixed-height now-playing card; EQ inset 0; rail top 8), `layout-checks.ts`
+  (`frameSnapshot`/`expectFramesStable`/`frameOk` measuring relative to the deck), the browser
+  `proportional.spec` (full matrix) + real-exe `proportional-real.spec`, `device-inject.spec`,
+  `launch.ts` (`embeddedFrontend`).
+- **Alternatives considered:** keep centring and loosen the tolerance to ±3 (rejected — the
+  controller requires ±2; top-aligning hits ±2 for positions honestly); a FIXED title-bar-only bar
+  with the app header still scaled (rejected — one bar is simpler and the header reads as window
+  chrome); seed a playlist via IPC and play through the UI in the real exe (the UI does not refresh
+  to show externally-added tracks, and the file dialog can't be automated — so the component test
+  owns the full resume).
+- **Strengths:** the relative-geometry invariant is now EXACT (±2 logical px) in both the browser and
+  the real exe; the title bar is proper window chrome; the deck is even more dominant.
+- **Weaknesses / trade-offs:** the title bar no longer scales with the canvas (it is window chrome —
+  by the controller's design); box HEIGHT has a ±5 px text-rendering allowance; the real-exe device
+  test proves the UI reaction, not the engine's own pause (that is the unit test's job).
+- **Lessons:** to make a scaled-layout invariant exact, measure positions RELATIVE to a reference
+  element (cancels the container's centring rounding) and TOP-align rather than centre the group;
+  separate "the seam drives the frontend" (real-exe) from "the engine pauses" (unit) when a test
+  can't reproduce the real hardware event.
+- **Evidence:** browser e2e 140/140 (incl. proportional 18 at ±2, stress, journeys 46 with the
+  per-step `frameOk`); real-app 48 passed/2 skipped (proportional-real 18 at ±2, device-inject);
+  cargo test --workspace EXIT 0; contact sheets `docs/benchmarks/img/ux-005/` + `.../real-app/`.
+
+## 2026-12-15 - ux-005 #1: bugs found while building the proportional-scaling layout
+- **Symptom:** several defects surfaced while converting the app to one fixed composition
+  scaled to fit (ux-005 #1): (a) the EQ view's hidden "Enable EQ" checkbox was reported
+  "outside of the viewport" by Playwright even though it was clearly on screen; (b) the
+  now-playing card was clipped at the bottom of the deck column; (c) the EQ overlay sat too
+  low and its status strip fell below the window; (d) the Settings Apply bar intercepted
+  clicks on the Test DoP button near the panel bottom.
+- **Root cause (how found, each):**
+  - (a) The stage was first scaled with `transform: scale()`. A transform leaves the
+    element's LAYOUT box at full (unscaled) size, so for a canvas larger than the window the
+    layout box overflows and Playwright's `scrollIntoViewIfNeeded` (which uses layout
+    geometry) decides the element is off-screen; a sub-pixel (1px × fractional-scale) hidden
+    input made it worse. Found by measuring the element (on-screen at y≈133) while the click
+    kept timing out. Fixed by scaling with CSS `zoom` instead (Chromium `zoom` scales the
+    LAYOUT, so geometry stays consistent) and by making the hidden sr-only inputs COVER their
+    control (a real-sized transparent target) instead of a 1px dot.
+  - (b) The deck art heights were larger than the deck column, so the now-playing card
+    overflowed the column's `overflow:hidden`. Measured the column vs content and trimmed the
+    art to fit with margin.
+  - (c) `.appframe` used `display:grid; place-items:center`; a grid auto-row GROWS to an
+    oversized item, so the stage was top-aligned and the transform/zoom pushed it down past
+    the window. Switched to `display:flex; align-items:center; justify-content:center`, which
+    centres an oversized item against a definite-height container.
+  - (d) The Apply bar was `position: sticky; bottom: 0`, so it overlaid the bottom of the
+    scroll viewport; Playwright scrolls a control to the viewport bottom, landing it under the
+    sticky bar. Found from the "set-applybar intercepts pointer events" log. Fixed by making
+    the panel a flex column with a SCROLLING body and the Apply bar as a real (non-overlay)
+    footer below it — still always visible (A3/R31), never covering content.
+- **Fix:** `src/styles.css` (stage uses `zoom`, flex-centred appframe, fixed deck art,
+  covering sr-only inputs, flex Settings footer), `src/App.tsx` (apply `zoom`, cap the scale
+  at the fit so zoom never crops). Tests normalise by `--ui-scale`.
+- **Alternatives considered:** keep `transform` and give Playwright explicit coordinates
+  (brittle, hides a real geometry mismatch); keep the sticky footer and add
+  `scroll-padding-bottom` (Chromium honours it, but Playwright's `scrollIntoViewIfNeeded`
+  does not, so the click still failed — verified by test).
+- **Strengths:** `zoom` keeps layout == visual geometry, so every tool (Playwright, the
+  invariants, scroll-into-view) agrees; the fixes are systemic (all toggles, the whole
+  Settings panel), not per-test.
+- **Weaknesses / trade-offs:** `zoom` is a non-standard property (fine in WebView2/Chromium,
+  which is the only target); the min window is larger (800×680) so the whole app stays
+  legible; user zoom can only shrink the app (enlarging past fill would crop).
+- **Lessons:** to scale a whole fixed-size UI, prefer CSS `zoom` over `transform: scale` —
+  the latter desyncs layout and visual geometry and breaks hit-testing of elements that are
+  actually on screen. Centre an oversized scaled box with flex, not grid auto-rows.
+- **Evidence:** responsive 14/14, menu-screens, proportional invariant 5/5, stress 45/45
+  (Test DoP green after the footer fix), heuristic-audit; contact sheet
+  `docs/benchmarks/img/ux-005/contact-sheet.png`.
+
+## 2026-12-15 - ux-005 #4: device unplugged mid-play STOPPED (lost the place) instead of pausing
+- **Symptom:** Hoai's decided behaviour (docs/runs/ux-004-review-2-pending.md): unplugging the output
+  device while playing should PAUSE keeping position, so plugging it back resumes from the same spot.
+  The engine instead raised a hard "device lost" error and went to **Stopped**, which (a) showed the UI
+  as stopped, not paused, and (b) lost the resume point — so "plug back → resume" (case 4) could not work
+  (`reopenOutput` only resumes when the prior state was not "stopped").
+- **Root cause (how found):** `control.rs`'s `WorkerEvt::DeviceLost` arm emitted
+  `EngineEvent::Error("device lost")` and `set_state(Stopped)`. The webview's `error` handler turns any
+  device error into `setState("stopped")`. Found by tracing the mid-stream device-loss path from
+  `lyra-output` (`AUDCLNT_E_DEVICE_INVALIDATED`) → worker `DeviceLost` → control → webview.
+- **Fix:** (1) `control.rs`: `DeviceLost` now `set_state(Paused)` keeping position, no hard error.
+  (2) The hot-plug watcher's "lost" notice is a new `EnginePayload::DeviceLost` (distinct from
+  `DeviceFallback`, which is the start-time "playing on the default" case that must KEEP playing).
+  (3) `NativeBackend.ts` handles `deviceLost` → paused + remembers an auto-pause; `deviceReturned` →
+  re-opens on the saved device and resumes (cases 3 & 4); pressing Play while auto-paused re-opens on an
+  available device via `reopenOutput` (case 2). (4) A `devicewatch_inject` command (a test seam that
+  feeds synthetic events down the real notify path, never touching a real device) lets the real-app
+  suite drive all four cases. Files: `crates/lyra-engine/src/control.rs`, `src-tauri/src/engine.rs`,
+  `src-tauri/src/devicewatch.rs`, `src-tauri/src/lib.rs`, `src/backend/NativeBackend.ts`.
+- **Alternatives considered:** (a) keep emitting an error but special-case it in the webview to pause —
+  rejected: the engine state would still be Stopped, and "device lost" would still read as an error in
+  logs/benchmarks; the engine is the right authority for transport state. (b) Reuse `DeviceFallback`
+  for the mid-stream loss — rejected: the start-time fallback must KEEP PLAYING on the default, so the
+  two cases must be distinct events or the UI can't tell "pause" from "play on default".
+- **Strengths:** matches Hoai's decision exactly; position survives an unplug; the four cases share one
+  small set of events; a Rust unit test pins the pause-not-stop behaviour; the notifier seam makes the
+  real-app device tests possible without ever disabling a device or changing the Windows default.
+- **Weaknesses / trade-offs:** the real-app proof of the four cases needs a desktop session + the seam
+  (blocked in a headless run — see the ux-005 report); the engine's own `AUDCLNT_E_DEVICE_INVALIDATED`
+  path is only exercised with a real device, so the headless coverage is the control-thread unit test
+  plus the policy + frontend tests, not the live WASAPI invalidation.
+- **Lessons:** when a hardware event has a user-facing policy decision attached, model the policy as a
+  first-class event and make the transport state match the decision; don't fold "pause" into a generic
+  error that another layer rewrites.
+- **Evidence:** `cargo test -p lyra-engine control::device_loss_tests` (pause, no error, no stop);
+  `cargo test -p turntable --lib` (50 pass incl. `devicewatch::*` + `device_lost_payload_tag_is_camel_case`);
+  `app-playlist.test.tsx` device cases 1/2/4 (24 pass).
+
+## 2026-12-15 - ux-005: flaky "click selects a row; Ctrl-click…; Shift-click…" made deterministic
+- **Symptom:** `tests/ui/component/app-playlist.test.tsx > "click selects a row; Ctrl-click adds;
+  Shift-click extends a range"` failed intermittently (≈1 in 4, FIX-LOG 2026-12-14): the first
+  `fireEvent.click(row(0))` left `data-sel="false"` instead of `"true"`, so the whole range assertion
+  then failed. Re-running passed, which is the signature of a timing race, not a logic bug.
+- **Root cause (how found):** App clears the row selection in an effect whenever `p.selected` or
+  `p.list.length` changes — correct in production (switching playlist / changing the list invalidates
+  the selection). During initial load those settle asynchronously: the native backend connects, selects
+  "mix", loads its 3 items, then the init effect runs a refresh. `renderApp()` only waited for the 3
+  `.list > li` to appear (`p.list.length === 3`), which can commit on a render where `p.selected` is
+  still transitioning. The click's `setSel` then raced the trailing reset effect (triggered by the late
+  `p.selected`/`itemCount` settle), and when the reset ran last the selection was wiped. Found by
+  reading the `[p.selected, p.list.length]` effect against the backend's load order.
+- **Fix:** `renderApp()` now also waits for the playlist dropdown to show the selected playlist's
+  *settled* label (`.plhead .dd-val` === `"Mixtape · 3"`). That text renders only once `p.selected`
+  is "mix" AND the item count has committed; past that point neither reset dependency changes again in
+  these tests, so the effect can no longer fire after a click. It is a real settle signal, not a fixed
+  `sleep`. All renderApp-based tests benefit. `tests/ui/component/app-playlist.test.tsx`.
+- **Alternatives considered:** (a) a fixed `await act(() => sleep(0))` — rejected, it is the exact
+  fixed-delay anti-pattern flagged last time and still racy under load; (b) retry the click until
+  `data-sel` sticks — hides a real ordering problem and could mask a future regression; (c) change the
+  product so the reset effect ignores the initial settle — riskier (the clear-on-change behaviour is
+  correct and covered elsewhere), and the flake is a test-timing issue, not a product defect.
+- **Strengths:** deterministic by waiting on a meaningful UI state; no product change; hardens every
+  test that uses `renderApp`.
+- **Weaknesses / trade-offs:** couples the helper to the dropdown's rendered label text; if the fixture
+  playlist/count changes the literal `"Mixtape · 3"` must change with it.
+- **Lessons:** when a load settles across several async steps, gate interaction on the LAST
+  user-visible signal of "fully loaded", not the first one that happens to satisfy the DOM assertion.
+- **Evidence:** the targeted file run passed 12/12 consecutive runs (was ≈1-in-4 flaky); full
+  `npm run test:ui` green (see ux-005 report).
+
 ## 2026-12-14 - ux-004: device change didn't move the sound; rail/footer/active-item/fixture UI bugs (A1–A5)
 - **Symptom (Hoai's re-test of the ux-003 installer):**
   - **A1 (High, audio).** Headphones plugged in, but sound stayed on the laptop speakers. Settings

@@ -919,6 +919,8 @@ export function expectFramesStable(frames: { where: string; frame: Frame | null 
   }
   const ref = valid[0];
   const keys = Object.keys(ref.frame.anchors);
+  // ux-006 review-1 — the composition is FIXED (no elastic panel), so EVERY anchor's
+  // normalised rect is invariant across the two fit scales (fixed + small-work-area).
   for (const k of keys) {
     const rb = ref.frame.anchors[k];
     for (const s of valid.slice(1)) {
@@ -967,18 +969,51 @@ export async function verdictPillNoExtraWrap(page: Page, where = ""): Promise<vo
   expect(bad, `verdict pill wraps / adds row height ${where}`).toEqual([]);
 }
 
-/** The window size matrix the suite sweeps (logical px). "min" is the config min window
- *  (ux-005 #1: below it the OS stops shrinking; the whole app renders at ~0.74×). */
+/** ux-006 #1 — an open overlay (menu / dropdown / popover / tooltip) renders ABOVE all
+ *  content and fully on screen: every item matching `itemSel` is inside the viewport AND
+ *  is the top element at its own centre (`elementFromPoint` returns it or a descendant —
+ *  nothing covers it). This is the invariant Hoai's "File menu opens but cannot be seen"
+ *  bug broke (the dropdown was clipped by the title bar's `overflow:hidden` and sat under
+ *  the scaled stage). Pass the item selector, e.g. `.popover [role=menuitem]`,
+ *  `.dd-list [role=option]`. Fails if no items are found (the overlay didn't open). */
+export async function overlaysOnTop(page: Page, itemSel: string, where = ""): Promise<void> {
+  const r = await page.evaluate((sel) => {
+    const out: string[] = [];
+    const W = window.innerWidth, H = window.innerHeight;
+    const items = [...document.querySelectorAll(sel)].filter((el) => {
+      const cs = getComputedStyle(el);
+      if (cs.visibility === "hidden" || cs.display === "none") return false;
+      const b = el.getBoundingClientRect();
+      return b.width >= 2 && b.height >= 2;
+    });
+    for (const el of items) {
+      const r = el.getBoundingClientRect();
+      const label = ((el.textContent ?? "").trim() || el.className || el.tagName).toString().slice(0, 24);
+      if (r.top < -0.5 || r.left < -0.5 || r.right > W + 0.5 || r.bottom > H + 0.5) {
+        out.push(`${label}: outside the window (${Math.round(r.top)},${Math.round(r.left)}..${Math.round(r.bottom)},${Math.round(r.right)} / ${W}×${H})`);
+        continue;
+      }
+      const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+      const hit = document.elementFromPoint(cx, cy);
+      if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) {
+        out.push(`${label}: covered at its centre (got ${(hit ? (hit.className || hit.tagName) : "null").toString().slice(0, 20)})`);
+      }
+    }
+    return { count: items.length, out: [...new Set(out)] };
+  }, itemSel);
+  expect(r.count, `overlay has no visible items (${itemSel}) ${where} — did it open?`).toBeGreaterThan(0);
+  expect(r.out, `overlay items off-screen or covered ${where}: ${JSON.stringify(r.out.slice(0, 6))}`).toEqual([]);
+}
+
+/** ux-006 review-1 (Hoai 2026-12-15 22:01): the window is ONE FIXED SIZE, so there is no
+ *  responsive size/zoom matrix any more. This holds just the fixed size and the ONE smaller
+ *  "small work area" fallback (the composition shrinks uniformly to fit a small screen). Specs
+ *  that used to sweep a big matrix now validate the fixed composition at these two scales. */
 export const SIZE_MATRIX = [
-  { name: "min", width: 800, height: 680 },         // the config min window
-  { name: "short", width: 1280, height: 600 },      // short height — the whole layout scales, no crop
-  { name: "default", width: 1180, height: 760 },
-  { name: "1280x800", width: 1280, height: 800 },
-  { name: "1440x900", width: 1440, height: 900 },
-  { name: "1520x1080", width: 1520, height: 1080 }, // Hoai's enlarged EQ case
-  { name: "1920x1080", width: 1920, height: 1080 },
-  { name: "2560x1440", width: 2560, height: 1440 }, // scale-to-fit, big screen
+  { name: "fixed", width: 1180, height: 760 },            // the one window size
+  { name: "small-work-area", width: 1280, height: 680 },  // shrunk-to-fit fallback case
 ] as const;
 
-/** The zoom levels the suite sweeps (applied via the app's Ctrl+/- or `--zoom`). */
-export const ZOOM_MATRIX = [0.8, 1.0, 1.25, 1.5] as const;
+/** Zoom is disabled (fixed-size window). Kept as a single no-op level so matrix loops still
+ *  iterate once; the app ignores Ctrl+/- / wheel entirely. */
+export const ZOOM_MATRIX = [1.0] as const;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 // Drop-in replacement for <select>. Native <select> popups do not open in this
 // window (transparent, undecorated WebView2), so the list is drawn by the app,
@@ -23,6 +23,12 @@ export function Dropdown<T extends string>({
 }) {
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
+  // ux-006 #1: the list is inside the scaled stage (`.stage` has overflow:hidden), so a
+  // long list near the bottom used to drop below the window and get clipped / covered
+  // (the EQ preset list ran past the status strip). Flip it UP when there isn't room
+  // below, and cap its height to the space actually available — so it always stays fully
+  // on screen and clickable, scaling with the stage (no portal/scale mismatch).
+  const [place, setPlace] = useState<{ up: boolean; maxH: number }>({ up: false, maxH: 220 });
   const wrap = useRef<HTMLDivElement>(null);
   const cur = options.find((o) => o.value === value);
 
@@ -35,6 +41,25 @@ export function Dropdown<T extends string>({
     addEventListener("pointerdown", away, true);
     return () => removeEventListener("pointerdown", away, true);
   }, [open]);
+
+  // Decide open direction + max height from the button's on-screen position, before
+  // paint. Measured in SCALED px (getBoundingClientRect); the CSS max-height is LOGICAL
+  // (inside the zoomed stage), so divide by the stage scale.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const btn = wrap.current?.querySelector(".dd-btn");
+    if (!btn) return;
+    const br = btn.getBoundingClientRect();
+    const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 1;
+    const margin = 8 * scale;
+    const below = window.innerHeight - br.bottom - margin;
+    const above = br.top - margin;
+    const wantScaled = Math.min(220 * scale, options.length * 30 * scale + 8 * scale);
+    const up = below < wantScaled && above > below;
+    const avail = up ? above : below;
+    const maxH = Math.max(80, Math.min(220, avail / scale));
+    setPlace({ up, maxH: Math.round(maxH) });
+  }, [open, options.length]);
 
   const pick = (i: number) => {
     const o = options[i];
@@ -76,7 +101,7 @@ export function Dropdown<T extends string>({
         <span className="dd-caret" aria-hidden>▾</span>
       </button>
       {open && (
-        <ul className="dd-list" role="listbox" aria-labelledby={id}>
+        <ul className={"dd-list" + (place.up ? " up" : "")} role="listbox" aria-labelledby={id} style={{ maxHeight: place.maxH }}>
           {options.map((o, i) => (
             <li
               key={o.value}

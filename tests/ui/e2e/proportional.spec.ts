@@ -5,10 +5,12 @@
 // handle attached (≤4 px), deck+VU ≥ the design ratio. One page per screen/menu; resize + zoom
 // inside the test for speed. The same invariants run inside the T2 random walk (journeys.spec).
 import { test, expect, type Page } from "@playwright/test";
-import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates, type Frame } from "../real-app/layout-checks";
+import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates, overlaysOnTop, type Frame } from "../real-app/layout-checks";
 
 const URL = "/tests/ui/e2e/index.html";
-const ZOOMS = [1.0, 0.8, 1.25, 1.5] as const;
+// ux-006 review-1: the window is a FIXED size, so there is no zoom sweep — the ONE level
+// keeps the loops iterating once at the composition's native scale.
+const ZOOMS = [1.0] as const;
 
 // Distinct screens a user reaches. The DSP panels (Crossfeed/ReplayGain/Signal path) share the
 // SAME `.featpanel` composition as Settings/Quality/Library; they are in the matrix explicitly
@@ -98,6 +100,20 @@ for (const menu of ["m1", "m2", "m3"] as const) {
       expectFramesStable(frames, 2);
       // #2 deck + VU dominance (not for the collapsed/eq-less states? the deck is always present).
       if (screen !== "collapsed") await deckVuDominates(page, 0.72, `${menu}/${screen}`);
+      // ux-006 #1 (new mandatory gate): with THIS screen open, the File menu renders above
+      // all content and fully on screen (every item inside the window + clickable).
+      await page.setViewportSize({ width: 1180, height: 760 });
+      await page.waitForTimeout(80);
+      await page.locator(".filebtn").click();
+      await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
+      await overlaysOnTop(page, ".popover [role=menuitem]", `File @ ${menu}/${screen}`);
+      await page.keyboard.press("Escape");
+      // On the main playlist screen, the playlist dropdown must be on top too.
+      if (screen === "main") {
+        await page.locator(".plhead .dd .dd-btn").click();
+        await overlaysOnTop(page, ".dd-list [role=option]", `playlist dd @ ${menu}`);
+        await page.keyboard.press("Escape");
+      }
     });
   }
 

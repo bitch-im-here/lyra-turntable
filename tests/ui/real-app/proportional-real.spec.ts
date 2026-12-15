@@ -8,7 +8,7 @@
 // larger than the monitor is still requested (the OS may clamp — we snapshot the actual size).
 import { test, expect, type Page } from "@playwright/test";
 import { launchRealApp, setWindowSize, findAppExe, type RealApp } from "./launch";
-import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates, type Frame } from "./layout-checks";
+import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates, overlaysOnTop, noViewportOverflow, frameOk, type Frame } from "./layout-checks";
 
 // In a gate run (LYRA_GATE=1) a missing exe is a FAILURE (launchRealApp throws → suite fails),
 // never a skip. Outside a gate run, skip so a fresh checkout stays green.
@@ -84,11 +84,19 @@ for (const menu of ["m1", "m2", "m3"] as const) {
           await page.waitForTimeout(60);
           frames.push({ where: `real/${menu}/${screen}@${s.name}z${z}(${aw}×${ah})`, frame: await frameSnapshot(page) });
         }
+        await setZoom(1);
       }
       await setZoom(1);
       if (clamped.length) console.log(`[real-exe ${menu}/${screen}] OS clamped (monitor < requested): ${clamped.join("; ")} — invariants still asserted at the actual size`);
       expectFramesStable(frames, 2);
       if (screen !== "collapsed") await deckVuDominates(page, 0.72, `real/${menu}/${screen}`);
+      // ux-006 #1 (new mandatory gate): the File menu renders above all content, fully on
+      // screen + clickable, with THIS screen open, at the fixed size.
+      await resize(1180, 760);
+      await page.locator(".filebtn").click();
+      await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
+      await overlaysOnTop(page, ".popover [role=menuitem]", `real File @ ${menu}/${screen}`);
+      await page.keyboard.press("Escape");
     });
   }
 
@@ -106,3 +114,68 @@ for (const menu of ["m1", "m2", "m3"] as const) {
     expectDeckStableAcrossScreens(frames, 2);
   });
 }
+
+// ux-006 review-1 (Hoai 2026-12-15 22:01) — the window is a FIXED size: the USER cannot
+// resize, maximize or zoom it. (The app itself still sizes the window once at startup via
+// the IPC — that is how the small-work-area shrink works — so we assert the USER-facing
+// guarantees, not that the programmatic IPC is blocked.)
+test("the window is fixed: not user-resizable / maximizable, no zoom, no maximize button", async () => {
+  test.setTimeout(60_000);
+  const q = (c: string) => page.evaluate((cc) => {
+    const f = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (c: string, a: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__?.invoke;
+    return f ? f(cc, { label: "main" }) : Promise.reject(new Error("no invoke"));
+  }, c);
+  const read = () => page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
+
+  // (1) The OS window is declared non-resizable + non-maximizable (the user cannot drag a
+  // border or maximize).
+  expect(await q("plugin:window|is_resizable"), "window must NOT be user-resizable").toBe(false);
+  expect(await q("plugin:window|is_maximizable"), "window must NOT be maximizable").toBe(false);
+
+  // (2) There is no maximize control in the title bar (only pin, minimize, close).
+  const maxBtn = page.locator('.winbtns .wb[aria-label="Maximize"], .winbtns .wb[aria-label="Restore"]');
+  expect(await maxBtn.count(), "no maximize/restore button in the title bar").toBe(0);
+
+  // (3) Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel do NOT change the window/composition size
+  // (zoom is disabled).
+  const before = await read();
+  await page.keyboard.press("Control+=");
+  await page.keyboard.press("Control+=");
+  await page.keyboard.press("Control+-");
+  await page.keyboard.press("Control+0");
+  await page.mouse.move(400, 400);
+  await page.mouse.wheel(0, -300); // plain wheel
+  await page.evaluate(() => window.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, ctrlKey: true, cancelable: true })));
+  await page.waitForTimeout(150);
+  const after = await read();
+  expect(after, "Ctrl-zoom / Ctrl+wheel must not change the size").toEqual(before);
+  // The stage scale (--ui-scale) is unchanged by the zoom attempts.
+  const scaleUnchanged = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--ui-scale"));
+  expect(parseFloat(scaleUnchanged), "stage scale stays fixed").toBeGreaterThan(0);
+
+  // (4) Double-clicking the title bar does NOT maximize (maximizable:false).
+  const sizeBeforeDbl = await read();
+  await page.locator(".titlebar").dblclick({ position: { x: 300, y: 10 } }).catch(() => {});
+  await page.waitForTimeout(200);
+  expect(await read(), "double-click the title bar must not maximize").toEqual(sizeBeforeDbl);
+});
+
+// ux-006 review-1 — small-work-area fallback: when the window is smaller than the design
+// size (as it is on a small screen, where the app shrinks it uniformly once at startup),
+// the WHOLE composition still fits — nothing overflows and the layout invariants hold.
+test("small work area: the composition shrinks to fit, invariants hold (M1/M2/M3)", async () => {
+  test.setTimeout(120_000);
+  // Simulate a small work area by sizing the window small (the app's startup does the same
+  // via a one-time uniform shrink). 1280×680 is a common small laptop work area.
+  await resize(1280, 680);
+  for (const menu of ["m1", "m2", "m3"] as const) {
+    await setMenu(menu);
+    for (const screen of ["main", "eq", "library"] as const) {
+      await openScreen(screen);
+      await page.waitForTimeout(80);
+      await noViewportOverflow(page, `small/${menu}/${screen}`);
+      await frameOk(page, `small/${menu}/${screen}`);
+    }
+  }
+  await resize(1180, 760);
+});

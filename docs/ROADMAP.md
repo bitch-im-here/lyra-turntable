@@ -50,3 +50,5 @@ Decisions by Hoai (2026-12-13):
 - **P9 Soulseek** search/download (branch `feature/p9-soulseek`, not merged).
 
 - 2026-12-14 (Hoai), output device loss/return (like a phone): (1) device unplugged while playing -> PAUSE; (2) user presses Play while it is still gone -> play on what is available now (speakers / Windows default); (3) headphones (or the chosen device) plugged in -> switch to them, keep playing; (4) plugged back while paused because of the unplug -> resume on them. The UI always shows "Playing on: <device>".
+
+- 2026-12-15 (Hoai): **ReplayGain gain application** - ship option **B first**: digital gain in the 64-bit float DSP stage (not bit-perfect; badge amber, signal path says 'Processed - ReplayGain'). **Later (backlog): option A** - apply RG as device/endpoint volume combined with the volume knob so samples stay bit-perfect (needs a design for knob + RG composition in exclusive mode and the hardware benchmark).

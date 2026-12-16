@@ -66,6 +66,12 @@ let cur = { ...settings };
 const crossfeedDefault = { enabled: false, preset: "natural", cutFreqHz: 700, feedDb: -4 };
 const crossfeed: Record<string, typeof crossfeedDefault> = {};
 let rgSettings = { mode: "off", preampWithRgDb: 0, preampWithoutRgDb: -6, preventClipping: true };
+// Soulseek plugin mock state (slsk-ui). Off by default; specs flip it via __slskSet.
+let slsk: Record<string, unknown> = {
+  enabled: false, running: false, slskdVersion: "0.26.2", serverState: null,
+  hasCredentials: false, downloadsDir: "C:\\Users\\You\\AppData\\Roaming\\com.hoai.turntable\\soulseek\\downloads", pid: null,
+};
+let slskLastCfg: Record<string, unknown> | null = null;
 function signalPath() {
   const eqOn = false;
   const cf = crossfeed[cur.deviceId] ?? crossfeed[""] ?? crossfeedDefault;
@@ -208,6 +214,22 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "replaygain_write_tags":
       return ((args.paths as string[]) ?? []).map((p) => ({ path: p, written: true, error: null }));
     case "signal_path_get": return signalPath();
+    // Soulseek plugin (slsk-ui). OFF by default so the first-run setup shows; specs flip
+    // it on and push mock search/transfer events via the window.__slsk* helpers below.
+    // No network, no slskd, no credentials are ever used here.
+    case "soulseek_status": return slsk;
+    case "soulseek_enable": {
+      slsk = { ...slsk, enabled: true, running: true, hasCredentials: true, serverState: "Connected, LoggedIn", pid: 4321 };
+      if (args.cfg) slskLastCfg = args.cfg as Record<string, unknown>;
+      void emit("soulseek://enable", { phase: "ready" });
+      return slsk;
+    }
+    case "soulseek_disable": slsk = { ...slsk, enabled: false, running: false, serverState: null, pid: null }; return null;
+    case "soulseek_set_credentials": slsk = { ...slsk, hasCredentials: true }; return null;
+    case "soulseek_search": return "srch-1";
+    case "soulseek_download": return ["t-new"];
+    case "soulseek_cancel": return null;
+    case "soulseek_clear_finished": return 0;
     case "plugin:dialog|open": {
       // Gated file/folder picker fixtures (journeys spec sets __mockDialog). Returns the
       // same shapes the real plugin does: a string, or an array when `multiple`.
@@ -256,3 +278,18 @@ w.__scanResults = (rows) => {
   rows.forEach((r, i) => void emit("quality://progress", { done: i + 1, total: rows.length, path: r.path, verdict: r.verdict, finished: false, cancelled: false }));
   void emit("quality://progress", { done: rows.length, total: rows.length, path: "", verdict: "", finished: true, cancelled: false });
 };
+
+// --- Soulseek (slsk-ui) spec helpers ----------------------------------------
+type SlskW = Window & typeof globalThis & {
+  __slskSet: (partial: Record<string, unknown>) => void;
+  __slskEmitSearch: (update: Record<string, unknown>) => void;
+  __slskEmitTransfers: (transfers: unknown[]) => void;
+  __slskEmitImport: (item: Record<string, unknown>) => void;
+  __slskLastCfg: () => Record<string, unknown> | null;
+};
+const sw = window as unknown as SlskW;
+sw.__slskSet = (partial) => { slsk = { ...slsk, ...partial }; };
+sw.__slskEmitSearch = (update) => void emit(`soulseek://search/${(update.id as string) ?? "srch-1"}`, update);
+sw.__slskEmitTransfers = (transfers) => void emit("soulseek://transfer", { transfers });
+sw.__slskEmitImport = (item) => void emit("soulseek://import", item);
+sw.__slskLastCfg = () => slskLastCfg;

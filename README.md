@@ -20,6 +20,7 @@
 3. Optional: check the file against the SHA-256 listed in the release notes (`Get-FileHash .\Lyra-Turntable-*-setup.exe`).
 
 Requires Windows 10/11 (x64). WebView2 is installed automatically if missing.
+The optional Soulseek plugin needs your own Soulseek account and downloads slskd (~55 MB) the first time you turn it on.
 
 <p align="center">
   <img src="docs/images/spin.gif" alt="The record spinning during playback" width="420">
@@ -34,6 +35,8 @@ Requires Windows 10/11 (x64). WebView2 is installed automatically if missing.
 | <img src="docs/images/crossfeed.png" alt="Crossfeed panel: head diagram, presets, cross-channel response, per-output on/off" width="440"> | <img src="docs/images/replaygain.png" alt="ReplayGain panel: Off/Track/Album/Auto, preamp, prevent clipping, scan, per-track leveling" width="440"> |
 | **Signal path** (every step from file to the DAC) | **Player style: Cassette deck** with LED meters |
 | <img src="docs/images/signalpath.png" alt="Signal path panel: Source, Decoder, DSP stages, Output, Device with green/amber/grey dots" width="440"> | <img src="docs/images/cassette.png" alt="Cassette deck player style, black shell with red LYRA C-90 lettering and segmented LED meters" width="440"> |
+| **Soulseek** (search the network, FLAC / DSD filters) | |
+| <img src="docs/images/soulseek.png" alt="Soulseek screen: search results grouped by user and folder with FLAC, DSF, MP3 badges and download buttons" width="440"> | |
 
 <sub>Screenshots are taken automatically from the real app by the test suite (`docs/benchmarks/img/`).</sub>
 
@@ -48,6 +51,7 @@ Requires Windows 10/11 (x64). WebView2 is installed automatically if missing.
 - ðŸ“š **Library scan** (**Library** panel): scan folders and get a verdict donut, counters and **albums worst-first**. Files are read **read-only** â€” your audio files are never changed â€” and results are cached, so they survive switching panels and restarting the app
 - **Crossfeed** (**Crossfeed** panel): a headphone stage (Bauer / Chu Moy) that relaxes hard-panned stereo. Presets **Natural / Classic / Strong / Custom**, with cut-frequency and feed-level faders, a head diagram and a cross-channel response curve. Remembered **per output** (on for headphones, off for speakers). Off keeps the signal **bit-perfect** (green badge); on turns it **amber** and the signal path shows the crossfeed stage
 - **ReplayGain** (**ReplayGain** panel): volume leveling with modes **Off / Track / Album / Auto**, a tagged + untagged preamp and **prevent clipping**. Applied as **digital gain in the 64-bit-float DSP stage** (option B) â€” the deck badge turns amber and the signal path shows `digital gain -X dB` while it is on; turn the mode Off for a bit-perfect path (bit-perfect leveling via device volume is planned). **Scan** measures loudness into Lyra's library **read-only** â€” your files are never changed. A separate **"Write tags to filesâ€¦"** action writes `REPLAYGAIN_*` tags only after a confirmation that names the files
+- **Soulseek plugin** (**Soulseek** button in the dock, **off by default**): search the Soulseek peer-to-peer network and download music straight into Lyra. Quality chips (**FLAC**, **DSD**, **Lossless only**, minimum bit depth / sample rate) filter results instantly; results are grouped user → folder → file with format badges; the **Downloads** tab shows progress, queue place, Retry and Play for finished files. You sign in with your own Soulseek account (a new name and password creates one on first sign-in); the password is kept in Windows Credential Manager. On first enable Lyra downloads the open-source [slskd](https://github.com/slskd/slskd) engine (~55 MB, SHA-256 checked). Nothing is shared unless you choose folders, and shares are read-only
 - **Signal path** (**Signal path** panel): a Roon-style chain â€” Source â†’ Decoder â†’ DSP (EQ Â· Crossfeed Â· ReplayGain) â†’ Output â†’ Device â€” each step with its format and a **green / amber / grey** dot, plus a "what changed vs the file" summary. It updates **live** as DSP toggles change
 - ðŸ§­ **Feature menu** as a **bottom dock** under the deck: Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library, Playlists and Settings. Every panel opens in the right-hand column, as wide as the playlist
 - ðŸŽ§ **Output device switching that actually moves the sound**: pick a device in Settings â†’ **Apply** and playback moves there immediately, keeping its position. Settings shows **"Playing on: <device>"** â€” the endpoint the engine really opened

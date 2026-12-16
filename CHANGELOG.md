@@ -3,7 +3,7 @@
 All notable changes to Lyra Turntable are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## 1.1.0 — unreleased
+## 1.1.0 — 2026-12-16
 
 ### Added (slsk-ui — Soulseek plugin, off by default, 2026-12-16)
 - **Soulseek plugin.** A new **Soulseek** button in the bottom dock opens one self-contained screen
@@ -294,7 +294,7 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Audio-quality detection (the task's Phase B) is **not** in this release yet — see the
   backlog.
 
-## 1.0.2 — unreleased
+## 1.0.2 — never released separately (included in 1.1.0)
 
 ### Fixed
 - **Device change now moves the sound + four UI fixes (ux-004).** Bugs Hoai hit re-testing the

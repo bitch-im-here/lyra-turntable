@@ -35,7 +35,10 @@ fn rec_path(dir: &Path) -> PathBuf {
 /// Persist a pending restore in `dir`. Pure file I/O so it is unit-testable.
 fn write_rec(dir: &Path, rec: &PendingRestore) -> Result<(), String> {
     let s = serde_json::to_string(rec).map_err(|e| e.to_string())?;
-    std::fs::write(rec_path(dir), s).map_err(|e| e.to_string())
+    if read_rec(dir).is_some() {
+        return Err("A previous DoP volume restore is still pending".into());
+    }
+    crate::settings::write_atomic(&rec_path(dir), &s)
 }
 
 /// Read a pending restore from `dir`, if one is armed (and parseable).
@@ -44,9 +47,8 @@ fn read_rec(dir: &Path) -> Option<PendingRestore> {
     serde_json::from_str(&s).ok()
 }
 
-/// Drop any pending restore in `dir` (best-effort).
-fn clear_rec(dir: &Path) {
-    let _ = std::fs::remove_file(rec_path(dir));
+fn clear_rec(dir: &Path) -> Result<(), String> {
+    std::fs::remove_file(rec_path(dir)).map_err(|e| e.to_string())
 }
 
 /// Arm a restore: persist the endpoint volume to put back if the Test DoP does not
@@ -54,27 +56,31 @@ fn clear_rec(dir: &Path) {
 #[tauri::command]
 pub fn dsd_test_arm_restore(app: AppHandle, device_id: String, level: f32) -> Result<(), String> {
     let dir = crate::settings::config_dir(&app)?;
-    write_rec(&dir, &PendingRestore { device_id, level: level.clamp(0.0, 1.0) })
+    if device_id.is_empty() || !(0.0..=1.0).contains(&level) {
+        return Err("Invalid DoP device or volume".into());
+    }
+    write_rec(&dir, &PendingRestore { device_id, level })
 }
 
 /// Disarm: the webview restored the volume itself (normal finish), so drop the record.
 #[tauri::command]
-pub fn dsd_test_disarm_restore(app: AppHandle) {
-    if let Ok(dir) = crate::settings::config_dir(&app) {
-        clear_rec(&dir);
+pub fn dsd_test_disarm_restore(app: AppHandle) -> Result<(), String> {
+    clear_rec(&crate::settings::config_dir(&app)?)
+}
+
+/// A disconnected endpoint may return before the next startup or exit.
+pub fn restore_if_armed(app: &AppHandle) {
+    let Ok(dir) = crate::settings::config_dir(app) else { return };
+    if let Err(e) = restore(&dir, crate::volume::endpoint_volume_set) {
+        eprintln!("DoP volume restore pending: {e}");
     }
 }
 
-/// Honor any armed restore: set the endpoint volume back and clear the record. Called
-/// on startup (crash recovery) and on process exit (abrupt close). Best-effort: if the
-/// device is gone the record is still cleared so we never loop on a vanished endpoint.
-pub fn restore_if_armed(app: &AppHandle) {
-    let Ok(dir) = crate::settings::config_dir(app) else { return };
-    if let Some(rec) = read_rec(&dir) {
-        let device = if rec.device_id.is_empty() { None } else { Some(rec.device_id.clone()) };
-        let _ = crate::volume::endpoint_volume_set(device, rec.level);
-        clear_rec(&dir);
-    }
+fn restore(dir: &Path, set: impl FnOnce(Option<String>, f32) -> Result<(), String>) -> Result<(), String> {
+    let Some(rec) = read_rec(dir) else { return Ok(()) };
+    let device = (!rec.device_id.is_empty()).then_some(rec.device_id);
+    set(device, rec.level)?;
+    clear_rec(dir)
 }
 
 #[cfg(test)]
@@ -105,10 +111,26 @@ mod tests {
         assert!(rec_path(&dir).exists(), "record written to disk");
         assert_eq!(read_rec(&dir), Some(rec), "armed record reads back identically");
 
-        clear_rec(&dir);
+        clear_rec(&dir).unwrap();
         assert_eq!(read_rec(&dir), None, "cleared after a clean finish");
         assert!(!rec_path(&dir).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_restore_survives_until_success_and_cannot_be_overwritten() {
+        let dir = tmpdir("retry");
+        let rec = PendingRestore { device_id: "dac".into(), level: 0.4 };
+        write_rec(&dir, &rec).unwrap();
+        assert!(restore(&dir, |_, _| Err("unplugged".into())).is_err());
+        assert!(write_rec(&dir, &PendingRestore { device_id: "other".into(), level: 0.12 }).is_err());
+        restore(&dir, |device, level| {
+            assert_eq!(device.as_deref(), Some("dac"));
+            assert_eq!(level, rec.level);
+            Ok(())
+        }).unwrap();
+        assert!(!rec_path(&dir).exists());
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

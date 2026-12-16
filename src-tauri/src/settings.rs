@@ -7,7 +7,8 @@
 //! from stored settings to an [`EngineConfig`] the native engine opens with.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use lyra_core::OutputMode;
 use lyra_engine::EngineConfig;
@@ -54,7 +55,7 @@ pub struct AppSettings {
     /// to name it in the "… isn't connected — playing on <default>" message when
     /// the saved endpoint is missing. Never shown as an id. Empty = unknown.
     pub device_name: String,
-    /// Output mode: `"exclusive"` (bit-perfect, default), `"shared"`, or `"asio"`.
+    /// WASAPI output mode: `"exclusive"` (default) or `"shared"`.
     pub mode: String,
     /// DSD handling: `"auto"` (default), `"dop"`, `"native"` (ASIO native DSD) or
     /// `"pcm"` (convert to PCM). Only `"native"` currently affects the engine
@@ -159,7 +160,13 @@ impl AppSettings {
             gain_db: 0.0,
             force_dop,
             force_pcm,
-            ..engine_config(&self.device_id, &self.mode, &self.dsd_mode)
+            device: if self.device_id.is_empty() {
+                DeviceId::Default
+            } else {
+                DeviceId::Endpoint(self.device_id.clone())
+            },
+            mode: if self.mode == "shared" { OutputMode::WasapiShared } else { OutputMode::WasapiExclusive },
+            ..EngineConfig::default()
         }
     }
 
@@ -170,36 +177,19 @@ impl AppSettings {
     }
 
     /// Resolve `(force_dop, force_pcm)` for the selected device from its per-device
-    /// DSD preference (feat-ui-002). The hidden ASIO/native path is left untouched.
+    /// DSD preference (feat-ui-002). Only an explicit exclusive endpoint can use DoP.
     /// Everything else defaults to Convert-to-PCM (the safe path), and only switches
     /// to DoP for a device whose DoP test has passed.
     #[must_use]
     pub fn dsd_flags(&self) -> (bool, bool) {
-        if self.dsd_mode == "native" {
-            return (false, false); // hidden ASIO native-DSD path, unchanged
+        if self.mode != "exclusive" || self.device_id.is_empty() {
+            return (false, true);
         }
         match self.dsd_devices.get(&self.device_id) {
             Some(p) if p.delivery == "dop" && p.dop_tested => (true, false),
             _ => (false, true),
         }
     }
-}
-
-/// Map the three stored strings to an [`EngineConfig`]. Shared by [`AppSettings`]
-/// and `engine_start`'s explicit config so the two never drift.
-#[must_use]
-pub fn engine_config(device_id: &str, mode: &str, dsd_mode: &str) -> EngineConfig {
-    let device = if device_id.is_empty() {
-        DeviceId::Default
-    } else {
-        DeviceId::Endpoint(device_id.to_string())
-    };
-    let output_mode = match mode {
-        "shared" => OutputMode::WasapiShared,
-        "asio" => OutputMode::Asio { native_dsd: dsd_mode == "native" },
-        _ => OutputMode::WasapiExclusive,
-    };
-    EngineConfig { device, mode: output_mode, ..EngineConfig::default() }
 }
 
 /// The app config dir (created if needed). Honors a `LYRA_CONFIG_DIR` override so
@@ -222,14 +212,27 @@ fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(config_dir(app)?.join("settings.json"))
 }
 
-/// Load persisted settings, falling back to defaults when the file is missing or
-/// unreadable. Never fails: a broken file yields defaults so the app still starts.
+fn read_settings(path: &Path) -> Result<Option<AppSettings>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let mut settings: AppSettings = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            if settings.mode == "asio" {
+                settings.mode = "exclusive".into();
+                settings.dsd_mode = "auto".into();
+            }
+            Ok(Some(settings))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Start with defaults on failure, but never treat unreadable settings as permission to clear.
 #[must_use]
 pub fn load(app: &AppHandle) -> AppSettings {
     settings_path(app)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|path| read_settings(&path))
+        .unwrap_or_else(|_| Some(AppSettings { default_touched: true, ..Default::default() }))
         .unwrap_or_default()
 }
 
@@ -244,7 +247,26 @@ pub fn settings_get(app: AppHandle) -> AppSettings {
 pub fn persist(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
     let path = settings_path(app)?;
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+    write_atomic(&path, &json)
+}
+
+/// Serialize writers in this single-instance app. Rename only after flushing the
+/// complete file in the same directory, so an interrupted write leaves the old JSON.
+pub(crate) fn write_atomic(path: &Path, json: &str) -> Result<(), String> {
+    static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = WRITER.lock().map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(json.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result.map_err(|e| e.to_string())
 }
 
 /// Persist app settings to the config dir as JSON.
@@ -257,8 +279,8 @@ pub fn settings_set(app: AppHandle, settings: AppSettings) -> Result<(), String>
 /// to decide if the scratch Default should be cleared. Lives in settings.json next to
 /// the playlist DB, so it never desyncs from the data.
 #[tauri::command]
-pub fn default_touched_get(app: AppHandle) -> bool {
-    load(&app).default_touched
+pub fn default_touched_get(app: AppHandle) -> Result<Option<bool>, String> {
+    Ok(read_settings(&settings_path(&app)?)?.map(|s| s.default_touched))
 }
 
 /// Record whether the Default Playlist should be kept across restarts. Loads, updates
@@ -317,6 +339,25 @@ pub fn set_soulseek_downloads_dir(app: &AppHandle, dir: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_distinguishes_missing_corrupt_and_explicit_scratch_settings() {
+        let dir = std::env::temp_dir().join(format!("lyra-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        assert!(read_settings(&path).unwrap().is_none());
+        write_atomic(&path, "{").unwrap();
+        assert!(read_settings(&path).is_err());
+        write_atomic(&path, r#"{"defaultTouched":false}"#).unwrap();
+        assert!(!read_settings(&path).unwrap().unwrap().default_touched);
+        let tmp = path.with_extension("json.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        assert!(write_atomic(&path, "{}").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"defaultTouched":false}"#);
+        std::fs::remove_dir(tmp).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn default_backend_is_native() {
@@ -402,9 +443,16 @@ mod tests {
     }
 
     #[test]
-    fn native_asio_path_untouched_by_dsd_flags() {
-        let s = AppSettings { dsd_mode: "native".into(), device_id: "dev-1".into(), ..AppSettings::default() };
-        assert_eq!(s.dsd_flags(), (false, false), "hidden ASIO native path is left alone");
+    fn legacy_asio_settings_open_with_wasapi() {
+        let path = std::env::temp_dir().join(format!("lyra-asio-{}.json", std::process::id()));
+        write_atomic(&path, r#"{"mode":"asio","dsdMode":"native","deviceId":"dac"}"#).unwrap();
+        let settings = read_settings(&path).unwrap().unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(settings.mode, "exclusive");
+        assert_eq!(settings.dsd_mode, "auto");
+        let config = settings.to_engine_config();
+        assert_eq!(config.mode, OutputMode::WasapiExclusive);
+        assert!(config.force_pcm);
     }
 
     #[test]

@@ -48,6 +48,89 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
 import { Settings } from "../../../src/Settings";
+import { DsdDelivery, defaultPref } from "../../../src/DsdDelivery";
+
+describe("DoP test volume recovery", () => {
+  afterEach(cleanup);
+
+  function setup() {
+    const ipc = {
+      volGet: vi.fn(async () => 0.45),
+      volSet: vi.fn(async (_device: string, _level: number) => {}),
+      armRestore: vi.fn(async () => {}),
+      disarmRestore: vi.fn(async () => {}),
+      testPlay: vi.fn(async () => {}),
+      testStop: vi.fn(async () => {}),
+    };
+    const onSave = vi.fn();
+    const onToast = vi.fn();
+    const view = render(<DsdDelivery deviceId="dac" deviceName="DAC" signature="dac"
+      pref={defaultPref} ipc={ipc} onSave={onSave} onToast={onToast} />);
+    const start = () => fireEvent.click(screen.getByRole("button", { name: /Test DoP/ }));
+    return { ipc, onSave, onToast, start, unmount: view.unmount };
+  }
+
+  it.each(["endpoint_volume_get", "dsd_test_arm_restore", "endpoint_volume_set"])("aborts before playback when %s fails", async (step) => {
+    h.reset();
+    const onToast = vi.fn();
+    const onSave = vi.fn();
+    render(<DsdDelivery deviceId="dac" deviceName="DAC" signature="dac"
+      pref={defaultPref} onSave={onSave} onToast={onToast} />);
+    const invoke = h.invoke.getMockImplementation()!;
+    let failed = false;
+    await h.invoke.withImplementation(async (cmd, args) => {
+      if (cmd === step && !failed) {
+        failed = true;
+        throw new Error(step);
+      }
+      return invoke(cmd, args);
+    }, async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Test DoP/ }));
+      await waitFor(() => expect(onToast).toHaveBeenCalled());
+    });
+    expect(failed).toBe(true);
+    expect(h.calls.some((c) => c.cmd === "dsd_test_play")).toBe(false);
+    expect(onSave).not.toHaveBeenCalled();
+    const levels = h.calls.filter((c) => c.cmd === "endpoint_volume_set").map((c) => c.args.level);
+    expect(levels).toEqual(step === "endpoint_volume_set" ? [0.5] : []);
+  });
+
+  it("stops before restoring on unmount and never raises a quiet device for the test", async () => {
+    const { ipc, start, unmount, onSave } = setup();
+    ipc.volGet.mockResolvedValue(0.03);
+    start();
+    await screen.findByRole("dialog");
+    unmount();
+    await waitFor(() => expect(ipc.disarmRestore).toHaveBeenCalledTimes(1));
+    expect(ipc.volSet.mock.calls).toEqual([["dac", 0.03], ["dac", 0.03]]);
+    expect(ipc.testStop.mock.invocationCallOrder[0]).toBeLessThan(ipc.volSet.mock.invocationCallOrder[1]);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("cancels during setup without starting a late stream", async () => {
+    const { ipc, start, unmount } = setup();
+    let release!: () => void;
+    ipc.volSet.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    start();
+    await waitFor(() => expect(ipc.volSet).toHaveBeenCalled());
+    unmount();
+    release();
+    await waitFor(() => expect(ipc.disarmRestore).toHaveBeenCalledTimes(1));
+    expect(ipc.volSet).toHaveBeenLastCalledWith("dac", 0.45);
+    expect(ipc.testPlay).not.toHaveBeenCalled();
+  });
+
+  it("leaves recovery armed if the endpoint disappears during restore", async () => {
+    const { ipc, start, onToast, onSave } = setup();
+    start();
+    await screen.findByRole("dialog");
+    ipc.volSet.mockRejectedValueOnce(new Error("disconnected"));
+    fireEvent.click(screen.getByRole("button", { name: /Yes — enable DoP/ }));
+    await waitFor(() => expect(onToast).toHaveBeenCalledWith(expect.stringContaining("pending")));
+    expect(ipc.disarmRestore).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});
 
 const lastSet = () => {
   const c = h.calls.filter((x) => x.cmd === "settings_set");
@@ -111,7 +194,7 @@ describe("Settings panel — English UI, working dropdowns, persistence (0.4.1)"
     await screen.findByRole("dialog", { name: "Settings" });
     const field = openDropdownFor("Mode");
     const opts = within(field).getAllByRole("option").map((o) => o.textContent);
-    expect(opts).toEqual(["WASAPI exclusive (bit-perfect)", "WASAPI shared (not bit-perfect)", "ASIO"]);
+    expect(opts).toEqual(["WASAPI exclusive (bit-perfect)", "WASAPI shared (not bit-perfect)"]);
     fireEvent.click(within(field).getByRole("option", { name: "WASAPI shared (not bit-perfect)" }));
     await waitFor(() => expect(lastSet()?.mode).toBe("shared"));
   });

@@ -115,6 +115,13 @@ describe("QualityTrack — analyzes the playing file", () => {
 });
 
 describe("QualityLibrary — scan + progress + donut", () => {
+  it("keeps a failed scan inconclusive even alongside a genuine track", async () => {
+    h.setCached([{ path: "Album/a.flac", verdict: "genuine" }, { path: "Album/b.flac", verdict: "error" }]);
+    render(<QualityLibrary chart="b1" />);
+    const albums = await screen.findByRole("list", { name: "Albums, worst first" });
+    expect(within(albums).getByText("Inconclusive")).toBeTruthy();
+  });
+
   beforeEach(() => h.reset());
   afterEach(() => cleanup());
 

@@ -189,21 +189,20 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn create(&mut self, title: &str, set_current: bool) -> Result<i64> {
-        let next_pos: i64 = self
-            .conn
-            .query_row("SELECT COALESCE(MAX(position) + 1, 0) FROM playlists", [], |r| r.get(0))
-            .map_err(|e| db_err("create playlist", &e))?;
-        self.conn
-            .execute(
-                "INSERT INTO playlists (title, is_current, position) VALUES (?1, 0, ?2)",
-                params![title, next_pos],
-            )
-            .map_err(|e| db_err("create playlist", &e))?;
-        let id = self.conn.last_insert_rowid();
+        let id = Self::insert_playlist(&self.conn, title)?;
         if set_current {
             self.set_current(id)?;
         }
         Ok(id)
+    }
+
+    fn insert_playlist(conn: &Connection, title: &str) -> Result<i64> {
+        conn.execute(
+            "INSERT INTO playlists (title, is_current, position)
+             SELECT ?1, 0, COALESCE(MAX(position) + 1, 0) FROM playlists",
+            params![title],
+        ).map_err(|e| db_err("create playlist", &e))?;
+        Ok(conn.last_insert_rowid())
     }
 
     /// Remove a playlist and all of its items.
@@ -296,11 +295,8 @@ impl Playlists {
         Ok((id, count))
     }
 
-    /// Keep exactly one "Default Playlist". Lyra is standalone, so any extra copies
-    /// (a second "Default Playlist", or the "Default Playlist (foobar2000)" /
-    /// "Default Playlist (N)" copies made by 1.0.x pre-release builds when they still
-    /// imported foobar2000's scratch playlist) are removed. The first one by
-    /// (position, id) is kept. Returns how many were removed.
+    /// Remove only empty legacy copies, preserving the first exact default.
+    /// A matching name alone cannot identify a disposable playlist.
     ///
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
@@ -322,8 +318,11 @@ impl Playlists {
             if title == DEFAULT_PLAYLIST_TITLE && !kept {
                 kept = true;
             } else if title == DEFAULT_PLAYLIST_TITLE || is_stray_default_copy(&title) {
-                self.remove(id)?;
-                removed += 1;
+                removed += self.conn.execute(
+                    "DELETE FROM playlists WHERE id = ?1
+                     AND NOT EXISTS (SELECT 1 FROM playlist_items WHERE playlist_id = ?1)",
+                    params![id],
+                ).map_err(|e| db_err("dedupe default", &e))?;
             }
         }
         Ok(removed)
@@ -373,28 +372,27 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn add_items(&mut self, id: i64, items: &[TrackRef]) -> Result<()> {
-        let mut next: i64 = self
-            .conn
+        let tx = self.conn.transaction().map_err(|e| db_err("add items", &e))?;
+        let next: i64 = tx
             .query_row(
                 "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_items WHERE playlist_id = ?1",
                 params![id],
                 |r| r.get(0),
             )
             .map_err(|e| db_err("add items", &e))?;
-        let tx = self.conn.transaction().map_err(|e| db_err("add items", &e))?;
-        {
-            let mut stmt = tx
-                .prepare(
-                    "INSERT INTO playlist_items (playlist_id, position, path, subtrack) VALUES (?1, ?2, ?3, ?4)",
-                )
-                .map_err(|e| db_err("add items", &e))?;
-            for item in items {
-                stmt.execute(params![id, next, item.path, item.subtrack.map(i64::from)])
-                    .map_err(|e| db_err("add items", &e))?;
-                next += 1;
-            }
-        }
+        Self::insert_items(&tx, id, next, items)?;
         tx.commit().map_err(|e| db_err("add items", &e))
+    }
+
+    fn insert_items(conn: &Connection, id: i64, start: i64, items: &[TrackRef]) -> Result<()> {
+        let mut stmt = conn.prepare(
+            "INSERT INTO playlist_items (playlist_id, position, path, subtrack) VALUES (?1, ?2, ?3, ?4)",
+        ).map_err(|e| db_err("add items", &e))?;
+        for (offset, item) in items.iter().enumerate() {
+            stmt.execute(params![id, start + offset as i64, item.path, item.subtrack.map(i64::from)])
+                .map_err(|e| db_err("add items", &e))?;
+        }
+        Ok(())
     }
 
     /// Remove items at the given positions (0-based indices into the current
@@ -451,17 +449,7 @@ impl Playlists {
         let tx = self.conn.transaction().map_err(|e| db_err("rewrite items", &e))?;
         tx.execute("DELETE FROM playlist_items WHERE playlist_id = ?1", params![id])
             .map_err(|e| db_err("rewrite items", &e))?;
-        {
-            let mut stmt = tx
-                .prepare(
-                    "INSERT INTO playlist_items (playlist_id, position, path, subtrack) VALUES (?1, ?2, ?3, ?4)",
-                )
-                .map_err(|e| db_err("rewrite items", &e))?;
-            for (pos, item) in items.iter().enumerate() {
-                stmt.execute(params![id, pos as i64, item.path, item.subtrack.map(i64::from)])
-                    .map_err(|e| db_err("rewrite items", &e))?;
-            }
-        }
+        Self::insert_items(&tx, id, 0, items)?;
         tx.commit().map_err(|e| db_err("rewrite items", &e))
     }
 
@@ -481,9 +469,7 @@ impl Playlists {
             .and_then(|s| s.to_str())
             .unwrap_or("Imported Playlist")
             .to_string();
-        let id = self.create(&title, false)?;
-        self.add_items(id, &items)?;
-        Ok(id)
+        Ok(self.store_import(&title, items, 0)?.playlist_id)
     }
 
     /// Export a playlist to an `.m3u8` file (UTF-8, `#EXTM3U` header, one path per
@@ -596,8 +582,10 @@ impl Playlists {
         skipped: usize,
     ) -> Result<ImportSummary> {
         let imported = items.len();
-        let id = self.create(title, false)?;
-        self.add_items(id, &items)?;
+        let tx = self.conn.transaction().map_err(|e| db_err("import", &e))?;
+        let id = Self::insert_playlist(&tx, title)?;
+        Self::insert_items(&tx, id, 0, &items)?;
+        tx.commit().map_err(|e| db_err("import", &e))?;
         Ok(ImportSummary { playlist_id: id, imported, skipped })
     }
 
@@ -918,6 +906,31 @@ mod tests {
 
         pl.clear(id1).unwrap();
         assert_eq!(pl.ensure_default().unwrap().1, 0);
+    }
+
+    #[test]
+    fn failed_import_rolls_back_playlist_and_partial_items() {
+        let mut store = mem();
+        store.conn.execute_batch(
+            "CREATE TRIGGER fail_second BEFORE INSERT ON playlist_items WHEN NEW.position = 1
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;"
+        ).unwrap();
+        assert!(store.store_import("album", refs(&["a", "b"]), 0).is_err());
+        assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn populated_default_copies_survive_listing_and_repair() {
+        let mut store = mem();
+        let (first, _) = store.ensure_default().unwrap();
+        let tracks = vec![TrackRef::file("keep.flac")];
+        for title in [DEFAULT_PLAYLIST_TITLE, "Default Playlist (2)", IMPORTED_DEFAULT_TITLE] {
+            let id = store.create(title, false).unwrap();
+            store.add_items(id, &tracks).unwrap();
+            assert_eq!(store.ensure_default().unwrap().0, first);
+            assert!(store.list().unwrap().iter().any(|p| p.id == id));
+            assert_eq!(store.items(id).unwrap(), tracks);
+        }
     }
 
     #[test]

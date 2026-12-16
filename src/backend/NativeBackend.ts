@@ -54,7 +54,7 @@ type UiCommand =
   | { type: "play" | "pause" | "stop" | "next" | "prev" }
   | { type: "playAt"; index: number }
   | { type: "seek"; seconds: number }
-  | { type: "setQueue"; paths: string[] };
+  | { type: "setQueue" | "updateQueue"; paths: string[] };
 
 // --- Pure mapping helpers (exported so they can be unit-tested later) ----------
 
@@ -196,19 +196,40 @@ export function useNativeBackend(): PlayerBackend {
     }
   }, []);
 
-  const loadList = useCallback(async (id: string) => {
-    if (!inTauri) return;
-    try {
-      const items = (await invoke("playlists_items", { id })) as TrackDto[];
-      // Index-composite keys keep React list keys unique even with duplicate paths.
-      setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
-      // Keep the picker's "title · N" count in step with the list just loaded.
-      setPlaylists((pls) => pls.map((p) => (p.id === id ? { ...p, itemCount: items.length } : p)));
-      if (id === queueOwner.current) queuePaths.current = items.map((it) => it.key);
-    } catch {
-      setList([]);
+  const syncQueue = useCallback((id: string, paths: string[]) => {
+    if (queueOwner.current !== id) return;
+    const old = queuePaths.current;
+    if (paths.length === old.length && paths.every((path, i) => path === old[i])) return;
+    const index = paths.indexOf(old[playingIdxRef.current]);
+    queuePaths.current = paths;
+    playingIdxRef.current = index;
+    setPlayingIdx(index);
+    if (index < 0) {
+      autoPausedByLoss.current = false;
+      setState("stopped");
+      setTrack(null);
+      trackPath.current = "";
+      setPos(0);
+      setDur(0);
+      setArt(null);
+      setLevel(null);
     }
-  }, []);
+    send({ type: "updateQueue", paths });
+  }, [send]);
+
+  const loadList = useCallback(async (id: string) => {
+    if (!inTauri) return 0;
+    try {
+      const items = await invoke<TrackDto[]>("playlists_items", { id });
+      if (id === selRef.current) setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
+      setPlaylists((pls) => pls.map((p) => (p.id === id ? { ...p, itemCount: items.length } : p)));
+      syncQueue(id, items.map((it) => it.key));
+      return items.length;
+    } catch {
+      if (id === selRef.current) setList([]);
+      return 0;
+    }
+  }, [syncQueue]);
 
   const loadPlaylists = useCallback(async () => {
     if (!inTauri) return null;
@@ -257,6 +278,7 @@ export function useNativeBackend(): PlayerBackend {
       queuePaths.current = paths;
       send({ type: "setQueue", paths });
       setPlayingPl(id);
+      playingIdxRef.current = i;
       setPlayingIdx(i);
       send({ type: "playAt", index: i });
     },
@@ -303,7 +325,7 @@ export function useNativeBackend(): PlayerBackend {
       next = { deviceId: "", mode: "exclusive", dsdMode: "auto" };
       try {
         const s = JSON.parse(localStorage.getItem("tt.settings") || "{}");
-        next = { deviceId: s.deviceId || "", mode: s.mode || "exclusive", dsdMode: s.dsdMode || "auto" };
+        next = { deviceId: s.deviceId || "", mode: s.mode === "shared" ? "shared" : "exclusive", dsdMode: s.dsdMode || "auto" };
       } catch { /* use defaults */ }
     }
     // Only re-open when the native engine is actually up; otherwise the next play
@@ -373,7 +395,10 @@ export function useNativeBackend(): PlayerBackend {
           }
           // Derive the playing index from the queue the engine is playing.
           const idx = queuePaths.current.indexOf(ev.path);
-          if (idx >= 0) setPlayingIdx(idx);
+          if (idx >= 0) {
+            playingIdxRef.current = idx;
+            setPlayingIdx(idx);
+          }
           break;
         }
         case "format":
@@ -515,6 +540,7 @@ export function useNativeBackend(): PlayerBackend {
       if (!inTauri) return;
       await invoke("playlists_delete", { id });
       if (queueOwner.current === id) {
+        syncQueue(id, []);
         queueOwner.current = null;
         queuePaths.current = [];
       }
@@ -542,32 +568,9 @@ export function useNativeBackend(): PlayerBackend {
     refresh,
     // A1: re-open the output on a new device/mode/DSD without losing the user's place.
     reopenOutput,
-    // Native adds write synchronously, but poll like FoobarBackend so callers that
-    // add then wait (Open-with / Default Playlist flow) keep working unchanged.
-    waitForItems: async (atLeast, ms = 6000) => {
-      if (!inTauri) return false;
-      const t0 = Date.now();
-      while (Date.now() - t0 < ms) {
-        const id = selRef.current;
-        if (id) {
-          try {
-            const items = (await invoke("playlists_items", { id })) as TrackDto[];
-            if (items.length >= atLeast) {
-              setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
-              // Keep the picker's "title · N" count in step with the list just loaded
-              // (fix-ux-003 B6: the count showed "· 0" while a row was listed because this
-              // fast path updated `list` but not the playlist's itemCount).
-              setPlaylists((pls) => pls.map((p) => (p.id === id ? { ...p, itemCount: items.length } : p)));
-              if (id === queueOwner.current) queuePaths.current = items.map((it) => it.key);
-              return true;
-            }
-          } catch {
-            /* keep polling */
-          }
-        }
-        await new Promise((r) => setTimeout(r, 150));
-      }
-      return false;
+    waitForItems: async (atLeast) => {
+      const id = selRef.current;
+      return !!id && (await loadList(id)) >= atLeast;
     },
     // Find the Default Playlist, or create an empty one (without selecting it),
     // mirroring FoobarBackend so the Default Playlist startup rules are identical.
@@ -588,7 +591,7 @@ export function useNativeBackend(): PlayerBackend {
     },
     clearById: async (id) => {
       await invoke("playlists_clear", { id }).catch(() => {});
-      if (id === selRef.current) await loadList(id);
+      if (id === selRef.current || id === queueOwner.current) await loadList(id);
     },
     playIn: (id, i) => void play(id, i),
     playingPlaylist: playingPl,

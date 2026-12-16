@@ -29,6 +29,8 @@ pub enum EngineCommand {
     PlayAt(usize),
     /// Replace the play queue.
     SetQueue(Vec<TrackRef>),
+    /// Edit the live queue without restarting a track that is still present.
+    UpdateQueue(Vec<TrackRef>),
     /// Replace the equalizer configuration. Applied live: the worker swaps its
     /// filter bank and (if a track is loaded) re-emits [`crate::EngineEvent::Format`]
     /// so the badge reflects the new bit-perfect / processed state at once.

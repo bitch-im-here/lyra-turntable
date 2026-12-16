@@ -138,6 +138,8 @@ pub enum UiCommand {
         /// Source file paths, in queue order.
         paths: Vec<String>,
     },
+    /// Apply edits to the playing playlist, retaining the loaded track if possible.
+    UpdateQueue { paths: Vec<String> },
 }
 
 // --- Event payload to the webview ------------------------------------------
@@ -511,13 +513,22 @@ fn resolve_device(dev: &DeviceId, saved_name: &str) -> (DeviceId, Option<String>
     }
 }
 
+fn apply_resolved_device(config: &mut lyra_engine::EngineConfig, device: DeviceId) {
+    // A passing DoP test belongs only to the original endpoint.
+    if config.device != device {
+        config.force_dop = false;
+        config.force_pcm = true;
+        config.device = device;
+    }
+}
+
 /// Start the engine with `config`, but first swap a missing saved endpoint for the
 /// default device; emit a friendly fallback notice to the webview when that happens.
 /// Used by the normal (non-DoP-test) start paths. The DoP test path deliberately does
 /// NOT fall back: a DoP stream must never be re-routed to an unverified default DAC.
 fn start_resolved(app: &AppHandle, state: &EngineState, mut config: lyra_engine::EngineConfig, saved_name: &str) -> Result<(), String> {
     let (device, notice) = resolve_device(&config.device, saved_name);
-    config.device = device;
+    apply_resolved_device(&mut config, device);
     start(app, state, config)?;
     if let Some(message) = notice {
         let _ = app.emit(EVENT_CHANNEL, EnginePayload::DeviceFallback { message });
@@ -617,21 +628,28 @@ fn ensure_started(app: &AppHandle, state: &EngineState) -> Result<bool, String> 
 pub struct EngineConfigDto {
     /// Endpoint id, or empty for the system default.
     pub device_id: String,
-    /// `"exclusive" | "shared" | "asio"`.
+    /// `"exclusive" | "shared"`.
     pub mode: String,
     /// `"auto" | "dop" | "native" | "pcm"`.
     pub dsd_mode: String,
+}
+
+fn restart_settings(mut saved: settings::AppSettings, config: EngineConfigDto) -> settings::AppSettings {
+    if saved.device_id != config.device_id {
+        saved.device_name.clear();
+    }
+    saved.device_id = config.device_id;
+    saved.mode = config.mode;
+    saved.dsd_mode = config.dsd_mode;
+    saved
 }
 
 /// Start (or restart) the engine with explicit output options. Non-blocking
 /// relative to decode/device I/O (the engine opens its device only on first play).
 #[tauri::command]
 pub fn engine_start(app: AppHandle, state: State<'_, EngineState>, config: EngineConfigDto) -> Result<(), String> {
-    let cfg = settings::engine_config(&config.device_id, &config.mode, &config.dsd_mode);
-    // Name the device for the fallback message when we know it (saved settings).
-    let s = settings::load(&app);
-    let saved_name = if s.device_id == config.device_id { s.device_name } else { String::new() };
-    start_resolved(&app, &state, cfg, &saved_name)
+    let s = restart_settings(settings::load(&app), config);
+    start_resolved(&app, &state, s.to_engine_config(), &s.device_name)
 }
 
 /// Shut the native engine down and release its device. Call when switching away
@@ -691,11 +709,15 @@ pub fn engine_send(app: AppHandle, state: State<'_, EngineState>, cmd: UiCommand
     // after a switch to the foobar2000 backend shut it down. Its queue is then
     // empty, so Play/Next/Prev are NOT forwarded: the webview reloads the queue and
     // plays the intended track instead.
-    let fresh = ensure_started(&app, &state)?;
+    let editing = matches!(cmd, UiCommand::UpdateQueue { .. });
+    let fresh = !editing && ensure_started(&app, &state)?;
     if fresh && matches!(cmd, UiCommand::Play | UiCommand::Next | UiCommand::Prev) {
         return Ok(true);
     }
     let guard = state.0.lock().unwrap();
+    if editing && guard.is_none() {
+        return Ok(false);
+    }
     let runtime = guard.as_ref().ok_or("engine not running")?;
     let engine_cmd = match cmd {
         UiCommand::Play => EngineCommand::Play,
@@ -711,6 +733,9 @@ pub fn engine_send(app: AppHandle, state: State<'_, EngineState>, cmd: UiCommand
         }
         UiCommand::SetQueue { paths } => {
             EngineCommand::SetQueue(paths.into_iter().map(TrackRef::file).collect())
+        }
+        UiCommand::UpdateQueue { paths } => {
+            EngineCommand::UpdateQueue(paths.into_iter().map(TrackRef::file).collect())
         }
     };
     if let Some(handle) = runtime.handle.as_ref() {
@@ -913,6 +938,38 @@ mod payload_field_names {
 mod device_fallback {
     use super::{friendly_error, resolve_device, EnginePayload};
     use lyra_output::DeviceId;
+
+    #[test]
+    fn restart_keeps_eq_and_uses_destination_device_preferences() {
+        let mut saved = crate::settings::AppSettings::default();
+        saved.eq.enabled = true;
+        saved.crossfeed_devices.entry("dac".into()).or_default().enabled = true;
+        saved.dsd_devices.insert("dac".into(), crate::settings::DsdDevicePref {
+            delivery: "dop".into(), dop_tested: true, signature: "tested".into(),
+        });
+        let config = super::restart_settings(saved, super::EngineConfigDto {
+            device_id: "dac".into(), mode: "exclusive".into(), dsd_mode: "auto".into(),
+        }).to_engine_config();
+        assert!(config.eq.enabled && config.crossfeed.enabled);
+        assert!(config.force_dop && !config.force_pcm);
+    }
+
+    #[test]
+    fn dop_permission_stays_on_the_tested_endpoint() {
+        let dac = DeviceId::Endpoint("tested".into());
+        for fallback in [DeviceId::Default, DeviceId::Endpoint("other".into())] {
+            let mut config = lyra_engine::EngineConfig {
+                device: dac.clone(),
+                force_dop: true,
+                ..Default::default()
+            };
+            super::apply_resolved_device(&mut config, dac.clone());
+            assert!(config.force_dop && !config.force_pcm);
+            super::apply_resolved_device(&mut config, fallback.clone());
+            assert_eq!(config.device, fallback);
+            assert!(config.force_pcm && !config.force_dop);
+        }
+    }
 
     #[test]
     fn raw_endpoint_ids_never_reach_the_user() {

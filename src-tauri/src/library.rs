@@ -194,9 +194,6 @@ pub fn migrate_foobar_once(app: &AppHandle) {
 #[tauri::command]
 pub fn playlists_list(app: AppHandle, state: State<'_, LibraryState>) -> Result<Vec<PlaylistDto>, String> {
     with_store(&app, &state, |store| {
-        // Repair stores where foobar2000's scratch playlist was imported as a second
-        // "Default Playlist" (1.0.0): keep one, rename the rest.
-        store.dedupe_default_titles().map_err(|e| e.to_string())?;
         let playlists = store.list().map_err(|e| e.to_string())?;
         let mut out = Vec::with_capacity(playlists.len());
         for p in playlists {
@@ -230,6 +227,25 @@ pub fn playlists_items(app: AppHandle, state: State<'_, LibraryState>, id: Strin
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddResult {
+    first_index: Option<usize>,
+    added: usize,
+}
+
+fn append_paths(store: &mut Playlists, pid: i64, paths: &[String]) -> Result<AddResult, String> {
+    let existing = store.items(pid).map_err(|e| e.to_string())?;
+    let first_index = paths.first().map(|path| {
+        existing.iter().position(|t| t.subtrack.is_none() && t.path == *path).unwrap_or(existing.len())
+    });
+    let items = dedup_new_items(&existing, paths);
+    if !items.is_empty() {
+        store.add_items(pid, &items).map_err(|e| e.to_string())?;
+    }
+    Ok(AddResult { first_index, added: items.len() })
+}
+
 /// Append file paths to a playlist (each becomes a whole-file item).
 ///
 /// A **directory** path (from "Add folder…" or a folder drag-drop, fix-ux-003 B4) is
@@ -242,17 +258,10 @@ pub fn playlists_items(app: AppHandle, state: State<'_, LibraryState>, id: Strin
 /// this batch (including across expanded folders), is skipped so adding the same track
 /// never creates a duplicate row.
 #[tauri::command]
-pub fn playlists_add(app: AppHandle, state: State<'_, LibraryState>, id: String, paths: Vec<String>) -> Result<(), String> {
+pub fn playlists_add(app: AppHandle, state: State<'_, LibraryState>, id: String, paths: Vec<String>) -> Result<AddResult, String> {
     let pid = parse_id(&id)?;
     let expanded = expand_paths(&paths);
-    with_store(&app, &state, |store| {
-        let existing = store.items(pid).map_err(|e| e.to_string())?;
-        let items = dedup_new_items(&existing, &expanded);
-        if items.is_empty() {
-            return Ok(());
-        }
-        store.add_items(pid, &items).map_err(|e| e.to_string())
-    })
+    with_store(&app, &state, |store| append_paths(store, pid, &expanded))
 }
 
 /// Audio-file extensions a folder expansion accepts (fix-ux-003 B4). Lower-case;
@@ -477,6 +486,19 @@ pub fn artwork_read(path: String) -> Option<String> {
 #[cfg(test)]
 mod dedup_tests {
     use super::*;
+
+    #[test]
+    fn opening_an_existing_track_returns_its_row_even_when_nothing_was_added() {
+        let mut store = Playlists::open(Path::new(":memory:")).unwrap();
+        let (id, _) = store.ensure_default().unwrap();
+        let first = append_paths(&mut store, id, &["a".into(), "b".into()]).unwrap();
+        assert_eq!((first.first_index, first.added), (Some(0), 2));
+        let duplicate = append_paths(&mut store, id, &["b".into()]).unwrap();
+        assert_eq!((duplicate.first_index, duplicate.added), (Some(1), 0));
+        let mixed = append_paths(&mut store, id, &["b".into(), "c".into()]).unwrap();
+        assert_eq!((mixed.first_index, mixed.added), (Some(1), 1));
+        assert_eq!(append_paths(&mut store, id, &[]).unwrap().first_index, None);
+    }
 
     #[test]
     fn skips_paths_already_in_the_playlist() {

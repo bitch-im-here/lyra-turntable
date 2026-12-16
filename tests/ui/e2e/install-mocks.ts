@@ -160,10 +160,12 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
       const id = args.id as string;
       const list = items[id] ?? (items[id] = []);
       const seen = new Set(list.map((t) => t.key));
-      for (const p of expandPaths((args.paths as string[]) ?? [])) {
+      const before = list.length;
+      const paths = expandPaths((args.paths as string[]) ?? []);
+      for (const p of paths) {
         if (!seen.has(p)) { seen.add(p); list.push(mk(p)); }
       }
-      return null;
+      return { firstIndex: paths.length ? list.findIndex((t) => t.key === paths[0]) : null, added: list.length - before };
     }
     case "playlists_clear": items[args.id as string] = []; return null;
     case "endpoint_volume_get": return endpointVolume;

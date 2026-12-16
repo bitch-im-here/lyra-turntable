@@ -58,7 +58,8 @@ test.describe("Lyra Turntable UI — browser e2e (mocked IPC)", () => {
     const modeField = dialog.locator("fieldset", { hasText: "Mode" });
     await modeField.getByRole("button").click();
     await expect(page.getByRole("listbox")).toBeVisible();
-    await expect(page.getByRole("option")).toHaveCount(3);
+    await expect(page.getByRole("option")).toHaveCount(2);
+    await expect(page.getByRole("option", { name: "ASIO" })).toHaveCount(0);
     await shot(page, "03-mode-dropdown-open");
     await page.getByRole("option", { name: "WASAPI shared (not bit-perfect)" }).click();
     // menu-001 (R14): changes are pending until Apply; persist then assert.

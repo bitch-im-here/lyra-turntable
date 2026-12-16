@@ -72,6 +72,18 @@ struct Control {
 impl Control {
     fn command(&mut self, cmd: EngineCommand) {
         match cmd {
+            EngineCommand::UpdateQueue(queue) => {
+                let updated = expand_queue(queue);
+                let current = self.queue.get(self.index);
+                let index = current.and_then(|track| updated.iter().position(|item| item == track));
+                self.queue = updated;
+                self.index = index.unwrap_or(0);
+                if index.is_none() {
+                    self.command(EngineCommand::Stop);
+                } else if self.pending_play || self.state != PlayState::Stopped {
+                    self.arm_preload();
+                }
+            }
             EngineCommand::SetQueue(queue) => {
                 self.queue = expand_queue(queue);
                 self.index = 0;

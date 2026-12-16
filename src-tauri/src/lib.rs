@@ -451,11 +451,9 @@ pub fn run() {
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
-            // R20: if the app is exiting mid Test-DoP (abrupt close), put the DAC's
-            // endpoint volume back before we go, in case the webview could not.
-            dop_restore::restore_if_armed(app);
-            // Release the audio device and join the event thread before we go.
+            // Stop any DoP test stream before raising the endpoint volume.
             engine::shutdown_on_exit(app);
+            dop_restore::restore_if_armed(app);
             // Stop the Soulseek sidecar + its poll threads (kill only what we started).
             soulseek::shutdown_on_exit(&app.state::<soulseek::SoulseekState>());
             if STARTED_BY_APP.load(Ordering::SeqCst) {

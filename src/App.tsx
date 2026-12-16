@@ -457,16 +457,15 @@ export default function App() {
     (async () => {
       const d = await pRef.current.ensureDefault();
       if (d) {
-        // The "keep the Default Playlist" intent is stored next to the playlist DB
-        // (settings.json via `default_touched_get`), not the webview's localStorage, so
-        // clearing the webview cache can never make startup wipe a real playlist
-        // (fix-ux-002 R5). localStorage is a fast fallback only.
+        // Only a confirmed scratch flag permits deletion. Initialize a new profile
+        // from the existing playlist if the settings file is missing.
         const touched = inTauri
-          ? await invoke<boolean>("default_touched_get").catch(() => store.get(TOUCHED, "0") === "1")
+          ? await invoke<boolean | null>("default_touched_get").catch(() => true)
           : store.get(TOUCHED, "0") === "1";
-        store.set(TOUCHED, touched ? "1" : "0"); // keep the mirror in sync
+        if (touched === null) markDefaultTouched(d.count > 0);
+        else store.set(TOUCHED, touched ? "1" : "0");
         const playingHere = pRef.current.playingPlaylist === d.id && pRef.current.state !== "stopped";
-        if (!touched && d.count > 0 && !playingHere) await pRef.current.clearById(d.id);
+        if (touched === false && d.count > 0 && !playingHere) await pRef.current.clearById(d.id);
         await pRef.current.refresh();
       }
       ready.current!.resolve(d?.id ?? null);
@@ -476,35 +475,42 @@ export default function App() {
   // Add `paths` to playlist `id` on the ACTIVE backend. foobar2000 adds via its
   // /add switch to the current (= selected) playlist; the native store takes an
   // explicit id. Both keep identical Default-Playlist semantics for callers.
-  const addToBackend = useCallback(async (id: string, paths: string[]) => {
+  const addToBackend = useCallback(async (id: string, paths: string[], open: boolean) => {
+    const pl = pRef.current;
     if (backendRef.current === "native") {
-      if (!id) return;
-      await invoke("playlists_add", { id, paths });
-    } else {
-      await fbAdd(paths);
+      const result = await invoke<{ firstIndex: number | null; added: number }>("playlists_add", { id, paths });
+      await pl.refresh();
+      return result;
     }
+    const before = open ? (await pl.ensureDefault())?.count ?? 0 : pl.list.length;
+    await fbAdd(paths);
+    const added = await pl.waitForItems(before + 1);
+    return { firstIndex: added ? before : null, added: added ? paths.length : 0 };
   }, []);
-  // "Mở" / "Open with": add to Default Playlist and play the first of the new songs
   const openPaths = useCallback(async (paths: string[]) => {
     if (!paths.length) return;
     const id = await ready.current!.promise;
     if (!id) return say(S.backendNotReady);
-    await pRef.current.selectPlaylist(id);
-    const before = (await pRef.current.ensureDefault())?.count ?? 0;
-    await addToBackend(id, paths);
-    if (await pRef.current.waitForItems(before + 1)) pRef.current.playIn(id, before);
-    say(`Playing in Default Playlist`);
+    try {
+      await pRef.current.selectPlaylist(id);
+      const { firstIndex } = await addToBackend(id, paths, true);
+      if (firstIndex != null) pRef.current.playIn(id, firstIndex);
+    } catch (err) {
+      say(String(err));
+    }
   }, [addToBackend]);
-  // "Thêm": append to the playlist on screen; adding to Default by hand means "keep it next time"
   const addPaths = useCallback(async (paths: string[]) => {
     if (!paths.length) return;
     const pl = pRef.current;
+    if (!pl.selected) return say(S.backendNotReady);
     const sel = pl.playlists.find((x) => x.id === pl.selected);
     if (sel && isDefault(sel.title)) markDefaultTouched(true);
-    const before = pl.list.length;
-    await addToBackend(pl.selected ?? "", paths);
-    await pRef.current.waitForItems(before + 1);
-    say(`Added ${paths.length} item(s) to ${sel?.title ?? "playlist"}`);
+    try {
+      const { added } = await addToBackend(pl.selected, paths, false);
+      say(`Added ${added} item(s) to ${sel?.title ?? "playlist"}`);
+    } catch (err) {
+      say(String(err));
+    }
   }, [addToBackend]);
   // A completed Soulseek download arrived (soulseek://import): add its local file
   // to the Default Playlist quietly (the "playlist/library flow the app already
@@ -546,10 +552,21 @@ export default function App() {
     newPlaylist: () =>
       setAsk({ title: "New playlist", label: "Playlist name", value: `Playlist ${p.playlists.length + 1}`, ok: "Create", done: (v) => p.newPlaylist(v.trim() || "New playlist") }),
     loadPlaylist: async () => {
-      const r = await pick({ multiple: false, title: "Open playlist", filters: [{ name: "Playlist", extensions: PLAYLIST_EXT }] });
-      if (typeof r === "string") {
-        await p.newPlaylist(baseName(r));
-        await addPaths([r]);
+      try {
+        const native = backendRef.current === "native";
+        const extensions = native ? ["m3u", "m3u8"] : PLAYLIST_EXT;
+        const r = await pick({ multiple: false, title: "Open playlist", filters: [{ name: "Playlist", extensions }] });
+        if (typeof r !== "string") return;
+        if (native) {
+          const id = await invoke<string>("playlists_import_m3u", { path: r });
+          await p.selectPlaylist(id);
+          await p.refresh();
+        } else {
+          await p.newPlaylist(baseName(r));
+          await addPaths([r]);
+        }
+      } catch (err) {
+        say(String(err));
       }
     },
     savePlaylist: async () => {
@@ -557,10 +574,13 @@ export default function App() {
       if (backendRef.current !== "native") return void fbCommand("Save playlist...");
       const id = pRef.current.selected;
       if (!id) return;
-      const dest = await pickSave({ title: S.savePlaylistTitle, filters: [{ name: "Playlist", extensions: ["m3u8"] }] });
-      if (typeof dest === "string") {
-        await invoke("playlists_export_m3u", { id, path: dest }).catch(() => {});
+      try {
+        const dest = await pickSave({ title: S.savePlaylistTitle, filters: [{ name: "Playlist", extensions: ["m3u8"] }] });
+        if (typeof dest !== "string") return;
+        await invoke("playlists_export_m3u", { id, path: dest });
         say(S.playlistSaved);
+      } catch (err) {
+        say(String(err));
       }
     },
     preferences: () => fbCommand("Preferences"), // foobar2000-only; menu item hidden in native mode

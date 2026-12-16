@@ -152,7 +152,7 @@ export function QualityLibrary({
               {albums.length ? (
                 <WorstFirstList rows={albums} />
               ) : (
-                <p className="hint q-worst-empty">No flagged albums — everything scanned is clean.</p>
+                <p className="hint q-worst-empty">No flagged albums.</p>
               )}
             </>
           )}
@@ -169,7 +169,7 @@ function buildAlbums(rows: ScanRow[], flaggedOnly: boolean): AlbumRow[] {
     const cur = byDir.get(key) ?? { worst: "genuine" as Verdict, count: 0, flagged: 0 };
     cur.count++;
     if (FLAGGED.has(r.verdict)) cur.flagged++;
-    if ((SEVERITY[r.verdict] ?? 0) > (SEVERITY[cur.worst] ?? 0)) cur.worst = r.verdict as Verdict;
+    if ((SEVERITY[r.verdict] ?? 0) > (SEVERITY[cur.worst] ?? 0)) cur.worst = r.verdict;
     byDir.set(key, cur);
   }
   let out: AlbumRow[] = [...byDir.entries()].map(([dir, v]) => ({ name: parentName(dir + "/x"), ...v }));

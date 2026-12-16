@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Analysis, ScanProgress } from "./types";
+import { verdictMeta, type Verdict, type Analysis, type ScanProgress } from "./types";
 
 const inTauri = "__TAURI_INTERNALS__" in window;
 const SCAN_CHANNEL = "quality://progress";
@@ -53,7 +53,7 @@ export function useTrackAnalysis(): TrackState {
   return { analysis, loading, error, analyze, clear };
 }
 
-export type ScanRow = { path: string; verdict: string };
+export type ScanRow = { path: string; verdict: Verdict };
 
 export type ScanState = {
   scanning: boolean;
@@ -95,7 +95,7 @@ export function useLibraryScan(): ScanState {
         if (!alive || !cached || !cached.length) return;
         // Only adopt the cache if nothing has been scanned this mount yet (guard against a
         // scan that started before this async call resolved).
-        setRows((prev) => (prev.length ? prev : cached.map((c) => ({ path: c.path, verdict: c.verdict }))));
+        setRows((prev) => (prev.length ? prev : cached.map((c) => ({ path: c.path, verdict: verdictMeta(c.verdict).key }))));
         setDone((d) => (d ? d : cached.length));
         setTotal((t) => (t ? t : cached.length));
         setFinished(true);
@@ -116,11 +116,12 @@ export function useLibraryScan(): ScanState {
       setDone(p.done);
       if (p.total) setTotal(p.total);
       if (p.finished) {
+        if (p.verdict === "error") setError(p.path);
         setScanning(false);
         setFinished(true);
         setCancelled(p.cancelled);
       } else if (p.path) {
-        setRows((prev) => [...prev, { path: p.path, verdict: p.verdict }]);
+        setRows((prev) => [...prev, { path: p.path, verdict: verdictMeta(p.verdict).key }]);
       }
     });
     return () => {

@@ -10,7 +10,7 @@ import { DsdDelivery, type DsdPref, defaultPref } from "./DsdDelivery";
 // still renders and can be driven. P4.5 consumes the persisted backend choice.
 
 type Backend = "foobar" | "native";
-type Mode = "exclusive" | "shared" | "asio";
+type Mode = "exclusive" | "shared";
 type DsdMode = "auto" | "dop" | "native" | "pcm";
 
 // Mirror of Rust `AppSettings` (serde camelCase) from src-tauri/src/settings.rs.
@@ -46,7 +46,10 @@ const DEFAULTS: AppSettings = { backend: "native", deviceId: "", deviceName: "",
 function loadLocal(): AppSettings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULTS, ...JSON.parse(raw) };
+    if (raw) {
+      const s = JSON.parse(raw);
+      return { ...DEFAULTS, ...s, mode: s.mode === "shared" ? "shared" : "exclusive" };
+    }
   } catch {
     /* storage unavailable */
   }
@@ -184,7 +187,7 @@ export function Settings({ onClose, onBackendChange, onOpenEq, onVuChange, onToa
           />
         </fieldset>
 
-        {/* Output mode: exclusive (bit-perfect) / shared / ASIO. */}
+        {/* Output mode: exclusive (bit-perfect) / shared. */}
         <fieldset className="sfield">
           <legend><label htmlFor="set-mode">{S.modeLabel}</label></legend>
           <Dropdown<Mode>
@@ -194,7 +197,6 @@ export function Settings({ onClose, onBackendChange, onOpenEq, onVuChange, onToa
             options={[
               { value: "exclusive", label: S.modeExclusive },
               { value: "shared", label: S.modeShared },
-              { value: "asio", label: S.modeAsio },
             ]}
           />
           <p className="hint">{S.modeHint}</p>

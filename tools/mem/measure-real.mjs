@@ -222,6 +222,20 @@ async function main() {
     });
     await sample("f1. after 10 searches (settled+GC)", page, client);
 
+    // (g) toggle the FLAC chip 20× during a search (mem-002). Each toggle calls
+    // soulseek_set_search_filters → the backend re-filters the WHOLE 15.6k set and
+    // re-emits BEFORE the 2000 cap, so the per-toggle payload stays < 1 MB. Peak
+    // renderer must stay bounded (≤ ~250 MB) through the churn.
+    await peakDuring("g. PEAK toggling FLAC 20x during search", 45000, async () => {
+      await fireSearch();
+      await sleep(1500); // let results start streaming
+      for (let i = 0; i < 20; i++) {
+        await page.getByRole("button", { name: "FLAC" }).click().catch(() => {});
+        await sleep(400);
+      }
+    });
+    await sample("g1. after FLAC toggles (settled+GC)", page, client);
+
     // settle: close panel, idle, GC
     await page.keyboard.press("Escape").catch(() => {});
     await sleep(5000);

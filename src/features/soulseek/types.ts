@@ -66,6 +66,10 @@ export type SearchUpdate = {
   // so a 15k-file search doesn't balloon the WebView2 renderer — mem-001). The
   // counts above are still the true totals; `groups` holds the first N files.
   truncated?: boolean;
+  // Files matching the active quality filters across the WHOLE result set, computed
+  // in Rust BEFORE the emit cap (mem-002). The UI shows "showing N of matchCount
+  // matching files". With no filter active it equals `fileCount`.
+  matchCount?: number;
 };
 
 export type Transfer = {
@@ -108,6 +112,9 @@ export type SlskIo = {
   disable: () => Promise<void>;
   setCredentials: (username: string, password: string) => Promise<void>;
   search: (query: string, filters?: SearchFilters) => Promise<string>;
+  /** Update the quality filters for an in-flight/finished search; re-emits from the
+   *  poller's latest full result (filtered before the emit cap) — no re-search (mem-002). */
+  setSearchFilters: (id: string, filters: SearchFilters) => Promise<void>;
   download: (user: string, files: DownloadFileReq[]) => Promise<string[]>;
   cancel: (id: string) => Promise<void>;
   clearFinished: () => Promise<number>;

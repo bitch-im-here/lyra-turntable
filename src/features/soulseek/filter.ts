@@ -9,7 +9,7 @@
 // All functions here are pure and unit-tested; the component just calls them in a
 // `useMemo`.
 
-import { badgeKind, type ResultFile, type ResultFolder, type ResultGroup } from "./types";
+import { badgeKind, type ResultFile, type ResultFolder, type ResultGroup, type SearchFilters } from "./types";
 
 /** The quality-chip state the UI holds. */
 export type UiFilters = {
@@ -25,6 +25,24 @@ export const NO_FILTERS: UiFilters = { flac: false, dsd: false, lossless: false,
 /** True when at least one chip is active (so the UI shows the "N of M match" line). */
 export function anyFilterActive(f: UiFilters): boolean {
   return f.flac || f.dsd || f.lossless || f.minBits > 0 || f.minRate > 0;
+}
+
+/**
+ * Map the UI chip state to the backend `SearchFilters` shape (mem-002). The backend
+ * applies these to the WHOLE result set BEFORE the 2000-file emit cap, so turning
+ * FLAC on surfaces FLAC files even when they sit past the first 2000 of a broad query.
+ * FLAC/DSD are a union of allowed extensions; the rules mirror `fileMatches` above.
+ */
+export function uiToBackendFilters(f: UiFilters): SearchFilters {
+  const formats: string[] = [];
+  if (f.flac) formats.push("flac");
+  if (f.dsd) formats.push("dsf", "dff");
+  return {
+    formats,
+    losslessOnly: f.lossless,
+    minBitDepth: f.minBits > 0 ? f.minBits : undefined,
+    minSampleRate: f.minRate > 0 ? f.minRate : undefined,
+  };
 }
 
 const DSD_FORMATS = new Set(["dsf", "dff", "dsd"]);

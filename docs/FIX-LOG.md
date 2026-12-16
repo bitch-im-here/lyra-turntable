@@ -20,6 +20,49 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-16 - mem-002: quality chips filtered only the shipped 2000 files, so FLAC-on could show nothing on a broad query (R66)
+- **Symptom:** A broad query like "taylor" returns ~15.6k files, mostly MP3. mem-001 caps each
+  `soulseek://search/{id}` emit at 2000 files to bound renderer memory, and since R63 the quality
+  chips (FLAC / DSD / Lossless / ≥ bit-depth / ≥ sample-rate) filtered **only in the UI**, on the
+  already-shipped 2000. If none of the first 2000 files were FLAC, turning FLAC **on** showed nothing
+  (or very little) even though slskd held many FLAC files further down the result — breaking R63.
+- **Root cause:** filter-after-cap. The backend grouped slskd's full result, capped to 2000, emitted;
+  the UI then filtered that 2000-file prefix. The cap is relevance/response-ordered, so a format that
+  clusters past file 2000 was invisible to the chips. The chips had no way to reach the full set.
+- **Fix** (`crates/lyra-soulseek/src/models.rs`, `src-tauri/src/soulseek.rs`, `src-tauri/src/lib.rs`,
+  `src/features/soulseek/{types,io,filter}.ts`, `SlskSearch.tsx`, `strings.ts`):
+  1. **Filter before cap, in Rust.** The poller now groups the **full, unfiltered** result and caches
+     it on a per-search `SearchHandle`; each emit applies the active filters to that whole set
+     (`filter_result_groups`) **then** caps at 2000. The emit carries a new `matchCount` = files
+     matching the filters across the WHOLE set, so the UI can say "showing N of `matchCount` matching
+     files — refine your search".
+  2. **New command `soulseek_set_search_filters({ id, filters })`.** The chips call it; it stores the
+     filters for that search and **re-emits immediately from the poller's cached full result** — no new
+     network search. Un-toggling restores. The predicate mirrors `filter.ts` exactly
+     (`SearchFilters::matches_result`); the UI's own `filterGroups` stays as a harmless instant second
+     pass while the backend re-emit round-trips, but the counts now come from Rust.
+  3. The search subscription is **kept open after `finished`** so a chip toggle on a completed search
+     still receives the re-filtered re-emit.
+- **Alternatives considered:** (a) raise/remove the emit cap when a filter is active — rejected: that
+  reopens the mem-001 renderer blow-up (a 15.6k-FLAC result would ship ~5 MB/emit again). (b) Ask
+  slskd to filter server-side — it has no format/quality filter for an existing search. (c) Keep all
+  files in the renderer and filter there — the whole point of mem-001 is to NOT ship them.
+- **Strengths:** correct results for any format regardless of where it sits in the result; memory stays
+  bounded (the emit is still ≤ 2000 files / < 1 MB); one Rust predicate is the source of truth for both
+  counts and filtering; no re-search, so toggling is instant and costs slskd nothing.
+- **Weaknesses / trade-offs:** the Rust process now holds the full grouped result per live search
+  (~4 MB for 15.6k files) so a toggle can re-filter it — native memory, not the renderer, and freed when
+  the plugin is disabled. During active streaming `matchCount` can briefly lag the capped set (coalesce
+  keys on the emitted content, not the true total, to preserve the mem-001 win); the terminal emit always
+  carries the true `matchCount`.
+- **Lessons:** a render/emit cap must sit **after** every semantic filter, never before — otherwise the
+  cap silently decides what the filter can even see.
+- **Evidence:** Rust `lyra-soulseek models::tests` (predicate + 15.6k mostly-MP3 with 300 trailing FLAC →
+  FLAC-on keeps exactly 300); `cargo test -p turntable --lib soulseek::`; component
+  `soulseek.test.tsx` "toggling a chip calls soulseek_set_search_filters and shows the matching total";
+  `npm run test:ui` (190 green); mem-heap spec green; real-exe re-measure
+  `docs/benchmarks/2026-12-16-mem-002-filter-before-cap.md` (peak renderer ≤ ~250 MB incl. FLAC-toggle churn).
+
 ## 2026-12-16 - mem-001: WebView2 renderer reached ~966 MB after a 15.6k-file Soulseek search (R65)
 - **Symptom:** In Hoai's Task Manager on the installed build, after a live Soulseek search of ~15.6k
   files, the **WebView2: Lyra Turntable** renderer process used **966 MB** (group total 1,445 MB). A

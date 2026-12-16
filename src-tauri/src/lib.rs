@@ -356,6 +356,7 @@ pub fn run() {
             soulseek::soulseek_disable,
             soulseek::soulseek_set_credentials,
             soulseek::soulseek_search,
+            soulseek::soulseek_set_search_filters,
             soulseek::soulseek_download,
             soulseek::soulseek_cancel,
             soulseek::soulseek_clear_finished,

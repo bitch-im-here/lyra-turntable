@@ -27,7 +27,7 @@ import {
   type SlskIo,
   type SoulseekStatus,
 } from "./types";
-import { anyFilterActive, capGroups, filterGroups, NO_FILTERS, type UiFilters } from "./filter";
+import { anyFilterActive, capGroups, filterGroups, NO_FILTERS, uiToBackendFilters, type UiFilters } from "./filter";
 
 const BIT_DEPTHS = [0, 16, 24];
 const SAMPLE_RATES = [0, 44100, 48000, 96000, 192000];
@@ -63,6 +63,10 @@ export function SlskSearch({
   const [rows, setRows] = useState(INITIAL_ROWS);
 
   const unsubRef = useRef<(() => void) | null>(null);
+  // The id of the current (or just-finished) search, so toggling a chip can push the
+  // new filters to the backend (which re-filters its full result before the emit cap)
+  // instead of re-searching — mem-002. Null before the first search of this mount.
+  const searchIdRef = useRef<string | null>(null);
   // Coalescing (leading-edge throttle): the first payload renders immediately, then
   // further payloads are applied at most once every COALESCE_MS (≤4/s). slskd
   // replaces the whole (big) result set each tick, so this caps commits under a
@@ -92,6 +96,7 @@ export function SlskSearch({
       if (!q || searching) return;
       unsubRef.current?.();
       unsubRef.current = null;
+      searchIdRef.current = null;
       clearFlush();
       latestRef.current = null;
       appliedRef.current = null;
@@ -103,6 +108,7 @@ export function SlskSearch({
         // Filtering is done in the UI (slskd doesn't filter by format/quality), so
         // the backend search is unfiltered — toggling a chip never needs a re-search.
         const id = await io.search(q);
+        searchIdRef.current = id;
         const apply = (u: SearchUpdate) => {
           appliedRef.current = u;
           setUpdate(u);
@@ -123,8 +129,9 @@ export function SlskSearch({
             clearFlush();
             apply(u);
             setSearching(false);
-            unsubRef.current?.();
-            unsubRef.current = null;
+            // Keep the subscription OPEN after the search finishes: toggling a quality
+            // chip calls soulseek_set_search_filters, which re-emits the (re-filtered)
+            // result on this same channel — the listener must still receive it (mem-002).
           } else if (flushTimer.current == null) {
             // Leading edge: render the first payload now, then throttle the rest.
             apply(u);
@@ -155,10 +162,35 @@ export function SlskSearch({
     [io, onToast, onDownloaded],
   );
 
+  // Push chip changes to the backend so the FULL result is filtered before the emit
+  // cap (mem-002): a broad query ("taylor", mostly MP3) with FLAC on surfaces FLAC
+  // files past the first 2000. The backend re-emits on the same channel; the live UI
+  // filter below is a harmless instant second pass while that round-trips. Skip the
+  // initial render and any time there's no active search.
+  const firstFilterPush = useRef(true);
+  useEffect(() => {
+    if (firstFilterPush.current) {
+      firstFilterPush.current = false;
+      return;
+    }
+    const id = searchIdRef.current;
+    if (!id) return;
+    io.setSearchFilters(id, uiToBackendFilters(filters)).catch((e) => onToast?.(String(e)));
+  }, [filters, io, onToast]);
+
   // Live UI filtering (instant on chip toggle; also runs on every live update).
   const filtered = useMemo(() => filterGroups(update?.groups ?? [], filters), [update, filters]);
   const capped = useMemo(() => capGroups(filtered.groups, rows), [filtered.groups, rows]);
   const filtersActive = anyFilterActive(filters);
+  // Counts come from Rust (mem-002): matchCount = files matching the filters across the
+  // WHOLE result set (before the emit cap); shownCount = files the backend shipped
+  // (≤ the 2000 cap). Fall back to the UI second-pass counts before the first backend
+  // re-emit (or in tests with a no-op setSearchFilters).
+  const matchCount = update?.matchCount ?? filtered.kept;
+  const shownCount = useMemo(
+    () => (update?.groups ?? []).reduce((n, g) => n + g.fileCount, 0),
+    [update],
+  );
   const showMore = useCallback(() => setRows((n) => n + ROWS_STEP), []);
 
   const notRunning = !status?.running;
@@ -195,15 +227,19 @@ export function SlskSearch({
           <p className="slsk-live" role="status" aria-live="polite">
             <span className="slsk-spinner" aria-hidden="true" />
             <b>{S.slskSearching}</b> {update.fileCount} {S.slskFiles} · {update.responseCount} {S.slskUsers}
-            {filtersActive && <> · {filtered.kept} {S.slskMatch}</>}
+            {filtersActive && <> · {matchCount} {S.slskMatch}</>}
             <span className="slsk-live-tag">{S.slskLive}</span>
           </p>
         ) : (
           <p className="slsk-found" role="status">
             ● <b>{S.slskFound} {update.fileCount} {S.slskFiles}</b> · {update.responseCount} {S.slskUsers} · {S.slskSearchComplete}
-            {filtersActive && <> · {filtered.kept} {S.slskOf} {filtered.total} {S.slskMatch}</>}
+            {filtersActive && <> · {matchCount} {S.slskMatch}</>}
             {update.truncated && (
-              <span className="slsk-truncated"> · {S.slskTruncated.replace("{n}", String(filtered.total))}</span>
+              <span className="slsk-truncated"> · {
+                filtersActive
+                  ? S.slskTruncatedMatch.replace("{shown}", String(shownCount)).replace("{total}", String(matchCount))
+                  : S.slskTruncated.replace("{n}", String(shownCount))
+              }</span>
             )}
           </p>
         )
@@ -228,8 +264,8 @@ export function SlskSearch({
       ) : !searching ? (
         <StateCard
           icon="minus"
-          title={filtersActive && filtered.total > 0 ? S.slskNoMatchTitle : S.slskNoResultsTitle}
-          body={filtersActive && filtered.total > 0 ? S.slskNoMatchBody : S.slskNoResultsBody}
+          title={filtersActive && (update?.fileCount ?? 0) > 0 ? S.slskNoMatchTitle : S.slskNoResultsTitle}
+          body={filtersActive && (update?.fileCount ?? 0) > 0 ? S.slskNoMatchBody : S.slskNoResultsBody}
         />
       ) : null}
     </div>

@@ -20,6 +20,8 @@ export const realSlskIo: SlskIo = {
     invoke<void>("soulseek_set_credentials", { username, password }),
   search: (query: string, filters?: SearchFilters) =>
     invoke<string>("soulseek_search", { query, filters }),
+  setSearchFilters: (id: string, filters: SearchFilters) =>
+    invoke<void>("soulseek_set_search_filters", { id, filters }),
   download: (user: string, files: DownloadFileReq[]) =>
     invoke<string[]>("soulseek_download", { user, files }),
   cancel: (id: string) => invoke<void>("soulseek_cancel", { id }),

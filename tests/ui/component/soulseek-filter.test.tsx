@@ -134,6 +134,7 @@ function mkIo() {
     disable: vi.fn(async () => undefined),
     setCredentials: vi.fn(async () => undefined),
     search: vi.fn(async () => "s1"),
+    setSearchFilters: vi.fn(async () => undefined),
     download: vi.fn(async () => ["t"]),
     cancel: vi.fn(async () => undefined),
     clearFinished: vi.fn(async () => 0),

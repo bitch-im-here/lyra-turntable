@@ -227,6 +227,7 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "soulseek_disable": slsk = { ...slsk, enabled: false, running: false, serverState: null, pid: null }; return null;
     case "soulseek_set_credentials": slsk = { ...slsk, hasCredentials: true, username: (args.username as string) ?? "hoai_listens" }; return null;
     case "soulseek_search": return "srch-1";
+    case "soulseek_set_search_filters": return null; // filtering re-emit is backend-side; specs push updates via __slskEmitSearch
     case "soulseek_download": return ["t-new"];
     case "soulseek_cancel": return null;
     case "soulseek_clear_finished": return 0;

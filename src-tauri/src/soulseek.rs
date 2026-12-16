@@ -32,7 +32,9 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use lyra_soulseek::models::{group_results, QueueDownloadRequest, ResultGroup, SearchFilters, Transfer};
+use lyra_soulseek::models::{
+    filter_result_groups, group_results, QueueDownloadRequest, ResultGroup, SearchFilters, Transfer,
+};
 use lyra_soulseek::{
     config::SLSKD_VERSION, install, Credentials, SlskdClient, SlskdConfig, SoulseekSecrets,
     Supervisor,
@@ -119,9 +121,69 @@ fn cap_groups(groups: Vec<ResultGroup>, cap: usize) -> (Vec<ResultGroup>, usize,
     (out, total, truncated)
 }
 
+/// Build the `soulseek://search/{id}` payload for a full (unfiltered) grouped result:
+/// apply `filters` to the WHOLE set first (so the chips decide what's kept), count the
+/// matches, THEN cap at `cap` so the emit stays small (mem-001). Returns the payload
+/// plus a coalesce signature keyed on the EMITTED content `(kept, group_count)` — the
+/// poller skips re-emitting when that is unchanged, while the terminal emit always
+/// fires with the true `match_count`.
+fn build_update(
+    id: &str,
+    meta: &SearchMeta,
+    full_groups: &[ResultGroup],
+    filters: &SearchFilters,
+    cap: usize,
+) -> (SearchUpdate, (usize, usize)) {
+    let (filtered, match_count) = filter_result_groups(full_groups, filters);
+    let (groups, kept, truncated) = cap_groups(filtered, cap);
+    let sig = (kept, groups.len());
+    let update = SearchUpdate {
+        id: id.to_string(),
+        state: meta.state.clone(),
+        is_complete: meta.is_complete,
+        response_count: meta.response_count,
+        file_count: meta.file_count,
+        groups,
+        finished: meta.finished,
+        truncated,
+        match_count: match_count as i32,
+    };
+    (update, sig)
+}
+
 // ---------------------------------------------------------------------------
 // Tauri-managed state
 // ---------------------------------------------------------------------------
+
+/// Per-search live state, shared between the poll thread and
+/// [`soulseek_set_search_filters`] (mem-002). Holds the cancel flag, the current
+/// quality filters, and the latest FULL (unfiltered) grouped result so toggling a
+/// chip can re-filter + re-emit from it with no new network search.
+#[derive(Clone, Default)]
+struct SearchHandle {
+    /// Set true to stop the poll thread.
+    cancel: Arc<AtomicBool>,
+    /// Current quality filters (applied before the emit cap). The UI updates these
+    /// via `soulseek_set_search_filters`.
+    filters: Arc<Mutex<SearchFilters>>,
+    /// The latest FULL unfiltered grouped result the poller has seen, so a filter
+    /// toggle re-emits from it without re-querying slskd. `None` until the first poll.
+    latest: Arc<Mutex<Option<Vec<ResultGroup>>>>,
+    /// The latest raw `(state, is_complete, response_count, file_count)` so a
+    /// re-emit on a filter change carries honest counts and the right `finished` flag.
+    meta: Arc<Mutex<SearchMeta>>,
+}
+
+/// The slskd-side counters for the latest poll (so a filter-change re-emit matches
+/// what the live stream last reported).
+#[derive(Clone, Default)]
+struct SearchMeta {
+    state: String,
+    is_complete: bool,
+    response_count: i32,
+    file_count: i32,
+    finished: bool,
+}
 
 /// Everything the plugin needs while enabled; `None`-valued when disabled.
 #[derive(Default)]
@@ -135,8 +197,9 @@ struct Inner {
     exe: Option<PathBuf>,
     /// Generated slskd API key (from the credential store).
     api_key: Option<String>,
-    /// Per-search cancel flags (id → flag), so disable stops poll threads.
-    searches: HashMap<String, Arc<AtomicBool>>,
+    /// Per-search live state (id → handle), so disable stops poll threads and chip
+    /// toggles can re-filter the latest full result.
+    searches: HashMap<String, SearchHandle>,
     /// Transfer-monitor run flag; set to false to stop the monitor thread.
     transfer_monitor: Option<Arc<AtomicBool>>,
 }
@@ -227,6 +290,11 @@ pub struct SearchUpdate {
     /// matched than were shipped to the UI — see [`EMIT_FILE_CAP`]). `file_count`
     /// still reports the true total so the counter stays honest.
     pub truncated: bool,
+    /// Files matching the active quality filters across the WHOLE result set, BEFORE
+    /// the emit cap (mem-002). When filters are active and this exceeds the shipped
+    /// file count the UI shows "showing N of `match_count` matching files". With no
+    /// filter active it equals `file_count`.
+    pub match_count: i32,
 }
 
 /// Download progress snapshot (event `soulseek://transfer`).
@@ -478,8 +546,8 @@ pub fn soulseek_disable(app: AppHandle, state: State<'_, SoulseekState>) -> Resu
     let _ = crate::settings::set_soulseek_enabled(&app, false);
     let mut inner = state.inner.lock().unwrap();
     // Cancel all search poll threads.
-    for (_, flag) in inner.searches.drain() {
-        flag.store(true, Ordering::SeqCst);
+    for (_, handle) in inner.searches.drain() {
+        handle.cancel.store(true, Ordering::SeqCst);
     }
     // Stop the transfer monitor.
     if let Some(flag) = inner.transfer_monitor.take() {
@@ -580,7 +648,11 @@ pub fn soulseek_search(
                 use std::sync::atomic::AtomicU64;
                 static MEMTEST_SEQ: AtomicU64 = AtomicU64::new(0);
                 let id = format!("mem-test-{}", MEMTEST_SEQ.fetch_add(1, Ordering::SeqCst));
-                spawn_fake_emitter(app, id.clone(), files, ticks);
+                // Register a handle so the memory benchmark can toggle filters via
+                // `soulseek_set_search_filters` on this synthetic search too (mem-002).
+                let handle = SearchHandle::default();
+                state.inner.lock().unwrap().searches.insert(id.clone(), handle.clone());
+                spawn_fake_emitter(app, handle, id.clone(), files, ticks);
                 return Ok(id);
             }
         }
@@ -593,10 +665,51 @@ pub fn soulseek_search(
         .map_err(|e| e.to_string())?;
     let id = created.id.clone();
 
-    let cancel = Arc::new(AtomicBool::new(false));
-    state.inner.lock().unwrap().searches.insert(id.clone(), Arc::clone(&cancel));
-    spawn_search_poller(app, client, id.clone(), filters, cancel);
+    // Seed the handle with the initial filters (usually none — the UI filters by
+    // toggling chips, which call `soulseek_set_search_filters`).
+    let handle = SearchHandle::default();
+    *handle.filters.lock().unwrap() = filters;
+    state.inner.lock().unwrap().searches.insert(id.clone(), handle.clone());
+    spawn_search_poller(app, client, id.clone(), handle);
     Ok(id)
+}
+
+/// Update the quality filters for an in-flight (or just-finished) search and re-emit
+/// its latest FULL result through the normal `soulseek://search/{id}` path, filtered
+/// BEFORE the emit cap (mem-002). The chips call this so a broad query ("taylor":
+/// mostly MP3) can turn FLAC on and get the FLAC files slskd holds even when they sit
+/// past the first 2000 files — the whole result is filtered first, then capped.
+///
+/// No new network search runs: it re-filters the poller's cached full result. Safe to
+/// call for a completed search (the handle and its latest result are kept until the
+/// plugin is disabled), and a no-op if the id is unknown.
+///
+/// # Errors
+/// Never returns `Err` today; the signature is `Result` for forward compatibility.
+#[tauri::command]
+pub fn soulseek_set_search_filters(
+    app: AppHandle,
+    state: State<'_, SoulseekState>,
+    id: String,
+    filters: Option<SearchFilters>,
+) -> Result<(), String> {
+    let filters = filters.unwrap_or_default();
+    // Clone the Arc-backed handle out of the map so we don't hold the Inner lock while
+    // filtering/emitting.
+    let handle = state.inner.lock().unwrap().searches.get(&id).cloned();
+    let Some(handle) = handle else { return Ok(()) };
+
+    *handle.filters.lock().unwrap() = filters.clone();
+
+    // Re-emit immediately from the latest full result, if we have one yet.
+    let full = handle.latest.lock().unwrap().clone();
+    if let Some(full) = full {
+        let meta = handle.meta.lock().unwrap().clone();
+        let cap = emit_file_cap();
+        let (update, _sig) = build_update(&id, &meta, &full, &filters, cap);
+        let _ = app.emit(&format!("soulseek://search/{id}"), &update);
+    }
+    Ok(())
 }
 
 /// TEST-ONLY (mem-001): synthesise a `files`-file grouped result and stream it over
@@ -608,12 +721,19 @@ pub fn soulseek_search(
 /// # Errors
 /// If `LYRA_E2E` is not set.
 #[tauri::command]
-pub fn soulseek_test_emit_search(app: AppHandle, files: usize, ticks: usize) -> Result<String, String> {
+pub fn soulseek_test_emit_search(
+    app: AppHandle,
+    state: State<'_, SoulseekState>,
+    files: usize,
+    ticks: usize,
+) -> Result<String, String> {
     if std::env::var("LYRA_E2E").is_err() {
         return Err("soulseek_test_emit_search is test-only (set LYRA_E2E=1)".into());
     }
     let id = "mem-test".to_string();
-    spawn_fake_emitter(app, id.clone(), files, ticks);
+    let handle = SearchHandle::default();
+    state.inner.lock().unwrap().searches.insert(id.clone(), handle.clone());
+    spawn_fake_emitter(app, handle, id.clone(), files, ticks);
     Ok(id)
 }
 
@@ -621,7 +741,7 @@ pub fn soulseek_test_emit_search(app: AppHandle, files: usize, ticks: usize) -> 
 /// growing emits (the real IPC path, cap applied). Shared by the test command and the
 /// `LYRA_SLSK_MEMTEST_FILES` hook in [`soulseek_search`], so the REAL UI (which
 /// subscribes to that id) renders it exactly as a live search.
-fn spawn_fake_emitter(app: AppHandle, id: String, files: usize, ticks: usize) {
+fn spawn_fake_emitter(app: AppHandle, handle: SearchHandle, id: String, files: usize, ticks: usize) {
     let channel = format!("soulseek://search/{id}");
     let cap = emit_file_cap();
     let ticks = ticks.max(1);
@@ -638,26 +758,25 @@ fn spawn_fake_emitter(app: AppHandle, id: String, files: usize, ticks: usize) {
                 let slice: Vec<ResultGroup> = all[..n].to_vec();
                 let finished = t == ticks;
                 let fc = if finished { total_files } else { ((total_files as f64) * frac) as i32 };
-                let (groups, kept, truncated) = cap_groups(slice, cap);
-                let sig = (kept, groups.len());
+                let meta = SearchMeta {
+                    state: if finished { "Completed" } else { "InProgress" }.into(),
+                    is_complete: finished,
+                    response_count: n as i32,
+                    file_count: fc,
+                    finished,
+                };
+                // Publish the latest full result + meta so a filter toggle re-emits
+                // from it (mem-002), then apply the current filters before the cap.
+                *handle.latest.lock().unwrap() = Some(slice.clone());
+                *handle.meta.lock().unwrap() = meta.clone();
+                let filters = handle.filters.lock().unwrap().clone();
+                let (update, sig) = build_update(&id, &meta, &slice, &filters, cap);
                 if !finished && last_sig == Some(sig) {
                     std::thread::sleep(Duration::from_millis(800));
                     continue;
                 }
                 last_sig = Some(sig);
-                let _ = app.emit(
-                    &channel,
-                    &SearchUpdate {
-                        id: id.clone(),
-                        state: if finished { "Completed" } else { "InProgress" }.into(),
-                        is_complete: finished,
-                        response_count: n as i32,
-                        file_count: fc,
-                        groups,
-                        finished,
-                        truncated,
-                    },
-                );
+                let _ = app.emit(&channel, &update);
                 std::thread::sleep(Duration::from_millis(800));
             }
         })
@@ -857,13 +976,7 @@ fn restart_with_current_credentials(
 
 /// Poll a search and emit grouped, filtered results until it completes, the
 /// budget elapses, or it is cancelled.
-fn spawn_search_poller(
-    app: AppHandle,
-    client: SlskdClient,
-    id: String,
-    filters: SearchFilters,
-    cancel: Arc<AtomicBool>,
-) {
+fn spawn_search_poller(app: AppHandle, client: SlskdClient, id: String, handle: SearchHandle) {
     let channel = format!("soulseek://search/{id}");
     let cap = emit_file_cap();
     std::thread::Builder::new()
@@ -879,39 +992,13 @@ fn spawn_search_poller(
             // freezes at the capped count until the terminal emit carries the true total.
             let mut last_sig: Option<(usize, usize)> = None;
             loop {
-                if cancel.load(Ordering::SeqCst) {
+                if handle.cancel.load(Ordering::SeqCst) {
                     break;
                 }
-                match client.get_search(&id, true) {
-                    Ok(search) => {
-                        errors = 0;
-                        let finished = search.completed();
-                        let (groups, kept, truncated) =
-                            cap_groups(group_results(&search, &filters), cap);
-                        let sig = (kept, groups.len());
-                        // Always emit the terminal update; otherwise skip if the
-                        // capped payload is what we last sent.
-                        if finished || last_sig != Some(sig) {
-                            last_sig = Some(sig);
-                            let _ = app.emit(
-                                &channel,
-                                &SearchUpdate {
-                                    id: id.clone(),
-                                    state: search.state.clone(),
-                                    is_complete: search.is_complete,
-                                    response_count: search.response_count,
-                                    file_count: search.file_count,
-                                    groups,
-                                    finished,
-                                    truncated,
-                                },
-                            );
-                        }
-                        if finished {
-                            break;
-                        }
-                    }
-                    Err(_) => {
+                match poll_and_emit_once(&app, &channel, &client, &id, &handle, cap, false, &mut last_sig) {
+                    Ok(true) => break,         // completed
+                    Ok(false) => errors = 0,   // still running
+                    Err(()) => {
                         errors += 1;
                         if errors >= 5 {
                             break;
@@ -920,29 +1007,57 @@ fn spawn_search_poller(
                 }
                 if start.elapsed() > SEARCH_POLL_BUDGET {
                     // Emit a final snapshot marked finished so the UI stops spinning.
-                    if let Ok(search) = client.get_search(&id, true) {
-                        let (groups, _kept, truncated) =
-                            cap_groups(group_results(&search, &filters), cap);
-                        let _ = app.emit(
-                            &channel,
-                            &SearchUpdate {
-                                id: id.clone(),
-                                state: search.state.clone(),
-                                is_complete: search.is_complete,
-                                response_count: search.response_count,
-                                file_count: search.file_count,
-                                groups,
-                                finished: true,
-                                truncated,
-                            },
-                        );
-                    }
+                    let _ = poll_and_emit_once(&app, &channel, &client, &id, &handle, cap, true, &mut last_sig);
                     break;
                 }
                 std::thread::sleep(POLL_INTERVAL);
             }
         })
         .ok();
+}
+
+/// Poll slskd once, cache the FULL unfiltered grouped result + meta on `handle` (so a
+/// chip toggle can re-emit from them — mem-002), then emit the filtered+capped payload
+/// unless the coalesce signature is unchanged. Returns `Ok(finished)` on success or
+/// `Err(())` if the slskd request failed. `force_finished` marks the emit terminal
+/// (used when the poll budget elapses) so the UI stops spinning.
+#[allow(clippy::too_many_arguments)]
+fn poll_and_emit_once(
+    app: &AppHandle,
+    channel: &str,
+    client: &SlskdClient,
+    id: &str,
+    handle: &SearchHandle,
+    cap: usize,
+    force_finished: bool,
+    last_sig: &mut Option<(usize, usize)>,
+) -> Result<bool, ()> {
+    match client.get_search(id, true) {
+        Ok(search) => {
+            let finished = force_finished || search.completed();
+            // Group with NO filters: the handle stores the full set; the active
+            // filters are applied per-emit in `build_update` (so a toggle re-filters
+            // this same cached set, no new network search).
+            let full = group_results(&search, &SearchFilters::default());
+            let meta = SearchMeta {
+                state: search.state.clone(),
+                is_complete: search.is_complete,
+                response_count: search.response_count,
+                file_count: search.file_count,
+                finished,
+            };
+            *handle.latest.lock().unwrap() = Some(full.clone());
+            *handle.meta.lock().unwrap() = meta.clone();
+            let filters = handle.filters.lock().unwrap().clone();
+            let (update, sig) = build_update(id, &meta, &full, &filters, cap);
+            if finished || *last_sig != Some(sig) {
+                *last_sig = Some(sig);
+                let _ = app.emit(channel, &update);
+            }
+            Ok(finished)
+        }
+        Err(_) => Err(()),
+    }
 }
 
 /// Poll all downloads, emit snapshots, and fire an import event the first time a
@@ -1073,8 +1188,8 @@ mod tests {
 /// Lyra (CLAUDE.md §3: kill only processes we started).
 pub fn shutdown_on_exit(state: &SoulseekState) {
     let mut inner = state.inner.lock().unwrap();
-    for (_, flag) in inner.searches.drain() {
-        flag.store(true, Ordering::SeqCst);
+    for (_, handle) in inner.searches.drain() {
+        handle.cancel.store(true, Ordering::SeqCst);
     }
     if let Some(flag) = inner.transfer_monitor.take() {
         flag.store(false, Ordering::SeqCst);

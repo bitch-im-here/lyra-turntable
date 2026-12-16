@@ -52,6 +52,15 @@ This project follows [Semantic Versioning](https://semver.org/).
   names/paths truncate with a tooltip and the list uses the app's thin themed scrollbar (the stray
   horizontal scrollbar is gone).
 
+### Fixed (mem-002 — Soulseek quality filters now see the whole result, 2026-12-16)
+- **Quality chips filter the whole result, not just the first 2,000 files (R66).** After mem-001 the
+  Search chips (FLAC, DSD, Lossless, ≥ bit-depth, ≥ sample-rate) filtered only the 2,000 files the app
+  had loaded, so a broad query (say "taylor", mostly MP3) could show nothing when you turned FLAC on
+  even though plenty of FLAC files existed further down. Filtering now happens on the **full** result
+  before the list is trimmed, so turning a filter on surfaces every matching file. The counter reads
+  "showing N of M matching files — refine your search", toggling a chip is instant (no new search), and
+  memory stays just as low as before.
+
 ### Fixed (mem-001 — Soulseek search memory, 2026-12-16)
 - **A big Soulseek search no longer bloats memory (R65).** After searching ~15.6k files the WebView2
   renderer could climb to ~966 MB. The backend was shipping the entire result set (~5 MB) to the UI on

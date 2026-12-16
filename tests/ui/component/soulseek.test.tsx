@@ -45,6 +45,7 @@ function mkIo(status: SoulseekStatus) {
     }),
     setCredentials: vi.fn(async () => undefined),
     search: vi.fn(async () => "s1"),
+    setSearchFilters: vi.fn(async () => undefined),
     download: vi.fn(async () => ["t-new"]),
     cancel: vi.fn(async () => undefined),
     clearFinished: vi.fn(async () => 2),
@@ -293,6 +294,49 @@ describe("Soulseek search tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "FLAC" }));
     expect(await screen.findByText("Blue in Green.dsf")).toBeTruthy();
     expect(io.search).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggling a chip calls soulseek_set_search_filters and shows the matching total (mem-002 R66)", async () => {
+    const { io, emit } = await openSearch();
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "taylor" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(io.search).toHaveBeenCalledWith("taylor"));
+
+    // A broad, UNFILTERED result: 15 633 files, mostly MP3; the shipped groups are a
+    // capped subset (truncated). No chip is on yet.
+    emit("soulseek://search/s1", search({ finished: true, isComplete: true, state: "Completed", fileCount: 15633, responseCount: 540, truncated: true, matchCount: 15633 }));
+    await screen.findByText(/search complete/);
+
+    // Toggle FLAC → the backend command fires with the mapped filters (no re-search).
+    fireEvent.click(screen.getByRole("button", { name: "FLAC" }));
+    await waitFor(() =>
+      expect(io.setSearchFilters).toHaveBeenCalledWith("s1", {
+        formats: ["flac"],
+        losslessOnly: false,
+        minBitDepth: undefined,
+        minSampleRate: undefined,
+      }),
+    );
+    expect(io.search).toHaveBeenCalledTimes(1); // still no re-search
+
+    // The backend re-emits the FILTERED result (300 FLAC matched the whole set, past
+    // the first 2000) — the hint must report the matching total from Rust, not the
+    // shipped subset count.
+    emit("soulseek://search/s1", search({
+      finished: true, isComplete: true, state: "Completed", fileCount: 15633, responseCount: 540,
+      truncated: true, matchCount: 300,
+      groups: [
+        { username: "flac_collector", hasFreeUploadSlot: true, queueLength: 0, uploadSpeed: 5_200_000, fileCount: 1,
+          folders: [{ folder: "C:\\x\\Portrait [FLAC]", files: [
+            { filename: "C:\\x\\01 Blue in Green.flac", name: "01 Blue in Green.flac", format: "FLAC", size: 58_000_000, bitDepth: 24, sampleRate: 96000, length: 327 },
+          ] }] },
+      ],
+    }));
+    // The "Found …" line reports the matching total from Rust…
+    const foundLine = await screen.findByText(/search complete/);
+    expect(foundLine.textContent).toMatch(/300 match/);
+    // …and the truncation hint names it too ("showing N of 300 matching files").
+    expect(screen.getByText(/of 300 matching files/i)).toBeTruthy();
   });
 
   it("shows the 'refine your search' hint when the result set is capped (mem-001 R65)", async () => {

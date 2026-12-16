@@ -283,7 +283,52 @@ impl SearchFilters {
         name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase())
     }
 
-    /// True if `file` passes every active filter.
+    /// True when at least one filter is active (so a no-op fast path can skip the
+    /// per-file work and keep the full result set untouched).
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        !self.formats.is_empty()
+            || self.lossless_only
+            || self.min_bit_depth.is_some()
+            || self.min_sample_rate.is_some()
+    }
+
+    /// Shared predicate over a file's (lowercase extension, bit depth, sample rate).
+    /// A file with no reported attribute is dropped when a bit-depth / sample-rate
+    /// minimum is set (we can't prove it meets the bar).
+    fn matches_attrs(&self, ext: Option<&str>, bit_depth: Option<i32>, sample_rate: Option<i32>) -> bool {
+        if !self.formats.is_empty() {
+            match ext {
+                Some(e) if self.formats.iter().any(|f| f.eq_ignore_ascii_case(e)) => {}
+                _ => return false,
+            }
+        }
+
+        if self.lossless_only {
+            match ext {
+                Some(e) if LOSSLESS_EXTENSIONS.contains(&e) => {}
+                _ => return false,
+            }
+        }
+
+        if let Some(min) = self.min_bit_depth {
+            match bit_depth {
+                Some(bd) if bd >= min => {}
+                _ => return false,
+            }
+        }
+
+        if let Some(min) = self.min_sample_rate {
+            match sample_rate {
+                Some(sr) if sr >= min => {}
+                _ => return false,
+            }
+        }
+
+        true
+    }
+
+    /// True if a raw slskd `file` passes every active filter.
     #[must_use]
     pub fn matches(&self, file: &SlskdFile) -> bool {
         let ext = file
@@ -291,36 +336,20 @@ impl SearchFilters {
             .as_ref()
             .map(|e| e.trim_start_matches('.').to_ascii_lowercase())
             .or_else(|| Self::extension_of(&file.filename));
+        self.matches_attrs(ext.as_deref(), file.bit_depth, file.sample_rate)
+    }
 
-        if !self.formats.is_empty() {
-            match &ext {
-                Some(e) if self.formats.iter().any(|f| f.eq_ignore_ascii_case(e)) => {}
-                _ => return false,
-            }
-        }
-
-        if self.lossless_only {
-            match &ext {
-                Some(e) if LOSSLESS_EXTENSIONS.contains(&e.as_str()) => {}
-                _ => return false,
-            }
-        }
-
-        if let Some(min) = self.min_bit_depth {
-            match file.bit_depth {
-                Some(bd) if bd >= min => {}
-                _ => return false,
-            }
-        }
-
-        if let Some(min) = self.min_sample_rate {
-            match file.sample_rate {
-                Some(sr) if sr >= min => {}
-                _ => return false,
-            }
-        }
-
-        true
+    /// True if an already-grouped [`ResultFile`] passes every active filter. Used to
+    /// re-filter the poller's latest full result when the UI toggles a quality chip
+    /// (`soulseek_set_search_filters`), so the same rules apply before the emit cap.
+    #[must_use]
+    pub fn matches_result(&self, rf: &ResultFile) -> bool {
+        let ext = if rf.format.is_empty() {
+            Self::extension_of(&rf.filename)
+        } else {
+            Some(rf.format.to_ascii_lowercase())
+        };
+        self.matches_attrs(ext.as_deref(), rf.bit_depth, rf.sample_rate)
     }
 }
 
@@ -428,4 +457,159 @@ pub fn group_results(search: &Search, filters: &SearchFilters) -> Vec<ResultGrou
         }
     }
     groups
+}
+
+/// Re-apply `filters` to an already-grouped result set, dropping files/folders/users
+/// left with nothing. Returns the surviving groups plus the **match count** (files
+/// matching the filters across the WHOLE input), so the caller can filter the full
+/// result BEFORE the emit cap and report "showing N of M matching files". When no
+/// filter is active the input is returned unchanged with its full file count.
+#[must_use]
+pub fn filter_result_groups(
+    groups: &[ResultGroup],
+    filters: &SearchFilters,
+) -> (Vec<ResultGroup>, usize) {
+    if !filters.is_active() {
+        let total: usize = groups.iter().map(|g| g.file_count).sum();
+        return (groups.to_vec(), total);
+    }
+    let mut out = Vec::new();
+    let mut match_count = 0usize;
+    for g in groups {
+        let mut folders: Vec<ResultFolder> = Vec::new();
+        let mut kept = 0usize;
+        for fol in &g.folders {
+            let files: Vec<ResultFile> =
+                fol.files.iter().filter(|f| filters.matches_result(f)).cloned().collect();
+            if !files.is_empty() {
+                kept += files.len();
+                folders.push(ResultFolder { folder: fol.folder.clone(), files });
+            }
+        }
+        if kept > 0 {
+            out.push(ResultGroup {
+                username: g.username.clone(),
+                has_free_upload_slot: g.has_free_upload_slot,
+                queue_length: g.queue_length,
+                upload_speed: g.upload_speed,
+                folders,
+                file_count: kept,
+            });
+            match_count += kept;
+        }
+    }
+    (out, match_count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rf(name: &str, fmt: &str, bd: Option<i32>, sr: Option<i32>) -> ResultFile {
+        ResultFile {
+            filename: format!("@@u\\Music\\{name}"),
+            name: name.into(),
+            format: fmt.into(),
+            size: 1_000_000,
+            bit_rate: None,
+            bit_depth: bd,
+            sample_rate: sr,
+            length: None,
+            is_variable_bit_rate: None,
+        }
+    }
+
+    fn grp(user: &str, files: Vec<ResultFile>) -> ResultGroup {
+        let fc = files.len();
+        ResultGroup {
+            username: user.into(),
+            has_free_upload_slot: true,
+            queue_length: 0,
+            upload_speed: 0,
+            folders: vec![ResultFolder { folder: "@@u\\Music".into(), files }],
+            file_count: fc,
+        }
+    }
+
+    #[test]
+    fn is_active_detects_each_filter() {
+        assert!(!SearchFilters::default().is_active());
+        assert!(SearchFilters { formats: vec!["flac".into()], ..Default::default() }.is_active());
+        assert!(SearchFilters { lossless_only: true, ..Default::default() }.is_active());
+        assert!(SearchFilters { min_bit_depth: Some(24), ..Default::default() }.is_active());
+        assert!(SearchFilters { min_sample_rate: Some(96000), ..Default::default() }.is_active());
+    }
+
+    #[test]
+    fn matches_result_mirrors_the_chip_rules() {
+        // FLAC chip
+        let flac = SearchFilters { formats: vec!["flac".into()], ..Default::default() };
+        assert!(flac.matches_result(&rf("a.flac", "FLAC", None, None)));
+        assert!(!flac.matches_result(&rf("a.mp3", "MP3", None, None)));
+        assert!(!flac.matches_result(&rf("a.dsf", "DSF", None, None)));
+        // FLAC + DSD union
+        let fd = SearchFilters { formats: vec!["flac".into(), "dsf".into(), "dff".into()], ..Default::default() };
+        assert!(fd.matches_result(&rf("a.flac", "FLAC", None, None)));
+        assert!(fd.matches_result(&rf("a.dff", "DFF", None, None)));
+        assert!(!fd.matches_result(&rf("a.mp3", "MP3", None, None)));
+        // Lossless-only keeps lossless + DSD, drops lossy
+        let lo = SearchFilters { lossless_only: true, ..Default::default() };
+        assert!(lo.matches_result(&rf("a.flac", "FLAC", None, None)));
+        assert!(lo.matches_result(&rf("a.dsf", "DSF", None, None)));
+        assert!(lo.matches_result(&rf("a.alac", "ALAC", None, None)));
+        assert!(!lo.matches_result(&rf("a.mp3", "MP3", None, None)));
+        // min bit-depth / sample-rate hide files below the bar AND files with no attr
+        let mb = SearchFilters { min_bit_depth: Some(24), ..Default::default() };
+        assert!(mb.matches_result(&rf("a", "FLAC", Some(24), None)));
+        assert!(!mb.matches_result(&rf("a", "FLAC", Some(16), None)));
+        assert!(!mb.matches_result(&rf("a", "FLAC", None, None)));
+        let ms = SearchFilters { min_sample_rate: Some(96000), ..Default::default() };
+        assert!(ms.matches_result(&rf("a", "FLAC", None, Some(96000))));
+        assert!(!ms.matches_result(&rf("a", "FLAC", None, Some(44100))));
+        assert!(!ms.matches_result(&rf("a", "FLAC", None, None)));
+        // falls back to the filename extension when format is empty
+        let mut no_fmt = rf("song.flac", "", None, None);
+        no_fmt.filename = "C:\\x\\song.flac".into();
+        assert!(flac.matches_result(&no_fmt));
+    }
+
+    #[test]
+    fn filter_result_groups_filters_before_cap_and_counts_matches() {
+        // 15.6k mostly-MP3 with 300 FLAC at the very end: FLAC-on must keep exactly 300.
+        let mut groups: Vec<ResultGroup> = Vec::new();
+        // ~15300 MP3 across many users (so the first 2000 files are all MP3).
+        for u in 0..300 {
+            let files: Vec<ResultFile> =
+                (0..51).map(|i| rf(&format!("t{u}_{i}.mp3"), "MP3", None, None)).collect();
+            groups.push(grp(&format!("mp3_user_{u}"), files));
+        }
+        // 300 FLAC at the end (10 users × 30 files).
+        for u in 0..10 {
+            let files: Vec<ResultFile> =
+                (0..30).map(|i| rf(&format!("f{u}_{i}.flac", ), "FLAC", Some(24), Some(96000))).collect();
+            groups.push(grp(&format!("flac_user_{u}"), files));
+        }
+        let total_files: usize = groups.iter().map(|g| g.file_count).sum();
+        assert!(total_files > 15_000, "corpus should be ~15.6k, got {total_files}");
+
+        let flac = SearchFilters { formats: vec!["flac".into()], ..Default::default() };
+        let (filtered, match_count) = filter_result_groups(&groups, &flac);
+        assert_eq!(match_count, 300, "exactly the 300 FLAC files match");
+        let kept: usize = filtered.iter().map(|g| g.file_count).sum();
+        assert_eq!(kept, 300);
+        // Every surviving file is FLAC; every surviving group is a flac_user.
+        for g in &filtered {
+            assert!(g.username.starts_with("flac_user_"));
+            for fol in &g.folders {
+                for f in &fol.files {
+                    assert_eq!(f.format, "FLAC");
+                }
+            }
+        }
+
+        // No active filter → unchanged set, full count.
+        let (all, count) = filter_result_groups(&groups, &SearchFilters::default());
+        assert_eq!(count, total_files);
+        assert_eq!(all.len(), groups.len());
+    }
 }

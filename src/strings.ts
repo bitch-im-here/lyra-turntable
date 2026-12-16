@@ -51,6 +51,7 @@ const slsk = {
   slskConnected: "Connected",
   slskLoggedInAs: "logged in as",
   slskNotLoggedIn: "Signed in to slskd; not logged in to Soulseek yet.",
+  slskSignedInStored: "Saved · turn the plugin on to connect",
 
   // Search
   slskSearchTitle: "Search the network",
@@ -76,6 +77,11 @@ const slsk = {
   slskSearchEmptyBody: "Type an artist, album or track. Add FLAC / DSD / bit-depth filters to narrow it.",
   slskNoResultsTitle: "No files matched",
   slskNoResultsBody: "Nothing matched your search with these filters. Loosen a filter or try another spelling.",
+  slskNoMatchTitle: "No files match these filters",
+  slskNoMatchBody: "Results came back, but none match the quality filters. Turn a filter off to see them.",
+  slskMatch: "match",
+  slskOf: "of",
+  slskShowMore: "Show more results",
   slskNotRunningTitle: "The Soulseek engine isn't running.",
   slskStartIt: "Start it",
   slskNotRunningBody: "Enable Soulseek to search.",

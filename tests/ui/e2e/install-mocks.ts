@@ -219,13 +219,13 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     // No network, no slskd, no credentials are ever used here.
     case "soulseek_status": return slsk;
     case "soulseek_enable": {
-      slsk = { ...slsk, enabled: true, running: true, hasCredentials: true, serverState: "Connected, LoggedIn", pid: 4321 };
+      slsk = { ...slsk, enabled: true, running: true, hasCredentials: true, username: (slsk.username as string) ?? "hoai_listens", serverState: "Connected, LoggedIn", pid: 4321 };
       if (args.cfg) slskLastCfg = args.cfg as Record<string, unknown>;
       void emit("soulseek://enable", { phase: "ready" });
       return slsk;
     }
     case "soulseek_disable": slsk = { ...slsk, enabled: false, running: false, serverState: null, pid: null }; return null;
-    case "soulseek_set_credentials": slsk = { ...slsk, hasCredentials: true }; return null;
+    case "soulseek_set_credentials": slsk = { ...slsk, hasCredentials: true, username: (args.username as string) ?? "hoai_listens" }; return null;
     case "soulseek_search": return "srch-1";
     case "soulseek_download": return ["t-new"];
     case "soulseek_cancel": return null;

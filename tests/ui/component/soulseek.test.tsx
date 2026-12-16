@@ -65,11 +65,17 @@ function mkIo(status: SoulseekStatus) {
 
 const OFF: SoulseekStatus = {
   enabled: false, running: false, slskdVersion: "0.26.2", serverState: null,
-  hasCredentials: false, downloadsDir: null, pid: null,
+  hasCredentials: false, username: null, downloadsDir: null, pid: null,
 };
 const ON: SoulseekStatus = {
   enabled: true, running: true, slskdVersion: "0.26.2", serverState: "Connected, LoggedIn",
-  hasCredentials: true, downloadsDir: "C:\\Lyra\\soulseek\\downloads", pid: 4321,
+  hasCredentials: true, username: "hoai_listens", downloadsDir: "C:\\Lyra\\soulseek\\downloads", pid: 4321,
+};
+// Credentials stored but the plugin is OFF (the state after a quit/relaunch before
+// autostart finishes, or after the user turned it off). Setup must NOT show.
+const CREDS_OFF: SoulseekStatus = {
+  enabled: false, running: false, slskdVersion: "0.26.2", serverState: null,
+  hasCredentials: true, username: "hoai_listens", downloadsDir: null, pid: null,
 };
 
 const search = (over: Partial<SearchUpdate> = {}): SearchUpdate => ({
@@ -120,9 +126,10 @@ describe("Soulseek helpers", () => {
     expect(isSucceeded(transfers[2])).toBe(true);
     expect(isFailed(transfers[3])).toBe(true);
   });
-  it("needsSetup is true until enabled AND credentialed", () => {
-    expect(needsSetup(OFF)).toBe(true);
-    expect(needsSetup({ ...OFF, enabled: true })).toBe(true); // no creds
+  it("needsSetup is true only until credentials are stored (R61)", () => {
+    expect(needsSetup(OFF)).toBe(true); // no creds → setup
+    expect(needsSetup({ ...OFF, enabled: true })).toBe(true); // enabled, still no creds
+    expect(needsSetup(CREDS_OFF)).toBe(false); // creds stored but off → tabs, not setup
     expect(needsSetup(ON)).toBe(false);
     expect(needsSetup(null)).toBe(true);
   });
@@ -147,6 +154,24 @@ describe("Soulseek setup vs tabs gating", () => {
     expect(screen.getByRole("tab", { name: /Downloads/ })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Settings" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Enable Soulseek" })).toBeNull();
+  });
+
+  it("shows the tabs + a Turn-on CTA (not setup) when credentials exist but the plugin is off (R61)", async () => {
+    const { io } = mkIo(CREDS_OFF);
+    render(<SoulseekPanel io={io} />);
+    // Tabs, not the first-run form.
+    expect(await screen.findByRole("tab", { name: "Search" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enable Soulseek" })).toBeNull();
+    // Header toggle reads Off; the Search tab offers to start the engine.
+    expect(screen.getByRole("switch", { name: "Off" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Start it" })).toBeTruthy();
+  });
+
+  it("shows the stored username in the Settings account row (R61)", async () => {
+    const { io } = mkIo(ON);
+    render(<SoulseekPanel io={io} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
+    expect(await screen.findByText("hoai_listens")).toBeTruthy();
   });
 });
 
@@ -223,7 +248,7 @@ describe("Soulseek search tab", () => {
     const { io, emit } = await openSearch();
     fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Bill Evans" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    await waitFor(() => expect(io.search).toHaveBeenCalledWith("Bill Evans", undefined));
+    await waitFor(() => expect(io.search).toHaveBeenCalledWith("Bill Evans"));
     await waitFor(() => expect(io.listen).toHaveBeenCalledWith("soulseek://search/s1", expect.any(Function)));
 
     emit("soulseek://search/s1", search());
@@ -246,15 +271,28 @@ describe("Soulseek search tab", () => {
     expect(screen.queryByText(/^Searching/)).toBeNull();
   });
 
-  it("applies the FLAC + lossless filters to the search call", async () => {
-    const { io } = await openSearch();
+  it("filters the CURRENT results in the UI when a chip is toggled — no re-search (R63)", async () => {
+    const { io, emit } = await openSearch();
     fireEvent.change(screen.getByLabelText("Search"), { target: { value: "x" } });
-    fireEvent.click(screen.getByRole("button", { name: "FLAC" }));
-    fireEvent.click(screen.getByRole("button", { name: "Lossless only" }));
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    await waitFor(() =>
-      expect(io.search).toHaveBeenCalledWith("x", { formats: ["flac"], losslessOnly: true }),
-    );
+    // The backend search is unfiltered (filtering is UI-side now).
+    await waitFor(() => expect(io.search).toHaveBeenCalledWith("x"));
+    emit("soulseek://search/s1", search({ finished: true, isComplete: true, state: "Completed" }));
+
+    // Both a FLAC and a DSF row are shown.
+    expect(await screen.findByText("01 Blue in Green.flac")).toBeTruthy();
+    expect(screen.getByText("Blue in Green.dsf")).toBeTruthy();
+
+    // Toggle FLAC → the DSF row disappears instantly, with no new search call.
+    fireEvent.click(screen.getByRole("button", { name: "FLAC" }));
+    expect(screen.queryByText("Blue in Green.dsf")).toBeNull();
+    expect(screen.getByText("01 Blue in Green.flac")).toBeTruthy();
+    expect(io.search).toHaveBeenCalledTimes(1);
+
+    // Untoggle → the DSF row comes back (results were never dropped).
+    fireEvent.click(screen.getByRole("button", { name: "FLAC" }));
+    expect(await screen.findByText("Blue in Green.dsf")).toBeTruthy();
+    expect(io.search).toHaveBeenCalledTimes(1);
   });
 
   it("downloads a single file and a whole folder via soulseek_download", async () => {

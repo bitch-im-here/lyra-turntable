@@ -376,6 +376,10 @@ pub fn run() {
             devicewatch::start(app.handle().clone());
             // Recover automatically if the WebView2 render process ever crashes.
             install_webview_crash_recovery(app.handle());
+            // If the user left the Soulseek plugin ON with stored credentials, start
+            // the slskd sidecar in the background now (fix-slsk R61) — never blocks
+            // launch, and does nothing when it was off or has no credentials.
+            soulseek::autostart(app.handle());
             // Open-with registration is backend-agnostic (it just launches Lyra). The
             // native engine is the default and only path a fresh user ever lands on
             // (P8.4): Lyra never starts or requires foobar2000. foobar2000 is launched

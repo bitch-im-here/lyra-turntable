@@ -12,6 +12,7 @@ export type SoulseekStatus = {
   slskdVersion: string; // "0.26.2"
   serverState: string | null; // e.g. "Connected, LoggedIn" | "None" (no creds)
   hasCredentials: boolean;
+  username: string | null; // stored Soulseek username (never the password)
   downloadsDir: string | null;
   pid: number | null;
 };
@@ -143,9 +144,15 @@ export const activeCount = (ts: Transfer[]): number => ts.filter((t) => !isCompl
 export const isLoggedIn = (s: SoulseekStatus | null): boolean =>
   !!s?.serverState && /loggedin/i.test(s.serverState);
 
-/** The setup flow shows (in place of the tabs) until enabled AND credentialed. */
+/**
+ * The first-run setup shows (in place of the tabs) ONLY while there are no stored
+ * credentials. Once credentials exist the tabs are shown even when the plugin is
+ * off — the Search tab's "not running" card and the header toggle offer "Turn on"
+ * (fix-slsk R61). Credentials live in the Windows Credential Manager and survive a
+ * quit/relaunch, so reopening Lyra no longer drops the user back into setup.
+ */
 export const needsSetup = (s: SoulseekStatus | null): boolean =>
-  !s || !s.enabled || !s.hasCredentials;
+  !s || !s.hasCredentials;
 
 export function humanSize(bytes: number): string {
   if (!isFinite(bytes) || bytes <= 0) return "0 B";

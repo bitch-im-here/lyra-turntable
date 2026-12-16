@@ -3,8 +3,16 @@
 // `finished` is true; results grouped user → folder → file with format-badge colours
 // (lossless green / DSD gold / lossy grey) and per-file + "Download folder (n)" actions.
 // Empty / no-results / not-running / finished states.
+//
+// Performance (fix-slsk R62/R64): the text input is isolated in its own memoised
+// `SearchBar` with LOCAL state, so typing never re-renders the (possibly 15k-file)
+// results list — a search only runs on Enter / the button. The quality chips filter
+// the CURRENT results in the UI instantly (slskd can't filter server-side), applied
+// to every live update via `filterGroups`. The list is capped to a small window of
+// rows (`capGroups` + "Show more") and live updates are coalesced to ≤4/s, so the
+// DOM stays small and scrolling/typing stay responsive.
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { S } from "../../strings";
 import {
   BADGE_COLOR,
@@ -15,15 +23,22 @@ import {
   humanSpeed,
   type ResultFile,
   type ResultGroup,
-  type SearchFilters,
   type SearchUpdate,
   type SlskIo,
   type SoulseekStatus,
 } from "./types";
+import { anyFilterActive, capGroups, filterGroups, NO_FILTERS, type UiFilters } from "./filter";
 
 const BIT_DEPTHS = [0, 16, 24];
 const SAMPLE_RATES = [0, 44100, 48000, 96000, 192000];
 const rateLabel = (hz: number) => (hz % 1000 === 0 ? `${hz / 1000}` : (hz / 1000).toFixed(1)) + " kHz";
+
+// Initial number of list rows to render, and how many more each "Show more" adds.
+// Keeps the DOM well under 200 rows even for a 15 633-file result (fix-slsk R64).
+const INITIAL_ROWS = 120;
+const ROWS_STEP = 120;
+// Coalesce live search updates to at most one commit every 250 ms (≤4/s).
+const COALESCE_MS = 250;
 
 export function SlskSearch({
   io,
@@ -38,58 +53,92 @@ export function SlskSearch({
   onDownloaded?: (count: number) => void;
   onStart?: () => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [flac, setFlac] = useState(false);
-  const [dsd, setDsd] = useState(false);
-  const [lossless, setLossless] = useState(false);
-  const [minBits, setMinBits] = useState(0);
-  const [minRate, setMinRate] = useState(0);
+  // Quality chips live here (not in the input) so toggling re-filters the current
+  // results live. The text query lives inside <SearchBar> and only arrives on submit.
+  const [filters, setFilters] = useState<UiFilters>(NO_FILTERS);
 
   const [searching, setSearching] = useState(false);
   const [update, setUpdate] = useState<SearchUpdate | null>(null);
   const [searched, setSearched] = useState(false);
+  const [rows, setRows] = useState(INITIAL_ROWS);
+
   const unsubRef = useRef<(() => void) | null>(null);
+  // Coalescing (leading-edge throttle): the first payload renders immediately, then
+  // further payloads are applied at most once every COALESCE_MS (≤4/s). slskd
+  // replaces the whole (big) result set each tick, so this caps commits under a
+  // fast stream without ever dropping the final one.
+  const latestRef = useRef<SearchUpdate | null>(null);
+  const appliedRef = useRef<SearchUpdate | null>(null);
+  const flushTimer = useRef<number | null>(null);
 
-  useEffect(() => () => unsubRef.current?.(), []);
-
-  const buildFilters = useCallback((): SearchFilters | undefined => {
-    const formats: string[] = [];
-    if (flac) formats.push("flac");
-    if (dsd) formats.push("dsf", "dff");
-    const f: SearchFilters = {};
-    if (formats.length) f.formats = formats;
-    if (lossless) f.losslessOnly = true;
-    if (minBits) f.minBitDepth = minBits;
-    if (minRate) f.minSampleRate = minRate;
-    return Object.keys(f).length ? f : undefined;
-  }, [flac, dsd, lossless, minBits, minRate]);
-
-  const runSearch = useCallback(async () => {
-    const q = query.trim();
-    if (!q || searching) return;
-    unsubRef.current?.();
-    unsubRef.current = null;
-    setUpdate(null);
-    setSearched(true);
-    setSearching(true);
-    try {
-      const id = await io.search(q, buildFilters());
-      const un = await io.listen<SearchUpdate>(`soulseek://search/${id}`, (u) => {
-        setUpdate(u);
-        if (u.finished) {
-          setSearching(false);
-          unsubRef.current?.();
-          unsubRef.current = null;
-        }
-      });
-      // If the search already finished before we subscribed, the next tick covers it;
-      // store the unsub so a new search / unmount cleans up.
-      unsubRef.current = un;
-    } catch (e) {
-      setSearching(false);
-      onToast?.(String(e));
+  const clearFlush = useCallback(() => {
+    if (flushTimer.current != null) {
+      window.clearTimeout(flushTimer.current);
+      flushTimer.current = null;
     }
-  }, [query, searching, io, buildFilters, onToast]);
+  }, []);
+
+  useEffect(
+    () => () => {
+      unsubRef.current?.();
+      clearFlush();
+    },
+    [clearFlush],
+  );
+
+  const runSearch = useCallback(
+    async (raw: string) => {
+      const q = raw.trim();
+      if (!q || searching) return;
+      unsubRef.current?.();
+      unsubRef.current = null;
+      clearFlush();
+      latestRef.current = null;
+      appliedRef.current = null;
+      setUpdate(null);
+      setRows(INITIAL_ROWS);
+      setSearched(true);
+      setSearching(true);
+      try {
+        // Filtering is done in the UI (slskd doesn't filter by format/quality), so
+        // the backend search is unfiltered — toggling a chip never needs a re-search.
+        const id = await io.search(q);
+        const apply = (u: SearchUpdate) => {
+          appliedRef.current = u;
+          setUpdate(u);
+        };
+        const schedule = () => {
+          flushTimer.current = window.setTimeout(() => {
+            flushTimer.current = null;
+            const u = latestRef.current;
+            if (u && u !== appliedRef.current) {
+              apply(u);
+              schedule(); // keep draining while updates keep arriving
+            }
+          }, COALESCE_MS);
+        };
+        const un = await io.listen<SearchUpdate>(`soulseek://search/${id}`, (u) => {
+          latestRef.current = u;
+          if (u.finished) {
+            clearFlush();
+            apply(u);
+            setSearching(false);
+            unsubRef.current?.();
+            unsubRef.current = null;
+          } else if (flushTimer.current == null) {
+            // Leading edge: render the first payload now, then throttle the rest.
+            apply(u);
+            schedule();
+          }
+        });
+        unsubRef.current = un;
+      } catch (e) {
+        setSearching(false);
+        onToast?.(String(e));
+      }
+    },
+    [searching, io, onToast, clearFlush],
+  );
 
   const downloadFiles = useCallback(
     async (user: string, files: ResultFile[]) => {
@@ -106,48 +155,33 @@ export function SlskSearch({
     [io, onToast, onDownloaded],
   );
 
-  const groups = update?.groups ?? [];
+  // Live UI filtering (instant on chip toggle; also runs on every live update).
+  const filtered = useMemo(() => filterGroups(update?.groups ?? [], filters), [update, filters]);
+  const capped = useMemo(() => capGroups(filtered.groups, rows), [filtered.groups, rows]);
+  const filtersActive = anyFilterActive(filters);
+  const showMore = useCallback(() => setRows((n) => n + ROWS_STEP), []);
+
   const notRunning = !status?.running;
 
   return (
     <div className="slsk-body slsk-search">
-      <form
-        className="slsk-searchbar"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void runSearch();
-        }}
-      >
-        <span className="slsk-search-ico" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
-        </span>
-        <input
-          type="text"
-          aria-label={S.slskSearchBtn}
-          placeholder={S.slskSearchPlaceholder}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <button type="submit" className="slsk-search-go" disabled={!query.trim() || notRunning}>
-          {S.slskSearchBtn}
-        </button>
-      </form>
+      <SearchBar onSearch={runSearch} disabled={notRunning} />
 
       <div className="slsk-chips" role="group" aria-label="Filters">
-        <Chip on={flac} onClick={() => setFlac((v) => !v)}>{S.slskFilterFlac}</Chip>
-        <Chip on={dsd} onClick={() => setDsd((v) => !v)}>{S.slskFilterDsd}</Chip>
-        <Chip on={lossless} onClick={() => setLossless((v) => !v)}>{S.slskFilterLossless}</Chip>
-        <label className={"slsk-chip slsk-chip-sel" + (minBits ? " on" : "")}>
+        <Chip on={filters.flac} onClick={() => setFilters((f) => ({ ...f, flac: !f.flac }))}>{S.slskFilterFlac}</Chip>
+        <Chip on={filters.dsd} onClick={() => setFilters((f) => ({ ...f, dsd: !f.dsd }))}>{S.slskFilterDsd}</Chip>
+        <Chip on={filters.lossless} onClick={() => setFilters((f) => ({ ...f, lossless: !f.lossless }))}>{S.slskFilterLossless}</Chip>
+        <label className={"slsk-chip slsk-chip-sel" + (filters.minBits ? " on" : "")}>
           <span className="sr">≥ {S.slskFilterBitDepth}</span>
-          <select aria-label={`≥ ${S.slskFilterBitDepth}`} value={minBits} onChange={(e) => setMinBits(+e.target.value)}>
+          <select aria-label={`≥ ${S.slskFilterBitDepth}`} value={filters.minBits} onChange={(e) => setFilters((f) => ({ ...f, minBits: +e.target.value }))}>
             {BIT_DEPTHS.map((b) => (
               <option key={b} value={b}>{b ? `≥ ${b}-bit` : `${S.slskFilterBitDepth}: any`}</option>
             ))}
           </select>
         </label>
-        <label className={"slsk-chip slsk-chip-sel" + (minRate ? " on" : "")}>
+        <label className={"slsk-chip slsk-chip-sel" + (filters.minRate ? " on" : "")}>
           <span className="sr">≥ {S.slskFilterSampleRate}</span>
-          <select aria-label={`≥ ${S.slskFilterSampleRate}`} value={minRate} onChange={(e) => setMinRate(+e.target.value)}>
+          <select aria-label={`≥ ${S.slskFilterSampleRate}`} value={filters.minRate} onChange={(e) => setFilters((f) => ({ ...f, minRate: +e.target.value }))}>
             {SAMPLE_RATES.map((r) => (
               <option key={r} value={r}>{r ? `≥ ${rateLabel(r)}` : `${S.slskFilterSampleRate}: any`}</option>
             ))}
@@ -161,11 +195,13 @@ export function SlskSearch({
           <p className="slsk-live" role="status" aria-live="polite">
             <span className="slsk-spinner" aria-hidden="true" />
             <b>{S.slskSearching}</b> {update.fileCount} {S.slskFiles} · {update.responseCount} {S.slskUsers}
+            {filtersActive && <> · {filtered.kept} {S.slskMatch}</>}
             <span className="slsk-live-tag">{S.slskLive}</span>
           </p>
         ) : (
           <p className="slsk-found" role="status">
             ● <b>{S.slskFound} {update.fileCount} {S.slskFiles}</b> · {update.responseCount} {S.slskUsers} · {S.slskSearchComplete}
+            {filtersActive && <> · {filtered.kept} {S.slskOf} {filtered.total} {S.slskMatch}</>}
           </p>
         )
       )}
@@ -179,18 +215,59 @@ export function SlskSearch({
         </StateCard>
       ) : !searched ? (
         <StateCard icon="search" title={S.slskSearchEmptyTitle} body={S.slskSearchEmptyBody} />
-      ) : groups.length ? (
-        <ol className="slsk-results">
-          {groups.map((g) => (
-            <GroupRow key={g.username} group={g} onDownload={downloadFiles} />
-          ))}
-        </ol>
+      ) : capped.groups.length ? (
+        <SlskResults
+          groups={capped.groups}
+          truncated={capped.truncated}
+          onDownload={downloadFiles}
+          onShowMore={showMore}
+        />
       ) : !searching ? (
-        <StateCard icon="minus" title={S.slskNoResultsTitle} body={S.slskNoResultsBody} />
+        <StateCard
+          icon="minus"
+          title={filtersActive && filtered.total > 0 ? S.slskNoMatchTitle : S.slskNoResultsTitle}
+          body={filtersActive && filtered.total > 0 ? S.slskNoMatchBody : S.slskNoResultsBody}
+        />
       ) : null}
     </div>
   );
 }
+
+// The text input is a separate, memoised component with LOCAL query state: typing
+// re-renders only this bar, never the results list (fix-slsk R62). It reports the
+// query up only when the user submits (Enter / the button).
+const SearchBar = memo(function SearchBar({
+  onSearch,
+  disabled,
+}: {
+  onSearch: (query: string) => void;
+  disabled: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  return (
+    <form
+      className="slsk-searchbar"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSearch(query);
+      }}
+    >
+      <span className="slsk-search-ico" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+      </span>
+      <input
+        type="text"
+        aria-label={S.slskSearchBtn}
+        placeholder={S.slskSearchPlaceholder}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      <button type="submit" className="slsk-search-go" disabled={!query.trim() || disabled}>
+        {S.slskSearchBtn}
+      </button>
+    </form>
+  );
+});
 
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
   return (
@@ -201,13 +278,43 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
   );
 }
 
-function GroupRow({ group, onDownload }: { group: ResultGroup; onDownload: (user: string, files: ResultFile[]) => void }) {
+// The results list is a memoised unit: it re-renders only when the (capped,
+// filtered) groups actually change — never when the user types in the search box
+// (fix-slsk R62/R64). Exported so a render-count test can assert the memoisation.
+export const SlskResults = memo(function SlskResults({
+  groups,
+  truncated,
+  onDownload,
+  onShowMore,
+}: {
+  groups: ResultGroup[];
+  truncated: boolean;
+  onDownload: (user: string, files: ResultFile[]) => void;
+  onShowMore: () => void;
+}) {
+  return (
+    <ol className="slsk-results list">
+      {groups.map((g) => (
+        <GroupRow key={g.username} group={g} onDownload={onDownload} />
+      ))}
+      {truncated && (
+        <li className="slsk-more">
+          <button type="button" className="slsk-link" onClick={onShowMore}>
+            {S.slskShowMore}
+          </button>
+        </li>
+      )}
+    </ol>
+  );
+});
+
+const GroupRow = memo(function GroupRow({ group, onDownload }: { group: ResultGroup; onDownload: (user: string, files: ResultFile[]) => void }) {
   const free = group.hasFreeUploadSlot;
   return (
     <li className="slsk-group">
       <div className="slsk-user">
         <span className={"slsk-user-dot" + (free ? " free" : " busy")} aria-hidden="true" />
-        <b>{group.username}</b>
+        <b className="slsk-user-name">{group.username}</b>
         <span className="slsk-user-state">{free ? S.slskFreeSlot : S.slskQueued}</span>
         <span className="slsk-user-meta">
           {S.slskQueue} {group.queueLength} · {humanSpeed(group.uploadSpeed)}
@@ -235,7 +342,7 @@ function GroupRow({ group, onDownload }: { group: ResultGroup; onDownload: (user
       ))}
     </li>
   );
-}
+});
 
 function FileRow({ file, onDownload }: { file: ResultFile; onDownload: () => void }) {
   const kind = badgeKind(file.format);
@@ -248,7 +355,7 @@ function FileRow({ file, onDownload }: { file: ResultFile; onDownload: () => voi
   return (
     <div className="slsk-file">
       <div className="slsk-file-main">
-        <span className="slsk-file-name">{file.name || baseName(file.filename)}</span>
+        <span className="slsk-file-name" title={file.name || baseName(file.filename)}>{file.name || baseName(file.filename)}</span>
         <span className="slsk-file-meta">
           <span className="slsk-badge" style={{ background: BADGE_COLOR[kind] }}>
             {(file.format || "?").toUpperCase()}

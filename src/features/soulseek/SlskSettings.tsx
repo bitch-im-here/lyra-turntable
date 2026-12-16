@@ -138,11 +138,15 @@ export function SlskSettings({
           <legend>{S.slskSetAccount}</legend>
           <div className="slsk-row-inline">
             <div className="slsk-ro-field">
-              {status?.hasCredentials
-                ? isLoggedIn(status)
-                  ? `${S.slskConnected}`
-                  : S.slskNotLoggedIn
-                : "—"}
+              {status?.hasCredentials ? (
+                <>
+                  {status.username ? <b className="slsk-acct-user">{status.username}</b> : null}
+                  {status.username ? " · " : null}
+                  {isLoggedIn(status) ? S.slskConnected : status?.running ? S.slskNotLoggedIn : S.slskSignedInStored}
+                </>
+              ) : (
+                "—"
+              )}
             </div>
             <button type="button" className="slsk-ghost" onClick={() => setChanging(true)}>{S.slskChangeBtn}</button>
           </div>

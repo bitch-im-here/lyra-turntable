@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use lyra_soulseek::models::{group_results, QueueDownloadRequest, ResultGroup, SearchFilters, Transfer};
 use lyra_soulseek::{
@@ -120,6 +120,9 @@ pub struct SoulseekStatus {
     pub server_state: Option<String>,
     /// Whether Soulseek credentials are stored.
     pub has_credentials: bool,
+    /// Stored Soulseek username (never the password), so the UI can show the account
+    /// even while the plugin is off. `None` when no credentials are stored.
+    pub username: Option<String>,
     /// Completed-downloads directory.
     pub downloads_dir: Option<String>,
     /// slskd child pid, if running.
@@ -223,8 +226,17 @@ fn classify_enable_error(msg: &str) -> &'static str {
 /// Current plugin status. Safe to call whether enabled or not.
 #[tauri::command]
 pub fn soulseek_status(state: State<'_, SoulseekState>) -> SoulseekStatus {
+    status_of(&state)
+}
+
+/// Shared status builder, callable from the command and from internal callers (the
+/// enable path and the launch autostart) that hold a `&SoulseekState`.
+fn status_of(state: &SoulseekState) -> SoulseekStatus {
     let mut inner = state.inner.lock().unwrap();
-    let has_credentials = state.store.credentials().ok().flatten().is_some();
+    let creds = state.store.credentials().ok().flatten();
+    let has_credentials = creds.is_some();
+    // The username is safe to surface (never the password); empty = treat as unset.
+    let username = creds.map(|c| c.username).filter(|s| !s.is_empty());
     let enabled = inner.supervisor.is_some();
     let downloads_dir = inner.config.as_ref().map(|c| c.downloads_dir.to_string_lossy().into_owned());
     let pid = inner.supervisor.as_ref().and_then(|s| s.pid());
@@ -250,6 +262,7 @@ pub fn soulseek_status(state: State<'_, SoulseekState>) -> SoulseekStatus {
         slskd_version: SLSKD_VERSION.to_string(),
         server_state,
         has_credentials,
+        username,
         downloads_dir,
         pid,
     }
@@ -271,6 +284,9 @@ pub fn soulseek_enable(
     // promise (so the setup strip can swap to the right message without re-polling).
     match enable_inner(&app, &state, cfg.unwrap_or_default()) {
         Ok(status) => {
+            // Persist the user's ON choice so a quit/relaunch auto-starts the sidecar
+            // instead of showing first-run setup again (fix-slsk R61).
+            let _ = crate::settings::set_soulseek_enabled(&app, true);
             let _ = app.emit("soulseek://enable", &EnableProgress::phase("ready"));
             Ok(status)
         }
@@ -283,7 +299,7 @@ pub fn soulseek_enable(
 
 fn enable_inner(
     app: &AppHandle,
-    state: &State<'_, SoulseekState>,
+    state: &SoulseekState,
     cfg: EnableConfig,
 ) -> Result<SoulseekStatus, String> {
     let data_dir = data_dir(app)?;
@@ -362,7 +378,7 @@ fn enable_inner(
         spawn_transfer_monitor(app.clone(), client, config.downloads_dir.clone(), flag);
     }
 
-    Ok(soulseek_status(state.clone()))
+    Ok(status_of(state))
 }
 
 /// Disable the plugin: stop poll threads, the transfer monitor, and the sidecar.
@@ -370,7 +386,10 @@ fn enable_inner(
 /// # Errors
 /// If stopping the child fails.
 #[tauri::command]
-pub fn soulseek_disable(state: State<'_, SoulseekState>) -> Result<(), String> {
+pub fn soulseek_disable(app: AppHandle, state: State<'_, SoulseekState>) -> Result<(), String> {
+    // Persist the OFF choice first so a crash right after this still relaunches off
+    // (fix-slsk R61). Credentials are kept, so the tabs (not setup) show next time.
+    let _ = crate::settings::set_soulseek_enabled(&app, false);
     let mut inner = state.inner.lock().unwrap();
     // Cancel all search poll threads.
     for (_, flag) in inner.searches.drain() {
@@ -386,6 +405,33 @@ pub fn soulseek_disable(state: State<'_, SoulseekState>) -> Result<(), String> {
     }
     inner.client = None;
     Ok(())
+}
+
+/// Auto-start the slskd sidecar at app launch when the user left the plugin ON and
+/// credentials are stored (fix-slsk R61). Runs on a background thread so opening
+/// Lyra is never blocked (slskd readiness can take a few seconds); if slskd is not
+/// yet installed this would download it once, otherwise it just starts it. Does
+/// nothing when the plugin was off or no credentials exist.
+pub fn autostart(app: &AppHandle) {
+    if !crate::settings::load(app).soulseek_enabled {
+        return;
+    }
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("lyra-slsk-autostart".into())
+        .spawn(move || {
+            let state = app.state::<SoulseekState>();
+            // No credentials → nothing to log in with; leave it off (setup will show).
+            if state.store.credentials().ok().flatten().is_none() {
+                return;
+            }
+            // Already running (shouldn't happen at launch) → skip.
+            if state.inner.lock().unwrap().supervisor.is_some() {
+                return;
+            }
+            let _ = enable_inner(&app, &state, EnableConfig::default());
+        })
+        .ok();
 }
 
 /// Store the Soulseek username+password (Windows Credential Manager) and, if the

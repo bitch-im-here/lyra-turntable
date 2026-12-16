@@ -553,24 +553,12 @@ body.moving, body.moving * { cursor: move !important; }
    bar (.appframe / .titlebar are defined there); add only what the menu needs ---- */
 .titlebar { overflow: hidden; }               /* clip the M1 menu rather than overflow the bar */
 .titlebar .menuwrap { flex: none; }
-/* The M1 menu is SHRINKABLE (flex: 0 1 auto, not flex: none) so when the title bar is tight
-   — a mid window at high user zoom where the labels alone don't save enough room — it clips
-   its own rightmost icons (still reachable by the 1–7/, keys) rather than pushing the window
-   controls off-screen (R19). The .winbtns are flex:none and margin-left:auto, so they always
-   win the space; menuCompact (icons-only) is the primary fit, this is the hard safety net
-   (fix-ux-003, monkey seed 1). */
-.titlebar .featmenu-m1 { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .titlebar .winbtns { flex: none; }
-/* The M3 rail / M2 dock sit in their own band inside the stage (the stage is widened/
-   heightened for them in App.tsx stageSize), so the shell content is inset to clear them.
-   railW 56 + 16 gap; dockH 58 + 16 gap. */
+/* The M2 bottom dock sits in its own band inside the stage (the stage is heightened for it in
+   App.tsx stageSize), so the shell content is inset to clear it. dockH 58 + 16 gap. */
 .shell.menu-m2 { padding-bottom: 74px; }
-.shell.menu-m3 { padding-left: 72px; }
-/* The EQ view is a full-frame overlay inside the stage; inset it by the same bands so no
-   EQ content is ever under the rail/dock (A2). */
-/* Match the shell's M3 inset (padding-left:72) so the EQ deck column lines up EXACTLY with
-   the main deck column — the deck must not move 8 px when you open the EQ (review-2 #3). */
-.stage.menu-m3 .eq-overlay, .appframe.menu-m3 .eq-overlay { left: 72px; }
+/* The EQ view is a full-frame overlay inside the stage; inset it by the same band so no EQ
+   content is ever under the dock (A2). */
 .stage.menu-m2 .eq-overlay, .appframe.menu-m2 .eq-overlay { bottom: 74px; }
 
 /* ---- feature menu (shared) ---- */
@@ -585,23 +573,6 @@ body.moving, body.moving * { cursor: move !important; }
   background: #e2952a; box-shadow: 0 0 0 1.5px #ded2b8; }
 .featmenu-btn.active .featmenu-dot { box-shadow: 0 0 0 1.5px #2a2622; }
 
-/* M1 — header icon bar inside the title bar. ux-007: the fixed window is 948 wide, too narrow
-   for eight LABELLED buttons + File + the window controls (the labels alone want ~820px and
-   would push the controls off-screen), so M1 is ICON-ONLY at the fixed size (App.tsx
-   menuCompact, winW < 930) — each icon keeps its tooltip and the 1–7 keys still select it. The
-   icon buttons are a touch tighter so eight + File + controls sit comfortably in the bar. */
-.featmenu-m1 .featmenu-btn { padding: 0 7px; }
-.featmenu-m1 { display: flex; min-width: 0; overflow: hidden; }
-.featmenu-m1 .featmenu-inner { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
-/* The M1 title bar is window-level and NOT scaled (review-1 #4), so at the fixed (narrow) window
-   it drops its labels to icons to keep File + menu + window controls inside the bar (R19). The
-   label is hidden VISUALLY but kept for the accessibility tree (sr-only, like the M3 rail), so
-   each icon still exposes its name "Settings"/"Quality"/… to screen readers and name-based
-   locators — NOT `display:none`, which would drop the name to the tooltip "Settings (7)". */
-.appframe.menu-compact .featmenu-m1 .featmenu-label {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
-}
-
 /* M2 — bottom dock (engraved hardware buttons). Absolute WITHIN the stage (ux-005 #1),
    so it scales + stays positioned relative to the content; the stage reserves its band. */
 .featmenu-m2 { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 50;
@@ -614,22 +585,17 @@ body.moving, body.moving * { cursor: move !important; }
 .featmenu-m2 .featmenu-btn.active { background: #9c2f22; color: #fff; }
 .featmenu-m2 .featmenu-dot { box-shadow: 0 0 0 1.5px #211d1a; }
 
-/* M3 — slim side rail (icon-only + tooltip). Absolute WITHIN the stage (ux-005 #1); the
-   title bar is window-level now, so the rail starts near the stage top. */
-.featmenu-m3 { position: absolute; top: 8px; bottom: 8px; left: 8px; width: 48px; z-index: 49; display: flex; }
-.featmenu-m3 .featmenu-inner { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 10px;
-  background: #ece2cd; border: 1px solid #d8ccb6; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
-.featmenu-m3 .featmenu-btn { justify-content: center; width: 36px; height: 36px; padding: 0; }
-.featmenu-m3 .featmenu-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-
 /* ---- right-column feature panels ---- */
 .rightpanel { grid-column: 3; min-width: 0; min-height: 0; height: 100%; display: flex; align-self: stretch; }
 /* Bound the single grid row to the frame height so the LEFT column never grows with
    the right panel's content (R11): the panel scrolls inside itself; the deck column
    is exactly the frame height and never crops the VU at the top or scrolls. */
-/* A feature panel (Settings/Quality/Library/…) occupies the same fixed right column as
-   the playlist card — the deck stays identical (ux-005 #1). Fixed grid, no reflow. */
-.shell.feature { grid-template-columns: 560px 24px 428px; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+/* A feature panel (Settings/EQ/Crossfeed/ReplayGain/Signal path/Quality/Library) occupies the
+   EXACT same right column as the playlist card — same left edge, same right edge (ux-008): the
+   third track is `minmax(0, 1fr)`, identical to the playlist shell, so the panel fills the full
+   width the deck (560) + gap (24) leave instead of stopping short at a fixed 428. The deck stays
+   identical (ux-005 #1); only the panel grows and its content reflows to the wider column. */
+.shell.feature { grid-template-columns: 560px 24px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
 .shell.feature > .deck { min-height: 0; }
 
 .featpanel { display: flex; flex-direction: column; width: 100%; min-width: 0; height: 100%; max-height: 100%;

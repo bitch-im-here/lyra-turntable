@@ -1041,3 +1041,49 @@ export async function tightSideMargins(page: Page, where = "", collapsed = false
 /** Zoom is disabled (fixed-size window). Kept as a single no-op level so matrix loops still
  *  iterate once; the app ignores Ctrl+/- / wheel entirely. */
 export const ZOOM_MATRIX = [1.0] as const;
+
+/** ux-008 — the right edge (window px) of the FIRST visible element matching `sel`, plus its
+ *  left edge and its distance from the window's right edge. Null if none is visible. */
+export async function visibleEdges(page: Page, sel: string): Promise<{ left: number; right: number; fromWinRight: number } | null> {
+  return page.evaluate((s) => {
+    for (const el of document.querySelectorAll(s)) {
+      const cs = getComputedStyle(el);
+      if (cs.visibility === "hidden" || cs.display === "none") continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      return { left: r.left, right: r.right, fromWinRight: window.innerWidth - r.right };
+    }
+    return null;
+  }, sel);
+}
+
+/** ux-008 (Hoai 2026-12-16) — every right-hand feature panel (Settings/EQ/Crossfeed/ReplayGain/
+ *  Signal path/Quality/Library) fills the SAME column as the playlist drawer: its right edge
+ *  lines up with the playlist card's right edge within 2 px, and it runs to a tight margin from
+ *  the window's right edge (never the old ~190 px-short empty band). `playlistRight` is the
+ *  playlist card's right edge (window px) captured once on the playlist screen; `maxFromWinRight`
+ *  is the tight-margin ceiling (the playlist card itself sits ~29 px in: 16 px stage margin + the
+ *  stage's own right padding at the fit scale, so the panel must be at least that tight). */
+export async function panelRightEdgeAligned(
+  page: Page,
+  sel: string,
+  playlistRight: number,
+  where = "",
+  maxFromWinRight = 32,
+): Promise<void> {
+  const e = await visibleEdges(page, sel);
+  expect(e, `panel ${sel} not visible ${where}`).not.toBeNull();
+  const panel = e!;
+  expect(
+    Math.abs(panel.right - playlistRight),
+    `panel ${sel} right edge ${Math.round(panel.right)} does not line up with the playlist right edge ${Math.round(playlistRight)} ${where}`,
+  ).toBeLessThanOrEqual(2);
+  expect(
+    Math.round(panel.fromWinRight),
+    `panel ${sel} stops ${Math.round(panel.fromWinRight)}px short of the window right edge (> ${maxFromWinRight}) — empty band ${where}`,
+  ).toBeGreaterThanOrEqual(8);
+  expect(
+    Math.round(panel.fromWinRight),
+    `panel ${sel} stops ${Math.round(panel.fromWinRight)}px short of the window right edge (> ${maxFromWinRight}) — empty band ${where}`,
+  ).toBeLessThanOrEqual(maxFromWinRight);
+}

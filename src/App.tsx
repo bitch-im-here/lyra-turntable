@@ -65,34 +65,32 @@ const LAYOUT = {
   // and size in every screen (R19: the controls never jump when you switch views), while the
   // deck fills it in the main/feature views.
   contentH: 828,
-  railW: 56,        // M3 side-rail band
+  railW: 56,        // notional width folded into the 1fr panel column (keeps the deck + margins fixed, ux-008)
   dockH: 58,        // M2 bottom-dock band
 } as const;
 
-// ux-007 (Hoai 2026-12-15 23:11): every menu style's canvas is sized so it RENDERS at the same
-// width in the fixed window — hence the SAME tight ~16 logical-px side margins — without
-// touching any deck/panel proportions. The trick: the fit scale is height-limited, so the
-// rendered width is `stageW · (winH−titlebar) / stageH`; keeping the ratio `stageW/stageH`
-// EQUAL across styles makes that rendered width menu-independent. So:
-//   • the base width always reserves the M3 rail band (railW). M1/M2 have no rail, so their
-//     playlist/feature column (a `1fr` grid track, styles.css) simply grows by that width —
-//     "let the right panel column take the few spare px" (the task's own guidance). The deck
-//     stays byte-identical; only the panel is a touch wider without a rail.
-//   • the M2 bottom dock makes M2 taller (dockH); we scale its width up by the SAME factor
-//     (h/hBase) so the ratio is preserved and M2 renders exactly as wide as M1/M3. Its deck
-//     fit scale is unchanged from ux-006 (M2 was always a touch smaller), and nothing is
-//     squeezed — the EQ view keeps its full deck+status-strip+dock height.
+// ux-008 (Hoai 2026-12-16): the app always uses the Bottom dock (M2) — the header-bar (M1) and
+// side-rail (M3) styles are gone. The canvas geometry is kept EXACTLY as ux-007 had it for M2 so
+// the deck and the ~16 logical-px side margins do not move:
+//   • the dock makes the canvas taller (dockH).
+//   • the width still reserves the (now notional) `railW` band; the right-hand column is a `1fr`
+//     grid track (styles.css), so that width goes into the panel — "let the right panel column
+//     take the spare px". Keeping `railW` here means the deck + the fit scale + the margins are
+//     byte-identical to ux-007; the panel is simply full-width (ux-008 part 2).
+//   • width is scaled by the SAME h/hBase factor as ux-007 so the (height-limited) render width,
+//     and therefore the tight side margins, are unchanged.
 // Collapsing the drawer DOES narrow the canvas (the panel column leaves): the deck+handle group
 // is shown CENTRED as a deliberate "focus on the turntable" view with symmetric breathing room
 // (R8 explicitly allows breathing room around one focal element). That is the one state whose
 // side margins are NOT the tight ~16px — a deck-only view can only be centred or left with a
 // dead slot; centred reads as intentional, so we centre it. The window title bar is
 // window-level, so the stage height excludes it.
-function stageSize(opts: { menu: string; right: boolean }): { w: number; h: number } {
+function stageSize(opts: { right: boolean }): { w: number; h: number } {
   const hBase = LAYOUT.contentH + LAYOUT.pad * 2;
-  const h = hBase + (opts.menu === "m2" ? LAYOUT.dockH : 0);
+  const h = hBase + LAYOUT.dockH;
   const wBase = LAYOUT.pad * 2 + LAYOUT.deckW + LAYOUT.gap + LAYOUT.railW + (opts.right ? LAYOUT.panelW : 0);
-  // Preserve stageW/stageH so the (height-limited) render width is identical across menu styles.
+  // Preserve stageW/stageH so the (height-limited) render width — and the side margins — are
+  // exactly as ux-007 had them for the bottom dock.
   const w = Math.round((wBase * h) / hBase);
   return { w, h };
 }
@@ -714,7 +712,7 @@ export default function App() {
   // A feature panel always needs its right column, so force "open" while one is up
   // (the playlist-drawer collapse only applies in playlist mode).
   const shellClass =
-    "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-" + appearance.menu;
+    "shell " + (inFeature || showList ? "open" : "closed") + (inFeature ? " feature" : "") + " menu-m2";
 
   // Fixed-size stage (ux-006 review-1, ux-007): one canvas per screen/menu/drawer (see
   // stageSize), shown at ONE scale that fits the window and centred — the whole point of ux-007
@@ -723,21 +721,16 @@ export default function App() {
   // breathing room). `--ui-scale` is exposed on the root for the layout invariants to divide by.
   // The window is a fixed size, so this scale is constant (it only changes for the one-time
   // startup small-work-area shrink).
-  const stage = stageSize({ menu: appearance.menu, right: eqOpen || inFeature || showList });
+  const stage = stageSize({ right: eqOpen || inFeature || showList });
   // Single fit scale: fit the composition in the window below the title bar. No user zoom.
   const applied = Math.max(0.2, Math.min(winW / stage.w, Math.max(1, winH - LAYOUT.titlebar) / stage.h));
-  // The M1 feature menu lives in the WINDOW-level (unscaled) title bar. ux-007: the fixed window
-  // (948) is too narrow for eight labelled feature buttons + File + the window controls, so M1 is
-  // ICON-ONLY at and below the fixed size (threshold 960) — the icons keep tooltips and the 1–7
-  // keys still reach every feature. Labels would only fit on a ≥ ~1120-wide window (R19).
-  const menuCompact = winW < 960;
   useEffect(() => {
     // `--ui-scale` is the fit scale the layout invariants divide by to recover logical px.
     document.documentElement.style.setProperty("--ui-scale", String(applied));
   }, [applied]);
 
   return (
-    <div className={"appframe menu-" + appearance.menu + (eqOpen ? " eq-open" : "") + (menuCompact ? " menu-compact" : "")}>
+    <div className={"appframe menu-m2" + (eqOpen ? " eq-open" : "")}>
       {/* R19: ONE window-level title bar — spans the FULL WINDOW width (the drag region)
           with the window controls at the top-right CORNER. The window is a fixed size, so
           there are no resize grips and no maximize control. */}
@@ -773,9 +766,6 @@ export default function App() {
             </ul>
           </Popover>
         </div>
-        {appearance.menu === "m1" && (
-          <FeatureMenu style="m1" active={menuActive} on={featureOn} onSelect={selectPanel} />
-        )}
         <span className={"status " + (p.connected ? "ok" : "")} title={p.status}>{p.connected ? (backend === "native" ? "Lyra" : "foobar2000") : "waiting…"}</span>
         {/* Settings is reached via the feature menu entry (no duplicate gear, R1 #4). */}
         <div className="winbtns">
@@ -790,10 +780,6 @@ export default function App() {
           remaining area with even letterbox margins (review-1 #4). */}
       <div className="stage-wrap">
       <div className="stage" style={{ width: stage.w, height: stage.h, zoom: applied }}>
-
-      {appearance.menu === "m3" && (
-        <FeatureMenu style="m3" active={menuActive} on={featureOn} onSelect={selectPanel} />
-      )}
 
       <div className={shellClass} onClick={() => setMenu(false)}>
 
@@ -933,9 +919,7 @@ export default function App() {
       </>)}
       </div>{/* shell */}
 
-      {appearance.menu === "m2" && (
-        <FeatureMenu style="m2" active={menuActive} on={featureOn} onSelect={selectPanel} />
-      )}
+      <FeatureMenu active={menuActive} on={featureOn} onSelect={selectPanel} />
 
       {/* The EQ view is a full-frame overlay INSIDE the stage, so it scales + letterboxes
           with everything else and clears the rail/dock (ux-005 #1). */}

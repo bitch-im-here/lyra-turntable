@@ -135,7 +135,8 @@ test.describe("window-size matrix — layout never breaks (mocked engine)", () =
 
       // EQ screen in Hoai's real state: EQ ON, a preset with boost (so the processed +
       // auto-headroom chips show), playing a long DSD title.
-      await page.getByRole("button", { name: /open the equalizer/i }).click();
+      // ui-007 removed the deck EQ key — the EQ opens from the feature menu (bottom dock).
+      await page.getByRole("button", { name: /^Equalizer/ }).first().click();
       await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
       await page.getByLabel(/enable eq/i).check({ force: true });
       await page.getByRole("button", { name: "Preset" }).click();

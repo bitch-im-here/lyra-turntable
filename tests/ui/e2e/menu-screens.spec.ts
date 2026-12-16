@@ -1,6 +1,6 @@
 // menu-001 — the new feature-menu screens under the size matrix (the catalog rule:
 // every R-check runs on every new screen). Opens the Settings / Quality / Library
-// right panels and the three menu styles (M1/M2/M3) at several window sizes and
+// right panels and the bottom dock (M2) at several window sizes and
 // runs the automatic layout checks + R19 (window controls in the one fixed title
 // bar, top-right, never inside the panel/scroll area). Mocked IPC (install-mocks).
 import { test, expect, type Page } from "@playwright/test";
@@ -40,7 +40,9 @@ async function windowControlsInTitleBar(page: Page) {
     const cr = close?.getBoundingClientRect();
     return {
       hasBar: !!bar,
-      allInBar: !!bar && btns.length >= 4 && btns.every((b) => bar.contains(b)),
+      // The fixed window has THREE controls (pin, minimize, close) — ux-006 removed the
+      // maximize button (window is not maximizable). All of them live in the title bar.
+      allInBar: !!bar && btns.length >= 3 && btns.every((b) => bar.contains(b)),
       closeFromFrameTop: (cr?.top ?? 999) - (fr?.top ?? 0),
       closeToFrameRight: (fr?.right ?? 0) - (cr?.right ?? 0),
     };
@@ -127,31 +129,13 @@ test.describe("menu-001 feature panels — layout matrix", () => {
     });
   }
 
-  test("menu styles M1 / M2 / M3 render without horizontal scroll", async ({ page }) => {
+  test("menu bottom dock (M2) renders without horizontal scroll", async ({ page }) => {
     await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
-    // Open Settings → Appearance and switch the menu style; each must render.
-    await page.getByRole("button", { name: "Settings" }).first().click();
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-
-    // M1 (default): the menu is in the title bar.
-    await expect(page.locator(".titlebar .featmenu-m1")).toBeVisible();
-    await noHorizontalScroll(page, "menu M1");
-
-    // M2 bottom dock.
-    await page.getByRole("radio", { name: "Bottom dock" }).check();
+    // The app always uses the bottom dock.
     await expect(page.locator(".featmenu-m2")).toBeVisible();
     await noHorizontalScroll(page, "menu M2");
     await noOverflowBeyondWindow(page, ".featmenu-m2 .featmenu-inner");
-
-    // M3 side rail.
-    await page.getByRole("radio", { name: "Side rail" }).check();
-    await expect(page.locator(".featmenu-m3")).toBeVisible();
-    await noHorizontalScroll(page, "menu M3");
-
-    // back to M1 for a clean end state.
-    await page.getByRole("radio", { name: "Header icon bar" }).check();
-    await expect(page.locator(".titlebar .featmenu-m1")).toBeVisible();
   });
 
   // R19 (regression fix): the ONE fixed title bar — File, the menu, and ALL window
@@ -165,7 +149,8 @@ test.describe("menu-001 feature panels — layout matrix", () => {
 
     // Each control must be reachable by a real click at its own centre: the top
     // element there is that control (or a child of it), i.e. nothing is painted over it.
-    // `.filebtn` = File menu; `.winbtns .wb` in DOM order = pin, minimize, maximize, close.
+    // `.filebtn` = File menu; `.winbtns .wb` in DOM order = pin, minimize, close (ux-006
+    // removed maximize — the window is not maximizable). nth-child(3) IS the close button.
     const CONTROLS = [".titlebar .filebtn", ".titlebar .winbtns .wb:nth-child(1)",
       ".titlebar .winbtns .wb:nth-child(2)", ".titlebar .winbtns .wb:nth-child(3)",
       ".titlebar .winbtns .wb.close"];
@@ -189,8 +174,9 @@ test.describe("menu-001 feature panels — layout matrix", () => {
         expect(c.rect, `${c.sel} present in the title bar (${where})`).not.toBeNull();
         expect(c.ok, `${c.sel} is unobscured/clickable in the title bar (${where})`).toBe(true);
       }
-      // maximize is the 3rd window control — assert it exists (regression: it went missing in EQ).
-      expect(r[3].rect, `maximize control present (${where})`).not.toBeNull();
+      // the close button (3rd window control) must be present (regression: controls went
+      // missing when the EQ was a full-window overlay with its own title bar).
+      expect(r[3].rect, `close control present (${where})`).not.toBeNull();
       return r.map((c) => c.rect);
     }
 

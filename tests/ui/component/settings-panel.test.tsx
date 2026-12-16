@@ -136,14 +136,23 @@ describe("SettingsPanel — Apply / Reset / unsaved (R14)", () => {
   it("Appearance applies instantly (onAppearanceChange) and is not part of Apply", async () => {
     const { onAppearanceChange } = renderPanel();
     await screen.findByRole("region", { name: "Settings" });
-    // pick the M2 bottom dock menu style
-    fireEvent.click(screen.getByRole("radio", { name: "Bottom dock" }));
-    expect(onAppearanceChange).toHaveBeenCalledWith({ menu: "m2" });
     // the per-track chart style A1 spectrogram
     fireEvent.click(screen.getByRole("radio", { name: "Spectrogram" }));
     expect(onAppearanceChange).toHaveBeenCalledWith({ trackChart: "a1" });
     // appearance never triggers an audio-settings persist, and does not mark dirty
     expect(sets()).toHaveLength(0);
     expect(screen.queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("ux-008: the MENU STYLE control is gone (app is always the bottom dock)", async () => {
+    renderPanel();
+    await screen.findByRole("region", { name: "Settings" });
+    // The three old menu-style options must no longer exist anywhere in Settings.
+    expect(screen.queryByText("Menu style")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Menu style" })).toBeNull();
+    for (const label of ["Header icon bar", "Bottom dock", "Side rail"]) {
+      expect(screen.queryByRole("radio", { name: label })).toBeNull();
+      expect(screen.queryByText(label)).toBeNull();
+    }
   });
 });

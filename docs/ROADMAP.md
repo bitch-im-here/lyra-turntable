@@ -100,3 +100,18 @@ Process
 - User-journey design (planned after features).
 - Exploratory gate for the exclusive-mode path on real hardware.
 - 2026-12-16 00:30 (Hoai): stopped ux-007 (side padding 10-20 px; WIP on branch fix/ux-007 e221f4d, unverified - executor had found M2 EQ clipped ~45 px when narrowing). New rule: test only what the change touches (CLAUDE.md 'Test scope').
+
+## Released v1.1.0 — 2026-12-16
+
+Public release: https://github.com/bitch-im-here/lyra-turntable/releases/tag/v1.1.0
+(asset `Lyra-Turntable-1.1.0-x64-setup.exe`, SHA-256 `102C4FE4…07F01`, unsigned). `feat/slsk-ui`
+(Soulseek backend + UI, R57–R69, mem-001/002) merged into main with Hoai's approval at 17:44 (ADR-014 gate).
+
+Open after 1.1.0:
+- Soulseek: list library roots in the share picker; "Show in Library" should land on the downloaded file;
+  default downloads folder → Music instead of AppData; real windowed virtualisation if "Show more" gets slow;
+  real-exe memory re-measure with a live search; Play button on finished rows (looked disabled in mocks).
+- Real-app CDP suite for the Soulseek screen; reviewed refresh of the stale `visual-regression` baselines.
+- Code signing (SmartScreen warning) — needs a certificate.
+- Earlier open items above (exclusive-mode pause latency acoustic check, RG option A, crossfeed device-kind,
+  Walkman unplug test, user journeys, commit identity).

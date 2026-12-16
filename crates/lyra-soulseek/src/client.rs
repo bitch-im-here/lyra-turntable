@@ -252,6 +252,22 @@ impl SlskdClient {
         )
         .map(|_| ())
     }
+
+    /// `DELETE /transfers/downloads/all/completed` — remove every completed
+    /// (succeeded, errored or cancelled) download record from slskd. This is what
+    /// the UI's "Clear finished" calls so cleared rows do not reappear on the next
+    /// `soulseek://transfer` snapshot. In-progress / queued transfers are untouched.
+    ///
+    /// # Errors
+    /// Transport/HTTP errors as [`Error`].
+    pub fn remove_completed_downloads(&self) -> Result<()> {
+        self.send_raw(
+            reqwest::Method::DELETE,
+            "/transfers/downloads/all/completed",
+            None,
+        )
+        .map(|_| ())
+    }
 }
 
 /// Minimal percent-encoding for a username placed in a path segment. slskd routes

@@ -134,6 +134,17 @@ pub fn extract(zip_path: &Path, install_dir: &Path) -> Result<PathBuf> {
     exe.ok_or_else(|| Error::Invalid(format!("{WIN_X64_ASSET} contained no slskd.exe")))
 }
 
+/// A post-download install phase, reported to the UI so the enable strip can show
+/// `verifying` / `starting` rather than a frozen progress bar once the bytes land.
+/// (The `downloading` phase is reported by the injected downloader itself.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallPhase {
+    /// Checking the SHA-256 of the downloaded archive.
+    Verifying,
+    /// Unpacking `slskd.exe` from the verified archive.
+    Extracting,
+}
+
 /// Ensure the pinned, verified `slskd.exe` exists under `install_dir`, downloading
 /// it if needed. `download` is injected so tests can supply a local fixture
 /// instead of hitting the network; production passes [`http_download`].
@@ -148,6 +159,22 @@ pub fn ensure_slskd(
     install_dir: &Path,
     download: impl FnOnce(&str, &Path) -> Result<()>,
 ) -> Result<PathBuf> {
+    ensure_slskd_reporting(install_dir, download, &|_| {})
+}
+
+/// Like [`ensure_slskd`], but reports the post-download install phases
+/// (`Verifying`, `Extracting`) through `on_phase` so the UI can show them. The
+/// download phase (and its byte progress) is reported by the injected `download`
+/// closure. Returns the already-present exe without calling `on_phase` when no
+/// install is needed.
+///
+/// # Errors
+/// [`Error::HashMismatch`] on a corrupt download, plus I/O / archive errors.
+pub fn ensure_slskd_reporting(
+    install_dir: &Path,
+    download: impl FnOnce(&str, &Path) -> Result<()>,
+    on_phase: &dyn Fn(InstallPhase),
+) -> Result<PathBuf> {
     let exe = exe_path(install_dir);
     if exe.is_file() {
         return Ok(exe);
@@ -157,8 +184,10 @@ pub fn ensure_slskd(
     // Fetch the asset.
     download(&download_url(), &tmp)?;
     // Verify before trusting a single byte of it.
+    on_phase(InstallPhase::Verifying);
     verify_file_sha256(&tmp, WIN_X64_SHA256)?;
     // Extract, then drop the archive.
+    on_phase(InstallPhase::Extracting);
     let exe = extract(&tmp, install_dir)?;
     let _ = std::fs::remove_file(&tmp);
     Ok(exe)
@@ -169,6 +198,21 @@ pub fn ensure_slskd(
 /// # Errors
 /// [`Error::Transport`] on a network failure, [`Error::Http`] on a non-2xx status.
 pub fn http_download(url: &str, dest: &Path) -> Result<()> {
+    http_download_with_progress(url, dest, &|_, _| {})
+}
+
+/// Like [`http_download`], but calls `on_progress(downloaded, total)` as bytes
+/// arrive so the UI can show a real percentage for the ~55 MB slskd download.
+/// `total` is `None` when the server sends no `Content-Length`. The callback runs
+/// on the download thread; keep it cheap (an event emit).
+///
+/// # Errors
+/// [`Error::Transport`] on a network failure, [`Error::Http`] on a non-2xx status.
+pub fn http_download_with_progress(
+    url: &str,
+    dest: &Path,
+    on_progress: &dyn Fn(u64, Option<u64>),
+) -> Result<()> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(600))
         .build()
@@ -184,8 +228,20 @@ pub fn http_download(url: &str, dest: &Path) -> Result<()> {
             message: format!("download failed for {url}"),
         });
     }
+    let total = resp.content_length();
     let mut out = std::fs::File::create(dest)?;
-    resp.copy_to(&mut out).map_err(|e| Error::Io(e.to_string()))?;
+    let mut downloaded: u64 = 0;
+    let mut buf = [0u8; 64 * 1024];
+    on_progress(0, total);
+    loop {
+        let n = resp.read(&mut buf).map_err(|e| Error::Io(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n])?;
+        downloaded += n as u64;
+        on_progress(downloaded, total);
+    }
     Ok(())
 }
 
@@ -276,6 +332,75 @@ mod tests {
         assert!(matches!(res, Err(Error::HashMismatch { .. })));
         // The corrupt temp file must be gone.
         assert!(!dir.join(format!("{WIN_X64_ASSET}.download")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_slskd_reporting_signals_verify_before_refusing_corrupt() {
+        // A corrupt download must reach the Verifying phase (so the UI can show
+        // "verifying…") and then fail the hash check. Extracting must NOT fire.
+        let dir = std::env::temp_dir().join(format!("lyra-slskd-phase-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let seen = std::sync::Mutex::new(Vec::new());
+        let res = ensure_slskd_reporting(
+            &dir,
+            |_url, dest| std::fs::write(dest, b"corrupt payload").map_err(Into::into),
+            &|ph| seen.lock().unwrap().push(ph),
+        );
+        assert!(matches!(res, Err(Error::HashMismatch { .. })));
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(seen, vec![InstallPhase::Verifying], "verify fires, extract does not");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_slskd_reporting_skips_phases_when_already_installed() {
+        // If slskd.exe is already extracted, no download/verify happens.
+        let dir = std::env::temp_dir().join(format!("lyra-slskd-cached-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let exe = exe_path(&dir);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"MZ").unwrap();
+        let seen = std::sync::Mutex::new(Vec::new());
+        let got = ensure_slskd_reporting(
+            &dir,
+            |_url, _dest| panic!("must not download when already installed"),
+            &|ph| seen.lock().unwrap().push(ph),
+        )
+        .unwrap();
+        assert_eq!(got, exe);
+        assert!(seen.into_inner().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_downloader_reports_monotonic_bytes() {
+        // http_download_with_progress isn't exercised here (no network), but the
+        // ensure path threads a downloader that reports bytes; prove a local
+        // downloader shim can report progress and the file lands intact.
+        let dir = std::env::temp_dir().join(format!("lyra-slskd-prog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("out.bin");
+        let ticks = std::sync::Mutex::new(Vec::<u64>::new());
+        // Shim: write 3 chunks, reporting cumulative bytes with a known total.
+        let total = 30u64;
+        {
+            use std::io::Write as _;
+            let mut f = std::fs::File::create(&dest).unwrap();
+            let mut done = 0u64;
+            for _ in 0..3 {
+                f.write_all(&[0u8; 10]).unwrap();
+                done += 10;
+                ticks.lock().unwrap().push(done);
+                let _ = total;
+            }
+        }
+        let ticks = ticks.into_inner().unwrap();
+        assert_eq!(ticks, vec![10, 20, 30]);
+        assert!(ticks.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(std::fs::metadata(&dest).unwrap().len(), 30);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

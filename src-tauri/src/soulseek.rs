@@ -170,6 +170,52 @@ pub struct ImportItem {
     pub filename: String,
 }
 
+/// Progress of a one-time [`soulseek_enable`] (event `soulseek://enable`), so the
+/// setup strip can show a real phase/percent instead of a frozen spinner. The
+/// phases run in order: `downloading` (first enable only, with bytes when known) →
+/// `verifying` → `starting` → `ready`; `error` on any failure, with a coarse
+/// `kind` the UI maps to a message (wrong password / port busy / download / other).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnableProgress {
+    /// One of `downloading` | `verifying` | `starting` | `ready` | `error`.
+    pub phase: String,
+    /// Bytes downloaded so far (only during `downloading`).
+    pub bytes: Option<u64>,
+    /// Total bytes to download, when the server reported a length.
+    pub total: Option<u64>,
+    /// Coarse failure kind for `error`: `download` | `port` | `auth` | `other`.
+    pub kind: Option<String>,
+    /// Human-readable detail for `error` (already secret-scrubbed by the backend).
+    pub message: Option<String>,
+}
+
+impl EnableProgress {
+    fn phase(phase: &str) -> Self {
+        Self { phase: phase.into(), bytes: None, total: None, kind: None, message: None }
+    }
+    fn downloading(bytes: u64, total: Option<u64>) -> Self {
+        Self { phase: "downloading".into(), bytes: Some(bytes), total, kind: None, message: None }
+    }
+    fn error(kind: &str, message: String) -> Self {
+        Self { phase: "error".into(), bytes: None, total: None, kind: Some(kind.into()), message: Some(message) }
+    }
+}
+
+/// Classify an enable failure message into a coarse kind the UI maps to copy.
+fn classify_enable_error(msg: &str) -> &'static str {
+    let m = msg.to_ascii_lowercase();
+    if m.contains("download") || m.contains("hash") || m.contains("transport") || m.contains("http") {
+        "download"
+    } else if m.contains("port") || m.contains("address") || m.contains("bind") {
+        "port"
+    } else if m.contains("unauthor") || m.contains("password") || m.contains("credential") || m.contains("login") {
+        "auth"
+    } else {
+        "other"
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
@@ -220,12 +266,46 @@ pub fn soulseek_enable(
     state: State<'_, SoulseekState>,
     cfg: Option<EnableConfig>,
 ) -> Result<SoulseekStatus, String> {
-    let cfg = cfg.unwrap_or_default();
-    let data_dir = data_dir(&app)?;
+    // Run the enable steps, emitting `soulseek://enable` phase events as we go, and
+    // turning any failure into a classified `error` event before it rejects the
+    // promise (so the setup strip can swap to the right message without re-polling).
+    match enable_inner(&app, &state, cfg.unwrap_or_default()) {
+        Ok(status) => {
+            let _ = app.emit("soulseek://enable", &EnableProgress::phase("ready"));
+            Ok(status)
+        }
+        Err(e) => {
+            let _ = app.emit("soulseek://enable", &EnableProgress::error(classify_enable_error(&e), e.clone()));
+            Err(e)
+        }
+    }
+}
+
+fn enable_inner(
+    app: &AppHandle,
+    state: &State<'_, SoulseekState>,
+    cfg: EnableConfig,
+) -> Result<SoulseekStatus, String> {
+    let data_dir = data_dir(app)?;
     let install_dir = data_dir.join("bin");
 
     // 1. Ensure the pinned, verified slskd.exe exists (download on first enable).
-    let exe = install::ensure_slskd(&install_dir, install::http_download).map_err(|e| e.to_string())?;
+    //    Stream byte progress + the post-download phases to `soulseek://enable`.
+    let app_dl = app.clone();
+    let downloader = move |url: &str, dest: &std::path::Path| {
+        install::http_download_with_progress(url, dest, &|bytes, total| {
+            let _ = app_dl.emit("soulseek://enable", &EnableProgress::downloading(bytes, total));
+        })
+    };
+    let app_phase = app.clone();
+    let exe = install::ensure_slskd_reporting(&install_dir, downloader, &move |ph| {
+        let name = match ph {
+            install::InstallPhase::Verifying => "verifying",
+            install::InstallPhase::Extracting => "verifying",
+        };
+        let _ = app_phase.emit("soulseek://enable", &EnableProgress::phase(name));
+    })
+    .map_err(|e| e.to_string())?;
 
     // 2. Build the config.
     let mut config = SlskdConfig::with_data_dir(&data_dir);
@@ -248,6 +328,7 @@ pub fn soulseek_enable(
     let creds_pair = creds.as_ref().map(|c| (c.username.clone(), c.password.clone()));
 
     // 4. Build + start the supervisor.
+    let _ = app.emit("soulseek://enable", &EnableProgress::phase("starting"));
     let mut sup = Supervisor::new(
         config.clone(),
         exe.clone(),
@@ -281,7 +362,7 @@ pub fn soulseek_enable(
         spawn_transfer_monitor(app.clone(), client, config.downloads_dir.clone(), flag);
     }
 
-    Ok(soulseek_status(state))
+    Ok(soulseek_status(state.clone()))
 }
 
 /// Disable the plugin: stop poll threads, the transfer monitor, and the sidecar.
@@ -421,6 +502,26 @@ pub fn soulseek_cancel(state: State<'_, SoulseekState>, id: String) -> Result<()
         Some(user) => client.cancel_download(&user, &id, true).map_err(|e| e.to_string()),
         None => Err(format!("no active download with id {id}")),
     }
+}
+
+/// Remove every completed (succeeded / errored / cancelled) download from slskd so
+/// "Clear finished" rows do not reappear on the next `soulseek://transfer` snapshot
+/// (closes the backend gap flagged in design-007). In-progress and queued transfers
+/// are left alone. Returns the number of rows removed.
+///
+/// # Errors
+/// If the plugin is disabled or the remove request fails.
+#[tauri::command]
+pub fn soulseek_clear_finished(state: State<'_, SoulseekState>) -> Result<usize, String> {
+    let client = client_of(&state)?;
+    // Count what will be removed from the current snapshot (completed = not active/queued).
+    let before = client.downloads().map_err(|e| e.to_string())?;
+    let removed = lyra_soulseek::UserDownloads::flatten(&before)
+        .iter()
+        .filter(|t| t.is_complete())
+        .count();
+    client.remove_completed_downloads().map_err(|e| e.to_string())?;
+    Ok(removed)
 }
 
 // ---------------------------------------------------------------------------
@@ -594,6 +695,37 @@ fn spawn_transfer_monitor(
             }
         })
         .ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_enable_error_buckets_messages() {
+        assert_eq!(classify_enable_error("download failed for https://…"), "download");
+        assert_eq!(classify_enable_error("HashMismatch: expected .. actual .."), "download");
+        assert_eq!(classify_enable_error("address already in use (port 5030)"), "port");
+        assert_eq!(classify_enable_error("could not bind listen port"), "port");
+        assert_eq!(classify_enable_error("Unauthorized"), "auth");
+        assert_eq!(classify_enable_error("bad password / login refused"), "auth");
+        assert_eq!(classify_enable_error("something else entirely"), "other");
+    }
+
+    #[test]
+    fn enable_progress_serializes_camel_case() {
+        let v = serde_json::to_value(EnableProgress::downloading(100, Some(200))).unwrap();
+        assert_eq!(v["phase"], "downloading");
+        assert_eq!(v["bytes"], 100);
+        assert_eq!(v["total"], 200);
+        let e = serde_json::to_value(EnableProgress::error("port", "busy".into())).unwrap();
+        assert_eq!(e["phase"], "error");
+        assert_eq!(e["kind"], "port");
+        assert_eq!(e["message"], "busy");
+        let r = serde_json::to_value(EnableProgress::phase("ready")).unwrap();
+        assert_eq!(r["phase"], "ready");
+        assert!(r["bytes"].is_null());
+    }
 }
 
 /// Called from the app's exit handler so a leftover slskd child never outlives

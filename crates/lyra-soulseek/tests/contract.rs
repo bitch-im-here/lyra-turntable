@@ -216,6 +216,18 @@ fn cancel_download_sends_remove_flag() {
     assert!(req.query.contains("remove=true"), "query was '{}'", req.query);
 }
 
+#[test]
+fn remove_completed_downloads_hits_the_all_completed_route() {
+    // "Clear finished" removes every completed record so cleared rows do not
+    // reappear on the next snapshot (design-007 backend gap).
+    let mock = MockSlskd::start();
+    mock.on("DELETE", "/api/v0/transfers/downloads/all/completed", 204, "");
+    let c = client(&mock);
+    c.remove_completed_downloads().unwrap();
+    let req = mock.requests().into_iter().find(|r| r.method == "DELETE").unwrap();
+    assert_eq!(req.path, "/api/v0/transfers/downloads/all/completed");
+}
+
 // --- error handling ---------------------------------------------------------
 
 #[test]

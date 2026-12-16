@@ -13,7 +13,7 @@ const h = vi.hoisted(() => {
   const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
     calls.push({ cmd, args });
     if (cmd === "settings_get") return settings;
-    if (cmd === "settings_set") { settings = args.settings as S; return null; }
+    if (cmd === "settings_set") { settings = { ...settings, ...args.settings as Partial<S> }; return null; }
     if (cmd === "devices") return [];
     if (cmd === "endpoint_volume_get") return 0.5;
     return null;
@@ -71,6 +71,9 @@ describe("SettingsPanel — Apply / Reset / unsaved (R14)", () => {
     // Apply now
     fireEvent.click(apply);
     await waitFor(() => expect(lastSet()?.vuMeters).toBe(false));
+    expect(lastSet()).toMatchObject({ vuMeters: false });
+    expect(lastSet()?.mode).toBeUndefined();
+    expect(lastSet()?.backend).toBeUndefined();
     expect(onVuChange).toHaveBeenCalledWith(false);
     await waitFor(() => expect(apply.disabled).toBe(true)); // clean again
   });

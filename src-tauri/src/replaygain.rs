@@ -105,9 +105,7 @@ pub fn replaygain_get(app: AppHandle) -> RgSettings {
 /// stores the choice; a `mode = off` resolve yields unity and the app clears any gain.
 #[tauri::command]
 pub fn replaygain_set(app: AppHandle, settings_in: RgSettings) -> Result<(), String> {
-    let mut s = settings::load(&app);
-    s.replaygain = settings_in;
-    settings::persist(&app, &s)
+    settings::update(&app, |s| s.replaygain = settings_in).map(|_| ())
 }
 
 /// The resolved gain for one track, for the webview to apply.

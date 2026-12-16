@@ -244,7 +244,7 @@ pub fn settings_get(app: AppHandle) -> AppSettings {
 
 /// Persist app settings to the config dir as JSON. Shared by the `settings_set`
 /// command and internal callers (e.g. the one-time foobar2000 migration guard).
-pub fn persist(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
+fn persist(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
     let path = settings_path(app)?;
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     write_atomic(&path, &json)
@@ -269,10 +269,70 @@ pub(crate) fn write_atomic(path: &Path, json: &str) -> Result<(), String> {
     result.map_err(|e| e.to_string())
 }
 
-/// Persist app settings to the config dir as JSON.
+/// Serialize settings read-modify-write across commands.
+pub(crate) fn update(app: &AppHandle, edit: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, String> {
+    static SETTINGS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SETTINGS.lock().map_err(|e| e.to_string())?;
+    let mut current = read_settings(&settings_path(app)?)?.unwrap_or_default();
+    edit(&mut current);
+    persist(app, &current)?;
+    Ok(current)
+}
+
+/// Settings UI fields. Omitted values keep the latest persisted settings.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPatch {
+    backend: Option<String>,
+    device_id: Option<String>,
+    device_name: Option<String>,
+    mode: Option<String>,
+    dsd_mode: Option<String>,
+    dsd_devices: Option<BTreeMap<String, DsdDevicePref>>,
+    vu_meters: Option<bool>,
+    player_style: Option<String>,
+    cassette_colour: Option<String>,
+    meter_style: Option<String>,
+}
+
+impl SettingsPatch {
+    fn apply(self, current: &mut AppSettings) {
+        if let Some(value) = self.backend {
+            current.backend = value;
+        }
+        if let Some(value) = self.device_id {
+            current.device_id = value;
+        }
+        if let Some(value) = self.device_name {
+            current.device_name = value;
+        }
+        if let Some(value) = self.mode {
+            current.mode = value;
+        }
+        if let Some(value) = self.dsd_mode {
+            current.dsd_mode = value;
+        }
+        if let Some(value) = self.dsd_devices {
+            current.dsd_devices.extend(value);
+        }
+        if let Some(value) = self.vu_meters {
+            current.vu_meters = value;
+        }
+        if let Some(value) = self.player_style {
+            current.player_style = value;
+        }
+        if let Some(value) = self.cassette_colour {
+            current.cassette_colour = value;
+        }
+        if let Some(value) = self.meter_style {
+            current.meter_style = value;
+        }
+    }
+}
+
 #[tauri::command]
-pub fn settings_set(app: AppHandle, settings: AppSettings) -> Result<(), String> {
-    persist(&app, &settings)
+pub fn settings_set(app: AppHandle, settings: SettingsPatch) -> Result<AppSettings, String> {
+    update(&app, |current| settings.apply(current))
 }
 
 /// Whether the Default Playlist has user-kept content (fix-ux-002 R5). Read on startup
@@ -287,9 +347,7 @@ pub fn default_touched_get(app: AppHandle) -> Result<Option<bool>, String> {
 /// only this field, and re-persists (never clobbers other settings).
 #[tauri::command]
 pub fn default_touched_set(app: AppHandle, touched: bool) -> Result<(), String> {
-    let mut s = load(&app);
-    s.default_touched = touched;
-    persist(&app, &s)
+    update(&app, |s| s.default_touched = touched).map(|_| ())
 }
 
 /// Record whether the Soulseek plugin is ON (slsk-ui / fix-slsk R61). Loads, updates
@@ -338,6 +396,21 @@ pub fn set_soulseek_downloads_dir(app: &AppHandle, dir: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn settings_patch_keeps_other_writers_changes() {
+        let mut current = AppSettings { default_touched: true, ..AppSettings::default() };
+        current.eq.enabled = true;
+        current.dsd_devices.insert("saved-device".into(), DsdDevicePref::default());
+        let patch: SettingsPatch = serde_json::from_str(
+            r#"{"mode":"shared","dsdDevices":{"new-device":{"delivery":"pcm"}}}"#,
+        ).unwrap();
+        patch.apply(&mut current);
+        assert_eq!(current.mode, "shared");
+        assert!(current.eq.enabled && current.default_touched);
+        assert!(current.dsd_devices.contains_key("saved-device"));
+        assert!(current.dsd_devices.contains_key("new-device"));
+    }
+
     use super::*;
 
     #[test]

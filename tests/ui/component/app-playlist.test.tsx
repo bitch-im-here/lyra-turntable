@@ -47,12 +47,13 @@ const h = vi.hoisted(() => {
     switch (cmd) {
       case "default_touched_get": return readTouched();
       case "settings_get": return settings;
-      case "settings_set": settings = args.settings as typeof settings; return null;
+      case "settings_set": settings = { ...settings, ...args.settings as Partial<typeof settings> }; return null;
       case "engine_running": return true;
       case "devices": return [];
       case "take_pending": return [];
       case "artwork_read": return null;
       case "playlists_list": return playlists.map((p) => ({ ...p, itemCount: items[p.id]?.length ?? 0 }));
+      case "playlists_paths": return (items[args.id as string] ?? []).map((t) => t.key);
       case "playlists_items": return items[args.id as string] ?? [];
       case "playlists_export_m3u": throw new Error("Export failed");
       case "playlists_import_m3u": {
@@ -347,6 +348,7 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     await waitFor(() => expect(engineSends()).toContain("playAt"));
     const playAt = calledWith("engine_send").find((c) => (c.args as { cmd?: { type?: string; index?: number } }).cmd?.type === "playAt");
     expect((playAt!.args as { cmd: { index: number } }).cmd.index).toBe(1);
+    expect(calledWith("playlists_paths")).toHaveLength(1);
   });
 
   it("Enter on a focused row plays it", async () => {

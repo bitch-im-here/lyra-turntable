@@ -127,7 +127,7 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
   if (!cmd.startsWith("plugin:")) (window as unknown as { __ipc: Call[] }).__ipc.push({ cmd, args });
   switch (cmd) {
     case "settings_get": return cur;
-    case "settings_set": cur = args.settings as typeof cur; return null;
+    case "settings_set": cur = { ...cur, ...args.settings as Partial<typeof cur> }; return null;
     case "default_touched_get": return defaultTouched; // R5: Default-Playlist keep flag (settings.json)
     case "default_touched_set": defaultTouched = args.touched as boolean; return null;
     case "engine_running": return true;
@@ -135,6 +135,7 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "take_pending": return [];
     case "artwork_read": return null;
     case "playlists_list": return playlists.map((p) => ({ ...p, itemCount: items[p.id]?.length ?? 0 }));
+    case "playlists_paths": return (items[args.id as string] ?? []).map((t) => t.key);
     case "playlists_items": return items[args.id as string] ?? [];
     case "playlists_create": {
       const id = "pl" + (playlists.length + 1);

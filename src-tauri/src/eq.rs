@@ -126,9 +126,7 @@ pub fn eq_read_text(path: String) -> Result<String, String> {
 #[tauri::command]
 pub fn eq_set(app: AppHandle, state: State<'_, EngineState>, eq: EqSettings) -> Result<(), String> {
     // Persist first so a crash or restart keeps the choice.
-    let mut s = settings::load(&app);
-    s.eq = eq.clone();
-    settings::persist(&app, &s)?;
+    settings::update(&app, |s| s.eq = eq.clone())?;
 
     // Push live to the engine if it is running (and update the badge flag).
     crate::engine::apply_eq(&state, eq.enabled, eq.to_core());

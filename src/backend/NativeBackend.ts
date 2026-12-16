@@ -257,8 +257,7 @@ export function useNativeBackend(): PlayerBackend {
   const pathsOf = useCallback(async (id: string): Promise<string[]> => {
     if (!inTauri) return [];
     try {
-      const items = (await invoke("playlists_items", { id })) as TrackDto[];
-      return items.map((it) => it.key);
+      return await invoke<string[]>("playlists_paths", { id });
     } catch {
       return [];
     }

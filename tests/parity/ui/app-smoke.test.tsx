@@ -29,7 +29,7 @@ const h = vi.hoisted(() => {
       case "settings_get":
         return settings;
       case "settings_set":
-        settings = args.settings as Settings;
+        settings = { ...settings, ...args.settings as Partial<Settings> };
         return null;
       case "engine_running":
         return true;
@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
         return [];
       case "playlists_list":
         return [{ id: "def", title: "Default Playlist", isCurrent: true, itemCount: 0 }];
+      case "playlists_paths":
       case "playlists_items":
         return [];
       case "playlists_create":

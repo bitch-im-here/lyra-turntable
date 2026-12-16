@@ -21,7 +21,7 @@ use std::sync::Mutex;
 
 use base64::Engine as _;
 use lyra_core::TrackRef;
-use lyra_library::{artwork, read_tags, Playlists};
+use lyra_library::{artwork, read_tags, Playlists, TagCache};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
@@ -108,9 +108,12 @@ fn file_stem(path: &str) -> String {
 
 /// Resolve one playlist item to its display row via `read_tags`, falling back to
 /// the file name when the file is missing or untaggable (never fails).
-fn track_dto(item: &TrackRef) -> TrackDto {
+fn track_dto(item: &TrackRef, cache: Option<&mut TagCache>) -> TrackDto {
     let path = item.path.clone();
-    let (title, artist, album, length) = match read_tags(Path::new(&path)) {
+    let (title, artist, album, length) = match cache
+        .and_then(|cache| cache.get_or_read(Path::new(&path)).ok())
+        .map_or_else(|| read_tags(Path::new(&path)), Ok)
+    {
         Ok(m) => (
             m.title.unwrap_or_else(|| file_stem(&path)),
             m.artist.unwrap_or_default(),
@@ -178,9 +181,7 @@ pub fn migrate_foobar_once(app: &AppHandle) {
             }
             // Mark done even if individual playlists failed: we attempted the
             // migration against a real profile, so it must not run again.
-            let mut settings = crate::settings::load(app);
-            settings.foobar_migrated = true;
-            if let Err(e) = crate::settings::persist(app, &settings) {
+            if let Err(e) = crate::settings::update(app, |s| s.foobar_migrated = true) {
                 eprintln!("foobar migrate: could not persist guard ({e}); may retry next start");
             }
         }
@@ -221,9 +222,17 @@ pub fn playlists_create(app: AppHandle, state: State<'_, LibraryState>, title: S
 #[tauri::command]
 pub fn playlists_items(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<Vec<TrackDto>, String> {
     let pid = parse_id(&id)?;
+    let items = with_store(&app, &state, |store| store.items(pid).map_err(|e| e.to_string()))?;
+    let mut cache = TagCache::open(&crate::settings::config_dir(&app)?.join("tags.sqlite")).ok();
+    Ok(items.iter().map(|item| track_dto(item, cache.as_mut())).collect())
+}
+
+/// Return playback paths in playlist order without opening any audio files.
+#[tauri::command]
+pub fn playlists_paths(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<Vec<String>, String> {
+    let pid = parse_id(&id)?;
     with_store(&app, &state, |store| {
-        let items = store.items(pid).map_err(|e| e.to_string())?;
-        Ok(items.iter().map(track_dto).collect())
+        store.items(pid).map(|items| items.into_iter().map(|item| item.path).collect()).map_err(|e| e.to_string())
     })
 }
 

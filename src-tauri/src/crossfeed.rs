@@ -71,9 +71,9 @@ pub fn crossfeed_set(
     crossfeed: CrossfeedSettings,
 ) -> Result<(), String> {
     let key = device_id.unwrap_or_default();
-    let mut s = settings::load(&app);
-    s.crossfeed_devices.insert(key.clone(), crossfeed.clone());
-    settings::persist(&app, &s)?;
+    let s = settings::update(&app, |s| {
+        s.crossfeed_devices.insert(key.clone(), crossfeed.clone());
+    })?;
 
     // Apply live only when the edited device is the active one.
     if key == s.device_id {

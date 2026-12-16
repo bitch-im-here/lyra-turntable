@@ -20,6 +20,7 @@ import { SignalPathPanel } from "./dsp/SignalPath";
 import { SoulseekPanel } from "./features/soulseek/SoulseekPanel";
 import { usePlaylistVerdicts } from "./quality/usePlaylistVerdicts";
 import { verdictMeta } from "./quality/types";
+import { useLibraryScan } from "./quality/useQuality";
 import { loadAppearance, saveAppearance, type Appearance } from "./appearance";
 import { readPlayerSync, normalizePlayer, type PlayerPrefs } from "./player";
 import { S } from "./strings";
@@ -179,6 +180,7 @@ export default function App() {
   // right panel; opening a feature swaps it (Equalizer keeps its own overlay). The
   // deck column always stays. Appearance (menu + chart styles) applies instantly.
   const [activePanel, setActivePanel] = useState<PanelId>("playlists");
+  const libraryScan = useLibraryScan(activePanel === "library");
   const [appearance, setAppearance] = useState<Appearance>(loadAppearance);
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [confirmNav, setConfirmNav] = useState<PanelId | null>(null);
@@ -761,7 +763,7 @@ export default function App() {
     ) : activePanel === "quality" ? (
       <QualityTrack trackPath={trackPath} trackLabel={trackLabel} chart={appearance.trackChart} onOpenLibrary={() => setActivePanel("library")} />
     ) : activePanel === "library" ? (
-      <QualityLibrary chart={appearance.libChart} />
+      <QualityLibrary chart={appearance.libChart} scan={libraryScan} />
     ) : activePanel === "crossfeed" ? (
       <Crossfeed deviceId={audioOut.deviceId} deviceName={audioOut.deviceName || "System default"} onEnabledChange={setCfOn} />
     ) : activePanel === "replaygain" ? (

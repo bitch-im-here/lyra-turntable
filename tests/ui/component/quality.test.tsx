@@ -38,6 +38,11 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => null) }));
 
 import { QualityTrack } from "../../../src/quality/QualityTrack";
 import { QualityLibrary } from "../../../src/quality/QualityLibrary";
+import { useLibraryScan } from "../../../src/quality/useQuality";
+
+function Library(props: Omit<React.ComponentProps<typeof QualityLibrary>, "scan">) {
+  return <QualityLibrary {...props} scan={useLibraryScan()} />;
+}
 import { RulerSummary, SpectrumCurve, VerdictDonut, WorstFirstList } from "../../../src/quality/charts";
 
 function fakeAnalysis(over: Partial<Analysis> = {}): Analysis {
@@ -117,7 +122,7 @@ describe("QualityTrack — analyzes the playing file", () => {
 describe("QualityLibrary — scan + progress + donut", () => {
   it("keeps a failed scan inconclusive even alongside a genuine track", async () => {
     h.setCached([{ path: "Album/a.flac", verdict: "genuine" }, { path: "Album/b.flac", verdict: "error" }]);
-    render(<QualityLibrary chart="b1" />);
+    render(<Library chart="b1" />);
     const albums = await screen.findByRole("list", { name: "Albums, worst first" });
     expect(within(albums).getByText("Inconclusive")).toBeTruthy();
   });
@@ -127,7 +132,7 @@ describe("QualityLibrary — scan + progress + donut", () => {
 
   it("scans a chosen folder, follows progress, and builds the donut + worst-first list", async () => {
     const pickRoots = vi.fn(async () => ["C:/music"]);
-    render(<QualityLibrary chart="b1" pickRoots={pickRoots} />);
+    render(<Library chart="b1" pickRoots={pickRoots} />);
     fireEvent.click(screen.getByRole("button", { name: /Choose folders to scan/ }));
     await waitFor(() => expect(h.calls.some((c) => c.cmd === "quality_scan_library")).toBe(true));
 
@@ -156,7 +161,7 @@ describe("QualityLibrary — scan + progress + donut", () => {
       { path: "C:/music/Album A/2.flac", verdict: "genuine" },
       { path: "C:/music/Album B/1.flac", verdict: "genuine" },
     ]);
-    render(<QualityLibrary chart="b1" />);
+    render(<Library chart="b1" />);
     // The on-mount cache load calls quality_cached_results (read-only).
     await waitFor(() => expect(h.calls.some((c) => c.cmd === "quality_cached_results")).toBe(true));
     // Results are shown — the donut + tiles appear, NOT the "Scan a folder…" empty hint.
@@ -170,18 +175,40 @@ describe("QualityLibrary — scan + progress + donut", () => {
 
   it("stays on the empty state when the cache is empty (first run)", async () => {
     h.setCached([]);
-    render(<QualityLibrary chart="b1" />);
+    render(<Library chart="b1" />);
     await waitFor(() => expect(h.calls.some((c) => c.cmd === "quality_cached_results")).toBe(true));
     expect(await screen.findByText(/Scan a folder to check/)).toBeTruthy();
   });
 
   it("cancel calls quality_cancel", async () => {
     const pickRoots = vi.fn(async () => ["C:/music"]);
-    render(<QualityLibrary chart="b1" pickRoots={pickRoots} />);
+    render(<Library chart="b1" pickRoots={pickRoots} />);
     fireEvent.click(screen.getByRole("button", { name: /Choose folders to scan/ }));
     await waitFor(() => expect(h.calls.some((c) => c.cmd === "quality_scan_library")).toBe(true));
     // while scanning, the Cancel button is shown
     fireEvent.click(await screen.findByRole("button", { name: /Cancel scan/ }));
     await waitFor(() => expect(h.calls.some((c) => c.cmd === "quality_cancel")).toBe(true));
+  });
+
+  it("keeps scanning when the Library panel closes and flushes rows on cancel", async () => {
+    function Host({ show }: { show: boolean }) {
+      const scan = useLibraryScan(show);
+      return show ? <QualityLibrary chart="b1" scan={scan} pickRoots={async () => ["C:/music"]} /> : null;
+    }
+    const view = render(<Host show />);
+    fireEvent.click(screen.getByRole("button", { name: /Choose folders to scan/ }));
+    await screen.findByRole("button", { name: /Cancel scan/ });
+    view.rerender(<Host show={false} />);
+    await act(async () => h.emit("quality://progress", {
+      done: 1, total: 2, path: "C:/music/Album/a.flac", verdict: "error", finished: false, cancelled: false,
+    }));
+    view.rerender(<Host show />);
+    fireEvent.click(screen.getByRole("button", { name: /Cancel scan/ }));
+    await waitFor(() => expect(h.calls.some((c) => c.cmd === "quality_cancel")).toBe(true));
+    await act(async () => h.emit("quality://progress", {
+      done: 1, total: 2, path: "", verdict: "", finished: true, cancelled: true,
+    }));
+    expect(screen.getByText("Cancelled at 1/2")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Albums, worst first" })).getByText("Inconclusive")).toBeTruthy();
   });
 });

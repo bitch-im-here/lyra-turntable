@@ -314,6 +314,7 @@ pub fn run() {
             library::playlists_list,
             library::playlists_create,
             library::playlists_items,
+            library::playlists_paths,
             library::playlists_add,
             library::playlists_remove,
             library::playlists_reorder,

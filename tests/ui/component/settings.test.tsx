@@ -25,7 +25,7 @@ const h = vi.hoisted(() => {
   const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
     calls.push({ cmd, args });
     if (cmd === "settings_get") return settings;
-    if (cmd === "settings_set") { settings = args.settings as S; return null; }
+    if (cmd === "settings_set") { settings = { ...settings, ...args.settings as Partial<S> }; return null; }
     if (cmd === "devices") return devices;
     if (cmd === "endpoint_volume_get") return endpointVolume;
     if (cmd === "endpoint_volume_set") { endpointVolume = args.level as number; return null; }

@@ -10,6 +10,18 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/bitch-im-here/lyra-turntable/releases/latest"><b>⬇ Download for Windows (latest release)</b></a>
+</p>
+
+## Download
+
+1. Open the [latest release](https://github.com/bitch-im-here/lyra-turntable/releases/latest) and download `Lyra-Turntable-<version>-x64-setup.exe`.
+2. Run it. The installer is **not code-signed yet**, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**.
+3. Optional: check the file against the SHA-256 listed in the release notes (`Get-FileHash .\Lyra-Turntable-*-setup.exe`).
+
+Requires Windows 10/11 (x64). WebView2 is installed automatically if missing.
+
+<p align="center">
   <img src="docs/images/spin.gif" alt="The record spinning during playback" width="420">
 </p>
 
@@ -20,10 +32,8 @@
 | <img src="docs/images/equalizer.png" alt="Equalizer panel" width="440"> | <img src="docs/images/settings.png" alt="Settings panel" width="440"> |
 | **Crossfeed** (Bauer / Chu Moy presets, per output) | **ReplayGain** (digital gain; badge amber when on) |
 | <img src="docs/images/crossfeed.png" alt="Crossfeed panel: head diagram, presets, cross-channel response, per-output on/off" width="440"> | <img src="docs/images/replaygain.png" alt="ReplayGain panel: Off/Track/Album/Auto, preamp, prevent clipping, scan, per-track leveling" width="440"> |
-| **Signal path** (every step from file to the DAC) | **Menu style: header icon bar** |
-| <img src="docs/images/signalpath.png" alt="Signal path panel: Source, Decoder, DSP stages, Output, Device with green/amber/grey dots" width="440"> | <img src="docs/images/menu.png" alt="Header icon bar menu" width="440"> |
-| **Menu style: bottom dock** | **Menu style: side rail** |
-| <img src="docs/images/menu-dock.png" alt="Bottom dock menu" width="440"> | <img src="docs/images/menu-rail.png" alt="Side rail menu" width="440"> |
+| **Signal path** (every step from file to the DAC) | **Player style: Cassette deck** with LED meters |
+| <img src="docs/images/signalpath.png" alt="Signal path panel: Source, Decoder, DSP stages, Output, Device with green/amber/grey dots" width="440"> | <img src="docs/images/cassette.png" alt="Cassette deck player style, black shell with red LYRA C-90 lettering and segmented LED meters" width="440"> |
 
 <sub>Screenshots are taken automatically from the real app by the test suite (`docs/benchmarks/img/`).</sub>
 
@@ -32,14 +42,14 @@
 - ðŸŽšï¸ **Needle drop**: click any groove to seek, and the tonearm follows the track position
 - ðŸ’¿ Album art is printed on the record label; the record spins at 33â…“ while playing and stops on pause
 - ðŸŸ¢ A **bit-perfect badge** on the turntable shows the exact path, e.g. `FLAC 24/96 â†’ 24/96 âœ“`. The volume knob locks at 0 dB while bit-perfect, with a tooltip saying why
-- ðŸŽ›ï¸ **Equalizer** (the **E Q** key on the deck): a 64-bit float graphic (10-band) and parametric EQ with presets, auto-headroom and AutoEQ import. EQ **off** stays bit-perfect (green badge, bytes untouched); EQ **on** turns the badge amber and says `Processed Â· EQ` â€” honest about every change. One click bypasses it back to bit-perfect
+- ðŸŽ›ï¸ **Equalizer** (the **Equalizer** button in the bottom dock): a 64-bit float graphic (10-band) and parametric EQ with presets, auto-headroom and AutoEQ import. EQ **off** stays bit-perfect (green badge, bytes untouched); EQ **on** turns the badge amber and says `Processed Â· EQ` â€” honest about every change. One click bypasses it back to bit-perfect
 - ðŸ“Ÿ **Stereo VU meters** above the deck, with live needles that follow the real playback level (metering only **reads** the samples, so the bit-perfect path is untouched). A **"Now playing"** card below the deck shows the title, a click-and-drag seek bar and **Up next**. Turn the meters off in **Settings â†’ VU meters**
 - ðŸ”¬ **Audio-quality analysis** (**Quality** panel): Lyra tells you whether a file is a **genuine** master or secretly **upsampled**, **bit-padded**, or a **lossy transcode** re-wrapped as FLAC â€” declared vs detected, bandwidth, effective bit depth, spectrum, dynamic range and EBU R128 loudness. When the evidence is weak it says **Inconclusive** instead of guessing. Charts are selectable in Settings (average spectrum, spectrogram, frequency + bit ruler)
 - ðŸ“š **Library scan** (**Library** panel): scan folders and get a verdict donut, counters and **albums worst-first**. Files are read **read-only** â€” your audio files are never changed â€” and results are cached, so they survive switching panels and restarting the app
 - **Crossfeed** (**Crossfeed** panel): a headphone stage (Bauer / Chu Moy) that relaxes hard-panned stereo. Presets **Natural / Classic / Strong / Custom**, with cut-frequency and feed-level faders, a head diagram and a cross-channel response curve. Remembered **per output** (on for headphones, off for speakers). Off keeps the signal **bit-perfect** (green badge); on turns it **amber** and the signal path shows the crossfeed stage
 - **ReplayGain** (**ReplayGain** panel): volume leveling with modes **Off / Track / Album / Auto**, a tagged + untagged preamp and **prevent clipping**. Applied as **digital gain in the 64-bit-float DSP stage** (option B) â€” the deck badge turns amber and the signal path shows `digital gain -X dB` while it is on; turn the mode Off for a bit-perfect path (bit-perfect leveling via device volume is planned). **Scan** measures loudness into Lyra's library **read-only** â€” your files are never changed. A separate **"Write tags to filesâ€¦"** action writes `REPLAYGAIN_*` tags only after a confirmation that names the files
 - **Signal path** (**Signal path** panel): a Roon-style chain â€” Source â†’ Decoder â†’ DSP (EQ Â· Crossfeed Â· ReplayGain) â†’ Output â†’ Device â€” each step with its format and a **green / amber / grey** dot, plus a "what changed vs the file" summary. It updates **live** as DSP toggles change
-- ðŸ§­ **Feature menu** in three styles you choose in Settings: **header icon bar** (default), **bottom dock** or **side rail**. Panels never sit under the menu, in every menu style
+- ðŸ§­ **Feature menu** as a **bottom dock** under the deck: Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library, Playlists and Settings. Every panel opens in the right-hand column, as wide as the playlist
 - ðŸŽ§ **Output device switching that actually moves the sound**: pick a device in Settings â†’ **Apply** and playback moves there immediately, keeping its position. Settings shows **"Playing on: <device>"** â€” the endpoint the engine really opened
 - 🖥️ **One fixed window size**: the app opens at a single size designed for the layout (not resizable, not maximizable, no zoom); on a small screen it shrinks to fit once at startup
 - ðŸŽšï¸ **Per-device DSD**: choose **Convert to PCM** (safe default) or **DoP** per output device. DoP only turns on after a safe **Test DoP** (lowers the volume, plays a near-silent DSD64 signal, asks you to confirm the DAC showed "DSD")
@@ -187,13 +197,13 @@ With **Convert to PCM**, Lyra decodes to PCM and the badge says so.
 | Show/hide the playlist | Click the â€¹ / â€º tab between the turntable and the list |
 | Move the window | Press and hold the **left mouse button** on any empty area and drag |
 | Pin on top / minimize / close | The three buttons at the top right |
-| Equalizer | The **E Q** key on the deck (or the mirror row in Settings). See below |
-| Feature menu | Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library, Playlists, Settings â€” as a header icon bar, bottom dock or side rail (Settings â€º Appearance) |
+| Equalizer | The **Equalizer** button in the bottom dock. See below |
+| Feature menu | Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library, Playlists, Settings, as a bottom dock under the deck |
 | Settings | The âš™ **Settings** panel: appearance, backend, output device, output mode, DSD routing. Change things, then **Apply** (or **Reset**). A new output device takes effect immediately, keeping the playback position; "Playing on: â€¦" shows where the sound goes |
 | System tray | Play / Pause, Next, Previous, **Show Lyra**, Exit |
 
 ### Equalizer (EQ)
-Open it with the engraved **E Q** key on the deck. The EQ is a **64-bit float** stage with
+Open it with the **Equalizer** button in the bottom dock. The EQ is a **64-bit float** stage with
 two modes:
 - **Graphic** â€” ten faders (31 Hz â€¦ 16 kHz), Â±12 dB, with presets (Flat, Bass boost, Vocal,
   Classical, Late night) and **Save asâ€¦** for your own.

@@ -24,56 +24,45 @@ async function load(page: Page) {
   await page.evaluate(() => (window as unknown as { __emitEngine: (p: unknown) => void }).__emitEngine({ kind: "state", state: "playing" }));
 }
 
-async function setMenu(page: Page, style: "m1" | "m2" | "m3") {
-  await page.getByRole("button", { name: "Settings" }).first().click();
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  const label = style === "m1" ? "Header icon bar" : style === "m2" ? "Bottom dock" : "Side rail";
-  await page.getByRole("radio", { name: label }).check();
-  await page.keyboard.press("Escape");
-}
-
 // ux-007: fixed window size (948×760) + the small-work-area fallback (820×658, same aspect).
 const SIZES = [
   { name: "default", width: 948, height: 760 },
   { name: "small", width: 820, height: 658 },
 ];
-// Every screen × M1/M2/M3 at the fixed size (opened via the feature buttons).
+// Every screen at the fixed size (opened via the feature buttons), bottom dock only.
 const PANELS: Array<[string, RegExp | string]> = [
   ["settings", "Settings"], ["quality", "Quality"], ["library", "Library"],
   ["crossfeed", "Crossfeed"], ["replaygain", "ReplayGain"], ["signalpath", "Signal path"],
 ];
 
-for (const menu of ["m1", "m2", "m3"] as const) {
-  test(`contact shots — ${menu}`, async ({ page }) => {
-    await page.setViewportSize({ width: 948, height: 760 });
-    await load(page);
-    await setMenu(page, menu);
+test(`contact shots — m2`, async ({ page }) => {
+  await page.setViewportSize({ width: 948, height: 760 });
+  await load(page);
 
-    // main (playlist) at the fixed size and the small-work-area fallback.
-    for (const s of SIZES) {
-      await page.setViewportSize({ width: s.width, height: s.height });
-      await page.keyboard.press("Escape");
-      await page.waitForTimeout(80);
-      await page.screenshot({ path: `${OUT}/${menu}-main-${s.name}.png` });
-    }
-    await page.setViewportSize({ width: 948, height: 760 });
-    // EQ (overlay).
+  // main (playlist) at the fixed size and the small-work-area fallback.
+  for (const s of SIZES) {
+    await page.setViewportSize({ width: s.width, height: s.height });
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();
-    await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
     await page.waitForTimeout(80);
-    await page.screenshot({ path: `${OUT}/${menu}-eq-default.png` });
-    // Every feature panel.
-    for (const [key, name] of PANELS) {
-      await page.keyboard.press("Escape");
-      await page.getByRole("button", { name, exact: typeof name === "string" }).first().click();
-      await page.waitForTimeout(120);
-      await page.screenshot({ path: `${OUT}/${menu}-${key}-default.png` });
-    }
-    // collapsed playlist (drawer) at default — handle stays attached, no empty band.
+    await page.screenshot({ path: `${OUT}/m2-main-${s.name}.png` });
+  }
+  await page.setViewportSize({ width: 948, height: 760 });
+  // EQ (overlay).
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();
+  await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
+  await page.waitForTimeout(80);
+  await page.screenshot({ path: `${OUT}/m2-eq-default.png` });
+  // Every feature panel.
+  for (const [key, name] of PANELS) {
     await page.keyboard.press("Escape");
-    await page.locator(".drawer").click();
-    await page.waitForTimeout(250);
-    await page.screenshot({ path: `${OUT}/${menu}-collapsed-default.png` });
-  });
-}
+    await page.getByRole("button", { name, exact: typeof name === "string" }).first().click();
+    await page.waitForTimeout(120);
+    await page.screenshot({ path: `${OUT}/m2-${key}-default.png` });
+  }
+  // collapsed playlist (drawer) at default — handle stays attached, no empty band.
+  await page.keyboard.press("Escape");
+  await page.locator(".drawer").click();
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${OUT}/m2-collapsed-default.png` });
+});

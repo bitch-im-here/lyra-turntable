@@ -13,7 +13,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { S } from "../strings";
 import { Dropdown } from "../Dropdown";
 import { DsdDelivery, type DsdPref, defaultPref } from "../DsdDelivery";
-import type { Appearance, MenuStyle, TrackChart, LibChart } from "../appearance";
+import type { Appearance, TrackChart, LibChart } from "../appearance";
+import type { PlayerPrefs, PlayerStyle, CassetteColour, MeterStyle } from "../player";
 
 type Backend = "foobar" | "native";
 type Mode = "exclusive" | "shared" | "asio";
@@ -27,6 +28,10 @@ type AppSettings = {
   dsdMode: DsdMode;
   dsdDevices: Record<string, DsdPref>;
   vuMeters: boolean;
+  // ui-007 — player skin (part of the Apply batch, persisted in settings.json).
+  playerStyle: PlayerStyle;
+  cassetteColour: CassetteColour;
+  meterStyle: MeterStyle;
 };
 
 type FormatDto = { rate: number; format: string; validBits: number };
@@ -41,7 +46,7 @@ type DeviceDto = {
 
 const inTauri = "__TAURI_INTERNALS__" in window;
 const KEY = "tt.settings";
-const DEFAULTS: AppSettings = { backend: "native", deviceId: "", deviceName: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true };
+const DEFAULTS: AppSettings = { backend: "native", deviceId: "", deviceName: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true, playerStyle: "turntable", cassetteColour: "orange", meterStyle: "vu" };
 
 function loadLocal(): AppSettings {
   try {
@@ -61,6 +66,7 @@ function maxRateKHz(d: DeviceDto): number | null {
 export function SettingsPanel({
   onBackendChange,
   onVuChange,
+  onPlayerChange,
   onOpenEq,
   onToast,
   onDirty,
@@ -71,6 +77,8 @@ export function SettingsPanel({
 }: {
   onBackendChange?: (b: Backend) => void;
   onVuChange?: (on: boolean) => void;
+  /** Applied player skin changed (style / colour / meters) — ui-007. */
+  onPlayerChange?: (p: PlayerPrefs) => void;
   onOpenEq?: () => void;
   onToast?: (msg: string) => void;
   /** Report the unsaved-changes state up so App can guard navigation away. */
@@ -152,6 +160,7 @@ export function SettingsPanel({
     if (inTauri) void invoke("settings_set", { settings: draft }).catch(() => {});
     onBackendChange?.(draft.backend);
     onVuChange?.(draft.vuMeters);
+    onPlayerChange?.({ style: draft.playerStyle, colour: draft.cassetteColour, meters: draft.meterStyle });
     if (outputChanged) onOutputApply?.({ backend: draft.backend, deviceId: draft.deviceId, deviceName: draft.deviceName, mode: draft.mode, dsdMode: draft.dsdMode });
     onToast?.(S.settingsApplied);
   };
@@ -178,17 +187,6 @@ export function SettingsPanel({
         <fieldset className="sfield set-appearance">
           <legend>{S.appearanceLabel}</legend>
           <p className="hint">{S.appearanceInstant}</p>
-          <Segmented<MenuStyle>
-            label={S.menuStyleLabel}
-            name="menu-style"
-            value={appearance.menu}
-            onChange={(v) => onAppearanceChange({ menu: v })}
-            options={[
-              { value: "m1", label: S.menuM1 },
-              { value: "m2", label: S.menuM2 },
-              { value: "m3", label: S.menuM3 },
-            ]}
-          />
           <Segmented<TrackChart>
             label={S.trackChartLabel}
             name="track-chart"
@@ -211,6 +209,46 @@ export function SettingsPanel({
               { value: "b2", label: S.chartB2 },
             ]}
           />
+        </fieldset>
+
+        {/* ---- Player style (ui-007) — pending until Apply, like the other audio
+            settings. Colour only shows when Cassette is chosen; switching style sets the
+            style's default meter (Cassette → Segmented LED, Turntable → Needle VU). ---- */}
+        <fieldset className="sfield set-player">
+          <legend>{S.playerLabel}</legend>
+          <Segmented<PlayerStyle>
+            label={S.playerStyleLabel}
+            name="player-style"
+            value={draft.playerStyle}
+            onChange={(v) => edit({ playerStyle: v, meterStyle: v === "cassette" ? "led" : "vu" })}
+            options={[
+              { value: "turntable", label: S.playerTurntable },
+              { value: "cassette", label: S.playerCassette },
+            ]}
+          />
+          {draft.playerStyle === "cassette" && (
+            <Segmented<CassetteColour>
+              label={S.playerColourLabel}
+              name="cassette-colour"
+              value={draft.cassetteColour}
+              onChange={(v) => edit({ cassetteColour: v })}
+              options={[
+                { value: "orange", label: S.playerColourOrange },
+                { value: "black", label: S.playerColourBlack },
+              ]}
+            />
+          )}
+          <Segmented<MeterStyle>
+            label={S.playerMetersLabel}
+            name="meter-style"
+            value={draft.meterStyle}
+            onChange={(v) => edit({ meterStyle: v })}
+            options={[
+              { value: "vu", label: S.playerMetersVu },
+              { value: "led", label: S.playerMetersLed },
+            ]}
+          />
+          <p className="hint">{S.playerHint}</p>
         </fieldset>
 
         {/* ---- Backend ---- */}

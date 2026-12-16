@@ -1,23 +1,18 @@
-// The feature menu, user-selectable style (design-005): M1 header icon bar
-// (default), M2 bottom dock, M3 side rail. Purely presentational — App owns the
-// active panel, the on-states (amber dot) and the keyboard shortcuts. Opening a
-// feature swaps the right panel; the deck column stays.
-//
-// At small widths the labels drop to icons with tooltips (CSS: `.featmenu` hides
-// `.featmenu-label` under the layout breakpoint); M3 is always icon-only. Every
-// button keeps its `title` so the tooltip names the feature and its shortcut.
+// The feature menu — the Bottom dock (M2). ux-008 (Hoai 2026-12-16): the app always
+// uses the bottom dock; the old header-bar (M1) and side-rail (M3) styles are gone.
+// Purely presentational — App owns the active panel, the on-states (amber dot) and
+// the keyboard shortcuts. Opening a feature swaps the right panel; the deck column
+// stays. Every button keeps its `title` so the tooltip names the feature and its
+// shortcut.
 
 import { FEATURES, type PanelId } from "./features";
 import { MenuIcon } from "./icons";
-import type { MenuStyle } from "../appearance";
 
 export function FeatureMenu({
-  style,
   active,
   on,
   onSelect,
 }: {
-  style: MenuStyle;
   /** The panel currently shown, or `null` when none is "active" (e.g. the playlist
    *  card is collapsed) — then no item is lit (A4). */
   active: PanelId | null;
@@ -26,7 +21,7 @@ export function FeatureMenu({
   onSelect: (id: PanelId) => void;
 }) {
   return (
-    <nav className={"featmenu featmenu-" + style} aria-label="Features">
+    <nav className="featmenu featmenu-m2" aria-label="Features">
       <div className="featmenu-inner" role="toolbar" aria-label="Features">
         {FEATURES.map((f) => {
           const isActive = active === f.id;

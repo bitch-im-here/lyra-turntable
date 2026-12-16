@@ -76,6 +76,15 @@ pub struct AppSettings {
     /// Whether the stereo VU meters show in the deck column (feat-ui-002). Default
     /// on; metering only reads samples, so the bit-perfect path is untouched.
     pub vu_meters: bool,
+    /// Left-column player skin (ui-007 / design-006): `"turntable"` (default) or
+    /// `"cassette"`. A cosmetic choice — the decode→output path is untouched.
+    pub player_style: String,
+    /// Cassette colourway when `player_style == "cassette"`: `"orange"` (default, a
+    /// flat orange band) or `"black"` (black band + red lettering).
+    pub cassette_colour: String,
+    /// Deck meter style: `"vu"` (needle VU, default) or `"led"` (segmented LED bars).
+    /// Driven by the same level data as the VU; read-only, so still bit-perfect.
+    pub meter_style: String,
     /// ReplayGain configuration (ADR-021). Defaults to Off (bit-perfect). The gain
     /// is applied per track by the webview (device volume or a digital `SetGain`),
     /// so this block only stores the mode + preamps.
@@ -106,6 +115,9 @@ impl Default for AppSettings {
             eq: crate::eq::EqSettings::default(),
             dsd_devices: BTreeMap::new(),
             vu_meters: true,
+            player_style: "turntable".into(),
+            cassette_colour: "orange".into(),
+            meter_style: "vu".into(),
             replaygain: crate::replaygain::RgSettings::default(),
             crossfeed_devices: BTreeMap::new(),
             default_touched: false,
@@ -327,6 +339,35 @@ mod tests {
         let s: AppSettings = serde_json::from_str(old).unwrap();
         assert!(s.vu_meters);
         assert!(s.dsd_devices.is_empty());
+    }
+
+    #[test]
+    fn player_style_defaults_and_round_trips() {
+        // ui-007: a fresh install is the turntable + needle VU + cream colourway.
+        let d = AppSettings::default();
+        assert_eq!(d.player_style, "turntable");
+        assert_eq!(d.cassette_colour, "orange");
+        assert_eq!(d.meter_style, "vu");
+        // A cassette + black + LED choice survives a JSON round trip (camelCase).
+        let s = AppSettings {
+            player_style: "cassette".into(),
+            cassette_colour: "black".into(),
+            meter_style: "led".into(),
+            ..AppSettings::default()
+        };
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"playerStyle\":\"cassette\""), "camelCase: {json}");
+        assert!(json.contains("\"cassetteColour\":\"black\""));
+        assert!(json.contains("\"meterStyle\":\"led\""));
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.player_style, "cassette");
+        assert_eq!(back.cassette_colour, "black");
+        assert_eq!(back.meter_style, "led");
+        // An older settings file without these fields loads as the turntable default.
+        let old = r#"{"backend":"native","deviceId":"","mode":"exclusive","dsdMode":"auto"}"#;
+        let o: AppSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(o.player_style, "turntable");
+        assert_eq!(o.meter_style, "vu");
     }
 
     #[test]

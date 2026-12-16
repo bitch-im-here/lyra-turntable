@@ -33,6 +33,25 @@ This project follows [Semantic Versioning](https://semver.org/).
   (removes completed transfers so cleared rows don't reappear). slskd is bundled only as a downloaded
   AGPL-3.0 sidecar (see `THIRD-PARTY.md`); Lyra ships no Soulseek account.
 
+### Fixed (slsk-ui-2b — Soulseek live-use bugs, 2026-12-16)
+- **Soulseek stays set up across restarts (R61).** The plugin's on/off choice is now persisted. If it
+  was on and your account is saved, Lyra starts the Soulseek engine in the background at launch
+  (never slowing startup) and opens straight on the tabs with a "Connected" status. The first-run
+  setup now shows **only** when no account is stored; with an account saved but the plugin off, the
+  tabs show with a "Turn on"/"Start it" prompt. Your stored username is shown on Settings → Account
+  (the password is never shown).
+- **Instant search typing (R62).** Typing in the search box no longer lags — the input is isolated
+  from the results list, so each keystroke is immediate and a search runs only when you press Enter or
+  the button (the deck, VU meters and playlist never re-render while you type).
+- **Quality chips actually filter (R63).** FLAC / DSD / Lossless-only / ≥ bit-depth / ≥ sample-rate
+  now filter the current results **instantly** when toggled — no new search — and apply to live
+  results as they arrive. Un-toggling brings filtered-out files back; a "N of M files match" line
+  shows how many passed.
+- **Fast results, no horizontal scrollbar (R64).** Large results (tens of thousands of files) are
+  windowed to a small number of rows with a "Show more" button, so scrolling stays smooth; long
+  names/paths truncate with a tooltip and the list uses the app's thin themed scrollbar (the stray
+  horizontal scrollbar is gone).
+
 ### Changed (ux-008, 2026-12-16)
 - **Every feature panel is now full-width.** Settings, EQ, Crossfeed, ReplayGain, Signal path,
   Quality and Library now fill the exact same column as the playlist drawer — same left and right

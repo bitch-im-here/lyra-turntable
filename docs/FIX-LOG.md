@@ -20,6 +20,63 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-16 - slsk-ui-2b: four live-use bugs in the installed Soulseek build (R61–R64)
+- **Symptom:** Hoai, using the installed app: (R61) quitting and reopening Lyra showed the Soulseek
+  first-run setup again even though her username/password were saved; (R62) typing in the search
+  field felt laggy; (R63) with the FLAC chip on, the result list still showed MP3 (and a `.cbr`)
+  files; (R64) scrolling the results was very slow and a horizontal scrollbar (native grey) appeared.
+- **Root cause (how found, by reading the code path):**
+  - **R61:** the plugin's enabled state was in-memory only (`enabled = supervisor.is_some()`); nothing
+    was persisted and nothing restarted slskd at launch. The setup gate was
+    `needsSetup = !enabled || !hasCredentials`, so a relaunch (always `enabled:false` until the user
+    re-enables) dropped back into setup even though the credentials were in Credential Manager.
+  - **R62/R64 (same area):** the whole result list re-rendered on every keystroke because `query`
+    lived in `SlskSearch` right above the results `<ol>`, and 15 633 un-memoised `FileRow`s were
+    mounted at once (no windowing). Each keystroke re-rendered all of them; scrolling pushed the
+    same huge DOM. The native scrollbar + a non-truncating username/path row caused the horizontal
+    scrollbar.
+  - **R63:** the quality chips were only applied **at search-start** (passed to the backend, which
+    filters once), so toggling FLAC *after* results arrived did nothing — and slskd itself does not
+    filter by format, so the backend filter only ran on whatever chips were set when Search was hit.
+- **Fix:**
+  - **R61:** persist the choice in `settings.json` (`soulseekEnabled`, via the settings store);
+    `soulseek_enable`/`soulseek_disable` write it; a background `soulseek::autostart(app)` starts
+    slskd at launch when it was ON and credentials exist (async — never blocks opening). The gate is
+    now `needsSetup = !hasCredentials`, so stored creds always land on the tabs; off+creds shows the
+    tabs with the header "Off" toggle and the Search "Start it" CTA. Added `username` to
+    `soulseek_status` so the Settings → Account row shows it (password never surfaced).
+  - **R62:** the text input is isolated in a memoised `SearchBar` with LOCAL state; a search only runs
+    on Enter/button, so typing never re-renders the results list or any sibling (deck/VU/playlist).
+  - **R63:** filtering moved to the UI (`filter.ts` `filterGroups`/`fileMatches`), applied in a
+    `useMemo` over the raw results — toggling a chip re-filters instantly (no re-search) and runs on
+    every live update; the backend search is now unfiltered so un-toggling restores hidden files. A
+    "N of M files match" line reports the counts.
+  - **R64:** results are capped to a small window of rows (`capGroups` + "Show more"), so a 15 750-file
+    mock renders < 200 DOM rows; live updates are coalesced (leading-edge throttle, ≤4/s); names/paths
+    truncate with ellipsis + tooltip and the list uses the app's thin themed scrollbar with
+    `overflow-x: hidden`.
+- **Alternatives considered:** full windowed virtualization (`@tanstack/react-virtual` or a
+  hand-rolled fixed-height virtualizer) instead of cap + Show-more — rejected for now to avoid a new
+  dep / absolute-positioning layout churn against the approved design; cap+coalesce already brings the
+  DOM under 200 rows and makes typing/scroll responsive (the task explicitly allows "cap the initial
+  render … with Show more"). Keeping backend chip filtering too — rejected because it makes a chip
+  un-toggle unable to restore files the backend already dropped.
+- **Strengths:** typing is isolated from the heavy list (structurally, not just memoised); chips are
+  instant and reversible; the DOM is bounded regardless of result size; credentials survive relaunch
+  and the app auto-connects without blocking launch; all paths are covered by targeted tests.
+- **Weaknesses / trade-offs:** cap+Show-more means a user who wants to see *all* 15k rows clicks
+  "Show more" repeatedly (by design — nobody scrolls 15k rows, and each click only adds a small
+  window). Autostart will trigger slskd's one-time download if it was somehow uninstalled. Virtual
+  scrolling remains a possible future upgrade if deep paging is ever needed.
+- **Lessons:** keep high-frequency / per-keystroke state as LOW in the tree as possible, and never
+  render an unbounded list; put user-facing filters where they can re-run on cached data, not only at
+  fetch time; persist on/off intent next to the data it governs (settings.json), not in volatile
+  process state.
+- **Evidence:** `npm run test:ui` green (188 tests incl. 13 new filter/perf + updated gating tests);
+  `cargo test -p turntable --lib` green (58, incl. `soulseek_enabled_defaults_false_and_round_trips`);
+  Soulseek browser spec green (layout + no-horizontal-scroll at 948×760 and small work area);
+  screenshots in `target/cc-runs/slsk-ui-2b/` (reopen-on-tabs, reopen-on-connected, reopen-off-turnon).
+
 ## 2026-12-16 - slsk-ui: `tauri::State` is not `Copy`, and the dock count test assumed 8 features
 - **Symptom:** two slips while building the Soulseek UI. (1) `cargo test -p turntable` failed to
   compile: `Ok(soulseek_status(*state))` — "move occurs because `*state` has type

@@ -18,6 +18,7 @@ export type PanelId =
   | "signalpath"
   | "quality"
   | "library"
+  | "soulseek"
   | "settings";
 
 export type Feature = {
@@ -38,6 +39,10 @@ export const FEATURES: Feature[] = [
   { id: "quality", label: "Quality", icon: "quality", shortcut: "5" },
   { id: "library", label: "Library", icon: "library", shortcut: "6" },
   { id: "playlists", label: "Playlists", icon: "playlists", shortcut: "7" },
+  // Soulseek — opens the one self-contained Soulseek screen (Search · Downloads ·
+  // Settings), off by default. No keyboard shortcut (8 would collide with nothing,
+  // but the dock + click is the entry point; keep "," for the app's own Settings).
+  { id: "soulseek", label: "Soulseek", icon: "soulseek", shortcut: "8" },
   { id: "settings", label: "Settings", icon: "settings", shortcut: "," },
 ];
 

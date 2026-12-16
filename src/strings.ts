@@ -7,6 +7,131 @@
 
 export type Lang = "vi" | "en";
 
+// Soulseek plugin screen (slsk-ui). English-first; spread into both tables so the
+// two language tables keep identical keys. A later pass can localise these.
+const slsk = {
+  slskDockLabel: "Soulseek",
+  slskKicker: "Soulseek",
+  slskOn: "On",
+  slskOff: "Off",
+
+  // Tabs
+  slskTabSearch: "Search",
+  slskTabDownloads: "Downloads",
+  slskTabSettings: "Settings",
+
+  // First-run setup
+  slskSetupKicker: "Soulseek · First run",
+  slskSetupTitle: "Find music on the Soulseek network",
+  slskPoint1: "Search the Soulseek peer-to-peer network and download music other members share.",
+  slskPoint2: "The first time you enable it, Lyra downloads the slskd engine (~55 MB) and starts it.",
+  slskPoint3: "Soulseek is a sharing community — members are expected to share some folders back (you choose which, later).",
+  slskPoint4: "It's off by default; nothing runs in the background until you turn it on.",
+  slskUsernameLabel: "Soulseek username",
+  slskPasswordLabel: "Password",
+  slskPasswordHint: "Saved in the Windows Credential Manager, never on disk. Once saved, the password is never shown again.",
+  slskEnableBtn: "Enable Soulseek",
+  slskEnableSub: "~55 MB one-time download of the slskd engine",
+  slskAgplNote: "slskd is an open-source Soulseek client (AGPL-3.0). Lyra bundles no account — you sign in with your own Soulseek login, and your downloaded files are the only thing added to your library.",
+
+  // Enable progress phases
+  slskPhaseDownloading: "Downloading slskd",
+  slskPhaseVerifying: "Verifying…",
+  slskPhaseStarting: "Starting…",
+  slskEnabling: "Enabling Soulseek…",
+
+  // Enable errors
+  slskErrAuth: "Sign-in failed — check your username and password.",
+  slskErrPort: "A port was busy — Lyra switched automatically. Try again.",
+  slskErrDownload: "Couldn't download slskd (network error).",
+  slskErrOther: "Couldn't enable Soulseek.",
+  slskRetry: "Retry",
+
+  // Status line
+  slskConnected: "Connected",
+  slskLoggedInAs: "logged in as",
+  slskNotLoggedIn: "Signed in to slskd; not logged in to Soulseek yet.",
+
+  // Search
+  slskSearchTitle: "Search the network",
+  slskSearchPlaceholder: "Artist, album or track…",
+  slskSearchBtn: "Search",
+  slskFilterFlac: "FLAC",
+  slskFilterDsd: "DSD · dsf/dff",
+  slskFilterLossless: "Lossless only",
+  slskFilterBitDepth: "bit-depth",
+  slskFilterSampleRate: "sample-rate",
+  slskSearching: "Searching…",
+  slskFiles: "files",
+  slskUsers: "users",
+  slskLive: "live",
+  slskSearchComplete: "search complete",
+  slskFound: "Found",
+  slskFreeSlot: "free slot",
+  slskQueued: "queued",
+  slskQueue: "queue",
+  slskDownloadFolder: "Download folder",
+  slskDownloadFile: "Download",
+  slskSearchEmptyTitle: "Search the Soulseek network",
+  slskSearchEmptyBody: "Type an artist, album or track. Add FLAC / DSD / bit-depth filters to narrow it.",
+  slskNoResultsTitle: "No files matched",
+  slskNoResultsBody: "Nothing matched your search with these filters. Loosen a filter or try another spelling.",
+  slskNotRunningTitle: "The Soulseek engine isn't running.",
+  slskStartIt: "Start it",
+  slskNotRunningBody: "Enable Soulseek to search.",
+
+  // Downloads
+  slskDownloadsTitle: "Downloads",
+  slskTransfers: "transfers",
+  slskActive: "active",
+  slskClearFinished: "Clear finished",
+  slskDownloading: "Downloading",
+  slskQueuedLine: "Queued",
+  slskInLine: "in line",
+  slskAddedToLibrary: "Added to library",
+  slskPlay: "Play",
+  slskShowInLibrary: "Show in Library",
+  slskFailed: "Failed",
+  slskCancel: "Cancel",
+  slskClear: "Clear",
+  slskFrom: "from",
+  slskTotal: "total",
+  slskDownloadsEmptyTitle: "No downloads yet",
+  slskDownloadsEmptyBody: "Files you download from Search show up here.",
+
+  // Settings tab
+  slskSettingsTitle: "Settings",
+  slskSetEngine: "Engine",
+  slskSetPlugin: "Soulseek plugin",
+  slskRunning: "Running",
+  slskStoppedState: "Stopped",
+  slskSetAccount: "Account",
+  slskChangeBtn: "Change…",
+  slskAccountHint: "Password saved in Windows Credential Manager · never shown",
+  slskSetDownloadsFolder: "Downloads folder",
+  slskBrowseBtn: "Browse…",
+  slskSetShares: "Shared folders",
+  slskSharesIntro: "Soulseek is a sharing community — members are expected to share some music back. Default: nothing is shared. Add read-only shares from your library roots.",
+  slskReadOnly: "read-only",
+  slskAddShare: "+ Add a folder to share…",
+  slskSharesWarn: "Default is no shared folders. Library roots are offered as read-only shares — Lyra never writes to your music files.",
+  slskPorts: "Ports",
+  slskWebPort: "Web port",
+  slskListenPort: "Listen port",
+  slskWebPortAuto: "auto",
+  slskPortsHint: "Web is loopback only (127.0.0.1); if 5030 is busy Lyra bumps it automatically.",
+  slskUploads: "Uploads",
+  slskComingSoon: "Coming soon",
+  slskUploadSlots: "Upload slots",
+  slskSpeedLimit: "Speed limit",
+  slskUnlimited: "Unlimited",
+  slskRestarting: "Restarting…",
+  slskChangeAccountTitle: "Change Soulseek account",
+  slskApplyRestartNote: "Changing ports, downloads folder or shares restarts the Soulseek engine.",
+  slskCancelBtn: "Cancel",
+  slskSaveBtn: "Save",
+} as const;
+
 const vi = {
   // Settings panel. "Cài đặt" = Settings.
   settingsTitle: "Cài đặt",
@@ -188,6 +313,10 @@ const vi = {
   playerMetersVu: "Kim VU",
   playerMetersLed: "LED thanh",
   playerHint: "Chỉ là lớp vỏ ngoài — không ảnh hưởng đường âm thanh hay bit-perfect.",
+
+  // Soulseek plugin (slsk-ui). The vi table carries the English copy for now — the
+  // Soulseek screen shipped English-first; a later pass can translate these.
+  ...slsk,
 };
 
 const en: typeof vi = {
@@ -351,6 +480,9 @@ const en: typeof vi = {
   playerMetersVu: "Needle VU",
   playerMetersLed: "Segmented LED",
   playerHint: "A cosmetic skin — the audio path and the bit-perfect badge are unchanged.",
+
+  // Soulseek plugin (slsk-ui).
+  ...slsk,
 };
 
 const tables = { vi, en };

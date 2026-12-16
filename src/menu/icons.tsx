@@ -13,6 +13,7 @@ export type IconKey =
   | "quality"
   | "library"
   | "playlists"
+  | "soulseek"
   | "settings";
 
 const P = (d: string): ReactNode => <path d={d} />;
@@ -69,6 +70,19 @@ const PATHS: Record<IconKey, ReactNode> = {
     <>
       <path d="M4 7h11M4 12h11M4 17h6" />
       <path d="M18 13l3 2-3 2z" />
+    </>
+  ),
+  // Soulseek — ORIGINAL icon (no brand logo, design-007): two peer nodes feeding a
+  // download arrow into a tray. Reads as "pull music from the peer network".
+  // (Drawn on the 22-grid in design-007, shifted +1 to centre in this 24 viewBox.)
+  soulseek: (
+    <>
+      <circle cx="5.5" cy="6" r="1.7" />
+      <circle cx="18.5" cy="6" r="1.7" />
+      <path d="M5.5 7.7l6.5 4.3 6.5-4.3" />
+      <path d="M12 9.5v8" />
+      <path d="M8.7 14.2L12 17.5l3.3-3.3" />
+      <path d="M5.5 20h13" />
     </>
   ),
   // Gear (settings).

@@ -57,7 +57,8 @@ always collapses to ~130 MB and DOM nodes/listeners return to baseline → the 9
   (heap accumulation over 10 searches 3.4% < 20%; released on close 56% > 40%;
   settled 6.4 MB < 12 MB). Table: `target/cc-runs/mem-001/heap-profile.md`.
 - `npx tsc --noEmit` — clean.
-- Installer: `npm run tauri build` — **built** (see `build-installer.log`), not installed.
+- Installer: `npm run tauri build` — **built** (exit 0, `build-installer.log`), not installed:
+  `target/release/bundle/nsis/Lyra Turntable_1.0.1_x64-setup.exe` (4.81 MiB).
 
 Raw logs/data in `target/cc-runs/mem-001/`: `real-mem-before.{md,json}`,
 `real-mem-after.{md,json}`, `heap-profile.{md,json}`, `build*.log`.
@@ -70,6 +71,10 @@ Raw logs/data in `target/cc-runs/mem-001/`: `real-mem-before.{md,json}`,
   the before/after delta is the signal.
 - Hoai's installed build was not measured (hard rule: never attach to her app); measured a
   fresh throwaway-profile release build instead.
+- Scenarios (c) play-a-file-2-min and (d) library-scan were **not** separately profiled: the idle
+  (86 MB) and all-panels (112 MB) baselines were already healthy and the Soulseek search alone
+  reproduced the 966 MB symptom (983 MB), so the root cause and fix were scoped there. The VU /
+  spectrum / scan-cache holders those scenarios target were not implicated by the baselines.
 
 ## Next
 1. Controller: review, then push `feat/slsk-ui`.

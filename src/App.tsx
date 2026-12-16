@@ -17,6 +17,7 @@ import { QualityLibrary } from "./quality/QualityLibrary";
 import { Crossfeed } from "./dsp/Crossfeed";
 import { ReplayGain, isAlbumInOrder as rgAlbumInOrder, type RgMode } from "./dsp/ReplayGain";
 import { SignalPathPanel } from "./dsp/SignalPath";
+import { SoulseekPanel } from "./features/soulseek/SoulseekPanel";
 import { usePlaylistVerdicts } from "./quality/usePlaylistVerdicts";
 import { verdictMeta } from "./quality/types";
 import { loadAppearance, saveAppearance, type Appearance } from "./appearance";
@@ -223,7 +224,9 @@ export default function App() {
   const selectPanel = (id: PanelId) => {
     setMenu(false);
     if (id === "equalizer") { setEqOpen(true); return; }
-    if (activePanel === "settings" && settingsDirty && id !== "settings") { setConfirmNav(id); return; }
+    // Guard unsaved changes when leaving a panel that has an Apply bar (the app's
+    // Settings, or the Soulseek Settings tab — both report via onDirty→settingsDirty).
+    if ((activePanel === "settings" || activePanel === "soulseek") && settingsDirty && id !== activePanel) { setConfirmNav(id); return; }
     setEqOpen(false);
     // Clicking the Playlists item while its card is collapsed re-opens the card (A4):
     // the item is inactive when collapsed (`menuActive`), and clicking it again brings
@@ -500,6 +503,21 @@ export default function App() {
     await pRef.current.waitForItems(before + 1);
     say(`Added ${paths.length} item(s) to ${sel?.title ?? "playlist"}`);
   }, [addToBackend]);
+  // A completed Soulseek download arrived (soulseek://import): add its local file
+  // to the Default Playlist quietly (the "playlist/library flow the app already
+  // has"), marking it touched so startup keeps it. The audio file itself is never
+  // modified — this only references the path. No auto-play; the Downloads tab's
+  // Play button is the explicit action.
+  const importDownloadedFile = useCallback(async (path: string) => {
+    if (!path) return;
+    const id = await ready.current!.promise;
+    if (!id) return;
+    markDefaultTouched(true);
+    await addToBackend(id, [path]);
+    await pRef.current.refresh();
+    say(`Added ${baseName(path)} to library`);
+  }, [addToBackend]);
+
   const selIsDefault = isDefault(p.playlists.find((x) => x.id === p.selected)?.title ?? "");
   const clearShown = () => {
     const sel = p.playlists.find((x) => x.id === p.selected);
@@ -705,6 +723,14 @@ export default function App() {
       />
     ) : activePanel === "signalpath" ? (
       <SignalPathPanel eqConfig={eq} />
+    ) : activePanel === "soulseek" ? (
+      <SoulseekPanel
+        onImport={(path) => void importDownloadedFile(path)}
+        onPlayPath={(path) => void openPaths([path])}
+        onShowInLibrary={() => setActivePanel("library")}
+        onToast={say}
+        onDirty={setSettingsDirty}
+      />
     ) : csFeat && csFeat.comingSoon ? (
       <ComingSoon title={csFeat.label} icon={csFeat.icon} />
     ) : null;

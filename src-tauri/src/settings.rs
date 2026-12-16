@@ -101,6 +101,11 @@ pub struct AppSettings {
     /// playlist data — clearing the webview cache no longer wipes a real playlist
     /// (fix-ux-002 R5 data-loss fix).
     pub default_touched: bool,
+    /// Whether the Soulseek plugin was left ON by the user (slsk-ui / fix-slsk R61).
+    /// Persisted so a quit/relaunch restores the user's choice: when `true` and
+    /// credentials are stored, the app starts the slskd sidecar in the background at
+    /// launch instead of dropping the user back into first-run setup. Off by default.
+    pub soulseek_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -121,6 +126,7 @@ impl Default for AppSettings {
             replaygain: crate::replaygain::RgSettings::default(),
             crossfeed_devices: BTreeMap::new(),
             default_touched: false,
+            soulseek_enabled: false,
         }
     }
 }
@@ -250,6 +256,15 @@ pub fn default_touched_set(app: AppHandle, touched: bool) -> Result<(), String> 
     persist(&app, &s)
 }
 
+/// Record whether the Soulseek plugin is ON (slsk-ui / fix-slsk R61). Loads, updates
+/// only this field, and re-persists (never clobbers other settings). Called by the
+/// Soulseek enable/disable commands so the choice survives a quit/relaunch.
+pub fn set_soulseek_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let mut s = load(app);
+    s.soulseek_enabled = enabled;
+    persist(app, &s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,6 +300,22 @@ mod tests {
         assert!(back.default_touched);
         let old = r#"{"backend":"native"}"#; // pre-R5 file
         assert!(!serde_json::from_str::<AppSettings>(old).unwrap().default_touched);
+    }
+
+    #[test]
+    fn soulseek_enabled_defaults_false_and_round_trips() {
+        // fix-slsk R61: the plugin's ON/OFF choice is persisted. It starts OFF, survives
+        // a JSON round trip as camelCase, and an older settings.json without it loads OFF
+        // (so a user who never touched Soulseek never auto-starts slskd).
+        assert!(!AppSettings::default().soulseek_enabled);
+        let mut s = AppSettings::default();
+        s.soulseek_enabled = true;
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"soulseekEnabled\":true"), "serialised as camelCase: {json}");
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert!(back.soulseek_enabled);
+        let old = r#"{"backend":"native"}"#; // pre-fix file
+        assert!(!serde_json::from_str::<AppSettings>(old).unwrap().soulseek_enabled);
     }
 
     #[test]

@@ -20,6 +20,311 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-16 - slsk-ui-3 R67: search FILE rows broke on real data — download button stretched full-width, filename gone, meta wrapped one word per line
+- **Symptom:** On a real search ("Devil In Disguise", 923 files) every per-FILE row was broken: the
+  filename was missing, the per-file download button stretched to the full row width (a wide pale-pink
+  box with the ↓ at its left), the format badge was half-hidden behind it, and the meta wrapped one
+  word per line ("128" / "MB ·" / "6:12"). The folder "Download folder" button was also wider than the
+  design and its text clipped.
+- **Root cause (two CSS faults, found by measuring row geometry in the browser layer):**
+  1. **Global rule leak.** slsk-ui-2b (R62/R64, commit d8effb6) rendered the results list as
+     `<ol className="slsk-results list">`. The app-wide rule `.list button { width:100%; display:grid;
+     grid-template-columns:24px minmax(0,1fr) auto auto; … }` (specificity 0,1,1) then matched **every**
+     `<button>` inside the results and OUTRANKED `.slsk-file-dl` / `.slsk-folder-dl` (0,1,0), so the
+     download buttons became `width:100%; display:grid`. That is the full-width pink box; the grid's
+     first 24px column put the ↓ at the left; the stretched button collapsed `.slsk-file-main` to ~0,
+     hiding the name and wrapping the meta one word per line.
+  2. **Missing `flex:none` on the folder button.** With the leak removed, `.slsk-folder-dl` still lacked
+     `flex:none` (unlike `.slsk-file-dl`), so on a long folder path it shrank below its own text
+     (box 95px vs "Download folder · N" at 162px) and clipped its label; `.slsk-folder` then overflowed
+     the results by ~55px (`scrollWidth 576 > clientWidth 523`), clipped by `overflow-x:hidden`.
+- **Fix** (`src/features/soulseek/SlskSearch.tsx`, `src/styles.css`): drop the `list` class from the
+  results `<ol>` (the list styles itself; a comment warns against re-adding it), and add `flex:none` to
+  `.slsk-folder-dl`. No markup/class changes needed beyond that.
+- **Why the tests missed it:** the old specs only asserted elements EXIST (jsdom has no layout) and used
+  tidy 2-file mock data with short names. The leak forces `width:100%` regardless of data, but nothing
+  ever measured row geometry. New e2e `tests/ui/e2e/soulseek-rows.spec.ts` feeds REAL-shaped data
+  (long Windows paths, bitrate-only MP3s with no bit-depth/rate, missing length, odd extensions, 930
+  files) and asserts per row: filename visible and ≥50% of row width, download button ≤40px, meta ≤1
+  line, name column never under the button, folder button not shrunk/clipped, and no horizontal overflow.
+- **Alternatives considered:** (a) raise `.slsk-file-dl`/`.slsk-folder-dl` specificity to beat
+  `.list button` — rejected: papers over the leak, leaves the `list` class as a trap for future buttons.
+  (b) Scope the global `.list button` to the real list — larger blast radius across unrelated screens.
+- **Strengths:** removes the leak at its source; the results list already fully styles itself so nothing
+  is lost; `flex:none` matches the file button and the design's fixed square; row geometry is now tested.
+- **Weaknesses / trade-offs:** the global `.list button` rule is still broad — any future element that
+  reuses the `list` class on a container with buttons inherits it; the TSX comment is the guard.
+- **Lessons:** a utility class carrying descendant rules (`.list button`) is a landmine on a shared
+  class name; component DOM must be asserted by GEOMETRY (widths, overlap, overflow), not just presence.
+- **Evidence:** `soulseek-rows.spec.ts` row/folder/overflow checks pass; screenshots
+  `target/cc-runs/slsk-ui-3/search-real-923.png` (full "↓ Download folder · 6", name line 1, badge+meta
+  line 2, 40px square button). `npm run test:ui` 195/195.
+
+## 2026-12-16 - slsk-ui-3 R68: no feedback while searching / when nothing is found (silent blank)
+- **Symptom:** From pressing Search until the first results arrived the results area was a silent blank
+  (no payload yet → the live counter line, which needs `update`, didn't render, and the results branch
+  fell through to `null`). A finished search with 0 files, or filters hiding every file, showed a bare
+  "No files matched" with no query echo and no way out; a search error showed a misleading blank.
+- **Root cause:** the render ladder ended in `… : !searching ? <card/> : null`, so the
+  `searching && no-results-yet` case produced `null`. The submitted query lived only inside `<SearchBar>`
+  local state, so no state card could echo it, and there was no error state at all.
+- **Fix** (`SlskSearch.tsx`, `strings.ts`, `styles.css`): lift the submitted `query` and a `searchError`
+  into the component; rework the ladder so it never yields a blank — `Searching the network…` (spinner +
+  query echo, reduced-motion safe via `@media (prefers-reduced-motion:reduce)`) while searching with no
+  rows yet; `No results for "<query>"` + a spelling/fewer-words/filters hint when a finished search
+  returns 0 files; `No files match these filters` + a **Clear filters** button when `matchCount==0 &&
+  fileCount>0`; and a `Search failed` card when the search call throws (not a blank, not a false
+  "no results").
+- **Alternatives considered:** reuse the top live-counter line only — rejected: it needs a payload, so
+  it can't cover the pre-first-result window; a dedicated card is clearer and echoes the query.
+- **Strengths:** every search state is now explicit and testable; the query is always echoed; the
+  spinner respects reduced-motion.
+- **Weaknesses / trade-offs:** one more spinner on screen (bounded, reduced-motion safe).
+- **Lessons:** a render ladder must have no `: null` tail on a user-visible region — enumerate every
+  state (loading / empty / filtered-empty / error) explicitly.
+- **Evidence:** `soulseek.test.tsx` "search feedback states (R68)" (4 states); screenshots
+  `searching.png`, `not-found.png`, `filters-hide-all.png` in `target/cc-runs/slsk-ui-3/`.
+
+## 2026-12-16 - slsk-ui-3 R69: search results vanished after switching to Downloads and back
+- **Symptom:** Run a search, switch to the Downloads tab, switch back to Search → the results, query and
+  filters were gone (a blank Search tab) and the live updates had stopped.
+- **Root cause:** `SoulseekPanel` rendered the Search tab as `{tab === "search" && <SlskSearch/>}`, so
+  leaving Search **unmounted** it — destroying its state (results, query, filters, search id) and
+  tearing down its `soulseek://search/{id}` subscription, so live updates stopped too.
+- **Fix** (`SoulseekPanel.tsx`, `styles.css`): keep the Search tab MOUNTED across tab switches, hidden
+  with `[hidden]` (a new `.slsk-tabpane` whose `display:flex` is overridden to `display:none` when
+  hidden) instead of unmounting it. Its state, scroll position and live subscription survive, so the
+  live stream keeps flowing while the user is on Downloads and the same results/query/filters are there
+  on return. Downloads/Settings stay mount-on-demand (they read their state from the panel).
+- **Alternatives considered:** lift all search state into `SoulseekPanel` or a store — more invasive,
+  would churn the existing `SlskSearch`-level component tests, and keeping the single capped snapshot
+  mounted achieves the same guarantee with far less risk. Memory impact is one hidden ≤120-row list with
+  one capped `update` snapshot — negligible against the mem-001/002 churn budget (cap+coalesce unchanged).
+- **Strengths:** minimal, local change; preserves scroll position for free; live updates never pause.
+- **Weaknesses / trade-offs:** the hidden list re-renders on coalesced updates while off-tab (≤4/s,
+  ≤120 rows — cheap) and stays in the DOM.
+- **Lessons:** unmounting a tab that owns a live subscription silently drops both its state and its event
+  stream; hide (don't unmount) tabs whose work must continue.
+- **Evidence:** `soulseek.test.tsx` "keeps the results, query and filters after switching to Downloads
+  and back (R69)" (asserts same rows/query/filter, no re-search, and a post-switch live emit still
+  updates); e2e `soulseek-rows.spec.ts` "results kept after Search → Downloads → Search"; screenshot
+  `kept-after-tab-switch.png`.
+
+## 2026-12-16 - mem-002: quality chips filtered only the shipped 2000 files, so FLAC-on could show nothing on a broad query (R66)
+- **Symptom:** A broad query like "taylor" returns ~15.6k files, mostly MP3. mem-001 caps each
+  `soulseek://search/{id}` emit at 2000 files to bound renderer memory, and since R63 the quality
+  chips (FLAC / DSD / Lossless / ≥ bit-depth / ≥ sample-rate) filtered **only in the UI**, on the
+  already-shipped 2000. If none of the first 2000 files were FLAC, turning FLAC **on** showed nothing
+  (or very little) even though slskd held many FLAC files further down the result — breaking R63.
+- **Root cause:** filter-after-cap. The backend grouped slskd's full result, capped to 2000, emitted;
+  the UI then filtered that 2000-file prefix. The cap is relevance/response-ordered, so a format that
+  clusters past file 2000 was invisible to the chips. The chips had no way to reach the full set.
+- **Fix** (`crates/lyra-soulseek/src/models.rs`, `src-tauri/src/soulseek.rs`, `src-tauri/src/lib.rs`,
+  `src/features/soulseek/{types,io,filter}.ts`, `SlskSearch.tsx`, `strings.ts`):
+  1. **Filter before cap, in Rust.** The poller now groups the **full, unfiltered** result and caches
+     it on a per-search `SearchHandle`; each emit applies the active filters to that whole set
+     (`filter_result_groups`) **then** caps at 2000. The emit carries a new `matchCount` = files
+     matching the filters across the WHOLE set, so the UI can say "showing N of `matchCount` matching
+     files — refine your search".
+  2. **New command `soulseek_set_search_filters({ id, filters })`.** The chips call it; it stores the
+     filters for that search and **re-emits immediately from the poller's cached full result** — no new
+     network search. Un-toggling restores. The predicate mirrors `filter.ts` exactly
+     (`SearchFilters::matches_result`); the UI's own `filterGroups` stays as a harmless instant second
+     pass while the backend re-emit round-trips, but the counts now come from Rust.
+  3. The search subscription is **kept open after `finished`** so a chip toggle on a completed search
+     still receives the re-filtered re-emit.
+- **Alternatives considered:** (a) raise/remove the emit cap when a filter is active — rejected: that
+  reopens the mem-001 renderer blow-up (a 15.6k-FLAC result would ship ~5 MB/emit again). (b) Ask
+  slskd to filter server-side — it has no format/quality filter for an existing search. (c) Keep all
+  files in the renderer and filter there — the whole point of mem-001 is to NOT ship them.
+- **Strengths:** correct results for any format regardless of where it sits in the result; memory stays
+  bounded (the emit is still ≤ 2000 files / < 1 MB); one Rust predicate is the source of truth for both
+  counts and filtering; no re-search, so toggling is instant and costs slskd nothing.
+- **Weaknesses / trade-offs:** the Rust process now holds the full grouped result per live search
+  (~4 MB for 15.6k files) so a toggle can re-filter it — native memory, not the renderer, and freed when
+  the plugin is disabled. During active streaming `matchCount` can briefly lag the capped set (coalesce
+  keys on the emitted content, not the true total, to preserve the mem-001 win); the terminal emit always
+  carries the true `matchCount`.
+- **Lessons:** a render/emit cap must sit **after** every semantic filter, never before — otherwise the
+  cap silently decides what the filter can even see.
+- **Evidence:** Rust `lyra-soulseek models::tests` (predicate + 15.6k mostly-MP3 with 300 trailing FLAC →
+  FLAC-on keeps exactly 300); `cargo test -p turntable --lib soulseek::`; component
+  `soulseek.test.tsx` "toggling a chip calls soulseek_set_search_filters and shows the matching total";
+  `npm run test:ui` (190 green); mem-heap spec green; real-exe re-measure
+  `docs/benchmarks/2026-12-16-mem-002-filter-before-cap.md` (peak renderer ≤ ~250 MB incl. FLAC-toggle churn).
+
+## 2026-12-16 - mem-001: WebView2 renderer reached ~966 MB after a 15.6k-file Soulseek search (R65)
+- **Symptom:** In Hoai's Task Manager on the installed build, after a live Soulseek search of ~15.6k
+  files, the **WebView2: Lyra Turntable** renderer process used **966 MB** (group total 1,445 MB). A
+  music player's renderer should idle ~100–250 MB.
+- **Root cause (how found — measured, not guessed):** Built a real-exe memory harness
+  (`tools/mem/measure-real.mjs`): launch the release exe over CDP with a throwaway profile, stream a
+  synthetic 15 600-file result over the **real** `soulseek://search/{id}` IPC path (a test-only hook,
+  `LYRA_E2E` + `LYRA_SLSK_MEMTEST_FILES`, no network/slskd/creds), and sample each WebView2 process's
+  working set by walking the launched PID's descendant tree. Uncapped, 10 rapid searches peaked at
+  **983 MB** renderer with a **694 MB** pre-GC JS heap — reproducing the symptom. Forcing a GC
+  collapsed the renderer to ~130 MB and the heap to ~11 MB, and DOM nodes/listeners returned to
+  baseline, so it is **not a leak**: it is transient GC pressure. The Rust poller re-emits the ENTIRE
+  grouped result (~5.3 MB of JSON for 15.6k files) on every 1 s poll for ~25 s; under that rapid
+  stream V8 parses each payload faster than it collects the previous one, so the heap — and the OS
+  working set that tracks it — balloons toward 1 GB before a GC runs. The list only renders a ~120-row
+  window, so ~99 % of every payload was shipped, parsed and discarded.
+- **Fix** (`src-tauri/src/soulseek.rs`; frontend hint in `SlskSearch.tsx` / `types.ts` / `strings.ts`):
+  1. **Cap the emitted file count** to `EMIT_FILE_CAP = 2000` (`cap_groups`), dropping each emit from
+     ~5.3 MB to ~0.5 MB. `response_count`/`file_count` still carry slskd's true totals; a new
+     `truncated` flag shows a "showing the first N — refine your search" hint.
+  2. **Coalesce unchanged capped emits**, keyed on the *emitted* content `(kept, groups.len())` not the
+     true file_count — once the capped prefix is full the shipped payload is identical even as slskd's
+     total climbs, so the poller stops re-shipping it every second (terminal emit still carries the
+     true total).
+  Result (same binary, `LYRA_SLSK_EMIT_CAP` toggles the cap): single-search peak **208 → 118 MB
+  (−43 %)**, 10-search peak **983 → 236 MB (−76 %)**, 10-search pre-GC heap **694 → 36 MB**.
+- **Alternatives considered:** (a) server-side filtering in Rust before grouping — the pipeline
+  supports it, but the UI chose client-side chips for instant/reversible toggling, which needs the
+  full set; capping is orthogonal and keeps that UX. (b) Forcing `window.gc()` / smaller V8 heap
+  limits — treats the symptom, not the 99 %-wasted payload, and isn't reliably available. (c) Virtual
+  scrolling — already have row-capping; it doesn't reduce the IPC payload, which is the actual driver.
+  (d) Delta/patch emission (only new groups) — more correct but much more complex for marginal gain
+  over cap+coalesce. (e) Lower cap (1000) — slightly less memory but less to scroll/filter; 2000 chosen.
+- **Strengths:** fixes the root (payload size + emit frequency), not the symptom; true totals stay
+  honest; no new deps; one binary proves before/after via an env toggle; guarded by a deterministic
+  heap test + Rust unit tests; the coalesce also saves CPU/IPC on every long search.
+- **Weaknesses / trade-offs:** client-side quality filters now operate on the first 2000 files, so a
+  rare format beyond the cap for a very broad query won't be filterable until the user narrows the
+  search (the hint tells them to). 10 instant back-to-back searches still briefly peak ~236 MB
+  (post-GC ~120 MB). GPU/browser WebView2 processes are unchanged (runtime overhead, not payload).
+- **Lessons:** measure the right process — the JS heap looked tiny (15 MB) while the native WebView2
+  working set was the problem; a forced GC hides a transient-pressure bug, so sample the natural
+  (un-GC'd) peak. Never ship a firehose to a UI that renders a window of it: bound the payload at the
+  source, and make the "live counter" cheap enough to update without re-shipping the list.
+- **Evidence:** `docs/benchmarks/2026-12-16-mem-001-renderer.md` (before/after tables + raw JSON in
+  `target/cc-runs/mem-001/`); `tests/ui/e2e/mem-heap.spec.ts` green (accum 3.4 %, released 56 %);
+  `cargo test -p turntable --lib soulseek::` green (incl. `cap_groups_*`, `capped_prefix_is_stable_*`);
+  `npm run test:ui` green (189 tests). Commit: see run report `docs/runs/mem-001-report.md`.
+
+## 2026-12-16 - slsk-ui-2b: four live-use bugs in the installed Soulseek build (R61–R64)
+- **Symptom:** Hoai, using the installed app: (R61) quitting and reopening Lyra showed the Soulseek
+  first-run setup again even though her username/password were saved; (R62) typing in the search
+  field felt laggy; (R63) with the FLAC chip on, the result list still showed MP3 (and a `.cbr`)
+  files; (R64) scrolling the results was very slow and a horizontal scrollbar (native grey) appeared.
+- **Root cause (how found, by reading the code path):**
+  - **R61:** the plugin's enabled state was in-memory only (`enabled = supervisor.is_some()`); nothing
+    was persisted and nothing restarted slskd at launch. The setup gate was
+    `needsSetup = !enabled || !hasCredentials`, so a relaunch (always `enabled:false` until the user
+    re-enables) dropped back into setup even though the credentials were in Credential Manager.
+  - **R62/R64 (same area):** the whole result list re-rendered on every keystroke because `query`
+    lived in `SlskSearch` right above the results `<ol>`, and 15 633 un-memoised `FileRow`s were
+    mounted at once (no windowing). Each keystroke re-rendered all of them; scrolling pushed the
+    same huge DOM. The native scrollbar + a non-truncating username/path row caused the horizontal
+    scrollbar.
+  - **R63:** the quality chips were only applied **at search-start** (passed to the backend, which
+    filters once), so toggling FLAC *after* results arrived did nothing — and slskd itself does not
+    filter by format, so the backend filter only ran on whatever chips were set when Search was hit.
+- **Fix:**
+  - **R61:** persist the choice in `settings.json` (`soulseekEnabled`, via the settings store);
+    `soulseek_enable`/`soulseek_disable` write it; a background `soulseek::autostart(app)` starts
+    slskd at launch when it was ON and credentials exist (async — never blocks opening). The gate is
+    now `needsSetup = !hasCredentials`, so stored creds always land on the tabs; off+creds shows the
+    tabs with the header "Off" toggle and the Search "Start it" CTA. Added `username` to
+    `soulseek_status` so the Settings → Account row shows it (password never surfaced).
+  - **R62:** the text input is isolated in a memoised `SearchBar` with LOCAL state; a search only runs
+    on Enter/button, so typing never re-renders the results list or any sibling (deck/VU/playlist).
+  - **R63:** filtering moved to the UI (`filter.ts` `filterGroups`/`fileMatches`), applied in a
+    `useMemo` over the raw results — toggling a chip re-filters instantly (no re-search) and runs on
+    every live update; the backend search is now unfiltered so un-toggling restores hidden files. A
+    "N of M files match" line reports the counts.
+  - **R64:** results are capped to a small window of rows (`capGroups` + "Show more"), so a 15 750-file
+    mock renders < 200 DOM rows; live updates are coalesced (leading-edge throttle, ≤4/s); names/paths
+    truncate with ellipsis + tooltip and the list uses the app's thin themed scrollbar with
+    `overflow-x: hidden`.
+- **Alternatives considered:** full windowed virtualization (`@tanstack/react-virtual` or a
+  hand-rolled fixed-height virtualizer) instead of cap + Show-more — rejected for now to avoid a new
+  dep / absolute-positioning layout churn against the approved design; cap+coalesce already brings the
+  DOM under 200 rows and makes typing/scroll responsive (the task explicitly allows "cap the initial
+  render … with Show more"). Keeping backend chip filtering too — rejected because it makes a chip
+  un-toggle unable to restore files the backend already dropped.
+- **Strengths:** typing is isolated from the heavy list (structurally, not just memoised); chips are
+  instant and reversible; the DOM is bounded regardless of result size; credentials survive relaunch
+  and the app auto-connects without blocking launch; all paths are covered by targeted tests.
+- **Weaknesses / trade-offs:** cap+Show-more means a user who wants to see *all* 15k rows clicks
+  "Show more" repeatedly (by design — nobody scrolls 15k rows, and each click only adds a small
+  window). Autostart will trigger slskd's one-time download if it was somehow uninstalled. Virtual
+  scrolling remains a possible future upgrade if deep paging is ever needed.
+- **Lessons:** keep high-frequency / per-keystroke state as LOW in the tree as possible, and never
+  render an unbounded list; put user-facing filters where they can re-run on cached data, not only at
+  fetch time; persist on/off intent next to the data it governs (settings.json), not in volatile
+  process state.
+- **Evidence:** `npm run test:ui` green (188 tests incl. 13 new filter/perf + updated gating tests);
+  `cargo test -p turntable --lib` green (58, incl. `soulseek_enabled_defaults_false_and_round_trips`);
+  Soulseek browser spec green (layout + no-horizontal-scroll at 948×760 and small work area);
+  screenshots in `target/cc-runs/slsk-ui-2b/` (reopen-on-tabs, reopen-on-connected, reopen-off-turnon).
+
+## 2026-12-16 - slsk-ui: `tauri::State` is not `Copy`, and the dock count test assumed 8 features
+- **Symptom:** two slips while building the Soulseek UI. (1) `cargo test -p turntable` failed to
+  compile: `Ok(soulseek_status(*state))` — "move occurs because `*state` has type
+  `tauri::State<..>`, which does not implement `Copy`". (2) After adding the Soulseek dock button,
+  `feature-menu.test.tsx` failed: it hard-asserted exactly 8 dock entries.
+- **Root cause (how found):** (1) I refactored `soulseek_enable` to call a private `enable_inner(…,
+  state: &State, …)` and tried to pass the borrowed state by value with `*state`; `State` is a
+  borrow wrapper that is `Clone` but not `Copy`, so a deref-move is rejected (rustc E0507). (2) The
+  dock test (`toHaveLength(8)` + a fixed LABELS array) codified the old feature count; adding a 9th
+  entry (Soulseek) is a deliberate change, so the test had to move with it.
+- **Fix:** (1) `soulseek_status(state.clone())` (src-tauri/src/soulseek.rs). (2) updated
+  `feature-menu.test.tsx` LABELS + count to 9 incl. "Soulseek", and added a dock-fits check to the
+  new browser layout spec so 9 buttons are proven to still fit 948×760 without clipping.
+- **Alternatives considered:** (1) keep `state: State` by value through `enable_inner` — but it is
+  used after the install/spawn steps, and threading the owned wrapper is noisier than one cheap
+  `.clone()` of a borrow handle. (2) make the dock test count `FEATURES.length` instead of a literal
+  — considered, but an explicit number is a better regression tripwire for an accidental add/remove.
+- **Strengths:** both fixes are tiny and the intent is now encoded in tests (the layout spec proves
+  the dock still fits with the extra button).
+- **Weaknesses / trade-offs:** the literal "9" in the test must be bumped the next time a dock entry
+  is added — intentional friction.
+- **Lessons:** `tauri::State` is a borrow handle — pass `&State` or `.clone()` it, never deref-move.
+  When a feature adds a menu/dock entry, the count assertions are expected churn, not a red flag.
+- **Evidence:** `cargo test -p turntable --lib soulseek` green (2 tests); `npm run test:ui` green
+  (173 tests incl. the updated feature-menu + 22 new Soulseek tests).
+
+## 2026-12-16 - p9-soulseek: slskd refuses download/incomplete dirs with '..' in the path
+- **Symptom:** the real-slskd smoke test spawned slskd (a pid was assigned) but the REST API never
+  answered; `wait_ready` timed out after ~40 s with "error sending request … /api/v0/application".
+- **Root cause (how found):** read slskd's own captured log (`target/soulseek-tmp/data/slskd/slskd.log`),
+  which said: *"The Incomplete/Downloads field contains one or more unsafe path traversal segments
+  ('.' or '..')"*. slskd validates its configured directories and refuses any path containing a `.`/`..`
+  segment, then exits before binding the web server. The smoke test built its data dir with
+  `manifest.join("..").join("..")`, which embeds literal `..` segments in the generated YAML.
+- **Fix (`crates/lyra-soulseek/tests/smoke_real.rs`):** build the tmp root with `Path::parent()` twice
+  (`crates/lyra-soulseek` → repo root) so the path has no `..` segments. The smoke test then booted
+  slskd, got `server.state="None"` + `version="0.26.2.0"` on loopback, and stopped it cleanly.
+- **Alternatives considered:** `std::fs::canonicalize` — works but returns a `\\?\` UNC-prefixed path on
+  Windows that slskd may also dislike, and needs the path to already exist. Using `parent()` is simpler
+  and keeps a plain drive path. Rejected canonicalize.
+- **Strengths:** the fix is a clean absolute path; the insight (slskd rejects `..`) is now documented, and
+  production's data dir comes from `settings::config_dir` (an absolute, `..`-free app-config path), so the
+  real app is unaffected.
+- **Weaknesses / trade-offs:** if a user ever points `LYRA_CONFIG_DIR` (test override) at a relative path
+  containing `..`, slskd would reject it the same way. Not a production path; noted for the frontend/test
+  harness. A future hardening could normalise the data dir in the Tauri `data_dir()` helper.
+- **Lessons:** a sidecar validates its own inputs — when it dies silently, read ITS log first (we capture
+  it, redacted) instead of guessing. Don't feed `..` paths to external tools even when the OS would resolve them.
+- **Evidence:** `crates/lyra-soulseek/tests/smoke_real.rs` passing with `--ignored` (slskd 0.26.2 booted on
+  127.0.0.1:5030, answered, stopped); log excerpt above.
+
+## 2026-12-16 - p9-soulseek: config "no secrets" test tripped on the word "password" in a comment
+- **Symptom:** `config::tests::yaml_has_loopback_and_no_secrets` failed: `assert!(!yaml.contains("password"))`.
+- **Root cause:** the generated YAML's explanatory comments contained the lowercase word "password"
+  ("Username/password come from …", "Secrets (Soulseek username/password …)"). The test is a tripwire that
+  the config never contains that string at all — a deliberately strict guard — so the comment wording tripped it.
+- **Fix (`crates/lyra-soulseek/src/config.rs`):** reworded the comments to "Soulseek login" and
+  "SLSKD_SLSK_PASSWORD" (uppercase env-var name), so the file never contains the literal lowercase "password".
+  Kept the strict test.
+- **Alternatives considered:** relax the test to only check for secret *values*. Rejected — the strict
+  "the config file never contains the string 'password'" guard is cheap and catches accidental secret writes.
+- **Strengths:** strong, simple invariant on the generated config; still readable comments.
+- **Weaknesses / trade-offs:** the guard is string-based, so a future comment reintroducing the word would
+  trip it again (by design).
+- **Lessons:** when a test asserts a string is absent, keep that string out of comments too.
+- **Evidence:** `cargo test -p lyra-soulseek config::` green.
 ## 2026-12-16 - ux-008: feature panels stopped short of the window edge (big empty right band) + menu style removed
 - **Symptom (Hoai, 948×760, bottom dock, two screenshots):** on the **Playlist** screen the right
   panel runs to ~10–20 px of the window's right edge (correct). On **Settings** the panel stopped

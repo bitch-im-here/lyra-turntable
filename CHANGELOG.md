@@ -5,6 +5,88 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## 1.1.0 — unreleased
 
+### Added (slsk-ui — Soulseek plugin, off by default, 2026-12-16)
+- **Soulseek plugin.** A new **Soulseek** button in the bottom dock opens one self-contained screen
+  (same full-width right column as Playlists / Settings) with three tabs — **Search · Downloads ·
+  Settings**. The plugin is **off by default** and does nothing until you enable it; nothing Soulseek
+  goes into the app's global Settings.
+- **First-run setup.** While Soulseek is off (or has no account) a short setup view replaces the
+  tabs: what it does, that enabling downloads the slskd engine (~55 MB) once, that Soulseek is a
+  sharing community, and that it's off by default — plus a username + password (saved in the Windows
+  Credential Manager, never shown again) and one **Enable Soulseek** button that shows a live
+  download → verify → start progress strip. Clear errors for a wrong password, a busy port
+  (auto-bumped) or a failed download (with Retry).
+- **Search.** Query + quality filter chips (FLAC, DSD dsf/dff, Lossless only, ≥ bit-depth, ≥ sample
+  rate), a live "Searching… N files · M users" counter whose spinner stops when the search finishes,
+  and results grouped by user → folder → file with format badges (lossless green, DSD gold, lossy
+  grey). Download a single file or a whole folder.
+- **Downloads.** One row per transfer — downloading (%, speed, Cancel), queued (place in line,
+  Cancel), succeeded ("Added to library", Play, Show in Library), failed (reason, Retry, Clear) —
+  with a live active+queued badge on the tab, "Clear finished", and a footer showing the downloads
+  folder and total speed. A completed file is added to your library/playlist; **your audio files are
+  never modified.**
+- **Soulseek Settings tab.** Enable toggle, change account, downloads folder, a share-folder picker
+  (default **nothing shared**; library roots offered as **read-only** shares, unchecked), ports (web
+  auto + listen) and greyed "Coming soon" upload slots / speed limit — with the app's usual
+  Apply / Cancel + "Unsaved changes" (applying restarts the Soulseek engine with the new config).
+- Backend: `soulseek://enable` progress events (download bytes/phase), `soulseek_clear_finished`
+  (removes completed transfers so cleared rows don't reappear). slskd is bundled only as a downloaded
+  AGPL-3.0 sidecar (see `THIRD-PARTY.md`); Lyra ships no Soulseek account.
+
+### Fixed (slsk-ui-3 — Soulseek live-use bugs, 2026-12-16)
+- **Search result rows render correctly (R67).** On real searches every per-file row was broken — the
+  download button stretched across the whole row, hiding the filename, pushing the format badge behind
+  it and wrapping the details one word per line, and the folder "Download folder" button was too wide
+  and clipped. Fixed: the file name now sits on the first line (with an ellipsis), the format badge and
+  details on the second, and a small square download button on the right; the folder button shows its
+  full label. (Cause: the results list picked up an app-wide button rule and the folder button could
+  shrink below its own text.)
+- **Clear feedback while searching and when nothing is found (R68).** From pressing Search until the
+  first results arrive you now see a **"Searching the network…"** state (with the query and a spinner)
+  instead of a blank. A finished search with no results shows **"No results for <query>"** with a hint;
+  if your quality filters hide everything it shows **"No files match these filters"** with a **Clear
+  filters** button; a search error shows a clear "Search failed" message.
+- **Results survive a tab switch (R69).** Switching to Downloads and back to Search no longer loses your
+  results, query and filters — they stay put and live updates keep arriving while you're on another tab.
+  Only a brand-new search clears them.
+
+### Fixed (slsk-ui-2b — Soulseek live-use bugs, 2026-12-16)
+- **Soulseek stays set up across restarts (R61).** The plugin's on/off choice is now persisted. If it
+  was on and your account is saved, Lyra starts the Soulseek engine in the background at launch
+  (never slowing startup) and opens straight on the tabs with a "Connected" status. The first-run
+  setup now shows **only** when no account is stored; with an account saved but the plugin off, the
+  tabs show with a "Turn on"/"Start it" prompt. Your stored username is shown on Settings → Account
+  (the password is never shown).
+- **Instant search typing (R62).** Typing in the search box no longer lags — the input is isolated
+  from the results list, so each keystroke is immediate and a search runs only when you press Enter or
+  the button (the deck, VU meters and playlist never re-render while you type).
+- **Quality chips actually filter (R63).** FLAC / DSD / Lossless-only / ≥ bit-depth / ≥ sample-rate
+  now filter the current results **instantly** when toggled — no new search — and apply to live
+  results as they arrive. Un-toggling brings filtered-out files back; a "N of M files match" line
+  shows how many passed.
+- **Fast results, no horizontal scrollbar (R64).** Large results (tens of thousands of files) are
+  windowed to a small number of rows with a "Show more" button, so scrolling stays smooth; long
+  names/paths truncate with a tooltip and the list uses the app's thin themed scrollbar (the stray
+  horizontal scrollbar is gone).
+
+### Fixed (mem-002 — Soulseek quality filters now see the whole result, 2026-12-16)
+- **Quality chips filter the whole result, not just the first 2,000 files (R66).** After mem-001 the
+  Search chips (FLAC, DSD, Lossless, ≥ bit-depth, ≥ sample-rate) filtered only the 2,000 files the app
+  had loaded, so a broad query (say "taylor", mostly MP3) could show nothing when you turned FLAC on
+  even though plenty of FLAC files existed further down. Filtering now happens on the **full** result
+  before the list is trimmed, so turning a filter on surfaces every matching file. The counter reads
+  "showing N of M matching files — refine your search", toggling a chip is instant (no new search), and
+  memory stays just as low as before.
+
+### Fixed (mem-001 — Soulseek search memory, 2026-12-16)
+- **A big Soulseek search no longer bloats memory (R65).** After searching ~15.6k files the WebView2
+  renderer could climb to ~966 MB. The backend was shipping the entire result set (~5 MB) to the UI on
+  every poll, and the rapid parsing outran the browser's garbage collector. Lyra now sends only the
+  first 2,000 files to the list (the counter still shows the true total, with a "showing the first N —
+  refine your search" hint) and stops re-sending an unchanged set, cutting the renderer's peak during a
+  large search by ~75% (back into the normal ~100–250 MB range). No change to what you download or how
+  results look for a normal search.
+
 ### Changed (ux-008, 2026-12-16)
 - **Every feature panel is now full-width.** Settings, EQ, Crossfeed, ReplayGain, Signal path,
   Quality and Library now fill the exact same column as the playlist drawer — same left and right

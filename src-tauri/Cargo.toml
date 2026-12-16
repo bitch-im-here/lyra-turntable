@@ -39,6 +39,9 @@ lyra-dsd = { path = "../crates/lyra-dsd" }
 lyra-library = { path = "../crates/lyra-library" }
 # Audio-quality analyzer (ADR-019): quality_analyze_track / quality_scan_library.
 lyra-analysis = { path = "../crates/lyra-analysis" }
+# Soulseek plugin (S10 / ADR-014): supervised slskd sidecar + REST client. The
+# plugin is OFF by default; this only links the client/supervisor, not slskd.
+lyra-soulseek = { path = "../crates/lyra-soulseek" }
 
 # NOTE: the `[profile.release]` section moved to the workspace root Cargo.toml.
 # Profiles declared in a workspace member are ignored (with a warning), so it

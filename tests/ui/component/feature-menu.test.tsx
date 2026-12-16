@@ -1,5 +1,5 @@
 // menu-001 / ux-008 — FeatureMenu is now the Bottom dock (M2) only. Pure presentational
-// component: the eight feature entries render, the active entry is marked, the amber
+// component: the nine feature entries render (incl. Soulseek, slsk-ui), the active entry is marked, the amber
 // on-dot appears for "on" features, and clicking an entry calls onSelect.
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
@@ -8,7 +8,7 @@ import { FEATURES } from "../../../src/menu/features";
 
 afterEach(() => cleanup());
 
-const LABELS = ["Equalizer", "Crossfeed", "ReplayGain", "Signal path", "Quality", "Library", "Playlists", "Settings"];
+const LABELS = ["Equalizer", "Crossfeed", "ReplayGain", "Signal path", "Quality", "Library", "Playlists", "Soulseek", "Settings"];
 
 describe("FeatureMenu — bottom dock", () => {
   it("renders as the bottom dock (featmenu-m2)", () => {
@@ -18,13 +18,13 @@ describe("FeatureMenu — bottom dock", () => {
     expect(container.querySelector(".featmenu-m1, .featmenu-m3")).toBeNull();
   });
 
-  it("renders all eight feature entries", () => {
+  it("renders all nine feature entries (incl. Soulseek)", () => {
     render(<FeatureMenu active="playlists" onSelect={() => {}} />);
     const nav = screen.getByRole("navigation", { name: "Features" });
     for (const l of LABELS) {
       expect(within(nav).getByText(l)).toBeTruthy();
     }
-    expect(within(nav).getAllByRole("button")).toHaveLength(8);
+    expect(within(nav).getAllByRole("button")).toHaveLength(9);
   });
 
   it("marks the active entry with aria-current and the active class", () => {

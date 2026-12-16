@@ -202,6 +202,9 @@ export function SlskSearch({
           <p className="slsk-found" role="status">
             ● <b>{S.slskFound} {update.fileCount} {S.slskFiles}</b> · {update.responseCount} {S.slskUsers} · {S.slskSearchComplete}
             {filtersActive && <> · {filtered.kept} {S.slskOf} {filtered.total} {S.slskMatch}</>}
+            {update.truncated && (
+              <span className="slsk-truncated"> · {S.slskTruncated.replace("{n}", String(filtered.total))}</span>
+            )}
           </p>
         )
       )}

@@ -295,6 +295,31 @@ describe("Soulseek search tab", () => {
     expect(io.search).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the 'refine your search' hint when the result set is capped (mem-001 R65)", async () => {
+    const { io, emit } = await openSearch();
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "jazz" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(io.search).toHaveBeenCalledWith("jazz"));
+
+    // A finished, capped update: true counts stay huge; groups are the shipped subset.
+    emit("soulseek://search/s1", search({ finished: true, isComplete: true, state: "Completed", fileCount: 15633, responseCount: 540, truncated: true }));
+    expect(await screen.findByText(/search complete/)).toBeTruthy();
+    // The honest total is still shown…
+    expect(screen.getByText(/15633/)).toBeTruthy();
+    // …alongside the capped hint.
+    expect(screen.getByText(/refine your search/i)).toBeTruthy();
+
+    // Not shown when the set is complete (not truncated).
+    cleanup();
+    const h2 = await openSearch();
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "jazz" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(h2.io.search).toHaveBeenCalled());
+    h2.emit("soulseek://search/s1", search({ finished: true, isComplete: true, state: "Completed" }));
+    expect(await screen.findByText(/search complete/)).toBeTruthy();
+    expect(screen.queryByText(/refine your search/i)).toBeNull();
+  });
+
   it("downloads a single file and a whole folder via soulseek_download", async () => {
     const { io, emit } = await openSearch();
     fireEvent.change(screen.getByLabelText("Search"), { target: { value: "x" } });

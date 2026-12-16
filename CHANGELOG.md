@@ -52,6 +52,15 @@ This project follows [Semantic Versioning](https://semver.org/).
   names/paths truncate with a tooltip and the list uses the app's thin themed scrollbar (the stray
   horizontal scrollbar is gone).
 
+### Fixed (mem-001 — Soulseek search memory, 2026-12-16)
+- **A big Soulseek search no longer bloats memory (R65).** After searching ~15.6k files the WebView2
+  renderer could climb to ~966 MB. The backend was shipping the entire result set (~5 MB) to the UI on
+  every poll, and the rapid parsing outran the browser's garbage collector. Lyra now sends only the
+  first 2,000 files to the list (the counter still shows the true total, with a "showing the first N —
+  refine your search" hint) and stops re-sending an unchanged set, cutting the renderer's peak during a
+  large search by ~75% (back into the normal ~100–250 MB range). No change to what you download or how
+  results look for a normal search.
+
 ### Changed (ux-008, 2026-12-16)
 - **Every feature panel is now full-width.** Settings, EQ, Crossfeed, ReplayGain, Signal path,
   Quality and Library now fill the exact same column as the playlist drawer — same left and right

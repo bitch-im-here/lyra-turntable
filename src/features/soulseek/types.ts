@@ -62,6 +62,10 @@ export type SearchUpdate = {
   fileCount: number;
   finished: boolean; // true on the terminal emit — stop the spinner
   groups: ResultGroup[]; // already filtered + grouped — replace the list each tick
+  // True when `groups` is a capped subset (the backend caps the per-emit file count
+  // so a 15k-file search doesn't balloon the WebView2 renderer — mem-001). The
+  // counts above are still the true totals; `groups` holds the first N files.
+  truncated?: boolean;
 };
 
 export type Transfer = {

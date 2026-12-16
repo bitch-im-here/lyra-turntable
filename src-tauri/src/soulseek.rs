@@ -51,6 +51,74 @@ const POLL_INTERVAL: Duration = Duration::from_millis(1000);
 /// How long to wait for slskd to answer after launch.
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Upper bound on the number of files shipped to the UI in one `soulseek://search`
+/// event (mem-001). slskd can return tens of thousands of files for a broad query
+/// (Hoai saw 15.6k), but the list only renders a ~120-row window + "Show more", and
+/// the Rust poller re-emits the WHOLE grouped set every second. Shipping a 5 MB
+/// payload every poll ballooned the WebView2 renderer to ~1 GB (the IPC string
+/// buffers / JSON re-parsing are native WebView2 memory, not the small JS heap).
+/// Capping the emitted set to this many files cuts each emit to well under 1 MB
+/// while `response_count` / `file_count` still report slskd's true totals. Overridable
+/// with `LYRA_SLSK_EMIT_CAP` (0 or huge = effectively uncapped — used by the
+/// before/after memory benchmark; never set in normal use).
+const EMIT_FILE_CAP: usize = 2000;
+
+/// Resolve the per-emit file cap: `LYRA_SLSK_EMIT_CAP` if set (0 ⇒ usize::MAX),
+/// else [`EMIT_FILE_CAP`].
+fn emit_file_cap() -> usize {
+    match std::env::var("LYRA_SLSK_EMIT_CAP") {
+        Ok(v) => match v.trim().parse::<usize>() {
+            Ok(0) => usize::MAX,
+            Ok(n) => n,
+            Err(_) => EMIT_FILE_CAP,
+        },
+        Err(_) => EMIT_FILE_CAP,
+    }
+}
+
+/// Truncate `groups` so at most `cap` files are kept (folders/groups emptied by the
+/// cap are dropped). Returns the capped groups, the number of files kept, and whether
+/// anything was dropped. Group order and within-group order are preserved, so the
+/// kept prefix is stable across polls (slskd appends responses) — which lets the
+/// poller skip re-emitting an unchanged capped set.
+fn cap_groups(groups: Vec<ResultGroup>, cap: usize) -> (Vec<ResultGroup>, usize, bool) {
+    if cap == usize::MAX {
+        let kept: usize = groups.iter().map(|g| g.file_count).sum();
+        return (groups, kept, false);
+    }
+    let mut out: Vec<ResultGroup> = Vec::new();
+    let mut total = 0usize;
+    let mut truncated = false;
+    for mut g in groups {
+        if total >= cap {
+            truncated = true;
+            break;
+        }
+        let mut folders: Vec<lyra_soulseek::models::ResultFolder> = Vec::new();
+        let mut kept_in_group = 0usize;
+        for mut fol in g.folders {
+            if total >= cap {
+                truncated = true;
+                break;
+            }
+            let room = cap - total;
+            if fol.files.len() > room {
+                fol.files.truncate(room);
+                truncated = true;
+            }
+            total += fol.files.len();
+            kept_in_group += fol.files.len();
+            folders.push(fol);
+        }
+        if kept_in_group > 0 {
+            g.folders = folders;
+            g.file_count = kept_in_group;
+            out.push(g);
+        }
+    }
+    (out, total, truncated)
+}
+
 // ---------------------------------------------------------------------------
 // Tauri-managed state
 // ---------------------------------------------------------------------------
@@ -155,6 +223,10 @@ pub struct SearchUpdate {
     pub groups: Vec<ResultGroup>,
     /// True on the terminal emit (completed, stopped or errored).
     pub finished: bool,
+    /// True when `groups` is a capped subset of the full result set (more files
+    /// matched than were shipped to the UI — see [`EMIT_FILE_CAP`]). `file_count`
+    /// still reports the true total so the counter stays honest.
+    pub truncated: bool,
 }
 
 /// Download progress snapshot (event `soulseek://transfer`).
@@ -226,6 +298,20 @@ fn classify_enable_error(msg: &str) -> &'static str {
 /// Current plugin status. Safe to call whether enabled or not.
 #[tauri::command]
 pub fn soulseek_status(state: State<'_, SoulseekState>) -> SoulseekStatus {
+    // TEST-ONLY (mem-001): in the renderer-memory benchmark report a "running, logged
+    // in" status so the UI shows the (enabled) search box without a real slskd/login.
+    if std::env::var("LYRA_E2E").is_ok() && std::env::var("LYRA_SLSK_MEMTEST_FILES").is_ok() {
+        return SoulseekStatus {
+            enabled: true,
+            running: true,
+            slskd_version: SLSKD_VERSION.to_string(),
+            server_state: Some("Connected, LoggedIn".into()),
+            has_credentials: true,
+            username: Some("mem_test".into()),
+            downloads_dir: None,
+            pid: None,
+        };
+    }
     status_of(&state)
 }
 
@@ -481,6 +567,24 @@ pub fn soulseek_search(
     if query.trim().is_empty() {
         return Err("query is required".into());
     }
+    // TEST-ONLY (mem-001): with LYRA_E2E=1 and LYRA_SLSK_MEMTEST_FILES=<n>, a search
+    // returns a synthetic id and streams n fake files over the real IPC path — so the
+    // REAL UI (which subscribes to the returned id) renders a huge result with no
+    // network / slskd / credentials, for the renderer-memory benchmark.
+    if std::env::var("LYRA_E2E").is_ok() {
+        if let Ok(files) = std::env::var("LYRA_SLSK_MEMTEST_FILES").map(|v| v.trim().parse::<usize>()) {
+            if let Ok(files) = files {
+                let ticks = std::env::var("LYRA_SLSK_MEMTEST_TICKS").ok()
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(20);
+                use std::sync::atomic::AtomicU64;
+                static MEMTEST_SEQ: AtomicU64 = AtomicU64::new(0);
+                let id = format!("mem-test-{}", MEMTEST_SEQ.fetch_add(1, Ordering::SeqCst));
+                spawn_fake_emitter(app, id.clone(), files, ticks);
+                return Ok(id);
+            }
+        }
+    }
     let filters = filters.unwrap_or_default();
     let client = client_of(&state)?;
 
@@ -493,6 +597,125 @@ pub fn soulseek_search(
     state.inner.lock().unwrap().searches.insert(id.clone(), Arc::clone(&cancel));
     spawn_search_poller(app, client, id.clone(), filters, cancel);
     Ok(id)
+}
+
+/// TEST-ONLY (mem-001): synthesise a `files`-file grouped result and stream it over
+/// the REAL `soulseek://search/{id}` IPC path in `ticks` growing emits — exactly what
+/// the live poller does, but with no network / slskd / credentials — so the renderer's
+/// memory under a huge search can be measured. Guarded by `LYRA_E2E=1`; refuses
+/// otherwise so it is never a backdoor in a shipped build.
+///
+/// # Errors
+/// If `LYRA_E2E` is not set.
+#[tauri::command]
+pub fn soulseek_test_emit_search(app: AppHandle, files: usize, ticks: usize) -> Result<String, String> {
+    if std::env::var("LYRA_E2E").is_err() {
+        return Err("soulseek_test_emit_search is test-only (set LYRA_E2E=1)".into());
+    }
+    let id = "mem-test".to_string();
+    spawn_fake_emitter(app, id.clone(), files, ticks);
+    Ok(id)
+}
+
+/// Stream a synthetic `files`-file result over `soulseek://search/{id}` in `ticks`
+/// growing emits (the real IPC path, cap applied). Shared by the test command and the
+/// `LYRA_SLSK_MEMTEST_FILES` hook in [`soulseek_search`], so the REAL UI (which
+/// subscribes to that id) renders it exactly as a live search.
+fn spawn_fake_emitter(app: AppHandle, id: String, files: usize, ticks: usize) {
+    let channel = format!("soulseek://search/{id}");
+    let cap = emit_file_cap();
+    let ticks = ticks.max(1);
+    std::thread::Builder::new()
+        .name("lyra-slsk-memtest".into())
+        .spawn(move || {
+            let all = gen_fake_groups(files);
+            let total_files = files as i32;
+            // Mirror the real poller's coalesce so the benchmark reflects shipped behaviour.
+            let mut last_sig: Option<(usize, usize)> = None;
+            for t in 1..=ticks {
+                let frac = t as f64 / ticks as f64;
+                let n = (((all.len() as f64) * frac).ceil() as usize).clamp(1, all.len());
+                let slice: Vec<ResultGroup> = all[..n].to_vec();
+                let finished = t == ticks;
+                let fc = if finished { total_files } else { ((total_files as f64) * frac) as i32 };
+                let (groups, kept, truncated) = cap_groups(slice, cap);
+                let sig = (kept, groups.len());
+                if !finished && last_sig == Some(sig) {
+                    std::thread::sleep(Duration::from_millis(800));
+                    continue;
+                }
+                last_sig = Some(sig);
+                let _ = app.emit(
+                    &channel,
+                    &SearchUpdate {
+                        id: id.clone(),
+                        state: if finished { "Completed" } else { "InProgress" }.into(),
+                        is_complete: finished,
+                        response_count: n as i32,
+                        file_count: fc,
+                        groups,
+                        finished,
+                        truncated,
+                    },
+                );
+                std::thread::sleep(Duration::from_millis(800));
+            }
+        })
+        .ok();
+}
+
+/// Build a realistic grouped result of ~`target` files (users → folders → files with
+/// full remote backslash paths), mirroring what `group_results` produces from slskd.
+fn gen_fake_groups(target: usize) -> Vec<ResultGroup> {
+    use lyra_soulseek::models::{ResultFile, ResultFolder};
+    let mut groups = Vec::new();
+    let mut files = 0usize;
+    let mut u = 0usize;
+    while files < target {
+        let username = format!("soulseek_user_{u}_{}", (u * 7919) % 100000);
+        let n_folders = 1 + (u % 3);
+        let mut folders: Vec<ResultFolder> = Vec::new();
+        let mut group_files = 0usize;
+        for f in 0..n_folders {
+            if files >= target {
+                break;
+            }
+            let album = format!("Artist Name {u}-{f} - Some Fairly Long Album Title [FLAC 24-96]");
+            let folder = format!("@@user\\Music\\Lossless\\{username}\\{album}");
+            let n_files = 6 + ((u + f) % 18);
+            let mut ff: Vec<ResultFile> = Vec::new();
+            for i in 0..n_files {
+                if files >= target {
+                    break;
+                }
+                let name = format!("{:02} - A Reasonably Long Track Title That People Use {u}.{i}.flac", i + 1);
+                ff.push(ResultFile {
+                    filename: format!("{folder}\\{name}"),
+                    name,
+                    format: "FLAC".into(),
+                    size: 40_000_000 + ((u * 131 + i) % 60) as i64 * 1_000_000,
+                    bit_rate: None,
+                    bit_depth: Some(24),
+                    sample_rate: Some(96000),
+                    length: Some(180 + ((u + i) % 240) as i32),
+                    is_variable_bit_rate: None,
+                });
+                files += 1;
+                group_files += 1;
+            }
+            folders.push(ResultFolder { folder, files: ff });
+        }
+        groups.push(ResultGroup {
+            username,
+            has_free_upload_slot: u % 2 == 0,
+            queue_length: (u % 5) as i64,
+            upload_speed: 1_000_000 + (u % 9) as i64 * 500_000,
+            folders,
+            file_count: group_files,
+        });
+        u += 1;
+    }
+    groups
 }
 
 /// Enqueue one or more files from `user` for download. Returns the slskd transfer
@@ -642,11 +865,19 @@ fn spawn_search_poller(
     cancel: Arc<AtomicBool>,
 ) {
     let channel = format!("soulseek://search/{id}");
+    let cap = emit_file_cap();
     std::thread::Builder::new()
         .name("lyra-slsk-search".into())
         .spawn(move || {
             let start = Instant::now();
             let mut errors = 0u32;
+            // Signature of the last capped set we emitted, keyed on the EMITTED
+            // content (kept files + group count), NOT the true file_count: once the
+            // capped prefix is full the shipped payload is identical even as slskd's
+            // total keeps climbing, so this lets the poller stop re-shipping the same
+            // multi-thousand-file payload every second (mem-001 coalesce). The counter
+            // freezes at the capped count until the terminal emit carries the true total.
+            let mut last_sig: Option<(usize, usize)> = None;
             loop {
                 if cancel.load(Ordering::SeqCst) {
                     break;
@@ -655,16 +886,27 @@ fn spawn_search_poller(
                     Ok(search) => {
                         errors = 0;
                         let finished = search.completed();
-                        let update = SearchUpdate {
-                            id: id.clone(),
-                            state: search.state.clone(),
-                            is_complete: search.is_complete,
-                            response_count: search.response_count,
-                            file_count: search.file_count,
-                            groups: group_results(&search, &filters),
-                            finished,
-                        };
-                        let _ = app.emit(&channel, &update);
+                        let (groups, kept, truncated) =
+                            cap_groups(group_results(&search, &filters), cap);
+                        let sig = (kept, groups.len());
+                        // Always emit the terminal update; otherwise skip if the
+                        // capped payload is what we last sent.
+                        if finished || last_sig != Some(sig) {
+                            last_sig = Some(sig);
+                            let _ = app.emit(
+                                &channel,
+                                &SearchUpdate {
+                                    id: id.clone(),
+                                    state: search.state.clone(),
+                                    is_complete: search.is_complete,
+                                    response_count: search.response_count,
+                                    file_count: search.file_count,
+                                    groups,
+                                    finished,
+                                    truncated,
+                                },
+                            );
+                        }
                         if finished {
                             break;
                         }
@@ -679,6 +921,8 @@ fn spawn_search_poller(
                 if start.elapsed() > SEARCH_POLL_BUDGET {
                     // Emit a final snapshot marked finished so the UI stops spinning.
                     if let Ok(search) = client.get_search(&id, true) {
+                        let (groups, _kept, truncated) =
+                            cap_groups(group_results(&search, &filters), cap);
                         let _ = app.emit(
                             &channel,
                             &SearchUpdate {
@@ -687,8 +931,9 @@ fn spawn_search_poller(
                                 is_complete: search.is_complete,
                                 response_count: search.response_count,
                                 file_count: search.file_count,
-                                groups: group_results(&search, &filters),
+                                groups,
                                 finished: true,
+                                truncated,
                             },
                         );
                     }
@@ -771,6 +1016,56 @@ mod tests {
         let r = serde_json::to_value(EnableProgress::phase("ready")).unwrap();
         assert_eq!(r["phase"], "ready");
         assert!(r["bytes"].is_null());
+    }
+
+    #[test]
+    fn cap_groups_limits_files_and_reports_truncation() {
+        // 50 groups × ~up to 24 files each ≈ far more than the cap.
+        let all = gen_fake_groups(5000);
+        let total: usize = all.iter().map(|g| g.file_count).sum();
+        assert!(total >= 5000);
+
+        let (capped, kept, truncated) = cap_groups(all.clone(), 2000);
+        assert!(truncated, "a 5000-file set capped at 2000 must report truncated");
+        assert!(kept <= 2000, "kept {kept} must not exceed the cap");
+        assert!(kept >= 2000 - 24, "kept {kept} should be close to the cap");
+        let emitted: usize = capped.iter().map(|g| g.folders.iter().map(|f| f.files.len()).sum::<usize>()).sum();
+        assert_eq!(emitted, kept, "per-group file_count sum must match the kept count");
+        for g in &capped {
+            let g_files: usize = g.folders.iter().map(|f| f.files.len()).sum();
+            assert_eq!(g.file_count, g_files, "group.file_count must equal its emitted files");
+            assert!(g_files > 0, "empty groups must be dropped");
+        }
+
+        // Under the cap: nothing dropped, truncated=false.
+        let small = gen_fake_groups(100);
+        let small_total: usize = small.iter().map(|g| g.file_count).sum();
+        let (c2, kept2, trunc2) = cap_groups(small.clone(), 2000);
+        assert!(!trunc2);
+        assert_eq!(kept2, small_total);
+        assert_eq!(c2.len(), small.len());
+
+        // usize::MAX cap (the uncapped benchmark path) is a pass-through.
+        let (c3, kept3, trunc3) = cap_groups(small.clone(), usize::MAX);
+        assert!(!trunc3);
+        assert_eq!(kept3, small_total);
+        assert_eq!(c3.len(), small.len());
+    }
+
+    #[test]
+    fn capped_prefix_is_stable_so_coalesce_is_sound() {
+        // The capped prefix of a growing result must be identical to the capped set of
+        // the final result (slskd appends responses) — the poller relies on this to
+        // skip re-emitting an unchanged capped payload.
+        let full = gen_fake_groups(5000);
+        let prefix: Vec<ResultGroup> = full[..full.len() / 2].to_vec();
+        let (cap_prefix, _, _) = cap_groups(prefix, 2000);
+        let (cap_full, _, _) = cap_groups(full, 2000);
+        let files_of = |gs: &[ResultGroup]| -> Vec<String> {
+            gs.iter().flat_map(|g| g.folders.iter().flat_map(|f| f.files.iter().map(|x| x.filename.clone()))).collect()
+        };
+        // Both halves contain >2000 files, so both capped sets are the same first 2000.
+        assert_eq!(files_of(&cap_prefix), files_of(&cap_full));
     }
 }
 

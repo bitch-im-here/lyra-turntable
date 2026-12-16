@@ -20,6 +20,55 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-16 - mem-001: WebView2 renderer reached ~966 MB after a 15.6k-file Soulseek search (R65)
+- **Symptom:** In Hoai's Task Manager on the installed build, after a live Soulseek search of ~15.6k
+  files, the **WebView2: Lyra Turntable** renderer process used **966 MB** (group total 1,445 MB). A
+  music player's renderer should idle ~100–250 MB.
+- **Root cause (how found — measured, not guessed):** Built a real-exe memory harness
+  (`tools/mem/measure-real.mjs`): launch the release exe over CDP with a throwaway profile, stream a
+  synthetic 15 600-file result over the **real** `soulseek://search/{id}` IPC path (a test-only hook,
+  `LYRA_E2E` + `LYRA_SLSK_MEMTEST_FILES`, no network/slskd/creds), and sample each WebView2 process's
+  working set by walking the launched PID's descendant tree. Uncapped, 10 rapid searches peaked at
+  **983 MB** renderer with a **694 MB** pre-GC JS heap — reproducing the symptom. Forcing a GC
+  collapsed the renderer to ~130 MB and the heap to ~11 MB, and DOM nodes/listeners returned to
+  baseline, so it is **not a leak**: it is transient GC pressure. The Rust poller re-emits the ENTIRE
+  grouped result (~5.3 MB of JSON for 15.6k files) on every 1 s poll for ~25 s; under that rapid
+  stream V8 parses each payload faster than it collects the previous one, so the heap — and the OS
+  working set that tracks it — balloons toward 1 GB before a GC runs. The list only renders a ~120-row
+  window, so ~99 % of every payload was shipped, parsed and discarded.
+- **Fix** (`src-tauri/src/soulseek.rs`; frontend hint in `SlskSearch.tsx` / `types.ts` / `strings.ts`):
+  1. **Cap the emitted file count** to `EMIT_FILE_CAP = 2000` (`cap_groups`), dropping each emit from
+     ~5.3 MB to ~0.5 MB. `response_count`/`file_count` still carry slskd's true totals; a new
+     `truncated` flag shows a "showing the first N — refine your search" hint.
+  2. **Coalesce unchanged capped emits**, keyed on the *emitted* content `(kept, groups.len())` not the
+     true file_count — once the capped prefix is full the shipped payload is identical even as slskd's
+     total climbs, so the poller stops re-shipping it every second (terminal emit still carries the
+     true total).
+  Result (same binary, `LYRA_SLSK_EMIT_CAP` toggles the cap): single-search peak **208 → 118 MB
+  (−43 %)**, 10-search peak **983 → 236 MB (−76 %)**, 10-search pre-GC heap **694 → 36 MB**.
+- **Alternatives considered:** (a) server-side filtering in Rust before grouping — the pipeline
+  supports it, but the UI chose client-side chips for instant/reversible toggling, which needs the
+  full set; capping is orthogonal and keeps that UX. (b) Forcing `window.gc()` / smaller V8 heap
+  limits — treats the symptom, not the 99 %-wasted payload, and isn't reliably available. (c) Virtual
+  scrolling — already have row-capping; it doesn't reduce the IPC payload, which is the actual driver.
+  (d) Delta/patch emission (only new groups) — more correct but much more complex for marginal gain
+  over cap+coalesce. (e) Lower cap (1000) — slightly less memory but less to scroll/filter; 2000 chosen.
+- **Strengths:** fixes the root (payload size + emit frequency), not the symptom; true totals stay
+  honest; no new deps; one binary proves before/after via an env toggle; guarded by a deterministic
+  heap test + Rust unit tests; the coalesce also saves CPU/IPC on every long search.
+- **Weaknesses / trade-offs:** client-side quality filters now operate on the first 2000 files, so a
+  rare format beyond the cap for a very broad query won't be filterable until the user narrows the
+  search (the hint tells them to). 10 instant back-to-back searches still briefly peak ~236 MB
+  (post-GC ~120 MB). GPU/browser WebView2 processes are unchanged (runtime overhead, not payload).
+- **Lessons:** measure the right process — the JS heap looked tiny (15 MB) while the native WebView2
+  working set was the problem; a forced GC hides a transient-pressure bug, so sample the natural
+  (un-GC'd) peak. Never ship a firehose to a UI that renders a window of it: bound the payload at the
+  source, and make the "live counter" cheap enough to update without re-shipping the list.
+- **Evidence:** `docs/benchmarks/2026-12-16-mem-001-renderer.md` (before/after tables + raw JSON in
+  `target/cc-runs/mem-001/`); `tests/ui/e2e/mem-heap.spec.ts` green (accum 3.4 %, released 56 %);
+  `cargo test -p turntable --lib soulseek::` green (incl. `cap_groups_*`, `capped_prefix_is_stable_*`);
+  `npm run test:ui` green (189 tests). Commit: see run report `docs/runs/mem-001-report.md`.
+
 ## 2026-12-16 - slsk-ui-2b: four live-use bugs in the installed Soulseek build (R61–R64)
 - **Symptom:** Hoai, using the installed app: (R61) quitting and reopening Lyra showed the Soulseek
   first-run setup again even though her username/password were saved; (R62) typing in the search

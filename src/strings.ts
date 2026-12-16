@@ -82,6 +82,7 @@ const slsk = {
   slskMatch: "match",
   slskOf: "of",
   slskShowMore: "Show more results",
+  slskTruncated: "showing the first {n} — refine your search to narrow it",
   slskNotRunningTitle: "The Soulseek engine isn't running.",
   slskStartIt: "Start it",
   slskNotRunningBody: "Enable Soulseek to search.",

@@ -359,6 +359,7 @@ pub fn run() {
             soulseek::soulseek_download,
             soulseek::soulseek_cancel,
             soulseek::soulseek_clear_finished,
+            soulseek::soulseek_test_emit_search,
         ])
         .setup(|app| {
             // Under the real-app test harness (LYRA_E2E=1) skip the HKCU "Open with"

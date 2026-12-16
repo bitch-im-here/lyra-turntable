@@ -524,7 +524,7 @@ export default function App() {
     const id = await ready.current!.promise;
     if (!id) return;
     markDefaultTouched(true);
-    await addToBackend(id, [path]);
+    await addToBackend(id, [path], true);
     await pRef.current.refresh();
     say(`Added ${baseName(path)} to library`);
   }, [addToBackend]);

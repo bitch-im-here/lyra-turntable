@@ -20,6 +20,32 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-16 - slsk-ui: `tauri::State` is not `Copy`, and the dock count test assumed 8 features
+- **Symptom:** two slips while building the Soulseek UI. (1) `cargo test -p turntable` failed to
+  compile: `Ok(soulseek_status(*state))` — "move occurs because `*state` has type
+  `tauri::State<..>`, which does not implement `Copy`". (2) After adding the Soulseek dock button,
+  `feature-menu.test.tsx` failed: it hard-asserted exactly 8 dock entries.
+- **Root cause (how found):** (1) I refactored `soulseek_enable` to call a private `enable_inner(…,
+  state: &State, …)` and tried to pass the borrowed state by value with `*state`; `State` is a
+  borrow wrapper that is `Clone` but not `Copy`, so a deref-move is rejected (rustc E0507). (2) The
+  dock test (`toHaveLength(8)` + a fixed LABELS array) codified the old feature count; adding a 9th
+  entry (Soulseek) is a deliberate change, so the test had to move with it.
+- **Fix:** (1) `soulseek_status(state.clone())` (src-tauri/src/soulseek.rs). (2) updated
+  `feature-menu.test.tsx` LABELS + count to 9 incl. "Soulseek", and added a dock-fits check to the
+  new browser layout spec so 9 buttons are proven to still fit 948×760 without clipping.
+- **Alternatives considered:** (1) keep `state: State` by value through `enable_inner` — but it is
+  used after the install/spawn steps, and threading the owned wrapper is noisier than one cheap
+  `.clone()` of a borrow handle. (2) make the dock test count `FEATURES.length` instead of a literal
+  — considered, but an explicit number is a better regression tripwire for an accidental add/remove.
+- **Strengths:** both fixes are tiny and the intent is now encoded in tests (the layout spec proves
+  the dock still fits with the extra button).
+- **Weaknesses / trade-offs:** the literal "9" in the test must be bumped the next time a dock entry
+  is added — intentional friction.
+- **Lessons:** `tauri::State` is a borrow handle — pass `&State` or `.clone()` it, never deref-move.
+  When a feature adds a menu/dock entry, the count assertions are expected churn, not a red flag.
+- **Evidence:** `cargo test -p turntable --lib soulseek` green (2 tests); `npm run test:ui` green
+  (173 tests incl. the updated feature-menu + 22 new Soulseek tests).
+
 ## 2026-12-16 - p9-soulseek: slskd refuses download/incomplete dirs with '..' in the path
 - **Symptom:** the real-slskd smoke test spawned slskd (a pid was assigned) but the REST API never
   answered; `wait_ready` timed out after ~40 s with "error sending request … /api/v0/application".

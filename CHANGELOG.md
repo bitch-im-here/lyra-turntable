@@ -5,6 +5,34 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## 1.1.0 — unreleased
 
+### Added (slsk-ui — Soulseek plugin, off by default, 2026-12-16)
+- **Soulseek plugin.** A new **Soulseek** button in the bottom dock opens one self-contained screen
+  (same full-width right column as Playlists / Settings) with three tabs — **Search · Downloads ·
+  Settings**. The plugin is **off by default** and does nothing until you enable it; nothing Soulseek
+  goes into the app's global Settings.
+- **First-run setup.** While Soulseek is off (or has no account) a short setup view replaces the
+  tabs: what it does, that enabling downloads the slskd engine (~55 MB) once, that Soulseek is a
+  sharing community, and that it's off by default — plus a username + password (saved in the Windows
+  Credential Manager, never shown again) and one **Enable Soulseek** button that shows a live
+  download → verify → start progress strip. Clear errors for a wrong password, a busy port
+  (auto-bumped) or a failed download (with Retry).
+- **Search.** Query + quality filter chips (FLAC, DSD dsf/dff, Lossless only, ≥ bit-depth, ≥ sample
+  rate), a live "Searching… N files · M users" counter whose spinner stops when the search finishes,
+  and results grouped by user → folder → file with format badges (lossless green, DSD gold, lossy
+  grey). Download a single file or a whole folder.
+- **Downloads.** One row per transfer — downloading (%, speed, Cancel), queued (place in line,
+  Cancel), succeeded ("Added to library", Play, Show in Library), failed (reason, Retry, Clear) —
+  with a live active+queued badge on the tab, "Clear finished", and a footer showing the downloads
+  folder and total speed. A completed file is added to your library/playlist; **your audio files are
+  never modified.**
+- **Soulseek Settings tab.** Enable toggle, change account, downloads folder, a share-folder picker
+  (default **nothing shared**; library roots offered as **read-only** shares, unchecked), ports (web
+  auto + listen) and greyed "Coming soon" upload slots / speed limit — with the app's usual
+  Apply / Cancel + "Unsaved changes" (applying restarts the Soulseek engine with the new config).
+- Backend: `soulseek://enable` progress events (download bytes/phase), `soulseek_clear_finished`
+  (removes completed transfers so cleared rows don't reappear). slskd is bundled only as a downloaded
+  AGPL-3.0 sidecar (see `THIRD-PARTY.md`); Lyra ships no Soulseek account.
+
 ### Changed (ux-008, 2026-12-16)
 - **Every feature panel is now full-width.** Settings, EQ, Crossfeed, ReplayGain, Signal path,
   Quality and Library now fill the exact same column as the playlist drawer — same left and right

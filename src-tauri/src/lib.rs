@@ -360,6 +360,7 @@ pub fn run() {
             soulseek::soulseek_download,
             soulseek::soulseek_cancel,
             soulseek::soulseek_clear_finished,
+            soulseek::soulseek_library_roots,
             soulseek::soulseek_test_emit_search,
         ])
         .setup(|app| {

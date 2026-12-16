@@ -207,6 +207,9 @@ export default function App() {
   // Playlist card selection + drag-to-reorder (foobar2000-style: click selects, double-click plays).
   const [sel, setSel] = useState<Set<number>>(new Set());
   const anchor = useRef(-1);
+  // A downloaded file to reveal in the playlist once we've navigated there and the
+  // Default Playlist's rows have loaded (Soulseek "Show in Library", slsk-polish task 2).
+  const [revealPath, setRevealPath] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
   const press = useRef<{ i: number; y: number; id: number } | null>(null);
   const justDragged = useRef(false);
@@ -664,6 +667,34 @@ export default function App() {
   }, [p.lastNotice?.seq]);
   // A different playlist or a changed list invalidates the selection.
   useEffect(() => { setSel(new Set()); anchor.current = -1; }, [p.selected, p.list.length]);
+  // Soulseek "Show in Library": the downloaded file lives in the Default Playlist (that
+  // is where importDownloadedFile adds it), so reveal it there — select + scroll its row
+  // into view — once we've navigated to the playlist panel and the Default's rows are
+  // loaded (slsk-polish task 2). Runs AFTER the reset effect above (declaration order),
+  // so it isn't wiped by the list-changed reset. Clears revealPath once it lands.
+  useEffect(() => {
+    if (!revealPath || activePanel !== "playlists") return;
+    const norm = (s: string) => s.replace(/\\/g, "/").toLowerCase();
+    const target = norm(revealPath);
+    const idx = p.list.findIndex((t) => t.path && norm(t.path) === target);
+    if (idx < 0) return; // Default Playlist rows not loaded yet — wait for the next update.
+    setSel(new Set([idx]));
+    anchor.current = idx;
+    requestAnimationFrame(() => {
+      (listRef.current?.children[idx] as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
+    });
+    setRevealPath(null);
+  }, [revealPath, activePanel, p.list]);
+  // Navigate to the playlist and queue the row reveal. Select the Default Playlist first
+  // (that's where the download landed); the effect above finishes once its rows load.
+  const showDownloadedInLibrary = useCallback(async (path: string) => {
+    if (!path) return;
+    setActivePanel("playlists");
+    setShowList(true);
+    const id = await ready.current!.promise;
+    if (id && pRef.current.selected !== id) await pRef.current.selectPlaylist(id);
+    setRevealPath(path);
+  }, []);
 
   const frac = p.duration ? p.position / p.duration : 0;
 
@@ -727,7 +758,7 @@ export default function App() {
       <SoulseekPanel
         onImport={(path) => void importDownloadedFile(path)}
         onPlayPath={(path) => void openPaths([path])}
-        onShowInLibrary={() => setActivePanel("library")}
+        onShowInLibrary={(path) => void showDownloadedInLibrary(path)}
         onToast={say}
         onDirty={setSettingsDirty}
       />

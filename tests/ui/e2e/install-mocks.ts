@@ -72,6 +72,10 @@ let slsk: Record<string, unknown> = {
   hasCredentials: false, downloadsDir: "C:\\Users\\You\\AppData\\Roaming\\com.hoai.turntable\\soulseek\\downloads", pid: null,
 };
 let slskLastCfg: Record<string, unknown> | null = null;
+// Library roots the share picker offers (slsk-polish task 1). Empty by default (no
+// scans / playlists in most specs → just "+ Add a folder to share…"); specs that want
+// the picker populated set them via window.__slskSetRoots.
+let slskRoots: string[] = [];
 function signalPath() {
   const eqOn = false;
   const cf = crossfeed[cur.deviceId] ?? crossfeed[""] ?? crossfeedDefault;
@@ -226,6 +230,7 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     }
     case "soulseek_disable": slsk = { ...slsk, enabled: false, running: false, serverState: null, pid: null }; return null;
     case "soulseek_set_credentials": slsk = { ...slsk, hasCredentials: true, username: (args.username as string) ?? "hoai_listens" }; return null;
+    case "soulseek_library_roots": return slskRoots; // share-picker candidates (slsk-polish task 1); specs set via __slskSetRoots
     case "soulseek_search": return "srch-1";
     case "soulseek_set_search_filters": return null; // filtering re-emit is backend-side; specs push updates via __slskEmitSearch
     case "soulseek_download": return ["t-new"];
@@ -287,9 +292,11 @@ type SlskW = Window & typeof globalThis & {
   __slskEmitTransfers: (transfers: unknown[]) => void;
   __slskEmitImport: (item: Record<string, unknown>) => void;
   __slskLastCfg: () => Record<string, unknown> | null;
+  __slskSetRoots: (roots: string[]) => void;
 };
 const sw = window as unknown as SlskW;
 sw.__slskSet = (partial) => { slsk = { ...slsk, ...partial }; };
+sw.__slskSetRoots = (roots) => { slskRoots = roots; };
 sw.__slskEmitSearch = (update) => void emit(`soulseek://search/${(update.id as string) ?? "srch-1"}`, update);
 sw.__slskEmitTransfers = (transfers) => void emit("soulseek://transfer", { transfers });
 sw.__slskEmitImport = (item) => void emit("soulseek://import", item);

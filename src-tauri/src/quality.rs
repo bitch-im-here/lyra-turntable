@@ -114,6 +114,11 @@ pub fn quality_scan_library(
     }
     state.cancel.store(false, Ordering::SeqCst);
 
+    // Remember the folders the Library scan is pointed at so the Soulseek share picker
+    // can offer them as read-only share candidates later (slsk-polish task 1). Only
+    // directory roots are recorded; this never shares anything, just records the paths.
+    crate::settings::add_library_roots(&app, &roots);
+
     // Discover files up front so the UI can show a determinate progress bar.
     let mut files: Vec<PathBuf> = Vec::new();
     for root in &roots {

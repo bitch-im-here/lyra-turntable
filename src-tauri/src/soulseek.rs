@@ -485,8 +485,26 @@ fn enable_inner(
     if let Some(p) = cfg.listen_port {
         config.listen_port = p;
     }
-    if let Some(d) = &cfg.downloads_dir {
-        config.downloads_dir = PathBuf::from(d);
+    // Resolve the completed-downloads folder (slsk-polish task 3): default to
+    // `<Music>\Lyra Soulseek`, keep an existing user choice, and migrate an empty old
+    // AppData default. The resolved path is persisted so it survives a quit/relaunch
+    // (autostart used to reset it to the AppData default every launch).
+    {
+        let old_default = data_dir.join("downloads"); // the pre-task-3 default
+        let music_default = music_base(app)
+            .map(|m| m.join("Lyra Soulseek"))
+            .unwrap_or_else(|| old_default.clone());
+        let stored = crate::settings::load(app).soulseek_downloads_dir;
+        let has_files = dir_has_files(&old_default);
+        let resolved = decide_downloads_dir(
+            cfg.downloads_dir.as_deref(),
+            stored.as_deref(),
+            &old_default,
+            &music_default,
+            has_files,
+        );
+        crate::settings::set_soulseek_downloads_dir(app, &resolved.to_string_lossy());
+        config.downloads_dir = resolved;
     }
     if let Some(shares) = &cfg.shares {
         config.shares = shares.iter().map(PathBuf::from).collect();
@@ -912,6 +930,138 @@ pub fn soulseek_clear_finished(state: State<'_, SoulseekState>) -> Result<usize,
     Ok(removed)
 }
 
+/// Library roots the Soulseek share picker offers as read-only share candidates
+/// (slsk-polish task 1). The list is the union of (a) folders the user has pointed
+/// Lyra's Library scan at (persisted in `settings.library_roots`) and (b) the parent
+/// folders of files in the user's playlists, de-duplicated and collapsed so a folder
+/// never appears alongside one of its own subfolders. Only existing directories are
+/// returned. Default stays no shares — the picker shows these unchecked; this command
+/// never touches a shared folder, it only reports candidate paths.
+#[tauri::command]
+pub fn soulseek_library_roots(
+    app: AppHandle,
+    library: State<'_, crate::library::LibraryState>,
+) -> Vec<String> {
+    let settings = crate::settings::load(&app);
+    // Scan roots first (they are the truest "library roots"), then playlist file dirs.
+    let mut candidates: Vec<String> = settings.library_roots.clone();
+    for p in crate::library::all_playlist_paths(&app, &library) {
+        if let Some(dir) = parent_dir_of(&p) {
+            candidates.push(dir);
+        }
+    }
+    collapse_roots(candidates)
+        .into_iter()
+        .filter(|d| std::path::Path::new(d).is_dir())
+        .collect()
+}
+
+/// The parent directory of a local file path, or `None` for a URL/stream (anything
+/// with a `://` scheme) or a path with no parent. Used to turn playlist file paths
+/// into candidate share roots.
+fn parent_dir_of(path: &str) -> Option<String> {
+    if path.contains("://") {
+        return None; // radio / network stream, not a local folder
+    }
+    std::path::Path::new(path)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+}
+
+/// Lowercased, separator-normalized path segments for case-insensitive ancestor
+/// comparison (Windows paths are case-insensitive and mix `\`/`/`).
+fn norm_segments(p: &str) -> Vec<String> {
+    p.split(['\\', '/'])
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase())
+        .collect()
+}
+
+/// De-duplicate `dirs` (case-insensitively, preserving first-seen order) and drop any
+/// entry that is a descendant of another entry, so `D:\Music` subsumes `D:\Music\Album`
+/// but a sibling like `D:\MusicVideos` is kept. Pure (no filesystem access) so it is
+/// unit-tested directly; the command filters the result to existing directories.
+fn collapse_roots(dirs: Vec<String>) -> Vec<String> {
+    // 1. Normalize + de-duplicate, preserving order and the original display string.
+    let mut seen: Vec<(Vec<String>, String)> = Vec::new();
+    for d in dirs {
+        let disp = d.trim().trim_end_matches(['\\', '/']).to_string();
+        if disp.is_empty() {
+            continue;
+        }
+        let segs = norm_segments(&disp);
+        if segs.is_empty() {
+            continue;
+        }
+        if seen.iter().any(|(s, _)| *s == segs) {
+            continue;
+        }
+        seen.push((segs, disp));
+    }
+    // 2. Keep an entry only if no strictly-shorter entry is its ancestor.
+    let mut out: Vec<String> = Vec::new();
+    for (i, (segs, disp)) in seen.iter().enumerate() {
+        let covered = seen.iter().enumerate().any(|(j, (other, _))| {
+            i != j && other.len() < segs.len() && segs[..other.len()] == other[..]
+        });
+        if !covered {
+            out.push(disp.clone());
+        }
+    }
+    out
+}
+
+/// Decide the Soulseek completed-downloads folder (slsk-polish task 3). Pure so the
+/// migration rules are unit-tested without touching the filesystem:
+/// * an explicit user choice (a Settings "Browse…" apply) always wins;
+/// * otherwise a previously stored value is kept — EXCEPT an empty old AppData default,
+///   which migrates to the new `<Music>\Lyra Soulseek` default;
+/// * on first enable (nothing stored) use the Music default, unless the old AppData
+///   default already holds downloaded files (then keep those in place).
+fn decide_downloads_dir(
+    explicit: Option<&str>,
+    stored: Option<&str>,
+    old_default: &std::path::Path,
+    music_default: &std::path::Path,
+    old_default_has_files: bool,
+) -> PathBuf {
+    let same = |a: &std::path::Path, b: &std::path::Path| norm_segments(&a.to_string_lossy()) == norm_segments(&b.to_string_lossy());
+    if let Some(e) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        return PathBuf::from(e);
+    }
+    if let Some(s) = stored.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(s);
+        if same(&p, old_default) && !old_default_has_files {
+            return music_default.to_path_buf();
+        }
+        return p;
+    }
+    if old_default_has_files {
+        old_default.to_path_buf()
+    } else {
+        music_default.to_path_buf()
+    }
+}
+
+/// The user's Music (audio) base folder for the default downloads dir (slsk-polish
+/// task 3). Overridable with `LYRA_SLSK_MUSIC_DIR` so automated runs never resolve to
+/// the real Music folder; `None` if neither the override nor the OS known folder is
+/// available (the caller then keeps the AppData default).
+fn music_base(app: &AppHandle) -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("LYRA_SLSK_MUSIC_DIR") {
+        if !d.is_empty() {
+            return Some(PathBuf::from(d));
+        }
+    }
+    app.path().audio_dir().ok()
+}
+
+/// True if `dir` exists and contains at least one entry (file or subfolder).
+fn dir_has_files(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir).map(|mut it| it.next().is_some()).unwrap_or(false)
+}
+
 // ---------------------------------------------------------------------------
 // Internals
 // ---------------------------------------------------------------------------
@@ -1165,6 +1315,70 @@ mod tests {
         assert!(!trunc3);
         assert_eq!(kept3, small_total);
         assert_eq!(c3.len(), small.len());
+    }
+
+    #[test]
+    fn collapse_roots_dedups_and_drops_subfolders() {
+        // De-dup (case-insensitive) + drop descendants; keep siblings.
+        let got = collapse_roots(vec![
+            "D:\\Music".into(),
+            "D:\\music\\Album A".into(), // descendant of D:\Music → dropped
+            "D:/Music/Album B".into(),   // descendant (slash form) → dropped
+            "D:\\MusicVideos".into(),    // sibling, NOT a descendant → kept
+            "C:\\Hi-Res\\".into(),       // trailing sep normalized
+            "C:\\Hi-Res".into(),         // duplicate of the above → dropped
+        ]);
+        assert_eq!(got, vec!["D:\\Music".to_string(), "D:\\MusicVideos".to_string(), "C:\\Hi-Res".to_string()]);
+    }
+
+    #[test]
+    fn collapse_roots_keeps_scan_root_order_first() {
+        // A deeper path listed before its ancestor is still collapsed into the ancestor,
+        // and the ancestor's display/position is kept.
+        let got = collapse_roots(vec![
+            "C:\\Music".into(),
+            "C:\\Music\\Jazz\\Evans".into(),
+            "E:\\Lossless".into(),
+        ]);
+        assert_eq!(got, vec!["C:\\Music".to_string(), "E:\\Lossless".to_string()]);
+    }
+
+    #[test]
+    fn parent_dir_of_skips_urls_and_returns_folder() {
+        assert_eq!(parent_dir_of("C:\\Music\\Album\\01.flac").as_deref(), Some("C:\\Music\\Album"));
+        assert_eq!(parent_dir_of("https://radio.example/stream"), None);
+        assert_eq!(parent_dir_of("http://host/x.mp3"), None);
+    }
+
+    #[test]
+    fn decide_downloads_dir_rules() {
+        let old = std::path::Path::new("C:\\AppData\\soulseek\\downloads");
+        let music = std::path::Path::new("C:\\Users\\u\\Music\\Lyra Soulseek");
+
+        // Explicit user choice always wins.
+        assert_eq!(
+            decide_downloads_dir(Some("E:\\MyDownloads"), Some("C:\\x"), old, music, true),
+            PathBuf::from("E:\\MyDownloads"),
+        );
+        // First enable, old default empty/missing → Music default.
+        assert_eq!(decide_downloads_dir(None, None, old, music, false), music.to_path_buf());
+        // First enable, old default already has files → keep them in place.
+        assert_eq!(decide_downloads_dir(None, None, old, music, true), old.to_path_buf());
+        // Stored = empty old default → migrate to Music.
+        assert_eq!(
+            decide_downloads_dir(None, Some("C:\\AppData\\soulseek\\downloads"), old, music, false),
+            music.to_path_buf(),
+        );
+        // Stored = old default WITH files → keep it (don't abandon downloads).
+        assert_eq!(
+            decide_downloads_dir(None, Some("C:\\AppData\\soulseek\\downloads"), old, music, true),
+            old.to_path_buf(),
+        );
+        // Stored = a real user choice → keep it.
+        assert_eq!(
+            decide_downloads_dir(None, Some("F:\\Soulseek"), old, music, false),
+            PathBuf::from("F:\\Soulseek"),
+        );
     }
 
     #[test]

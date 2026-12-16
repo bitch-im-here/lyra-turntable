@@ -152,14 +152,22 @@ function TransferRow({
         </div>
         <div className="slsk-dl-actions">
           {done ? (
-            <>
-              <button type="button" className="slsk-dl-play" disabled={!localPath} onClick={() => localPath && onPlay?.(localPath)}>
-                ▶ {S.slskPlay}
-              </button>
-              <button type="button" className="slsk-ghost" disabled={!localPath} onClick={() => localPath && onShow?.(localPath)}>
-                {S.slskShowInLibrary}
-              </button>
-            </>
+            // A finished download with a known local path gets a normal primary Play
+            // button + Show in Library. Until the import event lands (localPath null)
+            // the path isn't known yet, so show an "Importing…" chip instead of a
+            // faded, dead button (task 4 / R71).
+            localPath ? (
+              <>
+                <button type="button" className="slsk-dl-play" onClick={() => onPlay?.(localPath)}>
+                  ▶ {S.slskPlay}
+                </button>
+                <button type="button" className="slsk-ghost" onClick={() => onShow?.(localPath)}>
+                  {S.slskShowInLibrary}
+                </button>
+              </>
+            ) : (
+              <span className="slsk-dl-importing" role="status">{S.slskImporting}</span>
+            )
           ) : failed ? (
             <>
               <button type="button" className="slsk-ghost" onClick={onRetry}>{S.slskRetry}</button>

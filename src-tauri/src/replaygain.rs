@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use lyra_core::{resolve_replaygain, GainSource, ReplayGainConfig, ReplayGainMode};
 use lyra_library::{read_tag_values, read_tags, scan_album, scan_track, write_tags, ReplayGainStore};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::engine::EngineState;
 use crate::settings;
@@ -76,9 +76,7 @@ pub struct ReplayGainState {
 }
 
 fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("replaygain.sqlite"))
+    Ok(settings::config_dir(app)?.join("replaygain.sqlite"))
 }
 
 fn with_store<T>(

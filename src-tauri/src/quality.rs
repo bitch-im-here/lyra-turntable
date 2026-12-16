@@ -23,11 +23,13 @@ use lyra_analysis::{Analysis, AnalysisCache, AnalyzeOptions};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::audio_files::collect_audio_files;
+
 /// Progress event channel for library scans.
 pub const SCAN_CHANNEL: &str = "quality://progress";
 
 /// Audio-like extensions the scan considers (cheap gate; real parsing decides).
-const AUDIO_EXTENSIONS: &[&str] = &[
+pub(super) const AUDIO_EXTENSIONS: &[&str] = &[
     "flac", "wav", "wave", "aif", "aiff", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus",
 ];
 
@@ -122,7 +124,7 @@ pub fn quality_scan_library(
     // Discover files up front so the UI can show a determinate progress bar.
     let mut files: Vec<PathBuf> = Vec::new();
     for root in &roots {
-        collect_audio_files(Path::new(root), &mut files);
+        collect_audio_files(Path::new(root), AUDIO_EXTENSIONS, &mut files);
     }
     let total = files.len() as u64;
 
@@ -228,30 +230,4 @@ pub fn quality_cached_results(app: AppHandle, state: State<'_, QualityState>) ->
         let rows = cache.list_verdicts_with_reason().map_err(|e| e.to_string())?;
         Ok(rows.into_iter().map(|(path, verdict, reason)| CachedRow { path, verdict, reason }).collect())
     })
-}
-
-/// Recursively collect audio-like files under `root` (depth-first, best-effort).
-fn collect_audio_files(root: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        // A single file path (not a directory) is accepted directly.
-        if root.is_file() && is_audio_like(root) {
-            out.push(root.to_path_buf());
-        }
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        match entry.file_type() {
-            Ok(ft) if ft.is_dir() => collect_audio_files(&path, out),
-            Ok(_) if is_audio_like(&path) => out.push(path),
-            _ => {}
-        }
-    }
-}
-
-fn is_audio_like(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
 }

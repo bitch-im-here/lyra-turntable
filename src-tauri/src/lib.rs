@@ -23,6 +23,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 // Native playback engine surface (P4): engine control + events, device
 // enumeration, app settings, and the playlist/tag/artwork command stubs.
 mod albums;
+mod audio_files;
 mod crossfeed;
 mod devicewatch;
 mod dop_restore;

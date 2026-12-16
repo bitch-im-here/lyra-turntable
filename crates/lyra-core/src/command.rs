@@ -27,6 +27,8 @@ pub enum EngineCommand {
     Prev,
     /// Play the queue entry at this zero-based index.
     PlayAt(usize),
+    /// Play the first track represented by this row in the playlist.
+    PlayAtPlaylistRow(usize),
     /// Replace the play queue.
     SetQueue(Vec<TrackRef>),
     /// Edit the live queue without restarting a track that is still present.

@@ -53,7 +53,7 @@ pub fn albums_build(app: AppHandle, state: State<'_, AlbumsState>, roots: Vec<St
 
     let mut files: Vec<PathBuf> = Vec::new();
     for root in &roots {
-        collect_audio_files(Path::new(root), AUDIO_EXTENSIONS, &mut files);
+        collect_audio_files(Path::new(root), AUDIO_EXTENSIONS, &mut files, &|| false);
     }
 
     let mut tracks: Vec<LibraryTrack> = Vec::with_capacity(files.len());

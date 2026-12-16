@@ -67,7 +67,7 @@ export function QualityLibrary({
             <div className="q-progress-bar"><i style={{ width: `${pct}%` }} /></div>
             <span className="q-progress-txt">
               {scan.scanning
-                ? `Scanning… ${scan.done}/${scan.total}`
+                ? scan.total ? `Scanning… ${scan.done}/${scan.total}` : "Finding audio files…"
                 : scan.cancelled
                   ? `Cancelled at ${scan.done}/${scan.total}`
                   : `Scanned ${scan.done} file${scan.done === 1 ? "" : "s"}`}

@@ -32,6 +32,7 @@ pub(crate) fn run(
 ) {
     let mut control = Control {
         queue: Vec::new(),
+        playlist_rows: Vec::new(),
         index: 0,
         state: PlayState::Stopped,
         pending_play: false,
@@ -61,6 +62,7 @@ pub(crate) fn run(
 /// Control-thread state.
 struct Control {
     queue: Vec<lyra_core::TrackRef>,
+    playlist_rows: Vec<usize>,
     index: usize,
     state: PlayState,
     /// `true` while an open is in flight that should transition to `Playing`.
@@ -73,10 +75,11 @@ impl Control {
     fn command(&mut self, cmd: EngineCommand) {
         match cmd {
             EngineCommand::UpdateQueue(queue) => {
-                let updated = expand_queue(queue);
+                let (updated, rows) = expand_queue(queue);
                 let current = self.queue.get(self.index);
                 let index = current.and_then(|track| updated.iter().position(|item| item == track));
                 self.queue = updated;
+                self.playlist_rows = rows;
                 self.index = index.unwrap_or(0);
                 if index.is_none() {
                     self.command(EngineCommand::Stop);
@@ -85,7 +88,7 @@ impl Control {
                 }
             }
             EngineCommand::SetQueue(queue) => {
-                self.queue = expand_queue(queue);
+                (self.queue, self.playlist_rows) = expand_queue(queue);
                 self.index = 0;
                 if self.state != PlayState::Stopped {
                     self.worker_tx.send(WorkerCmd::Stop).ok();
@@ -126,6 +129,16 @@ impl Control {
             }
             EngineCommand::Next => self.skip(1),
             EngineCommand::Prev => self.skip(-1),
+            EngineCommand::PlayAtPlaylistRow(row) => {
+                if let Some(&index) = self.playlist_rows.get(row) {
+                    self.start_index(index);
+                } else {
+                    self.emit(EngineEvent::Error(LyraError::InvalidState(format!(
+                        "Playlist row {row} out of range (playlist len {})",
+                        self.playlist_rows.len()
+                    ))));
+                }
+            }
             EngineCommand::PlayAt(i) => {
                 if i < self.queue.len() {
                     self.start_index(i);
@@ -293,9 +306,11 @@ impl Control {
 /// single virtual track it names; a non-cue entry is kept unchanged. A sheet that
 /// cannot be parsed is left as-is (the worker then surfaces the open error). The
 /// cue file is a small text read, not a decode, so it does not block on audio I/O.
-fn expand_queue(refs: Vec<TrackRef>) -> Vec<TrackRef> {
+fn expand_queue(refs: Vec<TrackRef>) -> (Vec<TrackRef>, Vec<usize>) {
     let mut out = Vec::with_capacity(refs.len());
+    let mut rows = Vec::with_capacity(refs.len());
     for r in refs {
+        rows.push(out.len());
         if r.subtrack.is_none() && is_cue_path(&r.path) {
             match lyra_library::parse_cue(Path::new(&r.path)) {
                 Ok(sheet) => {
@@ -314,7 +329,7 @@ fn expand_queue(refs: Vec<TrackRef>) -> Vec<TrackRef> {
             out.push(r);
         }
     }
-    out
+    (out, rows)
 }
 
 /// `.cue` (case-insensitive) path test.
@@ -341,6 +356,7 @@ mod device_loss_tests {
         std::mem::forget(_worker_cmd_rx);
         let control = Control {
             queue: Vec::new(),
+            playlist_rows: Vec::new(),
             index: 0,
             state: PlayState::Stopped,
             pending_play: false,
@@ -348,6 +364,30 @@ mod device_loss_tests {
             event_tx,
         };
         (control, event_rx)
+    }
+
+    #[test]
+    fn playlist_row_after_an_imported_cue_plays_the_following_file() {
+        let dir = std::env::temp_dir().join(format!("lyra-cue-rows-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("album.cue"), concat!(
+            "FILE \"album.flac\" WAVE\n",
+            "  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n",
+            "  TRACK 02 AUDIO\n    INDEX 01 01:00:00\n",
+        )).unwrap();
+        let playlist = dir.join("mix.m3u");
+        std::fs::write(&playlist, "album.cue\nsingle.flac\n").unwrap();
+        let mut store = lyra_library::Playlists::open(Path::new(":memory:")).unwrap();
+        let id = store.import_m3u(&playlist).unwrap();
+        let rows = store.items(id).unwrap();
+        let (mut control, _) = mk();
+        control.command(EngineCommand::SetQueue(rows.clone()));
+        assert_eq!(control.queue.len(), 3);
+        control.command(EngineCommand::PlayAtPlaylistRow(1));
+        assert_eq!(control.queue[control.index], rows[1]);
+        control.command(EngineCommand::UpdateQueue(rows.clone()));
+        control.command(EngineCommand::PlayAtPlaylistRow(0));
+        assert_eq!(control.queue[control.index].subtrack, Some(0));
     }
 
     #[test]

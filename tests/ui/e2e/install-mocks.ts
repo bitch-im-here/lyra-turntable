@@ -180,7 +180,7 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     // panel renders its ruler + chart + verdict + metrics for the layout matrix.
     case "quality_scanning": return false;
     case "quality_cancel": return null;
-    case "quality_scan_library": return 0;
+    case "quality_scan_library": return null;
     // fix-ux-003 B3: cached verdicts restored on panel-switch / restart.
     case "quality_cached_results": return scannedCache;
     case "quality_analyze_track":

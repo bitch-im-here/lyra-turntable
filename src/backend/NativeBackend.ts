@@ -173,6 +173,8 @@ export function useNativeBackend(): PlayerBackend {
   // whatever device is available (case 2); the saved device returning resumes on it
   // (case 4). Cleared once we re-open on any device.
   const autoPausedByLoss = useRef(false);
+  const manuallyPaused = useRef(false);
+  const reopenWhenPlaying = useRef(false);
   const posRef = useRef(0); // latest position (seconds), for resume-after-device-switch
   posRef.current = pos;
   const trackPath = useRef<string>(""); // current track path, for artwork fetches
@@ -206,6 +208,8 @@ export function useNativeBackend(): PlayerBackend {
     setPlayingIdx(index);
     if (index < 0) {
       autoPausedByLoss.current = false;
+      manuallyPaused.current = false;
+      reopenWhenPlaying.current = false;
       setState("stopped");
       setTrack(null);
       trackPath.current = "";
@@ -268,6 +272,9 @@ export function useNativeBackend(): PlayerBackend {
     async (id: string, i: number) => {
       const paths = await pathsOf(id);
       if (!paths.length) return;
+      manuallyPaused.current = false;
+      reopenWhenPlaying.current = false;
+      autoPausedByLoss.current = false;
       // Always (re)load the queue before PlayAt. The engine can be restarted behind
       // our back — e.g. switching to the foobar2000 backend shuts it down — and then
       // its queue is empty while our cached owner still matched, giving
@@ -317,8 +324,12 @@ export function useNativeBackend(): PlayerBackend {
   //   * the hot-plug watcher: the saved device returned, or the followed Windows
   //     default changed (`resolve_device` now finds the right endpoint).
   // Mirrors foobar2000, which re-opens its output immediately on a device change.
-  const reopenOutput = useCallback(async (cfg?: { deviceId: string; mode: string; dsdMode: string }) => {
+  const reopenOutput = useCallback(async (cfg?: { deviceId: string; mode: string; dsdMode: string }, resume = false) => {
     if (!inTauri) return;
+    if (manuallyPaused.current) {
+      reopenWhenPlaying.current = true;
+      return;
+    }
     let next = cfg;
     if (!next) {
       next = { deviceId: "", mode: "exclusive", dsdMode: "auto" };
@@ -331,7 +342,11 @@ export function useNativeBackend(): PlayerBackend {
     // starts it on the freshly-saved settings anyway (no spurious device open).
     const running = await invoke<boolean>("engine_running", {}).catch(() => false);
     if (!running) return;
-    const wasPlaying = stateRef.current !== "stopped";
+    if (manuallyPaused.current) {
+      reopenWhenPlaying.current = true;
+      return;
+    }
+    const wasPlaying = stateRef.current === "playing" || resume;
     const id = queueOwner.current ?? selRef.current;
     const idx = Math.max(0, playingIdxRef.current);
     const at = posRef.current;
@@ -365,7 +380,6 @@ export function useNativeBackend(): PlayerBackend {
       }
     }
   }, [pathsOf]);
-  const resumeOnSavedDevice = useCallback(() => reopenOutput(), [reopenOutput]);
 
   // Subscribe to the engine event stream and map events onto React state.
   useEffect(() => {
@@ -379,6 +393,7 @@ export function useNativeBackend(): PlayerBackend {
       setConnected(true);
       switch (ev.kind) {
         case "state":
+          stateRef.current = ev.state;
           setState(ev.state);
           if (ev.state === "stopped") setLevel(null); // rest the needles
           break;
@@ -424,15 +439,22 @@ export function useNativeBackend(): PlayerBackend {
           // Remember it was auto-paused so a manual Play re-opens on an available device.
           setStatus(ev.message);
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
-          if (stateRef.current !== "stopped") { autoPausedByLoss.current = true; setState("paused"); }
+          if (manuallyPaused.current) {
+            reopenWhenPlaying.current = true;
+          } else if (stateRef.current !== "stopped") {
+            autoPausedByLoss.current = true;
+            stateRef.current = "paused";
+            setState("paused");
+          }
           break;
         case "deviceReturned":
           // ux-005 #4 cases 3 & 4: the saved device is back → switch playback to it and
           // keep going (whether we were paused by the unplug or playing on the fallback).
           setStatus(ev.message);
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
+          const interrupted = autoPausedByLoss.current;
           autoPausedByLoss.current = false;
-          void resumeOnSavedDevice();
+          void reopenOutput(undefined, interrupted);
           break;
         case "deviceOpened":
           // The engine opened a concrete endpoint — record where audio actually plays (A1).
@@ -467,7 +489,7 @@ export function useNativeBackend(): PlayerBackend {
       alive = false;
       if (unlisten) unlisten();
     };
-  }, [loadArt, refresh, resumeOnSavedDevice]);
+  }, [loadArt, refresh, reopenOutput]);
 
   return {
     connected,
@@ -490,12 +512,15 @@ export function useNativeBackend(): PlayerBackend {
       // whatever device is now available (the saved one is still gone → the engine
       // falls back to the default), keeping position — instead of trying to resume on
       // the dead endpoint. Any other Play/Pause is the normal transport.
-      if (stateRef.current !== "playing" && autoPausedByLoss.current) {
+      const pause = stateRef.current === "playing";
+      manuallyPaused.current = pause;
+      if (!pause && (autoPausedByLoss.current || reopenWhenPlaying.current)) {
         autoPausedByLoss.current = false;
-        void reopenOutput();
+        reopenWhenPlaying.current = false;
+        void reopenOutput(undefined, true);
         return;
       }
-      void transport(stateRef.current === "playing" ? "pause" : "play");
+      void transport(pause ? "pause" : "play");
     },
     next: () => void transport("next"),
     prev: () => void transport("prev"),

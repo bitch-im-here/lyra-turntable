@@ -295,6 +295,24 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     await waitFor(() => expect(calledWith("engine_start").length).toBeGreaterThan(0));
   });
 
+  it("keeps a manually paused track quiet when its device returns", async () => {
+    const rows = await renderApp();
+    fireEvent.doubleClick(rows[1].querySelector("button.row") as HTMLElement);
+    await waitFor(() => expect(engineSends()).toContain("playAt"));
+    await act(async () => h.emitEngine({ kind: "state", state: "playing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await act(async () => h.emitEngine({ kind: "state", state: "paused" }));
+    h.calls.length = 0;
+    await act(async () => h.emitEngine({ kind: "deviceLost", message: "Disconnected" }));
+    await act(async () => h.emitEngine({ kind: "deviceReturned", message: "Connected" }));
+    expect(calledWith("engine_start")).toHaveLength(0);
+    expect(engineSends()).not.toContain("playAt");
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(calledWith("engine_send").some((c) =>
+      JSON.stringify(c.args.cmd) === JSON.stringify({ type: "playAt", index: 1 }),
+    )).toBe(true));
+  });
+
   it("Play while the device is still gone re-opens on an available device (ux-005 #4 case 2)", async () => {
     await renderApp();
     await act(async () => h.emitEngine({ kind: "state", state: "playing" }));

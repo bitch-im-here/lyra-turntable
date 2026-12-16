@@ -169,8 +169,7 @@ export function useLibraryScan(active = true) {
     setError(null);
     setScanning(true);
     try {
-      const total = await invoke<number>("quality_scan_library", { roots });
-      if (results.current === scan && busy.current) setProgress((p) => ({ ...p, total }));
+      await invoke("quality_scan_library", { roots });
     } catch (e) {
       if (results.current !== scan) return;
       busy.current = false;

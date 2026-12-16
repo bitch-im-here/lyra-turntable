@@ -242,14 +242,6 @@ pub fn settings_get(app: AppHandle) -> AppSettings {
     load(&app)
 }
 
-/// Persist app settings to the config dir as JSON. Shared by the `settings_set`
-/// command and internal callers (e.g. the one-time foobar2000 migration guard).
-fn persist(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
-    let path = settings_path(app)?;
-    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    write_atomic(&path, &json)
-}
-
 /// Serialize writers in this single-instance app. Rename only after flushing the
 /// complete file in the same directory, so an interrupted write leaves the old JSON.
 pub(crate) fn write_atomic(path: &Path, json: &str) -> Result<(), String> {
@@ -271,11 +263,16 @@ pub(crate) fn write_atomic(path: &Path, json: &str) -> Result<(), String> {
 
 /// Serialize settings read-modify-write across commands.
 pub(crate) fn update(app: &AppHandle, edit: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, String> {
+    update_file(&settings_path(app)?, edit)
+}
+
+fn update_file(path: &Path, edit: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, String> {
     static SETTINGS: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = SETTINGS.lock().map_err(|e| e.to_string())?;
-    let mut current = read_settings(&settings_path(app)?)?.unwrap_or_default();
+    let mut current = read_settings(path)?.unwrap_or_default();
     edit(&mut current);
-    persist(app, &current)?;
+    let json = serde_json::to_string_pretty(&current).map_err(|e| e.to_string())?;
+    write_atomic(path, &json)?;
     Ok(current)
 }
 
@@ -354,9 +351,7 @@ pub fn default_touched_set(app: AppHandle, touched: bool) -> Result<(), String> 
 /// only this field, and re-persists (never clobbers other settings). Called by the
 /// Soulseek enable/disable commands so the choice survives a quit/relaunch.
 pub fn set_soulseek_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
-    let mut s = load(app);
-    s.soulseek_enabled = enabled;
-    persist(app, &s)
+    update(app, |s| s.soulseek_enabled = enabled).map(|_| ())
 }
 
 /// Merge directory `roots` into the persisted library-roots list, de-duplicated
@@ -365,37 +360,43 @@ pub fn set_soulseek_enabled(app: &AppHandle, enabled: bool) -> Result<(), String
 /// directories are recorded. Best-effort: a persist failure is swallowed so a scan
 /// is never blocked by a settings write.
 pub fn add_library_roots(app: &AppHandle, roots: &[String]) {
-    let mut s = load(app);
-    let mut changed = false;
-    for r in roots {
-        let r = r.trim();
-        if r.is_empty() || !std::path::Path::new(r).is_dir() {
-            continue;
-        }
-        let already = s.library_roots.iter().any(|x| x.eq_ignore_ascii_case(r));
-        if !already {
-            s.library_roots.push(r.to_string());
-            changed = true;
-        }
-    }
-    if changed {
-        let _ = persist(app, &s);
+    let directories: Vec<_> = roots.iter().map(|r| r.trim()).filter(|r| Path::new(r).is_dir()).collect();
+    if !directories.is_empty() {
+        let _ = update(app, |s| {
+            for r in directories {
+                if !s.library_roots.iter().any(|x| x.eq_ignore_ascii_case(r)) {
+                    s.library_roots.push(r.to_string());
+                }
+            }
+        });
     }
 }
 
 /// Record the resolved Soulseek downloads folder (slsk-polish task 3), updating only
 /// this field. Best-effort; a persist failure never blocks enabling the plugin.
 pub fn set_soulseek_downloads_dir(app: &AppHandle, dir: &str) {
-    let mut s = load(app);
-    if s.soulseek_downloads_dir.as_deref() == Some(dir) {
-        return;
-    }
-    s.soulseek_downloads_dir = Some(dir.to_string());
-    let _ = persist(app, &s);
+    let _ = update(app, |s| s.soulseek_downloads_dir = Some(dir.to_string()));
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn concurrent_soulseek_and_output_updates_keep_both_changes() {
+        let path = std::env::temp_dir().join(format!("lyra-settings-overlap-{}.json", std::process::id()));
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                start.wait();
+                update_file(&path, |s| s.soulseek_downloads_dir = Some("music".into())).unwrap();
+            });
+            start.wait();
+            update_file(&path, |s| s.mode = "shared".into()).unwrap();
+        });
+        let saved = read_settings(&path).unwrap().unwrap();
+        assert_eq!(saved.soulseek_downloads_dir.as_deref(), Some("music"));
+        assert_eq!(saved.mode, "shared");
+    }
+
     #[test]
     fn settings_patch_keeps_other_writers_changes() {
         let mut current = AppSettings { default_touched: true, ..AppSettings::default() };

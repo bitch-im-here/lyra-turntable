@@ -15,7 +15,7 @@ const h = vi.hoisted(() => {
   const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
     calls.push({ cmd, args });
     if (cmd === "quality_analyze_track") return analysis;
-    if (cmd === "quality_scan_library") return 2;
+    if (cmd === "quality_scan_library") return null;
     if (cmd === "quality_cancel") return null;
     if (cmd === "quality_cached_results") return cached;
     return null;
@@ -185,7 +185,8 @@ describe("QualityLibrary — scan + progress + donut", () => {
     render(<Library chart="b1" pickRoots={pickRoots} />);
     fireEvent.click(screen.getByRole("button", { name: /Choose folders to scan/ }));
     await waitFor(() => expect(h.calls.some((c) => c.cmd === "quality_scan_library")).toBe(true));
-    // while scanning, the Cancel button is shown
+    expect(screen.getByText("Finding audio files…")).toBeTruthy();
+    // Cancel is available before discovery reports a total.
     fireEvent.click(await screen.findByRole("button", { name: /Cancel scan/ }));
     await waitFor(() => expect(h.calls.some((c) => c.cmd === "quality_cancel")).toBe(true));
   });

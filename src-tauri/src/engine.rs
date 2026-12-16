@@ -725,7 +725,7 @@ pub fn engine_send(app: AppHandle, state: State<'_, EngineState>, cmd: UiCommand
         UiCommand::Stop => EngineCommand::Stop,
         UiCommand::Next => EngineCommand::Next,
         UiCommand::Prev => EngineCommand::Prev,
-        UiCommand::PlayAt { index } => EngineCommand::PlayAt(index),
+        UiCommand::PlayAt { index } => EngineCommand::PlayAtPlaylistRow(index),
         UiCommand::Seek { seconds } => {
             let rate = runtime.shared.source_rate.load(Ordering::Relaxed);
             let frame = (seconds.max(0.0) * f64::from(rate)).round() as u64;

@@ -10,6 +10,18 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/bitch-im-here/lyra-turntable/releases/latest"><b>⬇ Download for Windows (latest release)</b></a>
+</p>
+
+## Download
+
+1. Open the [latest release](https://github.com/bitch-im-here/lyra-turntable/releases/latest) and download `Lyra-Turntable-<version>-x64-setup.exe`.
+2. Run it. The installer is **not code-signed yet**, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**.
+3. Optional: check the file against the SHA-256 listed in the release notes (`Get-FileHash .\Lyra-Turntable-*-setup.exe`).
+
+Requires Windows 10/11 (x64). WebView2 is installed automatically if missing.
+
+<p align="center">
   <img src="docs/images/spin.gif" alt="The record spinning during playback" width="420">
 </p>
 

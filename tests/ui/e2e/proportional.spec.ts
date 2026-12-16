@@ -1,11 +1,15 @@
 // ux-005 #1/#2 + review-1 #1 — the MANDATORY layout & size relative-geometry gate (CLAUDE.md
-// "Layout & size"). For EVERY screen × menu style M1/M2/M3 × drawer open/collapsed × the size
-// matrix × zoom 0.8/1/1.25/1.5, the normalised anchor rects (÷ stage scale) must be IDENTICAL
-// (±2 logical px), margins even, no overlap, nothing clipped or under the menu, the drawer
-// handle attached (≤4 px), deck+VU ≥ the design ratio. One page per screen/menu; resize + zoom
-// inside the test for speed. The same invariants run inside the T2 random walk (journeys.spec).
+// "Layout & size"). ux-008 (Hoai 2026-12-16): the app always uses the Bottom dock (M2) — the
+// M1/M3 styles are gone, so this gate runs for the bottom dock only. For EVERY screen × drawer
+// open/collapsed × the (fixed + small-work-area) size matrix, the normalised anchor rects
+// (÷ stage scale) must be IDENTICAL (±2 logical px), margins even, no overlap, nothing clipped
+// or under the dock, the drawer handle attached (≤4 px), deck+VU ≥ the design ratio. ux-008 also
+// adds: every right-hand panel fills the SAME column as the playlist drawer (same right edge).
 import { test, expect, type Page } from "@playwright/test";
-import { SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates, overlaysOnTop, tightSideMargins, type Frame } from "../real-app/layout-checks";
+import {
+  SIZE_MATRIX, frameSnapshot, expectFramesStable, expectDeckStableAcrossScreens, deckVuDominates,
+  overlaysOnTop, tightSideMargins, panelRightEdgeAligned, visibleEdges, type Frame,
+} from "../real-app/layout-checks";
 
 const URL = "/tests/ui/e2e/index.html";
 // ux-006 review-1: the window is a FIXED size, so there is no zoom sweep — the ONE level
@@ -14,7 +18,7 @@ const ZOOMS = [1.0] as const;
 
 // Distinct screens a user reaches. The DSP panels (Crossfeed/ReplayGain/Signal path) share the
 // SAME `.featpanel` composition as Settings/Quality/Library; they are in the matrix explicitly
-// (dsp-ui-001 review-3 #2) so each is proven at every size × zoom, not just inferred.
+// (dsp-ui-001 review-3 #2) so each is proven at every size, not just inferred.
 const SCREENS = ["main", "collapsed", "eq", "settings", "quality", "library", "crossfeed", "replaygain", "signalpath"] as const;
 type Screen = (typeof SCREENS)[number];
 
@@ -28,14 +32,6 @@ async function load(page: Page) {
     }),
   );
   await page.evaluate(() => (window as unknown as { __emitEngine: (p: unknown) => void }).__emitEngine({ kind: "state", state: "playing" }));
-}
-
-async function setMenu(page: Page, style: "m1" | "m2" | "m3") {
-  await page.getByRole("button", { name: "Settings" }).first().click();
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  const label = style === "m1" ? "Header icon bar" : style === "m2" ? "Bottom dock" : "Side rail";
-  await page.getByRole("radio", { name: label }).check();
-  await page.keyboard.press("Escape");
 }
 
 async function setZoom(page: Page, z: number) {
@@ -72,66 +68,93 @@ async function openScreen(page: Page, screen: Screen) {
   await page.waitForFunction((want) => { const c = document.querySelector("#sidebar.card"); const hid = !c || getComputedStyle(c).visibility === "hidden"; return hid === want; }, wantHidden, { timeout: 3000 }).catch(() => {});
 }
 
-for (const menu of ["m1", "m2", "m3"] as const) {
-  for (const screen of SCREENS) {
-    test(`relative-geometry invariant — ${screen} × ${menu} × sizes × zoom`, async ({ page }) => {
-      await page.setViewportSize({ width: 948, height: 760 });
-      await load(page);
-      await setMenu(page, menu);
-
-      // Open the screen ONCE: the screen + drawer state persist across resize/zoom, so there's
-      // no need to re-open per size (keeps the big matrix fast).
-      await openScreen(page, screen);
-      const frames: { where: string; frame: Frame | null }[] = [];
-      for (const s of SIZE_MATRIX) {
-        await page.setViewportSize({ width: s.width, height: s.height });
-        await page.waitForTimeout(120); // let the React resize handler re-fit the stage before measuring
-        for (const z of ZOOMS) {
-          await setZoom(page, z);
-          await page.waitForTimeout(40);
-          frames.push({ where: `${menu}/${screen}@${s.name}z${z}`, frame: await frameSnapshot(page) });
-          // ux-007: the window wraps the composition — each side margin is 10–20 logical px
-          // (collapsed is the deck-focus view: centred breathing room, L≈R only).
-          await tightSideMargins(page, `${menu}/${screen}@${s.name}`, screen === "collapsed");
-        }
-      }
-      await setZoom(page, 1);
-      // Per-state: no overlap/clip/under-menu/detached-handle; centred. Cross-state: the
-      // anchor positions (relative to the deck) are identical within ±2 logical px; box HEIGHT
-      // (text-content driven) gets +5 px, since the SAME text can render a few sub-pixels
-      // taller/shorter under a different `zoom` — that is text rendering, not the box moving.
-      expectFramesStable(frames, 2);
-      // #2 deck + VU dominance (not for the collapsed/eq-less states? the deck is always present).
-      if (screen !== "collapsed") await deckVuDominates(page, 0.72, `${menu}/${screen}`);
-      // ux-006 #1 (new mandatory gate): with THIS screen open, the File menu renders above
-      // all content and fully on screen (every item inside the window + clickable).
-      await page.setViewportSize({ width: 948, height: 760 });
-      await page.waitForTimeout(80);
-      await page.locator(".filebtn").click();
-      await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
-      await overlaysOnTop(page, ".popover [role=menuitem]", `File @ ${menu}/${screen}`);
-      await page.keyboard.press("Escape");
-      // On the main playlist screen, the playlist dropdown must be on top too.
-      if (screen === "main") {
-        await page.locator(".plhead .dd .dd-btn").click();
-        await overlaysOnTop(page, ".dd-list [role=option]", `playlist dd @ ${menu}`);
-        await page.keyboard.press("Escape");
-      }
-    });
-  }
-
-  // review-2 #3 — the deck STAYS at the same position when you switch screens (main, drawer
-  // collapsed, and EVERY panel) and no panel covers it; the handle stays attached where shown.
-  test(`deck stays put across screens (main/collapsed + every panel) — ${menu}`, async ({ page }) => {
+for (const screen of SCREENS) {
+  test(`relative-geometry invariant — ${screen} × bottom dock × sizes`, async ({ page }) => {
     await page.setViewportSize({ width: 948, height: 760 });
     await load(page);
-    await setMenu(page, menu);
+
+    // Open the screen ONCE: the screen + drawer state persist across resize, so there's no
+    // need to re-open per size (keeps the matrix fast).
+    await openScreen(page, screen);
     const frames: { where: string; frame: Frame | null }[] = [];
-    for (const screen of SCREENS) {
-      await openScreen(page, screen);
-      await page.waitForTimeout(80);
-      frames.push({ where: `${menu}/${screen}`, frame: await frameSnapshot(page) });
+    for (const s of SIZE_MATRIX) {
+      await page.setViewportSize({ width: s.width, height: s.height });
+      await page.waitForTimeout(120); // let the React resize handler re-fit the stage before measuring
+      for (const z of ZOOMS) {
+        await setZoom(page, z);
+        await page.waitForTimeout(40);
+        frames.push({ where: `m2/${screen}@${s.name}z${z}`, frame: await frameSnapshot(page) });
+        // ux-007: the window wraps the composition — each side margin is 10–20 logical px
+        // (collapsed is the deck-focus view: centred breathing room, L≈R only).
+        await tightSideMargins(page, `m2/${screen}@${s.name}`, screen === "collapsed");
+      }
     }
-    expectDeckStableAcrossScreens(frames, 2);
+    await setZoom(page, 1);
+    // Per-state: no overlap/clip/under-menu/detached-handle; centred. Cross-state: the anchor
+    // positions (relative to the deck) are identical within ±2 logical px.
+    expectFramesStable(frames, 2);
+    if (screen !== "collapsed") await deckVuDominates(page, 0.72, `m2/${screen}`);
+    // ux-006 #1: with THIS screen open, the File menu renders above all content and fully on
+    // screen (every item inside the window + clickable).
+    await page.setViewportSize({ width: 948, height: 760 });
+    await page.waitForTimeout(80);
+    await page.locator(".filebtn").click();
+    await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
+    await overlaysOnTop(page, ".popover [role=menuitem]", `File @ m2/${screen}`);
+    await page.keyboard.press("Escape");
+    if (screen === "main") {
+      await page.locator(".plhead .dd .dd-btn").click();
+      await overlaysOnTop(page, ".dd-list [role=option]", `playlist dd @ m2`);
+      await page.keyboard.press("Escape");
+    }
+  });
+}
+
+// review-2 #3 — the deck STAYS at the same position when you switch screens (main, drawer
+// collapsed, and EVERY panel) and no panel covers it; the handle stays attached where shown.
+test("deck stays put across screens (main/collapsed + every panel) — bottom dock", async ({ page }) => {
+  await page.setViewportSize({ width: 948, height: 760 });
+  await load(page);
+  const frames: { where: string; frame: Frame | null }[] = [];
+  for (const screen of SCREENS) {
+    await openScreen(page, screen);
+    await page.waitForTimeout(80);
+    frames.push({ where: `m2/${screen}`, frame: await frameSnapshot(page) });
+  }
+  expectDeckStableAcrossScreens(frames, 2);
+});
+
+// ux-008 (Hoai 2026-12-16) — EVERY right-hand panel (Settings/EQ/Crossfeed/ReplayGain/Signal
+// path/Quality/Library) fills the SAME column as the playlist drawer: same right edge (±2 px),
+// same tight margin from the window edge (never the old ~190 px-short empty band). Checked at
+// the fixed size AND the small-work-area fallback, with drawer open and collapsed.
+for (const s of SIZE_MATRIX) {
+  test(`panels fill the playlist column (same right edge) @ ${s.name}`, async ({ page }) => {
+    await page.setViewportSize({ width: s.width, height: s.height });
+    await load(page);
+
+    // Reference: the playlist card's right edge (the drawer OPEN).
+    await openScreen(page, "main");
+    const pl = await visibleEdges(page, "#sidebar.card");
+    expect(pl, "playlist card visible").not.toBeNull();
+    const plRight = pl!.right;
+    // The playlist itself must run to a tight margin (the baseline the panels must match).
+    expect(Math.round(pl!.fromWinRight), `playlist card stops ${Math.round(pl!.fromWinRight)}px short @ ${s.name}`).toBeLessThanOrEqual(32);
+
+    // Each feature panel lines up with it and runs to the same edge; nothing clips.
+    const panels: Array<[Screen, string, string]> = [
+      ["settings", "Settings", ".rightpanel .featpanel"],
+      ["crossfeed", "Crossfeed", ".rightpanel .featpanel"],
+      ["replaygain", "ReplayGain", ".rightpanel .featpanel"],
+      ["signalpath", "Signal path", ".rightpanel .featpanel"],
+      ["quality", "Quality", ".rightpanel .featpanel"],
+      ["library", "Library", ".rightpanel .featpanel"],
+      ["eq", "Equalizer", ".eq-overlay > .eq-panel"],
+    ];
+    for (const [screen, name, sel] of panels) {
+      await openScreen(page, screen);
+      await page.waitForTimeout(60);
+      await panelRightEdgeAligned(page, sel, plRight, `${name} @ ${s.name}`);
+    }
   });
 }

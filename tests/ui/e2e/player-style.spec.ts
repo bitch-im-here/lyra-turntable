@@ -1,8 +1,8 @@
 // ui-007 (design-006) — targeted fixed-size layout checks for the new player skin:
 // Transport-in-card, the deck WITHOUT the EQ key, the Cassette player style and the
 // segmented LED meter. NOT the whole proportional matrix (CLAUDE.md test scope): the
-// main screen + EQ, for Turntable and Cassette, × M1/M2/M3 at the fixed window size,
-// plus `tightSideMargins` + the File-menu overlay check. Also writes the run's shots.
+// main screen + EQ, for Turntable and Cassette, on the bottom dock at the fixed window
+// size, plus `tightSideMargins` + the File-menu overlay check. Also writes the run's shots.
 import { test, expect, type Page } from "@playwright/test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,14 +24,6 @@ async function load(page: Page) {
   await page.evaluate(() => (window as unknown as { __emitEngine: (p: unknown) => void }).__emitEngine({ kind: "state", state: "playing" }));
   // A level so the meters are lit in the shots.
   await page.evaluate(() => (window as unknown as { __emitEngine: (p: unknown) => void }).__emitEngine({ kind: "level", peakL: 0.6, peakR: 0.45 }));
-}
-
-async function setMenu(page: Page, style: "m1" | "m2" | "m3") {
-  await page.getByRole("button", { name: "Settings" }).first().click();
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  const label = style === "m1" ? "Header icon bar" : style === "m2" ? "Bottom dock" : "Side rail";
-  await page.getByRole("radio", { name: label }).check();
-  await page.keyboard.press("Escape");
 }
 
 async function setPlayer(page: Page, opts: { style: "turntable" | "cassette"; colour?: "orange" | "black"; meters?: "vu" | "led" }) {
@@ -75,33 +67,30 @@ test("transport lives in the Now-playing card, not on the deck", async ({ page }
   ).toBe(true);
 });
 
-for (const menu of ["m1", "m2", "m3"] as const) {
-  test(`fixed-size layout holds — ${menu} × turntable & cassette (main + eq)`, async ({ page }) => {
-    await load(page);
-    await setMenu(page, menu);
+test(`fixed-size layout holds — turntable & cassette (main + eq)`, async ({ page }) => {
+  await load(page);
 
-    const frames: { where: string; frame: Frame | null }[] = [];
-    for (const style of ["turntable", "cassette"] as const) {
-      await setPlayer(page, { style, colour: "orange", meters: style === "cassette" ? "led" : "vu" });
-      // the right player is on screen
-      await expect(page.locator(".stage .deck-svg")).toHaveAttribute("aria-label", style === "cassette" ? "Cassette deck" : "Turntable");
-      for (const screen of ["main", "eq"] as const) {
-        if (screen === "eq") await openEq(page);
-        await tightSideMargins(page, `${menu}/${style}/${screen}`);
-        frames.push({ where: `${menu}/${style}/${screen}`, frame: await frameSnapshot(page) });
-        // File menu renders above all content, fully on screen
-        await page.locator(".filebtn").click();
-        await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
-        await overlaysOnTop(page, ".popover [role=menuitem]", `File @ ${menu}/${style}/${screen}`);
-        await page.keyboard.press("Escape");
-        if (screen === "eq") await page.keyboard.press("Escape"); // close EQ
-      }
+  const frames: { where: string; frame: Frame | null }[] = [];
+  for (const style of ["turntable", "cassette"] as const) {
+    await setPlayer(page, { style, colour: "orange", meters: style === "cassette" ? "led" : "vu" });
+    // the right player is on screen
+    await expect(page.locator(".stage .deck-svg")).toHaveAttribute("aria-label", style === "cassette" ? "Cassette deck" : "Turntable");
+    for (const screen of ["main", "eq"] as const) {
+      if (screen === "eq") await openEq(page);
+      await tightSideMargins(page, `${style}/${screen}`);
+      frames.push({ where: `${style}/${screen}`, frame: await frameSnapshot(page) });
+      // File menu renders above all content, fully on screen
+      await page.locator(".filebtn").click();
+      await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
+      await overlaysOnTop(page, ".popover [role=menuitem]", `File @ ${style}/${screen}`);
+      await page.keyboard.press("Escape");
+      if (screen === "eq") await page.keyboard.press("Escape"); // close EQ
     }
-    // The deck/VU/now-playing anchors are identical whether the player is the turntable
-    // or the cassette (same .deck-svg/.vu-panel geometry), so nothing shifts on switch.
-    expectFramesStable(frames, 2);
-  });
-}
+  }
+  // The deck/VU/now-playing anchors are identical whether the player is the turntable
+  // or the cassette (same .deck-svg/.vu-panel geometry), so nothing shifts on switch.
+  expectFramesStable(frames, 2);
+});
 
 // The segmented LED meter replaces the needle VU for the cassette default.
 test("cassette default uses the segmented LED meter", async ({ page }) => {
@@ -117,25 +106,23 @@ test("cassette default uses the segmented LED meter", async ({ page }) => {
 test("shots: main turntable / cassette orange / cassette black+LED / settings", async ({ page }) => {
   await load(page);
 
-  // main M3 Turntable
-  await setMenu(page, "m3");
+  // main Turntable
   await setPlayer(page, { style: "turntable", meters: "vu" });
   await page.waitForTimeout(120);
-  await page.screenshot({ path: `${SHOTS}/shot-main-m3-turntable.png` });
+  await page.screenshot({ path: `${SHOTS}/shot-main-turntable.png` });
 
-  // main M3 Cassette, orange + LED
+  // main Cassette, orange + LED
   await setPlayer(page, { style: "cassette", colour: "orange", meters: "led" });
   await page.waitForTimeout(120);
-  await page.screenshot({ path: `${SHOTS}/shot-main-m3-cassette-orange.png` });
+  await page.screenshot({ path: `${SHOTS}/shot-main-cassette-orange.png` });
   // close crop of the cassette deck
   const box = await page.locator(".stage .deck-svg").boundingBox();
   if (box) await page.screenshot({ path: `${SHOTS}/shot-cassette-crop.png`, clip: box });
 
-  // main M2 Cassette, black + red + LED
-  await setMenu(page, "m2");
+  // main Cassette, black + red + LED
   await setPlayer(page, { style: "cassette", colour: "black", meters: "led" });
   await page.waitForTimeout(120);
-  await page.screenshot({ path: `${SHOTS}/shot-main-m2-cassette-black.png` });
+  await page.screenshot({ path: `${SHOTS}/shot-main-cassette-black.png` });
 
   // Settings → Player section (open Settings, cassette selected so the Colour row shows)
   await page.getByRole("button", { name: "Settings" }).first().click();

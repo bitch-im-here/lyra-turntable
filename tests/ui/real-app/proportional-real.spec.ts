@@ -39,13 +39,6 @@ async function resize(w: number, h: number): Promise<{ ok: boolean; aw: number; 
   return { ok, aw, ah };
 }
 
-async function setMenu(style: "m1" | "m2" | "m3") {
-  await page.getByRole("button", { name: "Settings" }).first().click();
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  const label = style === "m1" ? "Header icon bar" : style === "m2" ? "Bottom dock" : "Side rail";
-  await page.getByRole("radio", { name: label }).check();
-  await page.keyboard.press("Escape");
-}
 async function setZoom(z: number) {
   await page.keyboard.press("Control+0");
   const steps = Math.round((z - 1) / 0.1);
@@ -66,57 +59,55 @@ async function openScreen(screen: Screen) {
   for (let i = 0; i < 3 && (await cardHidden()) !== wantHidden; i++) { await page.locator(".drawer").click(); await page.waitForTimeout(280); }
 }
 
-for (const menu of ["m1", "m2", "m3"] as const) {
-  for (const screen of SCREENS) {
-    test(`real-exe relative geometry — ${screen} × ${menu} × sizes × zoom`, async () => {
-      test.setTimeout(180_000);
-      await resize(948, 760);
-      await setMenu(menu);
-      await openScreen(screen);
-      const frames: { where: string; frame: Frame | null }[] = [];
-      const clamped: string[] = [];
-      for (const s of SIZE_MATRIX) {
-        const { ok, aw, ah } = await resize(s.width, s.height);
-        expect(ok, `the OS REFUSED to resize the window to ${s.width}×${s.height}`).toBe(true);
-        if (Math.abs(aw - s.width) > 4 || Math.abs(ah - s.height) > 4) clamped.push(`${s.name} → actual ${aw}×${ah}`);
-        for (const z of ZOOMS) {
-          await setZoom(z);
-          await page.waitForTimeout(60);
-          frames.push({ where: `real/${menu}/${screen}@${s.name}z${z}(${aw}×${ah})`, frame: await frameSnapshot(page) });
-          // ux-007: the real window wraps the composition — each side margin is 10–20 logical px
-          // (collapsed is the deck-focus view: centred breathing room, L≈R only).
-          if (z === 1) await tightSideMargins(page, `real/${menu}/${screen}@${s.name}`, screen === "collapsed");
-        }
-        await setZoom(1);
+// ux-008 (Hoai 2026-12-16): the app always uses the Bottom dock (M2) — M1/M3 are gone, so the
+// real-exe relative-geometry gate runs for the bottom dock only.
+for (const screen of SCREENS) {
+  test(`real-exe relative geometry — ${screen} × bottom dock × sizes × zoom`, async () => {
+    test.setTimeout(180_000);
+    await resize(948, 760);
+    await openScreen(screen);
+    const frames: { where: string; frame: Frame | null }[] = [];
+    const clamped: string[] = [];
+    for (const s of SIZE_MATRIX) {
+      const { ok, aw, ah } = await resize(s.width, s.height);
+      expect(ok, `the OS REFUSED to resize the window to ${s.width}×${s.height}`).toBe(true);
+      if (Math.abs(aw - s.width) > 4 || Math.abs(ah - s.height) > 4) clamped.push(`${s.name} → actual ${aw}×${ah}`);
+      for (const z of ZOOMS) {
+        await setZoom(z);
+        await page.waitForTimeout(60);
+        frames.push({ where: `real/m2/${screen}@${s.name}z${z}(${aw}×${ah})`, frame: await frameSnapshot(page) });
+        // ux-007: the real window wraps the composition — each side margin is 10–20 logical px
+        // (collapsed is the deck-focus view: centred breathing room, L≈R only).
+        if (z === 1) await tightSideMargins(page, `real/m2/${screen}@${s.name}`, screen === "collapsed");
       }
       await setZoom(1);
-      if (clamped.length) console.log(`[real-exe ${menu}/${screen}] OS clamped (monitor < requested): ${clamped.join("; ")} — invariants still asserted at the actual size`);
-      expectFramesStable(frames, 2);
-      if (screen !== "collapsed") await deckVuDominates(page, 0.72, `real/${menu}/${screen}`);
-      // ux-006 #1 (new mandatory gate): the File menu renders above all content, fully on
-      // screen + clickable, with THIS screen open, at the fixed size.
-      await resize(948, 760);
-      await page.locator(".filebtn").click();
-      await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
-      await overlaysOnTop(page, ".popover [role=menuitem]", `real File @ ${menu}/${screen}`);
-      await page.keyboard.press("Escape");
-    });
-  }
-
-  // review-2 #3 — the deck stays put across screens (main/collapsed + every panel) in the real exe.
-  test(`real-exe deck stays put across screens — ${menu}`, async () => {
-    test.setTimeout(120_000);
-    await resize(948, 760);
-    await setMenu(menu);
-    const frames: { where: string; frame: Frame | null }[] = [];
-    for (const screen of SCREENS) {
-      await openScreen(screen);
-      await page.waitForTimeout(80);
-      frames.push({ where: `real/${menu}/${screen}`, frame: await frameSnapshot(page) });
     }
-    expectDeckStableAcrossScreens(frames, 2);
+    await setZoom(1);
+    if (clamped.length) console.log(`[real-exe m2/${screen}] OS clamped (monitor < requested): ${clamped.join("; ")} — invariants still asserted at the actual size`);
+    expectFramesStable(frames, 2);
+    if (screen !== "collapsed") await deckVuDominates(page, 0.72, `real/m2/${screen}`);
+    // ux-006 #1 (new mandatory gate): the File menu renders above all content, fully on
+    // screen + clickable, with THIS screen open, at the fixed size.
+    await resize(948, 760);
+    await page.locator(".filebtn").click();
+    await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
+    await overlaysOnTop(page, ".popover [role=menuitem]", `real File @ m2/${screen}`);
+    await page.keyboard.press("Escape");
   });
 }
+
+// review-2 #3 — the deck stays put across screens (main/collapsed + every panel) in the real exe.
+test("real-exe deck stays put across screens — bottom dock", async () => {
+  test.setTimeout(120_000);
+  await resize(948, 760);
+  const frames: { where: string; frame: Frame | null }[] = [];
+  for (const screen of SCREENS) {
+    await openScreen(screen);
+    await page.waitForTimeout(80);
+    frames.push({ where: `real/m2/${screen}`, frame: await frameSnapshot(page) });
+  }
+  expectDeckStableAcrossScreens(frames, 2);
+});
 
 // ux-006 review-1 (Hoai 2026-12-15 22:01) — the window is a FIXED size: the USER cannot
 // resize, maximize or zoom it. (The app itself still sizes the window once at startup via
@@ -166,19 +157,16 @@ test("the window is fixed: not user-resizable / maximizable, no zoom, no maximiz
 // ux-006 review-1 — small-work-area fallback: when the window is smaller than the design
 // size (as it is on a small screen, where the app shrinks it uniformly once at startup),
 // the WHOLE composition still fits — nothing overflows and the layout invariants hold.
-test("small work area: the composition shrinks to fit, invariants hold (M1/M2/M3)", async () => {
+test("small work area: the composition shrinks to fit, invariants hold (bottom dock)", async () => {
   test.setTimeout(120_000);
   // Simulate a small work area by sizing the window small (the app's startup does the same
   // via a one-time uniform shrink). 820×658 keeps the 948:760 aspect — a plausible shrunk window.
   await resize(820, 658);
-  for (const menu of ["m1", "m2", "m3"] as const) {
-    await setMenu(menu);
-    for (const screen of ["main", "eq", "library"] as const) {
-      await openScreen(screen);
-      await page.waitForTimeout(80);
-      await noViewportOverflow(page, `small/${menu}/${screen}`);
-      await frameOk(page, `small/${menu}/${screen}`);
-    }
+  for (const screen of ["main", "eq", "library"] as const) {
+    await openScreen(screen);
+    await page.waitForTimeout(80);
+    await noViewportOverflow(page, `small/m2/${screen}`);
+    await frameOk(page, `small/m2/${screen}`);
   }
   await resize(948, 760);
 });

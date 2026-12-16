@@ -16,14 +16,6 @@ async function load(page: Page) {
   await page.evaluate(() => (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready);
 }
 
-async function setMenu(page: Page, style: "m1" | "m2" | "m3") {
-  await page.getByRole("button", { name: "Settings" }).first().click();
-  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  const label = style === "m1" ? "Header icon bar" : style === "m2" ? "Bottom dock" : "Side rail";
-  await page.getByRole("radio", { name: label }).check();
-  await page.keyboard.press("Escape");
-}
-
 async function setZoom(page: Page, z: number) {
   await page.keyboard.press("Control+0");
   const steps = Math.round((z - 1) / 0.1);
@@ -31,28 +23,25 @@ async function setZoom(page: Page, z: number) {
 }
 
 // The File menu is the reported bug: it lives in the window-level title bar (now a portal
-// popover). It must be visible + clickable at every size × zoom × menu style.
-for (const menu of ["m1", "m2", "m3"] as const) {
-  test(`File menu is on top & fully visible — ${menu} × sizes × zoom`, async ({ page }) => {
-    await page.setViewportSize({ width: 948, height: 760 });
-    await load(page);
-    await setMenu(page, menu);
-    await page.keyboard.press("Escape");
-    for (const s of SIZE_MATRIX) {
-      await page.setViewportSize({ width: s.width, height: s.height });
-      await page.waitForTimeout(80);
-      for (const z of ZOOMS) {
-        await setZoom(page, z);
-        await page.waitForTimeout(40);
-        await page.locator(".filebtn").click();
-        await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
-        await overlaysOnTop(page, ".popover [role=menuitem]", `File @ ${menu}/${s.name}/z${z}`);
-        await page.keyboard.press("Escape");
-      }
+// popover). It must be visible + clickable at every size × zoom (bottom dock only).
+test(`File menu is on top & fully visible — sizes × zoom`, async ({ page }) => {
+  await page.setViewportSize({ width: 948, height: 760 });
+  await load(page);
+  await page.keyboard.press("Escape");
+  for (const s of SIZE_MATRIX) {
+    await page.setViewportSize({ width: s.width, height: s.height });
+    await page.waitForTimeout(80);
+    for (const z of ZOOMS) {
+      await setZoom(page, z);
+      await page.waitForTimeout(40);
+      await page.locator(".filebtn").click();
+      await expect(page.locator(".popover [role=menuitem]").first()).toBeVisible();
+      await overlaysOnTop(page, ".popover [role=menuitem]", `File @ ${s.name}/z${z}`);
+      await page.keyboard.press("Escape");
     }
-    await setZoom(page, 1);
-  });
-}
+  }
+  await setZoom(page, 1);
+});
 
 // The File menu flips/shifts to stay on screen even when the window is short and narrow.
 test("File menu stays on screen at the min window and flips when needed", async ({ page }) => {

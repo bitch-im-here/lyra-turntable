@@ -20,6 +20,69 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-16 - ux-008: feature panels stopped short of the window edge (big empty right band) + menu style removed
+- **Symptom (Hoai, 948×760, bottom dock, two screenshots):** on the **Playlist** screen the right
+  panel runs to ~10–20 px of the window's right edge (correct). On **Settings** the panel stopped
+  ~190 px short of the right edge, leaving a wide empty cream band; the same applied to EQ, Crossfeed,
+  ReplayGain, Signal path, Quality and Library. Separately, the "MENU STYLE" chooser (Header icon bar
+  / Bottom dock / Side rail) was still in Settings → Appearance even though only the bottom dock is wanted.
+- **Root cause (how found):** measured the real render in the browser layer (Playwright). The main
+  playlist shell grid is `560px 24px minmax(0,1fr)` — the card column is a `1fr` track that fills the
+  stage to its inner right edge (card right = 919 px, 29 px from the 948 window: 16 px stage margin +
+  the stage's own right padding at the fit scale). But the FEATURE shell was `560px 24px 428px` — a
+  FIXED 428 px third track. With the stage the same width in both modes, the fixed 428 panel left the
+  grid's spare width (~130 logical px → ~100 rendered + the stage padding ≈ the "190 px" Hoai saw)
+  empty on the right. The playlist card never had this because it was already `1fr`.
+- **Fix (`src/styles.css`, `src/App.tsx`, `src/settings/SettingsPanel.tsx`, `src/appearance.ts`, `src/menu/FeatureMenu.tsx`, `src/strings.ts`):**
+  * Part 2 (the empty band): `.shell.feature` grid third track `428px` → `minmax(0, 1fr)`, IDENTICAL to
+    the playlist shell. Every feature panel now fills the exact same column — same left edge (484),
+    same right edge (919), same tight margin — and its content reflows wider (EQ faders spread, Settings
+    rows widen). The EQ overlay already used `560px 1fr`, so it was aligned already. Measured after the
+    fix: Settings/Crossfeed/ReplayGain/Signal path/Quality/Library/EQ all right-edge 919 = the playlist.
+  * Part 1 (menu fixed to the bottom dock): removed the "MENU STYLE" control from Settings; dropped
+    `menu` from the `Appearance` type, defaults and load/save; `FeatureMenu` no longer takes a `style`
+    prop and always renders the dock; App always uses `menu-m2` (removed the M1/M3 render branches,
+    `menuCompact`, and the `menu` arg to `stageSize`); deleted the M1 header-bar and M3 side-rail CSS,
+    the `menu-m3` shell/eq insets and the strings. The legacy `tt.menuStyle` localStorage key is simply
+    ignored now, so a saved `m1`/`m3` loads as the bottom dock with no error.
+  * Kept `stageSize` reserving the (now notional) `railW` width and the dock height, so the deck, the
+    fit scale and the ~16 px stage margins are byte-identical to ux-007 — only the panel grew.
+- **Alternatives considered:**
+  * Drop `railW` from `stageSize` now that only M2 exists → would narrow the stage, raise the fit scale
+    and MOVE/enlarge the deck. Rejected: the task requires the deck not to move. Folding `railW` into the
+    `1fr` panel keeps the deck fixed and simply widens the panel — exactly the ask.
+  * Hard-assert the panel sits 10–20 px from the window edge (the task's wording). Rejected as a literal
+    test bound: the accepted-correct playlist card itself sits ~29 px in (16 px stage margin + stage
+    padding × fit scale), so [10,20] would fail on correct geometry. The new check instead asserts the
+    panel lines up with the playlist card within 2 px AND is within a tight margin (≤32 px, ≥8 px) — the
+    "10–20 px" was Hoai's eyeball estimate of the 16 px stage margin.
+- **Strengths:** one-line CSS change fixes every panel at once (they all share `.shell.feature`), with a
+  measured, alignment-based regression test that can't drift. Menu removal deletes a lot of dead M1/M3
+  code/CSS and a migration path, and the old saved value degrades gracefully.
+- **Weaknesses / trade-offs:** `railW` is now a "notional" constant kept only to preserve geometry — a
+  little odd, but documented; removing it later means re-tuning the deck scale. The default menu changed
+  (m1→m2), so the `visual-regression` baselines (`main-*`, `eq-panel`) are now stale and need a reviewed
+  refresh (not part of this targeted run; the new ux-008 screenshots are the evidence).
+- **Lessons:** when two sibling layouts "should match," make them the SAME grid rather than two hand-set
+  widths — the fixed 428 drifted from the `1fr` playlist the moment the stage width changed in ux-007.
+- **Evidence:** `target/cc-runs/ux-008/panel-{settings,eq,signalpath,library}-948x760.png`;
+  `npm run test:ui` (151 pass), `test:responsive` + `proportional` (new "panels fill the playlist
+  column" + relative-geometry, all pass). Commits in the ux-008 series.
+
+---
+
+## 2026-12-16 - ux-008 tooling: responsive EQ opener stale after ui-007 removed the deck EQ key
+- **Symptom:** `responsive.spec.ts` timed out clicking `getByRole("button", { name: /open the equalizer/i })`.
+- **Root cause:** ui-007 (design-006) removed the deck's EQ key; the EQ is now opened from the feature
+  menu. The `eqButtonTitle` string ("Open the equalizer") is no longer rendered on any live control, so
+  the locator matched nothing. The spec was never updated when ui-007 merged.
+- **Fix:** open the EQ via the feature-menu Equalizer button (`getByRole("button", { name: /^Equalizer/ })`).
+- **Strengths/Weaknesses:** trivial, correct locator; no weakness. **Lessons:** when a control is removed,
+  grep the e2e specs for its old accessible name.
+- **Evidence:** `responsive.spec.ts` EQ section passes (18/18 in that file).
+
+---
+
 ## 2026-12-16 - ux-007: fixed window too wide — ~150px empty side bands
 - **Symptom (Hoai, installed ux-006 build, screenshot, M3 rail, Windows ~150%):** the composition
   was ~885 logical px wide (rail → right panel edge) but the window was 1180 wide, so there were

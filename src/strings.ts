@@ -167,10 +167,6 @@ const vi = {
   // Appearance (applied instantly).
   appearanceLabel: "Giao diện",
   appearanceInstant: "Áp dụng ngay — không cần khởi động lại.",
-  menuStyleLabel: "Kiểu menu",
-  menuM1: "Thanh biểu tượng trên đầu",
-  menuM2: "Thanh dưới",
-  menuM3: "Thanh cạnh bên",
   trackChartLabel: "Biểu đồ mỗi bài",
   chartA1: "Phổ thời gian (spectrogram)",
   chartA2: "Đường phổ trung bình",
@@ -334,10 +330,6 @@ const en: typeof vi = {
 
   appearanceLabel: "Appearance",
   appearanceInstant: "Applied instantly — no restart needed.",
-  menuStyleLabel: "Menu style",
-  menuM1: "Header icon bar",
-  menuM2: "Bottom dock",
-  menuM3: "Side rail",
   trackChartLabel: "Per-track chart",
   chartA1: "Spectrogram",
   chartA2: "Average spectrum",

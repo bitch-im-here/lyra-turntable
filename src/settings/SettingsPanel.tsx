@@ -13,7 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { S } from "../strings";
 import { Dropdown } from "../Dropdown";
 import { DsdDelivery, type DsdPref, defaultPref } from "../DsdDelivery";
-import type { Appearance, MenuStyle, TrackChart, LibChart } from "../appearance";
+import type { Appearance, TrackChart, LibChart } from "../appearance";
 import type { PlayerPrefs, PlayerStyle, CassetteColour, MeterStyle } from "../player";
 
 type Backend = "foobar" | "native";
@@ -187,17 +187,6 @@ export function SettingsPanel({
         <fieldset className="sfield set-appearance">
           <legend>{S.appearanceLabel}</legend>
           <p className="hint">{S.appearanceInstant}</p>
-          <Segmented<MenuStyle>
-            label={S.menuStyleLabel}
-            name="menu-style"
-            value={appearance.menu}
-            onChange={(v) => onAppearanceChange({ menu: v })}
-            options={[
-              { value: "m1", label: S.menuM1 },
-              { value: "m2", label: S.menuM2 },
-              { value: "m3", label: S.menuM3 },
-            ]}
-          />
           <Segmented<TrackChart>
             label={S.trackChartLabel}
             name="track-chart"

@@ -1,7 +1,7 @@
 // fix-ux-003 — user journeys in the REAL production exe over CDP. Hoai's six bugs
 // happened in the real app, so the journey layer runs there too: a seeded model-based
 // random walk ("monkey", T2), the real-folder fixture tree added through the REAL IPC
-// (T4), and Hoai's three exact sequences (scan→switch→back, add-folder, M3 rail).
+// (T4), and Hoai's three exact sequences (scan→switch→back, add-folder, dock layout).
 //
 // Why the real IPC (not the File-menu picker): "Add folder…" opens a NATIVE OS dialog
 // that cannot be driven over CDP, so a folder is added the way the app's own code does
@@ -28,7 +28,9 @@ import {
 
 test.skip(!findAppExe(), "app exe not built — run `npm run tauri build` (release) or `cargo build -p turntable` (debug) first");
 
-const MENU_STYLES = ["m1", "m2", "m3"] as const;
+// The app always uses the bottom dock (M2) now; the const is kept so the seeded RNG
+// picks (pick(rng, MENU_STYLES)) and the (typeof MENU_STYLES)[number] type still hold.
+const MENU_STYLES = ["m2"] as const;
 const SIZES = [
   { name: "min", width: 440, height: 600 },
   { name: "1280x800", width: 1280, height: 800 },
@@ -103,8 +105,9 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await app?.close(); });
 
-async function setMenuStyleReload(menu: (typeof MENU_STYLES)[number]) {
-  await page.evaluate((m) => { try { localStorage.setItem("tt.menuStyle", m); } catch { /* */ } }, menu);
+// The menu style is no longer user-selectable (always the bottom dock); this just reloads
+// the real window and waits for the playlist header, which several journeys rely on.
+async function reloadApp() {
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector(".plhead .dd-btn", { timeout: 20_000 }).catch(() => {});
 }
@@ -190,14 +193,14 @@ test.describe("real exe — Hoai's exact sequences", () => {
   for (const menu of MENU_STYLES) {
     test(`(c) ${menu}: default + narrow — drawer inside, card never under the rail`, async () => {
       test.setTimeout(120_000);
-      await setMenuStyleReload(menu); await resetZoom();
+      await reloadApp(); await resetZoom();
       for (const sz of [{ name: "default", w: 1280, h: 800 }, { name: "narrow", w: 460, h: 760 }]) {
         await setWindowSize(page, sz.w, sz.h); await page.waitForTimeout(300);
         await noHorizontalScroll(page, `seq-c ${menu} ${sz.name}`);
         await notCoveredByMenu(page, `seq-c ${menu} ${sz.name}`);
         await dockClearance(page, `seq-c ${menu} ${sz.name}`);
         await drawerInsideWindow(page, `seq-c ${menu} ${sz.name}`);
-        // Real-app screenshot per menu style × size for the contact sheet (every menu style).
+        // Real-app screenshot per size for the contact sheet.
         await page.screenshot({ path: `${REALAPP}/menu-${menu}-${sz.name}.png` });
       }
       // Collapse the card at default size — the drawer handle stays fully inside.
@@ -212,7 +215,7 @@ test.describe("real exe — Hoai's exact sequences", () => {
 test.describe("real exe — T4 real-folder fixture through the real IPC + drop event", () => {
   test("mixed-format tree expands to its audio files (nested, Unicode, read-only, empty skipped) and persists", async () => {
     test.setTimeout(180_000);
-    await setMenuStyleReload("m1"); await setWindowSize(page, 1280, 800); await resetZoom(); await toPlaylists();
+    await reloadApp(); await setWindowSize(page, 1280, 800); await resetZoom(); await toPlaylists();
     // Fresh playlist so the count is exact.
     await inv(page, "playlists_create", { title: "FolderFix" }).catch(() => {});
     const lists = await inv<Array<{ id: string; title: string }>>(page, "playlists_list");
@@ -249,11 +252,10 @@ test.describe("real exe — T4 real-folder fixture through the real IPC + drop e
 
 // ---- T2: seeded monkey in the real window ----------------------------------------
 test.describe("real exe — T2 model-based monkey", () => {
-  // No mid-walk `menuStyle` action: changing the menu style requires a full real-window
-  // reload, and repeated reloads mid-walk destabilised the CDP session. Instead each seed
-  // is pinned to one menu style (the five seeds cover M1/M2/M3), reloaded once up front.
+  // No mid-walk menu-style action: the menu style is no longer user-selectable (the app
+  // always uses the bottom dock). Each seed still reloads the real window once up front.
   const ACTIONS = ["switchPanel", "openEq", "toggleDrawer", "playPause", "next", "prev", "seek", "volume", "addFolder", "scan", "removeRow", "clear", "switchPlaylist", "resize", "zoom"] as const;
-  const SEED_MENU: Record<number, (typeof MENU_STYLES)[number]> = { 1: "m1", 7: "m2", 42: "m3", 100: "m1", 200: "m3" };
+  const SEED_MENU: Record<number, (typeof MENU_STYLES)[number]> = { 1: "m2", 7: "m2", 42: "m2", 100: "m2", 200: "m2" };
   for (const seed of [1, 7, 42, 100, 200]) {
     test(`seed ${seed} (${SEED_MENU[seed]}): real-window random walk, invariants after each`, async () => {
       test.setTimeout(300_000);
@@ -266,7 +268,7 @@ test.describe("real exe — T2 model-based monkey", () => {
       app = await launchRealApp({ configDir: cfg, port: 9345 });
       page = app.page;
       await page.waitForSelector(".plhead .dd-btn", { timeout: 20_000 }).catch(() => {});
-      await setMenuStyleReload(SEED_MENU[seed]);
+      await reloadApp();
       await page.waitForTimeout(400); // stabilise after the one reload before resizing/zooming
       await setWindowSize(page, ...(() => { const s = pick(rng, SIZES); return [s.width, s.height] as const; })());
       await page.waitForTimeout(200);
@@ -294,7 +296,6 @@ test.describe("real exe — T2 model-based monkey", () => {
             case "switchPlaylist": { const dd = page.locator(".plhead .dd .dd-btn"); if (await dd.count()) { await dd.first().click({ timeout: 2000 }).catch(() => {}); const o = page.locator(".plhead .dd .dd-list li"); const n = await o.count(); if (n) await o.nth(Math.floor(rng() * n)).click({ timeout: 2000 }).catch(() => {}); else await page.keyboard.press("Escape"); } break; }
             case "resize": { const s = pick(rng, SIZES); await setWindowSize(page, s.width, s.height); await page.waitForTimeout(120); break; }
             case "zoom": await page.keyboard.press(pick(rng, ["Control+=", "Control+-", "Control+0", "Control+="])); await page.waitForTimeout(80); break;
-            case "menuStyle": await setMenuStyleReload(pick(rng, MENU_STYLES)); break;
           }
         } catch (e) {
           // An action is best-effort EXCEPT a closed page/app, which is a real crash to report.

@@ -35,7 +35,8 @@ const SHOTS = resolve(HERE, "../../../docs/benchmarks/img/journeys");
 mkdirSync(SHOTS, { recursive: true });
 
 const LONG_TITLE = "Cò Lả Remix Yanbi , Yến Lê , T Akayz , DJ DSmall 1";
-const MENU_STYLES = ["m1", "m2", "m3"] as const;
+// ux-008 (Hoai 2026-12-16): the app always uses the Bottom dock (M2) — M1/M3 are gone.
+const MENU_STYLES = ["m2"] as const;
 const SIZES = [
   { name: "min", width: 440, height: 600 },
   { name: "short", width: 1040, height: 620 },
@@ -238,7 +239,6 @@ async function doAction(page: Page, name: string, rng: () => number): Promise<vo
     }
     case "resize": { await page.setViewportSize(pick(rng, SIZES)); await page.waitForTimeout(60); return; }
     case "zoom": { await page.keyboard.press(pick(rng, ["Control+=", "Control+-", "Control+0"])); await page.waitForTimeout(40); return; }
-    case "changeMenuStyle": { await setMenuStyle(page, pick(rng, MENU_STYLES)); return; }
     case "changeChartStyle": {
       await page.keyboard.press(","); // Settings
       await page.waitForTimeout(40);
@@ -270,23 +270,11 @@ async function openFileMenuItem(page: Page, name: RegExp) {
   await page.waitForTimeout(40);
 }
 
-async function setMenuStyle(page: Page, style: (typeof MENU_STYLES)[number]) {
-  await page.keyboard.press(","); // open Settings
-  await page.waitForTimeout(40);
-  const radio = page.locator(`input[name="menu-style"][value="${style}"]`);
-  if (await radio.count()) await radio.click({ force: true }).catch(() => {});
-  await page.keyboard.press("7"); // back to Playlists
-  // Switching M1↔M3 changes the shell's left padding (0↔58px for the rail), which slides
-  // the open card via its `transform .22s` transition; wait past it so the next step's
-  // invariants read the settled layout, not the card mid-slide across the drawer handle.
-  await page.waitForTimeout(260);
-}
-
 const ACTIONS = [
   "switchPanel", "switchPanel", "openEq", "dspInteract", "dspInteract", "toggleDrawer", "playPause",
   "next", "prev", "seek", "volume", "addFiles", "addFolder", "addFolder", "removeRow", "clear",
   "createPlaylist", "switchPlaylist", "scanFolder", "resize", "resize", "zoom", "zoom",
-  "changeMenuStyle", "changeMenuStyle", "changeChartStyle", "deviceUnplug", "restart",
+  "changeChartStyle", "deviceUnplug", "restart",
   "openFileMenu", "openFileMenu",
 ] as const;
 
@@ -329,7 +317,7 @@ test.describe("T2 — model-based random walk (monkey) over the real UI", () => 
 // the full cross product, and it is exactly the settings space that moved the layout.
 function pairwiseRows() {
   const dims = {
-    menu: ["m1", "m2", "m3"] as const,
+    menu: ["m2"] as const,
     chart: ["b1", "b2", "b3"] as const,
     vu: [true, false] as const,
     eq: [true, false] as const,
@@ -416,36 +404,34 @@ test.describe("T3 — pairwise settings matrix (every pair covered, full invaria
 
 // ---- Directed journeys for each reported bug --------------------------------------
 test.describe("B1–B6 directed journeys (the exact bugs Hoai reported)", () => {
-  test("B1: collapsed card + M3 rail — drawer fully inside, no big empty band", async ({ page }) => {
+  test("B1: collapsed card + bottom dock — drawer fully inside, no big empty band", async ({ page }) => {
     const errors: string[] = [];
     attachErrorCollector(page, errors);
-    await load(page, "m3", { width: 1280, height: 800 });
+    await load(page, "m2", { width: 1280, height: 800 });
     // Collapse the playlist card (the state in Hoai's screenshot: "›" handle shown).
     await page.locator(".drawer").click();
     await page.waitForTimeout(300);
     await expect(page.locator(".drawer")).toHaveText("›");
-    await drawerInsideWindow(page, "B1 collapsed + rail");
-    await notCoveredByMenu(page, "B1 collapsed + rail");
+    await drawerInsideWindow(page, "B1 collapsed + dock");
+    await notCoveredByMenu(page, "B1 collapsed + dock");
     await noHorizontalScroll(page, "B1");
     noConsoleErrors(errors, "B1");
-    await page.screenshot({ path: `${SHOTS}/B1-collapsed-rail.png` });
+    await page.screenshot({ path: `${SHOTS}/B1-collapsed-dock.png` });
   });
 
-  for (const menu of MENU_STYLES) {
-    test(`B2: narrow window + ${menu} — card never under the menu, nothing clipped`, async ({ page }) => {
-      await load(page, menu, { width: 480, height: 760 }); // narrow → single column
-      await notCoveredByMenu(page, `B2 narrow ${menu}`); // M3 rail must not cover content
-      await dockClearance(page, `B2 narrow ${menu}`);    // M2 dock: list can scroll clear
-      await noHorizontalScroll(page, `B2 narrow ${menu}`);
-      await noViewportOverflow(page, `B2 narrow ${menu}`);
-      // The now-playing title + playlist header must be fully visible, not clipped on the left.
-      await expect(page.locator(".card .title").first()).toBeVisible();
-      await page.screenshot({ path: `${SHOTS}/B2-narrow-${menu}.png` });
-    });
-  }
+  test("B2: narrow window + bottom dock — card never under the dock, nothing clipped", async ({ page }) => {
+    await load(page, "m2", { width: 480, height: 760 }); // narrow → single column
+    await notCoveredByMenu(page, "B2 narrow m2");
+    await dockClearance(page, "B2 narrow m2");    // M2 dock: list can scroll clear
+    await noHorizontalScroll(page, "B2 narrow m2");
+    await noViewportOverflow(page, "B2 narrow m2");
+    // The now-playing title + playlist header must be fully visible, not clipped on the left.
+    await expect(page.locator(".card .title").first()).toBeVisible();
+    await page.screenshot({ path: `${SHOTS}/B2-narrow-m2.png` });
+  });
 
   test("B3: scan results survive a panel switch and a restart (cache restore)", async ({ page }) => {
-    await load(page, "m1", { width: 1280, height: 800 });
+    await load(page, "m2", { width: 1280, height: 800 });
     await page.keyboard.press("6"); // Library
     await page.evaluate(() => (window as unknown as { __scanResults: (r: { path: string; verdict: string }[]) => void }).__scanResults([
       { path: "C:/Music/A/1.flac", verdict: "upsampled" }, { path: "C:/Music/A/2.flac", verdict: "genuine" },
@@ -459,7 +445,7 @@ test.describe("B1–B6 directed journeys (the exact bugs Hoai reported)", () => 
     await expect(page.getByText(/Scanned 3 files/)).toBeVisible();
     await expect(page.getByText(/Scan a folder to check/)).toHaveCount(0);
     // Restart (reload) — the cache (analysis.sqlite) still has them.
-    await load(page, "m1", { width: 1280, height: 800 });
+    await load(page, "m2", { width: 1280, height: 800 });
     await page.evaluate(() => (window as unknown as { __scanResults: (r: { path: string; verdict: string }[]) => void }).__scanResults([
       { path: "C:/Music/A/1.flac", verdict: "upsampled" }, { path: "C:/Music/A/2.flac", verdict: "genuine" },
     ]));
@@ -471,7 +457,7 @@ test.describe("B1–B6 directed journeys (the exact bugs Hoai reported)", () => 
   test("B4/B5/B6: add a folder adds its files (not the folder), count == rows, no raw error", async ({ page }) => {
     const errors: string[] = [];
     attachErrorCollector(page, errors);
-    await load(page, "m1", { width: 1280, height: 800 });
+    await load(page, "m2", { width: 1280, height: 800 });
     const before = await page.locator(".list > li").count();
     await page.evaluate(() => (window as unknown as { __setNextPick: (p: string[]) => void }).__setNextPick(["C:/Music/my_agg_music"]));
     await openFileMenuItem(page, /Add folder/);

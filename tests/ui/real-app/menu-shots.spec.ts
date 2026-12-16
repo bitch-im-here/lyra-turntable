@@ -134,15 +134,10 @@ test("capture the menu-001 screens with real data", async () => {
   await expect(page.getByRole("region", { name: "Crossfeed" })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/05-coming-soon.png` });
 
-  // M2 dock + M3 rail
-  await page.getByRole("button", { name: "Settings" }).first().click();
-  await page.getByRole("radio", { name: "Bottom dock" }).check();
+  // Bottom dock (the only menu style now — no menu-style radios to pick).
+  await page.keyboard.press("Escape");
   await page.waitForTimeout(200);
   await page.screenshot({ path: `${SHOTS}/06-menu-m2.png` });
-  await page.getByRole("radio", { name: "Side rail" }).check();
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: `${SHOTS}/07-menu-m3.png` });
-  await page.getByRole("radio", { name: "Header icon bar" }).check();
 
   // playlist (back), with tracks loaded
   await page.getByRole("button", { name: /Playlists/ }).click();

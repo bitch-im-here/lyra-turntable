@@ -5,6 +5,17 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## 1.1.0 — unreleased
 
+### Changed (ux-008, 2026-12-16)
+- **Every feature panel is now full-width.** Settings, EQ, Crossfeed, ReplayGain, Signal path,
+  Quality and Library now fill the exact same column as the playlist drawer — same left and right
+  edges, running to the tight window margin instead of stopping ~190 px short with a big empty band
+  on the right. The panel content reflows wider (EQ faders spread out, Settings rows widen). The
+  deck column does not move.
+- **The menu is fixed to the Bottom dock.** The "MENU STYLE" chooser (Header icon bar / Bottom
+  dock / Side rail) is removed from Settings → Appearance; the app always uses the bottom dock. The
+  old header-bar and side-rail layouts (and their code/styles) are gone; a profile that had saved
+  one of them loads as the bottom dock with no error.
+
 ### Added (ui-007, 2026-12-16)
 - **Transport moved into the Now-playing card.** PREV · PLAY/PAUSE · NEXT now sit on the right of
   the title row in the Now-playing card (same cream-key look, keyboard focus rings, aria-labels and

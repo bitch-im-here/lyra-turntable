@@ -1,7 +1,7 @@
 // dsp-ui-001 — capture the three DSP panels (Crossfeed / ReplayGain / Signal path) in
-// each menu style (M1 header bar / M2 bottom dock / M3 side rail) from the REAL exe, for
-// the contact sheet the release gate requires. A tone plays on a silent VB-CABLE endpoint
-// (when present) so the Signal path is populated; otherwise the panels still render.
+// the bottom dock (M2) from the REAL exe, for the contact sheet the release gate requires.
+// A tone plays on a silent VB-CABLE endpoint (when present) so the Signal path is
+// populated; otherwise the panels still render.
 import { test, expect, type Page } from "@playwright/test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,18 +48,13 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await app?.close(); });
 
-const MENUS: { radio: string; tag: string }[] = [
-  { radio: "Header icon bar", tag: "m1" },
-  { radio: "Bottom dock", tag: "m2" },
-  { radio: "Side rail", tag: "m3" },
-];
 const PANELS: { key: string; region: string; tag: string }[] = [
   { key: "2", region: "Crossfeed", tag: "crossfeed" },
   { key: "3", region: "ReplayGain", tag: "replaygain" },
   { key: "4", region: "Signal path", tag: "signal-path" },
 ];
 
-test("capture the 3 DSP panels × M1/M2/M3 from the real exe", async () => {
+test("capture the 3 DSP panels (bottom dock) from the real exe", async () => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1100, height: 760 });
   await page.waitForTimeout(400);
@@ -82,20 +77,13 @@ test("capture the 3 DSP panels × M1/M2/M3 from the real exe", async () => {
     await page.waitForTimeout(1000);
   }
 
-  for (const menu of MENUS) {
-    // Set the menu style via the real Settings → Appearance radio.
-    await page.getByRole("button", { name: "Settings" }).first().click();
-    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-    await page.getByRole("radio", { name: menu.radio, exact: true }).check();
+  // The app always uses the bottom dock (M2) now — no menu-style selection needed.
+  for (const panel of PANELS) {
+    await page.keyboard.press(panel.key);
+    await expect(page.getByRole("region", { name: panel.region })).toBeVisible();
     await page.waitForTimeout(250);
-    await page.keyboard.press("Escape");
-    for (const panel of PANELS) {
-      await page.keyboard.press(panel.key);
-      await expect(page.getByRole("region", { name: panel.region })).toBeVisible();
-      await page.waitForTimeout(250);
-      await page.screenshot({ path: `${SHOTS}/${menu.tag}-${panel.tag}.png` });
-    }
-    await page.keyboard.press("Escape");
+    await page.screenshot({ path: `${SHOTS}/m2-${panel.tag}.png` });
   }
+  await page.keyboard.press("Escape");
   await inv(page, "engine_shutdown", {}).catch(() => {});
 });

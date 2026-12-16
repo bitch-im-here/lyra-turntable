@@ -36,7 +36,9 @@ export function SlskDownloads({
   onShowInLibrary?: (path: string) => void;
   onToast?: (msg: string) => void;
 }) {
-  const active = transfers.filter((t) => !isSucceeded(t) && !isFailed(t)).length;
+  // Header count: "active" = currently downloading (design wording); the live tab
+  // badge separately counts active + queued (activeCount).
+  const active = transfers.filter(isActive).length;
   const totalSpeed = transfers.filter(isActive).reduce((s, t) => s + (t.averageSpeed || 0), 0);
   const hasFinished = transfers.some((t) => isSucceeded(t) || isFailed(t));
 

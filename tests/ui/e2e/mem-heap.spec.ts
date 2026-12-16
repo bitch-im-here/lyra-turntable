@@ -186,3 +186,38 @@ test("mem-001: Soulseek search heap profile (15.6k files, repeated)", async ({ p
   expect(releasedPct, "JS heap released after the panel closes").toBeGreaterThan(40);
   expect(settled, "settled JS heap after the panel closes (MB)").toBeLessThan(12);
 });
+
+// R69: the Search tab now stays MOUNTED while Downloads/Settings show (so results +
+// live updates survive a tab switch). Guard that keeping it mounted holds only the
+// LATEST capped snapshot — flipping Search ↔ Downloads many times must not accumulate
+// heap. Synthetic data, no network.
+test("mem R69: Search ↔ Downloads tab switches keep only the latest snapshot", async ({ page }) => {
+  test.setTimeout(120_000);
+  mkdirSync(OUT, { recursive: true });
+  const { groups, fileCount } = buildGroups(15600);
+
+  await page.setViewportSize({ width: 1200, height: 760 });
+  await page.goto(URL, { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".list > li")).toHaveCount(3, { timeout: 20_000 });
+  const client = await page.context().newCDPSession(page);
+  await client.send("HeapProfiler.enable");
+  await client.send("Performance.enable");
+
+  await openSoulseek(page);
+  await runSearch(page, groups, fileCount);
+  await expect(page.getByText(/search complete/)).toBeVisible();
+  const before = mb(await gcHeap(client));
+
+  // 30 Search ↔ Downloads round-trips.
+  for (let i = 0; i < 30; i++) {
+    await page.getByRole("tab", { name: /Downloads/ }).click();
+    await page.getByRole("tab", { name: "Search" }).click();
+  }
+  // The kept results are still there (not cleared by a tab switch).
+  await expect(page.getByText(/search complete/)).toBeVisible();
+  const after = mb(await gcHeap(client));
+  const growthPct = +(((after - before) / before) * 100).toFixed(1);
+  console.log(`R69 tab-switch heap: before=${before}MB after=${after}MB growth=${growthPct}%`);
+  // One snapshot, not 30 — heap must not climb across the switches.
+  expect(growthPct, "JS heap growth across 30 Search↔Downloads switches").toBeLessThan(15);
+});

@@ -200,7 +200,12 @@ export function SoulseekPanel({
           </nav>
 
           <div className="slsk-tabbody" role="tabpanel">
-            {tab === "search" && (
+            {/* Search stays mounted across tab switches (R69): hiding (not unmounting)
+                keeps its results, query, filters, scroll position and live subscription
+                alive, so switching to Downloads and back shows the same results and the
+                live updates never stop. Downloads/Settings are presentational and read
+                their state from this panel, so they mount on demand. */}
+            <div className="slsk-tabpane" hidden={tab !== "search"}>
               <SlskSearch
                 io={io}
                 status={status}
@@ -211,7 +216,7 @@ export function SoulseekPanel({
                 }}
                 onStart={() => void enable()}
               />
-            )}
+            </div>
             {tab === "downloads" && (
               <SlskDownloads
                 io={io}

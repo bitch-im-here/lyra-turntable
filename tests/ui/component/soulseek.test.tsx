@@ -378,6 +378,98 @@ describe("Soulseek search tab", () => {
       ]),
     );
   });
+
+  // ---- R68: search feedback / empty states (never a silent blank) ----------
+  describe("search feedback states (R68)", () => {
+    it("shows a Searching… state with the query echoed before the first result arrives", async () => {
+      const { io } = await openSearch();
+      fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Elvis Presley" } });
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      await waitFor(() => expect(io.search).toHaveBeenCalledWith("Elvis Presley"));
+      // No payload emitted yet → not a blank: the Searching card with the query.
+      expect(await screen.findByText(/Searching the network/)).toBeTruthy();
+      expect(screen.getByText(/Elvis Presley/)).toBeTruthy();
+    });
+
+    it("shows 'No results for <query>' when a finished search returns 0 files", async () => {
+      const { io, emit } = await openSearch();
+      fireEvent.change(screen.getByLabelText("Search"), { target: { value: "zzxqq nonexistent" } });
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      await waitFor(() => expect(io.search).toHaveBeenCalled());
+      emit("soulseek://search/s1", search({ finished: true, isComplete: true, state: "Completed", fileCount: 0, responseCount: 0, groups: [] }));
+      expect(await screen.findByText(/No results for/)).toBeTruthy();
+      expect(screen.getByText(/zzxqq nonexistent/)).toBeTruthy();
+    });
+
+    it("shows 'No files match these filters' + Clear filters when filters hide everything", async () => {
+      const { io, emit } = await openSearch();
+      fireEvent.change(screen.getByLabelText("Search"), { target: { value: "taylor" } });
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      await waitFor(() => expect(io.search).toHaveBeenCalled());
+      // Files exist but a DSD filter hides them all (matchCount 0, fileCount > 0).
+      fireEvent.click(screen.getByRole("button", { name: "DSD · dsf/dff" }));
+      emit("soulseek://search/s1", search({
+        finished: true, isComplete: true, state: "Completed", fileCount: 112, responseCount: 31,
+        matchCount: 0, groups: [],
+      }));
+      expect(await screen.findByText(/No files match these filters/)).toBeTruthy();
+      // The Clear filters action turns the filter off and reveals the results.
+      const clear = screen.getByRole("button", { name: /Clear filters/ });
+      fireEvent.click(clear);
+      // Chip is now off; a fresh (unfiltered) emit shows rows.
+      emit("soulseek://search/s1", search({ finished: true, isComplete: true, state: "Completed" }));
+      expect(await screen.findByText("flac_collector")).toBeTruthy();
+    });
+
+    it("shows the error state (not a blank or a false 'no results') when the search call throws", async () => {
+      const h = mkIo(ON);
+      (h.io.search as unknown as { mockRejectedValueOnce: (e: unknown) => void }).mockRejectedValueOnce(new Error("slskd reconnecting"));
+      render(<SoulseekPanel io={h.io} />);
+      await screen.findByRole("tab", { name: "Search" });
+      fireEvent.change(screen.getByLabelText("Search"), { target: { value: "anything" } });
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      expect(await screen.findByText(/Search failed/)).toBeTruthy();
+      expect(screen.queryByText(/No results for/)).toBeNull();
+    });
+  });
+
+  // ---- R69: results survive a Search → Downloads → Search round-trip -------
+  it("keeps the results, query and filters after switching to Downloads and back (R69)", async () => {
+    const h = mkIo(ON);
+    render(<SoulseekPanel io={h.io} />);
+    await screen.findByRole("tab", { name: "Search" });
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "Bill Evans" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(h.io.search).toHaveBeenCalledWith("Bill Evans"));
+    // Turn a filter ON so we can assert it survives too.
+    fireEvent.click(screen.getByRole("button", { name: "FLAC" }));
+    h.emit("soulseek://search/s1", search({ finished: true, isComplete: true, state: "Completed" }));
+    expect(await screen.findByText("flac_collector")).toBeTruthy();
+    expect((screen.getByLabelText("Search") as HTMLInputElement).value).toBe("Bill Evans");
+
+    // Switch to Downloads, then back to Search.
+    fireEvent.click(screen.getByRole("tab", { name: /Downloads/ }));
+    await screen.findByText(/No downloads yet|Downloading|Queued/);
+    fireEvent.click(screen.getByRole("tab", { name: "Search" }));
+
+    // Same results, same query, same filter (FLAC still pressed) — no re-search.
+    expect(screen.getByText("flac_collector")).toBeTruthy();
+    expect((screen.getByLabelText("Search") as HTMLInputElement).value).toBe("Bill Evans");
+    expect(screen.getByRole("button", { name: "FLAC" }).getAttribute("aria-pressed")).toBe("true");
+    expect(h.io.search).toHaveBeenCalledTimes(1);
+
+    // Live updates keep flowing while we were away: a new emit updates the kept results.
+    h.emit("soulseek://search/s1", search({
+      finished: true, isComplete: true, state: "Completed",
+      groups: [
+        { username: "new_peer", hasFreeUploadSlot: true, queueLength: 0, uploadSpeed: 1_000_000, fileCount: 1,
+          folders: [{ folder: "C:\\x\\New [FLAC]", files: [
+            { filename: "C:\\x\\new.flac", name: "new.flac", format: "FLAC", size: 10_000_000, bitDepth: 16, sampleRate: 44100, length: 100 },
+          ] }] },
+      ],
+    }));
+    expect(await screen.findByText("new_peer")).toBeTruthy();
+  });
 });
 
 // ---- downloads -------------------------------------------------------------

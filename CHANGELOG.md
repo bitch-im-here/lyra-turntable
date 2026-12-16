@@ -33,6 +33,23 @@ This project follows [Semantic Versioning](https://semver.org/).
   (removes completed transfers so cleared rows don't reappear). slskd is bundled only as a downloaded
   AGPL-3.0 sidecar (see `THIRD-PARTY.md`); Lyra ships no Soulseek account.
 
+### Fixed (slsk-ui-3 — Soulseek live-use bugs, 2026-12-16)
+- **Search result rows render correctly (R67).** On real searches every per-file row was broken — the
+  download button stretched across the whole row, hiding the filename, pushing the format badge behind
+  it and wrapping the details one word per line, and the folder "Download folder" button was too wide
+  and clipped. Fixed: the file name now sits on the first line (with an ellipsis), the format badge and
+  details on the second, and a small square download button on the right; the folder button shows its
+  full label. (Cause: the results list picked up an app-wide button rule and the folder button could
+  shrink below its own text.)
+- **Clear feedback while searching and when nothing is found (R68).** From pressing Search until the
+  first results arrive you now see a **"Searching the network…"** state (with the query and a spinner)
+  instead of a blank. A finished search with no results shows **"No results for <query>"** with a hint;
+  if your quality filters hide everything it shows **"No files match these filters"** with a **Clear
+  filters** button; a search error shows a clear "Search failed" message.
+- **Results survive a tab switch (R69).** Switching to Downloads and back to Search no longer loses your
+  results, query and filters — they stay put and live updates keep arriving while you're on another tab.
+  Only a brand-new search clears them.
+
 ### Fixed (slsk-ui-2b — Soulseek live-use bugs, 2026-12-16)
 - **Soulseek stays set up across restarts (R61).** The plugin's on/off choice is now persisted. If it
   was on and your account is saved, Lyra starts the Soulseek engine in the background at launch

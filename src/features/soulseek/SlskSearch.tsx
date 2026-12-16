@@ -61,6 +61,12 @@ export function SlskSearch({
   const [update, setUpdate] = useState<SearchUpdate | null>(null);
   const [searched, setSearched] = useState(false);
   const [rows, setRows] = useState(INITIAL_ROWS);
+  // The submitted query (echoed in the "Searching…" / "Not found" states, R68). Lives
+  // here (not in <SearchBar>'s local input state) so it survives and can be shown.
+  const [query, setQuery] = useState("");
+  // Non-null when the backend search call / subscription threw: show the error state
+  // card instead of a silent blank or a misleading "no results" (R68).
+  const [error, setError] = useState<string | null>(null);
 
   const unsubRef = useRef<(() => void) | null>(null);
   // The id of the current (or just-finished) search, so toggling a chip can push the
@@ -104,6 +110,8 @@ export function SlskSearch({
       setRows(INITIAL_ROWS);
       setSearched(true);
       setSearching(true);
+      setQuery(q);
+      setError(null);
       try {
         // Filtering is done in the UI (slskd doesn't filter by format/quality), so
         // the backend search is unfiltered — toggling a chip never needs a re-search.
@@ -141,11 +149,14 @@ export function SlskSearch({
         unsubRef.current = un;
       } catch (e) {
         setSearching(false);
+        setError(String(e));
         onToast?.(String(e));
       }
     },
     [searching, io, onToast, clearFlush],
   );
+
+  const clearFilters = useCallback(() => setFilters(NO_FILTERS), []);
 
   const downloadFiles = useCallback(
     async (user: string, files: ResultFile[]) => {
@@ -245,13 +256,18 @@ export function SlskSearch({
         )
       )}
 
-      {/* Results or a state card */}
+      {/* Results or a state card. The order matters: never fall through to a silent
+          blank (R68). While searching with nothing yet → the "Searching…" card; a
+          finished search with 0 files → "No results for <query>"; files found but the
+          filters hide them all → "No files match these filters" + Clear filters. */}
       {notRunning ? (
         <StateCard icon="dot" title={S.slskNotRunningTitle} body={S.slskNotRunningBody}>
           {onStart && (
             <button type="button" className="slsk-link" onClick={onStart}>{S.slskStartIt}</button>
           )}
         </StateCard>
+      ) : error ? (
+        <StateCard icon="dot" title={S.slskSearchErrorTitle} body={S.slskSearchErrorBody} />
       ) : !searched ? (
         <StateCard icon="search" title={S.slskSearchEmptyTitle} body={S.slskSearchEmptyBody} />
       ) : capped.groups.length ? (
@@ -261,13 +277,15 @@ export function SlskSearch({
           onDownload={downloadFiles}
           onShowMore={showMore}
         />
-      ) : !searching ? (
-        <StateCard
-          icon="minus"
-          title={filtersActive && (update?.fileCount ?? 0) > 0 ? S.slskNoMatchTitle : S.slskNoResultsTitle}
-          body={filtersActive && (update?.fileCount ?? 0) > 0 ? S.slskNoMatchBody : S.slskNoResultsBody}
-        />
-      ) : null}
+      ) : searching ? (
+        <StateCard icon="spin" title={S.slskSearchingTitle} body={S.slskSearchingBody.replace("{q}", query)} />
+      ) : filtersActive && (update?.fileCount ?? 0) > 0 ? (
+        <StateCard icon="minus" title={S.slskNoMatchTitle} body={S.slskNoMatchBody}>
+          <button type="button" className="slsk-link" onClick={clearFilters}>{S.slskClearFilters}</button>
+        </StateCard>
+      ) : (
+        <StateCard icon="minus" title={S.slskNoResultsFor.replace("{q}", query)} body={S.slskNoResultsHint} />
+      )}
     </div>
   );
 }
@@ -331,8 +349,12 @@ export const SlskResults = memo(function SlskResults({
   onDownload: (user: string, files: ResultFile[]) => void;
   onShowMore: () => void;
 }) {
+  // NOTE: do NOT add the global `list` class here. `.list button { width:100%;
+  // display:grid; … }` (specificity 0,1,1) outranks `.slsk-file-dl` / `.slsk-folder-dl`
+  // (0,1,0) and stretched the per-file download button to the full row width, hiding
+  // the filename and wrapping the meta one word per line (R67). The list styles itself.
   return (
-    <ol className="slsk-results list">
+    <ol className="slsk-results">
       {groups.map((g) => (
         <GroupRow key={g.username} group={g} onDownload={onDownload} />
       ))}
@@ -415,15 +437,17 @@ function StateCard({
   body,
   children,
 }: {
-  icon: "search" | "minus" | "dot";
+  icon: "search" | "minus" | "dot" | "spin";
   title: string;
   body: string;
   children?: ReactNode;
 }) {
   return (
-    <div className={"slsk-state" + (icon === "dot" ? " slsk-state-warn" : "")} role="status">
+    <div className={"slsk-state" + (icon === "dot" ? " slsk-state-warn" : "")} role="status" aria-live="polite">
       <span className="slsk-state-ico" aria-hidden="true">
-        {icon === "search" ? (
+        {icon === "spin" ? (
+          <span className="slsk-spinner slsk-state-spinner" />
+        ) : icon === "search" ? (
           <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
         ) : icon === "minus" ? (
           <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></svg>

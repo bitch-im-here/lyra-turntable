@@ -20,6 +20,96 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-16 - slsk-ui-3 R67: search FILE rows broke on real data — download button stretched full-width, filename gone, meta wrapped one word per line
+- **Symptom:** On a real search ("Devil In Disguise", 923 files) every per-FILE row was broken: the
+  filename was missing, the per-file download button stretched to the full row width (a wide pale-pink
+  box with the ↓ at its left), the format badge was half-hidden behind it, and the meta wrapped one
+  word per line ("128" / "MB ·" / "6:12"). The folder "Download folder" button was also wider than the
+  design and its text clipped.
+- **Root cause (two CSS faults, found by measuring row geometry in the browser layer):**
+  1. **Global rule leak.** slsk-ui-2b (R62/R64, commit d8effb6) rendered the results list as
+     `<ol className="slsk-results list">`. The app-wide rule `.list button { width:100%; display:grid;
+     grid-template-columns:24px minmax(0,1fr) auto auto; … }` (specificity 0,1,1) then matched **every**
+     `<button>` inside the results and OUTRANKED `.slsk-file-dl` / `.slsk-folder-dl` (0,1,0), so the
+     download buttons became `width:100%; display:grid`. That is the full-width pink box; the grid's
+     first 24px column put the ↓ at the left; the stretched button collapsed `.slsk-file-main` to ~0,
+     hiding the name and wrapping the meta one word per line.
+  2. **Missing `flex:none` on the folder button.** With the leak removed, `.slsk-folder-dl` still lacked
+     `flex:none` (unlike `.slsk-file-dl`), so on a long folder path it shrank below its own text
+     (box 95px vs "Download folder · N" at 162px) and clipped its label; `.slsk-folder` then overflowed
+     the results by ~55px (`scrollWidth 576 > clientWidth 523`), clipped by `overflow-x:hidden`.
+- **Fix** (`src/features/soulseek/SlskSearch.tsx`, `src/styles.css`): drop the `list` class from the
+  results `<ol>` (the list styles itself; a comment warns against re-adding it), and add `flex:none` to
+  `.slsk-folder-dl`. No markup/class changes needed beyond that.
+- **Why the tests missed it:** the old specs only asserted elements EXIST (jsdom has no layout) and used
+  tidy 2-file mock data with short names. The leak forces `width:100%` regardless of data, but nothing
+  ever measured row geometry. New e2e `tests/ui/e2e/soulseek-rows.spec.ts` feeds REAL-shaped data
+  (long Windows paths, bitrate-only MP3s with no bit-depth/rate, missing length, odd extensions, 930
+  files) and asserts per row: filename visible and ≥50% of row width, download button ≤40px, meta ≤1
+  line, name column never under the button, folder button not shrunk/clipped, and no horizontal overflow.
+- **Alternatives considered:** (a) raise `.slsk-file-dl`/`.slsk-folder-dl` specificity to beat
+  `.list button` — rejected: papers over the leak, leaves the `list` class as a trap for future buttons.
+  (b) Scope the global `.list button` to the real list — larger blast radius across unrelated screens.
+- **Strengths:** removes the leak at its source; the results list already fully styles itself so nothing
+  is lost; `flex:none` matches the file button and the design's fixed square; row geometry is now tested.
+- **Weaknesses / trade-offs:** the global `.list button` rule is still broad — any future element that
+  reuses the `list` class on a container with buttons inherits it; the TSX comment is the guard.
+- **Lessons:** a utility class carrying descendant rules (`.list button`) is a landmine on a shared
+  class name; component DOM must be asserted by GEOMETRY (widths, overlap, overflow), not just presence.
+- **Evidence:** `soulseek-rows.spec.ts` row/folder/overflow checks pass; screenshots
+  `target/cc-runs/slsk-ui-3/search-real-923.png` (full "↓ Download folder · 6", name line 1, badge+meta
+  line 2, 40px square button). `npm run test:ui` 195/195.
+
+## 2026-12-16 - slsk-ui-3 R68: no feedback while searching / when nothing is found (silent blank)
+- **Symptom:** From pressing Search until the first results arrived the results area was a silent blank
+  (no payload yet → the live counter line, which needs `update`, didn't render, and the results branch
+  fell through to `null`). A finished search with 0 files, or filters hiding every file, showed a bare
+  "No files matched" with no query echo and no way out; a search error showed a misleading blank.
+- **Root cause:** the render ladder ended in `… : !searching ? <card/> : null`, so the
+  `searching && no-results-yet` case produced `null`. The submitted query lived only inside `<SearchBar>`
+  local state, so no state card could echo it, and there was no error state at all.
+- **Fix** (`SlskSearch.tsx`, `strings.ts`, `styles.css`): lift the submitted `query` and a `searchError`
+  into the component; rework the ladder so it never yields a blank — `Searching the network…` (spinner +
+  query echo, reduced-motion safe via `@media (prefers-reduced-motion:reduce)`) while searching with no
+  rows yet; `No results for "<query>"` + a spelling/fewer-words/filters hint when a finished search
+  returns 0 files; `No files match these filters` + a **Clear filters** button when `matchCount==0 &&
+  fileCount>0`; and a `Search failed` card when the search call throws (not a blank, not a false
+  "no results").
+- **Alternatives considered:** reuse the top live-counter line only — rejected: it needs a payload, so
+  it can't cover the pre-first-result window; a dedicated card is clearer and echoes the query.
+- **Strengths:** every search state is now explicit and testable; the query is always echoed; the
+  spinner respects reduced-motion.
+- **Weaknesses / trade-offs:** one more spinner on screen (bounded, reduced-motion safe).
+- **Lessons:** a render ladder must have no `: null` tail on a user-visible region — enumerate every
+  state (loading / empty / filtered-empty / error) explicitly.
+- **Evidence:** `soulseek.test.tsx` "search feedback states (R68)" (4 states); screenshots
+  `searching.png`, `not-found.png`, `filters-hide-all.png` in `target/cc-runs/slsk-ui-3/`.
+
+## 2026-12-16 - slsk-ui-3 R69: search results vanished after switching to Downloads and back
+- **Symptom:** Run a search, switch to the Downloads tab, switch back to Search → the results, query and
+  filters were gone (a blank Search tab) and the live updates had stopped.
+- **Root cause:** `SoulseekPanel` rendered the Search tab as `{tab === "search" && <SlskSearch/>}`, so
+  leaving Search **unmounted** it — destroying its state (results, query, filters, search id) and
+  tearing down its `soulseek://search/{id}` subscription, so live updates stopped too.
+- **Fix** (`SoulseekPanel.tsx`, `styles.css`): keep the Search tab MOUNTED across tab switches, hidden
+  with `[hidden]` (a new `.slsk-tabpane` whose `display:flex` is overridden to `display:none` when
+  hidden) instead of unmounting it. Its state, scroll position and live subscription survive, so the
+  live stream keeps flowing while the user is on Downloads and the same results/query/filters are there
+  on return. Downloads/Settings stay mount-on-demand (they read their state from the panel).
+- **Alternatives considered:** lift all search state into `SoulseekPanel` or a store — more invasive,
+  would churn the existing `SlskSearch`-level component tests, and keeping the single capped snapshot
+  mounted achieves the same guarantee with far less risk. Memory impact is one hidden ≤120-row list with
+  one capped `update` snapshot — negligible against the mem-001/002 churn budget (cap+coalesce unchanged).
+- **Strengths:** minimal, local change; preserves scroll position for free; live updates never pause.
+- **Weaknesses / trade-offs:** the hidden list re-renders on coalesced updates while off-tab (≤4/s,
+  ≤120 rows — cheap) and stays in the DOM.
+- **Lessons:** unmounting a tab that owns a live subscription silently drops both its state and its event
+  stream; hide (don't unmount) tabs whose work must continue.
+- **Evidence:** `soulseek.test.tsx` "keeps the results, query and filters after switching to Downloads
+  and back (R69)" (asserts same rows/query/filter, no re-search, and a post-switch live emit still
+  updates); e2e `soulseek-rows.spec.ts` "results kept after Search → Downloads → Search"; screenshot
+  `kept-after-tab-switch.png`.
+
 ## 2026-12-16 - mem-002: quality chips filtered only the shipped 2000 files, so FLAC-on could show nothing on a broad query (R66)
 - **Symptom:** A broad query like "taylor" returns ~15.6k files, mostly MP3. mem-001 caps each
   `soulseek://search/{id}` emit at 2000 files to bound renderer memory, and since R63 the quality

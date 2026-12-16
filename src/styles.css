@@ -986,6 +986,11 @@ body.moving, body.moving * { cursor: move !important; }
 .slsk-tab.active .slsk-tabbadge { background: #9c2f22; color: #fff; }
 
 .slsk-tabbody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+/* The Search tab stays MOUNTED while another tab is shown (R69) so its results, query,
+   filters and live subscription survive a Search → Downloads → Search round-trip. It is
+   hidden with [hidden] (display:none wins over the pane's own display:flex). */
+.slsk-tabpane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.slsk-tabpane[hidden] { display: none; }
 .slsk-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 
 /* ---- shared controls ---- */
@@ -1010,6 +1015,11 @@ body.moving, body.moving * { cursor: move !important; }
 .slsk-spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(156,47,34,.25);
   border-top-color: #9c2f22; border-radius: 50%; animation: slsk-spin .7s linear infinite; vertical-align: -2px; }
 @keyframes slsk-spin { to { transform: rotate(360deg); } }
+/* Larger spinner for the "Searching…" state card. */
+.slsk-state-spinner { width: 26px; height: 26px; border-width: 3px; vertical-align: 0; }
+/* Reduced-motion safe (R68): stop the rotation rather than spin fast; the card copy
+   still reads as a live "Searching…" state. */
+@media (prefers-reduced-motion: reduce) { .slsk-spinner { animation: none; } }
 
 /* ---- setup ---- */
 .slsk-setup { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 14px; }
@@ -1080,7 +1090,7 @@ body.moving, body.moving * { cursor: move !important; }
 .slsk-folder { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: #f1e7d4; border: 1px solid #e0d6c0; border-radius: 7px; min-width: 0; }
 .slsk-folder-ico { color: #8a7f72; display: inline-flex; flex: none; }
 .slsk-folder-path { flex: 1 1 auto; min-width: 0; font: 12.5px "DM Mono", monospace; color: #2a2622; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.slsk-folder-dl { margin-left: auto; white-space: nowrap; height: 28px; padding: 0 11px; border: 1px solid #c9898040;
+.slsk-folder-dl { flex: none; margin-left: auto; white-space: nowrap; height: 28px; padding: 0 11px; border: 1px solid #c9898040;
   border: 1px solid #d8b7af; background: #fbf1ee; color: #9c2f22; border-radius: 6px; font: 12px "DM Mono", monospace; cursor: pointer; }
 .slsk-folder-dl:hover { background: #f6e3de; }
 .slsk-file { display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 24px; }

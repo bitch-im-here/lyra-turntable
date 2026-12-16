@@ -34,7 +34,8 @@ export const realSlskIo: SlskIo = {
     const r = await pick({ directory: true, multiple: false, title });
     return typeof r === "string" ? r : null;
   },
-  // No backend command lists library roots yet; the share picker's Browse covers it.
-  // Returns [] so the Settings tab simply offers "+ Add a folder to share…".
-  libraryRoots: async () => [],
+  // Library roots the share picker offers as read-only candidates: the folders Lyra's
+  // Library scan has used + the parent folders of playlist files, de-duplicated and
+  // collapsed in Rust (slsk-polish task 1). Empty until the user scans or has playlists.
+  libraryRoots: () => invoke<string[]>("soulseek_library_roots"),
 };

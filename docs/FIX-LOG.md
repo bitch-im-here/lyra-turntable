@@ -20,6 +20,77 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-16 - slsk-polish: Soulseek open items after v1.1.0 (R70–R73)
+- **Symptom (five open items Hoai flagged on the v1.1.0 Soulseek plugin):**
+  1. The Settings → Shared folders picker never listed the user's library roots — it only offered
+     "+ Add a folder…", so the user had to re-browse to folders Lyra already knew about.
+  2. "Show in Library" on a finished download just opened the Quality **Library** analyzer (which
+     shows no individual file), so the user couldn't find the track they'd downloaded.
+  3. The default downloads folder was buried in AppData and a chosen folder was forgotten on relaunch.
+  4. A succeeded row's **Play** button looked faded/disabled whenever the import event hadn't landed.
+  5. "Show more" could grow the results list unbounded again.
+- **Root cause:**
+  1. `src/features/soulseek/io.ts` hard-coded `libraryRoots: async () => []` with a "no backend
+     command yet" TODO — the UI (which already renders roots as unchecked read-only shares) was never
+     given any. Lyra also persisted no "library roots": the Quality scan takes `roots` ad-hoc from a
+     folder picker and never recorded them.
+  2. `onShowInLibrary={() => setActivePanel("library")}` ignored the file path and opened the
+     quality analyzer. The download is actually added to the **Default Playlist** (by
+     `importDownloadedFile`), so that playlist row is where the file truly is.
+  3. `SlskdConfig::with_data_dir` defaulted downloads to `<data>/downloads`, and autostart re-ran
+     `enable_inner` with `EnableConfig::default()` every launch, resetting any chosen folder — the
+     choice was never persisted.
+  4. `SlskDownloads` rendered the Play (and Show-in-Library) buttons with `disabled={!localPath}`; a
+     finished row whose `soulseek://import` event hadn't arrived yet showed a greyed, dead button.
+  5. `capGroups` caps DOM rows and "Show more" raises the budget — in principle unbounded.
+- **Fix (one commit set; files below):**
+  1. Added `AppSettings.library_roots`; `quality_scan_library` records its directory roots
+     (`settings::add_library_roots`). New Tauri command `soulseek_library_roots` returns those roots ∪
+     the parent folders of all playlist track paths (`library::all_playlist_paths`), de-duplicated and
+     collapsed so no folder sits next to its own subfolder (`collapse_roots`), filtered to existing
+     dirs. `io.ts` now invokes it. The picker still defaults to nothing shared.
+  2. "Show in Library" calls a new `showDownloadedInLibrary(path)` in `App.tsx`: navigate to Playlists,
+     select the Default Playlist, then an effect selects + scrolls the matching row into view (matched
+     by normalized path). "Play" already plays the exact local path (`openPaths([path])`).
+  3. `decide_downloads_dir` (pure, unit-tested) resolves the folder: explicit choice wins; otherwise a
+     stored choice is kept (an empty old AppData default migrates to `<Music>\Lyra Soulseek`); first
+     enable uses the Music default unless the old default already holds files. Persisted in
+     `settings.soulseek_downloads_dir`; Music base from `app.path().audio_dir()`, overridable by
+     `LYRA_SLSK_MUSIC_DIR` so tests never touch the real Music folder.
+  4. `TransferRow` shows a normal primary Play + Show-in-Library when the local path is known, and an
+     **"Importing…"** chip (new `S.slskImporting`, `.slsk-dl-importing`) until it is.
+  5. Kept the cap (see Weaknesses) — the emitted set is already bounded to the 2000-file backend cap.
+- **Alternatives considered:**
+  - *Library roots:* deriving roots purely from scanned file paths and collapsing to common ancestors
+    — rejected as fuzzy (would surface odd intermediate album folders); persisting the actual scan
+    roots the user chose is the faithful "folders the Library scan uses".
+  - *Show in Library:* a targeted read-only re-scan into the album library to reveal the album —
+    rejected: the Quality Library is a quality analyzer, not a file browser; the Default Playlist is
+    where the file genuinely lands, so revealing the playlist row is simpler and truthful.
+  - *Windowing:* a hand-rolled fixed-row-height virtual list — rejected as not cheap for a nested,
+    heterogeneous (user → folder → file) list with variable content; would risk the approved look.
+- **Strengths:** small, well-scoped; new logic (`collapse_roots`, `decide_downloads_dir`,
+  `parent_dir_of`) is pure and unit-tested; no change to the bit-perfect audio path; default stays no
+  shares and the audio files are never modified. The downloads-dir choice now survives relaunch (a
+  latent bug fixed as a side effect).
+- **Weaknesses / trade-offs:** `soulseek_library_roots` recomputes on each Settings open (cheap: a
+  settings read + one playlist DB walk). Library roots only populate after the user has scanned or has
+  playlists (empty otherwise — acceptable, picker still offers Browse). Real windowing was deferred:
+  the results DOM is bounded only by the 2000-file emit cap (~≤2600 light rows at the extreme after
+  many "Show more"), not a fixed ~150.
+- **Lessons:** a UI seam stubbed with a TODO (`libraryRoots: () => []`) can ship looking complete;
+  grep for such stubs when auditing a feature. Persisting user choices (downloads dir) must be checked
+  against autostart paths that rebuild config from defaults.
+- **Evidence:** Rust `cargo test -p turntable soulseek::` (8 passed incl. `collapse_roots_*`,
+  `parent_dir_of_*`, `decide_downloads_dir_rules`); `npm run test:ui` 197 passed; e2e
+  `soulseek-rows` + `mem-heap` + `soulseek.spec` + new `slsk-polish-shots` green; screenshots in
+  `target/cc-runs/slsk-polish/`. Files: `src-tauri/src/{soulseek,settings,quality,library,lib}.rs`,
+  `crates/lyra-soulseek` unchanged (config default kept as the migration marker),
+  `src/App.tsx`, `src/features/soulseek/{SlskDownloads.tsx,io.ts}`, `src/strings.ts`, `src/styles.css`,
+  tests `soulseek.test.tsx` / `install-mocks.ts` / `slsk-polish-shots.spec.ts`.
+
+---
+
 ## 2026-12-16 - slsk-ui-3 R67: search FILE rows broke on real data — download button stretched full-width, filename gone, meta wrapped one word per line
 - **Symptom:** On a real search ("Devil In Disguise", 923 files) every per-FILE row was broken: the
   filename was missing, the per-file download button stretched to the full row width (a wide pale-pink

@@ -106,6 +106,9 @@ const slsk = {
   slskAddedToLibrary: "Added to library",
   slskPlay: "Play",
   slskShowInLibrary: "Show in Library",
+  // Shown on a succeeded row while the local path is still unknown (the import
+  // event hasn't landed yet): a plain status chip, NOT a faded Play button (task 4).
+  slskImporting: "Importing…",
   slskFailed: "Failed",
   slskCancel: "Cancel",
   slskClear: "Clear",

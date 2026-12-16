@@ -106,6 +106,18 @@ pub struct AppSettings {
     /// credentials are stored, the app starts the slskd sidecar in the background at
     /// launch instead of dropping the user back into first-run setup. Off by default.
     pub soulseek_enabled: bool,
+    /// Folders the user has pointed Lyra's Library (quality) scan at, de-duplicated,
+    /// most-recent last (slsk-polish task 1). Recorded so the Soulseek share picker
+    /// can offer them as read-only share candidates without re-walking the disk.
+    /// Never auto-shared — the picker shows them unchecked. Empty until the first scan.
+    pub library_roots: Vec<String>,
+    /// The Soulseek completed-downloads folder the user last ran with (slsk-polish
+    /// task 3). Persisted so the choice survives a quit/relaunch (autostart used to
+    /// reset it to the AppData default every launch). `None` until the plugin is first
+    /// enabled, at which point it resolves to `<Music>\Lyra Soulseek` (or a pre-existing
+    /// AppData default that already holds files). Never points at the real Music folder
+    /// in tests (they override the base dir).
+    pub soulseek_downloads_dir: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -127,6 +139,8 @@ impl Default for AppSettings {
             crossfeed_devices: BTreeMap::new(),
             default_touched: false,
             soulseek_enabled: false,
+            library_roots: Vec::new(),
+            soulseek_downloads_dir: None,
         }
     }
 }
@@ -263,6 +277,41 @@ pub fn set_soulseek_enabled(app: &AppHandle, enabled: bool) -> Result<(), String
     let mut s = load(app);
     s.soulseek_enabled = enabled;
     persist(app, &s)
+}
+
+/// Merge directory `roots` into the persisted library-roots list, de-duplicated
+/// (case-insensitively, since Windows paths are case-insensitive), preserving the
+/// existing order and appending any new ones at the end (slsk-polish task 1). Only
+/// directories are recorded. Best-effort: a persist failure is swallowed so a scan
+/// is never blocked by a settings write.
+pub fn add_library_roots(app: &AppHandle, roots: &[String]) {
+    let mut s = load(app);
+    let mut changed = false;
+    for r in roots {
+        let r = r.trim();
+        if r.is_empty() || !std::path::Path::new(r).is_dir() {
+            continue;
+        }
+        let already = s.library_roots.iter().any(|x| x.eq_ignore_ascii_case(r));
+        if !already {
+            s.library_roots.push(r.to_string());
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = persist(app, &s);
+    }
+}
+
+/// Record the resolved Soulseek downloads folder (slsk-polish task 3), updating only
+/// this field. Best-effort; a persist failure never blocks enabling the plugin.
+pub fn set_soulseek_downloads_dir(app: &AppHandle, dir: &str) {
+    let mut s = load(app);
+    if s.soulseek_downloads_dir.as_deref() == Some(dir) {
+        return;
+    }
+    s.soulseek_downloads_dir = Some(dir.to_string());
+    let _ = persist(app, &s);
 }
 
 #[cfg(test)]

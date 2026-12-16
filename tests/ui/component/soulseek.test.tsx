@@ -479,7 +479,10 @@ describe("Soulseek downloads tab", () => {
     render(<SoulseekPanel io={h.io} />);
     await screen.findByRole("tab", { name: "Search" });
     await waitFor(() => expect(h.io.listen).toHaveBeenCalledWith("soulseek://transfer", expect.any(Function)));
+    await waitFor(() => expect(h.io.listen).toHaveBeenCalledWith("soulseek://import", expect.any(Function)));
     h.emit("soulseek://transfer", { transfers });
+    // The succeeded row (t3) gets its imported local path so Play is a real button.
+    h.emit("soulseek://import", { path: "C:\\Lyra\\downloads\\Blue in Green.dsf", username: "hires_archive", filename: "C:\\x\\Blue in Green.dsf" });
     // live badge on the Downloads tab = 2 (active + queued)
     const tab = await screen.findByRole("tab", { name: /Downloads/ });
     await waitFor(() => expect(within(tab).getByText("2")).toBeTruthy());
@@ -494,9 +497,44 @@ describe("Soulseek downloads tab", () => {
     expect(screen.getByText(/Added to library/)).toBeTruthy();
     expect(screen.getByText(/Failed · user went offline/)).toBeTruthy();
     // succeeded row offers Play + Show in Library; failed offers Retry + Clear
-    expect(screen.getByRole("button", { name: /Play/ })).toBeTruthy();
+    const play = screen.getByRole("button", { name: /Play/ }) as HTMLButtonElement;
+    expect(play).toBeTruthy();
+    expect(play.disabled).toBe(false); // normal primary button, never faded (task 4)
     expect(screen.getByRole("button", { name: "Show in Library" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("a finished row shows 'Importing…' (not a faded Play) until its local path is known (task 4)", async () => {
+    const h = mkIo(ON);
+    render(<SoulseekPanel io={h.io} />);
+    await screen.findByRole("tab", { name: "Search" });
+    await waitFor(() => expect(h.io.listen).toHaveBeenCalledWith("soulseek://transfer", expect.any(Function)));
+    // Only a succeeded transfer, NO import event yet → path unknown.
+    h.emit("soulseek://transfer", { transfers: [transfers[2]] });
+    fireEvent.click(await screen.findByRole("tab", { name: /Downloads/ }));
+    // "Importing…" chip, and no Play / Show-in-Library buttons on that row.
+    expect(await screen.findByText(/Importing/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Play/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show in Library" })).toBeNull();
+
+    // Import lands → the chip is replaced by a real Play button.
+    h.emit("soulseek://import", { path: "C:\\Lyra\\downloads\\Blue in Green.dsf", username: "hires_archive", filename: "C:\\x\\Blue in Green.dsf" });
+    const play = await screen.findByRole("button", { name: /Play/ });
+    expect((play as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(/Importing/)).toBeNull();
+  });
+
+  it("Show in Library passes the imported local path up (task 2)", async () => {
+    const h = mkIo(ON);
+    const onShowInLibrary = vi.fn();
+    render(<SoulseekPanel io={h.io} onShowInLibrary={onShowInLibrary} />);
+    await screen.findByRole("tab", { name: "Search" });
+    await waitFor(() => expect(h.io.listen).toHaveBeenCalledWith("soulseek://import", expect.any(Function)));
+    h.emit("soulseek://transfer", { transfers });
+    h.emit("soulseek://import", { path: "C:\\Lyra\\downloads\\Blue in Green.dsf", username: "hires_archive", filename: "C:\\x\\Blue in Green.dsf" });
+    fireEvent.click(await screen.findByRole("tab", { name: /Downloads/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show in Library" }));
+    await waitFor(() => expect(onShowInLibrary).toHaveBeenCalledWith("C:\\Lyra\\downloads\\Blue in Green.dsf"));
   });
 
   it("Retry re-issues soulseek_download with the row's user/filename/size", async () => {

@@ -1129,7 +1129,12 @@ body.moving, body.moving * { cursor: move !important; }
 .slsk-dl-from { font: 12px "DM Mono", monospace; color: #8a7f72; }
 .slsk-dl-actions { flex: none; display: flex; gap: 6px; }
 .slsk-dl-play { height: 30px; padding: 0 13px; border: 0; border-radius: 6px; background: #9c2f22; color: #fff; font: 12px "DM Mono", monospace; cursor: pointer; }
+.slsk-dl-play:hover { background: #88281d; }
 .slsk-dl-play:disabled { opacity: .5; cursor: default; }
+/* "Importing…" chip shown on a succeeded row before its local path is known (task 4):
+   a quiet status label, never a faded/dead Play button. */
+.slsk-dl-importing { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 6px;
+  background: #efe6d4; color: #6b6258; font: 12px "DM Mono", monospace; }
 .slsk-dl-bar { height: 6px; border-radius: 3px; background: #e3d8c1; overflow: hidden; }
 .slsk-dl-fill { display: block; height: 100%; width: 0; transition: width .3s; }
 .slsk-dl-fill.active { background: #9c2f22; }

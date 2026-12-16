@@ -122,6 +122,26 @@ fn track_dto(item: &TrackRef) -> TrackDto {
     TrackDto { title, artist, album, length, key: path }
 }
 
+/// Every track file path across all playlists, in playlist/item order (slsk-polish
+/// task 1). Used by the Soulseek share picker to derive candidate library roots from
+/// the parent folders of files the user actually has in their playlists. Read-only;
+/// returns an empty list if the store cannot be opened. Duplicates are not removed
+/// here — the caller de-duplicates when it collapses paths to roots.
+pub fn all_playlist_paths(app: &AppHandle, state: &LibraryState) -> Vec<String> {
+    with_store(app, state, |store| {
+        let mut paths: Vec<String> = Vec::new();
+        for pl in store.list().map_err(|e| e.to_string())? {
+            for item in store.items(pl.id).map_err(|e| e.to_string())? {
+                if !item.path.is_empty() {
+                    paths.push(item.path);
+                }
+            }
+        }
+        Ok(paths)
+    })
+    .unwrap_or_default()
+}
+
 /// One-time import of foobar2000 v2 playlists into the native library (P8.4).
 ///
 /// Runs on first native startup. If a foobar2000 v2 profile exists under

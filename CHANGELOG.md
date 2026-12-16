@@ -3,6 +3,24 @@
 All notable changes to Lyra Turntable are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.1.1 — unreleased
+
+### Soulseek polish (slsk-polish, 2026-12-16)
+- **Share picker lists your library roots.** Settings → Shared folders now offers the folders Lyra's
+  Library scan has used and the folders your playlists point at, **unchecked and read-only** (default
+  stays: nothing shared). Checking one shares it; "+ Add a folder…" still works. Lyra never writes
+  into a shared folder. (R70)
+- **Default downloads folder is your Music folder.** New downloads default to
+  `…\Music\Lyra Soulseek` (created on first enable) instead of a hidden AppData folder, and your
+  chosen folder is now remembered across restarts. An empty old default is migrated automatically;
+  one that already holds files is left untouched. (R73)
+- **"Show in Library" lands on the downloaded file.** It now opens the Default Playlist (where the
+  download was added) and selects/scrolls to that track, instead of opening the quality analyzer.
+  "Play" plays that exact local file. (R72)
+- **Clearer Play button on finished downloads.** A finished row with a known local file shows a
+  normal **Play** button; until the file is ready it shows **"Importing…"** instead of a faded,
+  dead-looking button. (R71)
+
 ## 1.1.0 — 2026-12-16
 
 ### Added (slsk-ui — Soulseek plugin, off by default, 2026-12-16)

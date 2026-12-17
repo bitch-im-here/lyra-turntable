@@ -7,7 +7,7 @@
 import { test, expect } from "@playwright/test";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { launchRealApp, findAppExe, type RealApp } from "./launch";
 
@@ -41,6 +41,28 @@ async function addTracks(app: RealApp, paths: string[], keep: boolean): Promise<
     return ((await inv("playlists_items", { id: lists[0].id })) as unknown[]).length;
   }, { paths, keep });
 }
+
+test("Albums and ReplayGain use the isolated config directory", async () => {
+  const configDir = mkdtempSync(join(tmpdir(), "lyra-cache-profile-"));
+  const seedDir = mkdtempSync(join(tmpdir(), "lyra-cache-wav-"));
+  const path = join(seedDir, "track.wav");
+  wav(path);
+  const app = await launchRealApp({ configDir });
+  try {
+    await app.page.waitForFunction(() => "__TAURI_INTERNALS__" in window);
+    const albums = await app.page.evaluate(async ({ root, path }) => {
+      const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+      const count = await invoke("albums_build", { roots: [root] });
+      await invoke("replaygain_scan", { paths: [path], album: false });
+      return count;
+    }, { root: seedDir, path });
+    expect(albums).toBe(1);
+    await expect.poll(() => ["tags.sqlite", "analysis.sqlite", "replaygain.sqlite"]
+      .filter((name) => !existsSync(join(configDir, name)))).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
 
 test("manually-added tracks persist to disk and survive an app restart", async () => {
   const configDir = mkdtempSync(join(tmpdir(), "lyra-persist-"));

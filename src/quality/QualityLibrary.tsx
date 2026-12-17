@@ -4,39 +4,25 @@
 // cached results, read-only on files. The headline chart style comes from
 // Settings → Appearance → Charts.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { useLibraryScan, analyzeOne, type ScanRow } from "./useQuality";
-import { VerdictDonut, WorstFirstList, DeclaredVsRealScatter, type AlbumRow, type ScatterPt } from "./charts";
-import { VERDICTS, type Verdict } from "./types";
+import { analyzeOne, type ScanState } from "./useQuality";
+import { VerdictDonut, WorstFirstList, DeclaredVsRealScatter, type ScatterPt } from "./charts";
+import { VERDICTS } from "./types";
 import type { LibChart } from "../appearance";
 
 const inTauri = "__TAURI_INTERNALS__" in window;
 
-// Worst-first severity: a lossy transcode is worse than an upsample, etc.
-const SEVERITY: Record<string, number> = { lossyTranscode: 4, upsampled: 3, bitPadded: 2, unknown: 1, genuine: 0 };
-const FLAGGED = new Set(["lossyTranscode", "upsampled", "bitPadded"]);
-
-const parent = (p: string) => {
-  const parts = p.split(/[\\/]/);
-  parts.pop();
-  return parts.join("/");
-};
-const parentName = (p: string) => {
-  const d = parent(p);
-  const n = d.split(/[\\/]/).pop();
-  return n && n.length ? n : d || "(root)";
-};
-
 export function QualityLibrary({
   chart,
+  scan,
   // injected for tests: override the folder picker (default = Tauri dialog)
   pickRoots,
 }: {
   chart: LibChart;
+  scan: ScanState;
   pickRoots?: () => Promise<string[] | null>;
 }) {
-  const scan = useLibraryScan();
   const [flaggedOnly, setFlaggedOnly] = useState(false);
 
   const pick =
@@ -53,19 +39,8 @@ export function QualityLibrary({
     if (roots && roots.length) void scan.start(roots);
   };
 
-  // Verdict counts for the donut + tiles.
-  const counts = useMemo(() => {
-    const c: Record<string, number> = {};
-    for (const r of scan.rows) c[r.verdict] = (c[r.verdict] ?? 0) + 1;
-    return c;
-  }, [scan.rows]);
-  const flaggedCount = useMemo(
-    () => scan.rows.reduce((n, r) => n + (FLAGGED.has(r.verdict) ? 1 : 0), 0),
-    [scan.rows],
-  );
-
-  // Per-album worst-first rows (B3).
-  const albums = useMemo(() => buildAlbums(scan.rows, flaggedOnly), [scan.rows, flaggedOnly]);
+  const { counts, flagged: flaggedCount } = scan;
+  const albums = (flaggedOnly ? scan.albums.filter((album) => album.flagged > 0) : scan.albums).slice(0, 50);
 
   const pct = scan.total ? Math.round((scan.done / scan.total) * 100) : 0;
 
@@ -80,7 +55,7 @@ export function QualityLibrary({
       <div className="q-scanbar">
         {!scan.scanning ? (
           <button type="button" className="q-scan-btn" onClick={choose}>
-            {scan.rows.length ? "Scan more folders…" : "Choose folders to scan…"}
+            {scan.done ? "Scan more folders…" : "Choose folders to scan…"}
           </button>
         ) : (
           <button type="button" className="q-cancel-btn" onClick={() => void scan.cancel()}>
@@ -92,7 +67,7 @@ export function QualityLibrary({
             <div className="q-progress-bar"><i style={{ width: `${pct}%` }} /></div>
             <span className="q-progress-txt">
               {scan.scanning
-                ? `Scanning… ${scan.done}/${scan.total}`
+                ? scan.total ? `Scanning… ${scan.done}/${scan.total}` : "Finding audio files…"
                 : scan.cancelled
                   ? `Cancelled at ${scan.done}/${scan.total}`
                   : `Scanned ${scan.done} file${scan.done === 1 ? "" : "s"}`}
@@ -103,7 +78,7 @@ export function QualityLibrary({
 
       {scan.error && <div className="q-error">Scan failed: {scan.error}</div>}
 
-      {scan.rows.length === 0 && !scan.scanning ? (
+      {scan.done === 0 && !scan.scanning ? (
         <div className="q-empty">
           <p>Scan a folder to check every track for upsampling, lossy transcodes and bit-padding.</p>
           <p className="hint">Results are cached and read-only — your audio files are never changed.</p>
@@ -112,7 +87,7 @@ export function QualityLibrary({
         <>
           {/* Headline chart (selectable) */}
           {chart === "b2" ? (
-            <ScatterView rows={scan.rows} />
+            <ScatterView paths={scan.sample} details={scan.details} />
           ) : (
             <div className="q-headline">
               <VerdictDonut
@@ -140,7 +115,7 @@ export function QualityLibrary({
           </div>
 
           {/* B3 worst-first album list (always shown unless the scatter owns the view) */}
-          {chart !== "b2" && (
+          {chart !== "b2" && !scan.scanning && (
             <>
               <div className="q-worst-head">
                 <span>Albums — worst first</span>
@@ -152,7 +127,7 @@ export function QualityLibrary({
               {albums.length ? (
                 <WorstFirstList rows={albums} />
               ) : (
-                <p className="hint q-worst-empty">No flagged albums — everything scanned is clean.</p>
+                <p className="hint q-worst-empty">No flagged albums.</p>
               )}
             </>
           )}
@@ -162,32 +137,16 @@ export function QualityLibrary({
   );
 }
 
-function buildAlbums(rows: ScanRow[], flaggedOnly: boolean): AlbumRow[] {
-  const byDir = new Map<string, { worst: Verdict; count: number; flagged: number }>();
-  for (const r of rows) {
-    const key = parent(r.path) || r.path;
-    const cur = byDir.get(key) ?? { worst: "genuine" as Verdict, count: 0, flagged: 0 };
-    cur.count++;
-    if (FLAGGED.has(r.verdict)) cur.flagged++;
-    if ((SEVERITY[r.verdict] ?? 0) > (SEVERITY[cur.worst] ?? 0)) cur.worst = r.verdict as Verdict;
-    byDir.set(key, cur);
-  }
-  let out: AlbumRow[] = [...byDir.entries()].map(([dir, v]) => ({ name: parentName(dir + "/x"), ...v }));
-  if (flaggedOnly) out = out.filter((a) => a.flagged > 0);
-  out.sort((a, b) => (SEVERITY[b.worst] ?? 0) - (SEVERITY[a.worst] ?? 0) || b.flagged - a.flagged || b.count - a.count);
-  return out.slice(0, 50);
-}
-
 // B2 scatter: lazily fetch declared rate + detected bandwidth for the scanned files
 // (cached by Rust). Capped so an "analyst" view never storms the engine.
-function ScatterView({ rows }: { rows: ScanRow[] }) {
+function ScatterView({ paths, details }: Pick<ScanState, "details"> & { paths: string[] }) {
   const [pts, setPts] = useState<ScatterPt[]>([]);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     let alive = true;
-    const paths = rows.slice(0, 300).map((r) => r.path);
     if (!paths.length) {
       setPts([]);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -195,7 +154,12 @@ function ScatterView({ rows }: { rows: ScanRow[] }) {
       const acc: ScatterPt[] = [];
       for (const p of paths) {
         if (!alive) return;
-        const a = await analyzeOne(p);
+        let detail = details.get(p);
+        if (!detail) {
+          detail = analyzeOne(p);
+          details.set(p, detail);
+        }
+        const a = await detail;
         if (a && a.sampleRate > 0) acc.push({ declaredHz: a.sampleRate, realHz: a.cutoffHz, verdict: a.verdict });
       }
       if (alive) {
@@ -206,7 +170,7 @@ function ScatterView({ rows }: { rows: ScanRow[] }) {
     return () => {
       alive = false;
     };
-  }, [rows]);
+  }, [paths, details]);
   return (
     <div className="q-headline q-scatter-wrap">
       <DeclaredVsRealScatter pts={pts} />

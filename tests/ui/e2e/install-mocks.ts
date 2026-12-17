@@ -127,7 +127,7 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
   if (!cmd.startsWith("plugin:")) (window as unknown as { __ipc: Call[] }).__ipc.push({ cmd, args });
   switch (cmd) {
     case "settings_get": return cur;
-    case "settings_set": cur = args.settings as typeof cur; return null;
+    case "settings_set": cur = { ...cur, ...args.settings as Partial<typeof cur> }; return null;
     case "default_touched_get": return defaultTouched; // R5: Default-Playlist keep flag (settings.json)
     case "default_touched_set": defaultTouched = args.touched as boolean; return null;
     case "engine_running": return true;
@@ -135,6 +135,7 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "take_pending": return [];
     case "artwork_read": return null;
     case "playlists_list": return playlists.map((p) => ({ ...p, itemCount: items[p.id]?.length ?? 0 }));
+    case "playlists_paths": return (items[args.id as string] ?? []).map((t) => t.key);
     case "playlists_items": return items[args.id as string] ?? [];
     case "playlists_create": {
       const id = "pl" + (playlists.length + 1);
@@ -160,10 +161,12 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
       const id = args.id as string;
       const list = items[id] ?? (items[id] = []);
       const seen = new Set(list.map((t) => t.key));
-      for (const p of expandPaths((args.paths as string[]) ?? [])) {
+      const before = list.length;
+      const paths = expandPaths((args.paths as string[]) ?? []);
+      for (const p of paths) {
         if (!seen.has(p)) { seen.add(p); list.push(mk(p)); }
       }
-      return null;
+      return { firstIndex: paths.length ? list.findIndex((t) => t.key === paths[0]) : null, added: list.length - before };
     }
     case "playlists_clear": items[args.id as string] = []; return null;
     case "endpoint_volume_get": return endpointVolume;
@@ -177,7 +180,7 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     // panel renders its ruler + chart + verdict + metrics for the layout matrix.
     case "quality_scanning": return false;
     case "quality_cancel": return null;
-    case "quality_scan_library": return 0;
+    case "quality_scan_library": return null;
     // fix-ux-003 B3: cached verdicts restored on panel-switch / restart.
     case "quality_cached_results": return scannedCache;
     case "quality_analyze_track":

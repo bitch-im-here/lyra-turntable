@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Analysis, ScanProgress } from "./types";
+import { verdictMeta, type Verdict, type Analysis, type ScanProgress } from "./types";
+import type { AlbumRow } from "./charts";
 
 const inTauri = "__TAURI_INTERNALS__" in window;
 const SCAN_CHANNEL = "quality://progress";
@@ -53,112 +54,129 @@ export function useTrackAnalysis(): TrackState {
   return { analysis, loading, error, analyze, clear };
 }
 
-export type ScanRow = { path: string; verdict: string };
+const SEVERITY: Record<Verdict, number> = { lossyTranscode: 4, upsampled: 3, bitPadded: 2, unknown: 1, genuine: 0 };
 
-export type ScanState = {
-  scanning: boolean;
-  done: number;
-  total: number;
-  finished: boolean;
-  cancelled: boolean;
-  rows: ScanRow[];
-  error: string | null;
-  start: (roots: string[]) => Promise<void>;
-  cancel: () => Promise<void>;
-  reset: () => void;
-};
+function newResults() {
+  return {
+    counts: {} as Partial<Record<Verdict, number>>,
+    flagged: 0,
+    albums: new Map<string, AlbumRow>(),
+    sample: [] as string[],
+    details: new Map<string, Promise<Analysis | null>>(),
+  };
+}
 
-export function useLibraryScan(): ScanState {
+function addResult(results: ReturnType<typeof newResults>, path: string, label: string) {
+  const verdict = verdictMeta(label).key;
+  const flagged = SEVERITY[verdict] >= SEVERITY.bitPadded;
+  results.counts[verdict] = (results.counts[verdict] ?? 0) + 1;
+  if (flagged) results.flagged++;
+  const parts = path.split(/[\\/]/);
+  parts.pop();
+  const dir = parts.join("/") || path;
+  const album = results.albums.get(dir) ?? { name: dir.split("/").pop() || dir, worst: "genuine", count: 0, flagged: 0 };
+  album.count++;
+  if (flagged) album.flagged++;
+  if (SEVERITY[verdict] > SEVERITY[album.worst]) album.worst = verdict;
+  results.albums.set(dir, album);
+  if (results.sample.length < 300) results.sample = [...results.sample, path];
+}
+
+function snapshot(results: ReturnType<typeof newResults>, finished: boolean) {
+  return {
+    counts: { ...results.counts },
+    flagged: results.flagged,
+    sample: results.sample,
+    details: results.details,
+    // Rank albums once, including when a scan is cancelled with partial results.
+    albums: finished ? [...results.albums.values()].sort((a, b) =>
+      SEVERITY[b.worst] - SEVERITY[a.worst] || b.flagged - a.flagged || b.count - a.count) : [],
+  };
+}
+
+export type ScanState = ReturnType<typeof useLibraryScan>;
+
+export function useLibraryScan(active = true) {
   const [scanning, setScanning] = useState(false);
-  const [done, setDone] = useState(0);
-  const [total, setTotal] = useState(0);
-  const [finished, setFinished] = useState(false);
-  const [cancelled, setCancelled] = useState(false);
-  const [rows, setRows] = useState<ScanRow[]>([]);
+  const [progress, setProgress] = useState({ done: 0, total: 0, finished: false, cancelled: false });
   const [error, setError] = useState<string | null>(null);
+  const results = useRef(newResults());
+  const [summary, setSummary] = useState(() => snapshot(results.current, false));
+  const busy = useRef(false);
+  const populated = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  // Restore previously-scanned results from the on-disk analysis cache when the panel
-  // mounts (fix-ux-003 B3). Switching away from Library and back, or restarting the app,
-  // unmounts this hook and drops its in-memory rows; without this the panel fell back to
-  // the empty "Scan your music" state even though the verdicts are cached in
-  // analysis.sqlite. Read-only: no audio file is re-read. A scan the user starts
-  // afterwards calls reset(), so this never fights a fresh scan.
-  // NOTE: no persisted "already loaded" ref guard — under React.StrictMode (main.tsx) the
-  // effect runs mount→unmount→remount; a ref guard would skip the second run while the
-  // first run's result is discarded by its `alive=false` cleanup, so rows never load. The
-  // `[]` deps already make this run once per real mount; the `alive` flag handles cleanup.
   useEffect(() => {
-    if (!inTauri) return;
+    if (!inTauri || !active || populated.current) return;
     let alive = true;
     void invoke<{ path: string; verdict: string }[]>("quality_cached_results")
       .then((cached) => {
-        if (!alive || !cached || !cached.length) return;
-        // Only adopt the cache if nothing has been scanned this mount yet (guard against a
-        // scan that started before this async call resolved).
-        setRows((prev) => (prev.length ? prev : cached.map((c) => ({ path: c.path, verdict: c.verdict }))));
-        setDone((d) => (d ? d : cached.length));
-        setTotal((t) => (t ? t : cached.length));
-        setFinished(true);
+        if (!alive || !cached?.length || populated.current) return;
+        populated.current = true;
+        for (const row of cached) addResult(results.current, row.path, row.verdict);
+        setSummary(snapshot(results.current, true));
+        setProgress({ done: cached.length, total: cached.length, finished: true, cancelled: false });
       })
       .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
+    return () => { alive = false; };
+  }, [active]);
 
-  // Subscribe to progress ticks for the whole lifetime of the panel.
   useEffect(() => {
     if (!inTauri) return;
     let alive = true;
-    const un = listen<ScanProgress>(SCAN_CHANNEL, (e) => {
+    let latest: ScanProgress;
+    const publish = () => {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      setProgress(latest);
+      setSummary(snapshot(results.current, latest.finished));
+    };
+    const un = listen<ScanProgress>(SCAN_CHANNEL, ({ payload: p }) => {
       if (!alive) return;
-      const p = e.payload;
-      setDone(p.done);
-      if (p.total) setTotal(p.total);
+      if (!busy.current && !p.finished) {
+        busy.current = true;
+        results.current = newResults();
+        setScanning(true);
+      }
+      populated.current = true;
+      latest = p;
       if (p.finished) {
+        busy.current = false;
+        if (p.verdict === "error") setError(p.path);
         setScanning(false);
-        setFinished(true);
-        setCancelled(p.cancelled);
-      } else if (p.path) {
-        setRows((prev) => [...prev, { path: p.path, verdict: p.verdict }]);
+        publish();
+      } else {
+        if (p.path) addResult(results.current, p.path, p.verdict);
+        timer.current ??= setTimeout(publish, 100);
       }
     });
     return () => {
       alive = false;
+      clearTimeout(timer.current);
+      timer.current = undefined;
       void un.then((f) => f());
     };
   }, []);
 
-  const reset = useCallback(() => {
-    setDone(0);
-    setTotal(0);
-    setFinished(false);
-    setCancelled(false);
-    setRows([]);
+  const start = useCallback(async (roots: string[]) => {
+    if (!roots.length || busy.current) return;
+    busy.current = true;
+    populated.current = true;
+    const scan = newResults();
+    results.current = scan;
+    setSummary(snapshot(scan, false));
+    setProgress({ done: 0, total: 0, finished: false, cancelled: false });
     setError(null);
+    setScanning(true);
+    try {
+      await invoke("quality_scan_library", { roots });
+    } catch (e) {
+      if (results.current !== scan) return;
+      busy.current = false;
+      setScanning(false);
+      setError(String(e));
+    }
   }, []);
-
-  const start = useCallback(
-    async (roots: string[]) => {
-      if (!roots.length) return;
-      reset();
-      setScanning(true);
-      try {
-        const t = await invoke<number>("quality_scan_library", { roots });
-        setTotal(t);
-        if (t === 0) {
-          // Nothing to scan: the Rust side still runs the thread and emits a
-          // `finished` tick, but surface the empty case immediately.
-          setScanning(false);
-          setFinished(true);
-        }
-      } catch (e) {
-        setScanning(false);
-        setError(String(e));
-      }
-    },
-    [reset],
-  );
 
   const cancel = useCallback(async () => {
     try {
@@ -168,7 +186,7 @@ export function useLibraryScan(): ScanState {
     }
   }, []);
 
-  return { scanning, done, total, finished, cancelled, rows, error, start, cancel, reset };
+  return { scanning, ...progress, ...summary, error, start, cancel };
 }
 
 /** Analyze one file and return it (for lazy B2 scatter detail), cached by Rust. */

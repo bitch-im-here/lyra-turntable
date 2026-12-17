@@ -16,18 +16,20 @@
 //! the real-time feeder.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lyra_analysis::{Analysis, AnalysisCache, AnalyzeOptions};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::audio_files::collect_audio_files;
+
 /// Progress event channel for library scans.
 pub const SCAN_CHANNEL: &str = "quality://progress";
 
 /// Audio-like extensions the scan considers (cheap gate; real parsing decides).
-const AUDIO_EXTENSIONS: &[&str] = &[
+pub(super) const AUDIO_EXTENSIONS: &[&str] = &[
     "flac", "wav", "wave", "aif", "aiff", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus",
 ];
 
@@ -95,8 +97,8 @@ pub struct ScanProgress {
     pub cancelled: bool,
 }
 
-/// Start a library scan over `roots` on a background thread. Returns the number of
-/// audio files discovered; progress and completion arrive on [`SCAN_CHANNEL`].
+/// Discover and analyze library files on a background thread. The file count and
+/// completion arrive on [`SCAN_CHANNEL`].
 ///
 /// A scan already in progress is rejected (one at a time). The scan is cancellable
 /// via [`quality_cancel`]. Read-only on the audio files.
@@ -108,25 +110,12 @@ pub fn quality_scan_library(
     app: AppHandle,
     state: State<'_, QualityState>,
     roots: Vec<String>,
-) -> Result<u64, String> {
+) -> Result<(), String> {
     if state.scanning.swap(true, Ordering::SeqCst) {
         return Err("a scan is already in progress".into());
     }
     state.cancel.store(false, Ordering::SeqCst);
 
-    // Remember the folders the Library scan is pointed at so the Soulseek share picker
-    // can offer them as read-only share candidates later (slsk-polish task 1). Only
-    // directory roots are recorded; this never shares anything, just records the paths.
-    crate::settings::add_library_roots(&app, &roots);
-
-    // Discover files up front so the UI can show a determinate progress bar.
-    let mut files: Vec<PathBuf> = Vec::new();
-    for root in &roots {
-        collect_audio_files(Path::new(root), &mut files);
-    }
-    let total = files.len() as u64;
-
-    // Make sure the cache is open before we hand it to the thread.
     let db = match db_path(&app) {
         Ok(p) => p,
         Err(e) => {
@@ -137,60 +126,70 @@ pub fn quality_scan_library(
 
     let cancel = Arc::clone(&state.cancel);
     let scanning = Arc::clone(&state.scanning);
-    let done = Arc::new(AtomicU64::new(0));
     let app2 = app.clone();
 
     std::thread::Builder::new()
         .name("lyra-quality-scan".into())
         .spawn(move || {
+            let cancelled = || cancel.load(Ordering::Relaxed);
+            let finish = |done, total, path, verdict| {
+                let cancelled = cancelled();
+                scanning.store(false, Ordering::SeqCst);
+                let _ = app2.emit(SCAN_CHANNEL, ScanProgress { done, total, path, verdict, finished: true, cancelled });
+            };
+            let mut files = Vec::new();
+            for root in &roots {
+                if cancelled() {
+                    break;
+                }
+                collect_audio_files(Path::new(root), AUDIO_EXTENSIONS, &mut files, &cancelled);
+            }
+            let total = files.len() as u64;
+            if cancelled() {
+                finish(0, total, String::new(), String::new());
+                return;
+            }
+
+            // These roots are only suggestions in the Soulseek share picker.
+            crate::settings::add_library_roots(&app2, &roots);
+            let _ = app2.emit(SCAN_CHANNEL, ScanProgress {
+                done: 0, total, path: String::new(), verdict: String::new(), finished: false, cancelled: false,
+            });
             // The scan thread owns its own cache handle (SQLite connections are not
             // Send-shared); the on-disk DB is the single source of truth.
             let mut cache = match AnalysisCache::open(&db) {
                 Ok(c) => c,
                 Err(e) => {
-                    let _ = app2.emit(
-                        SCAN_CHANNEL,
-                        ScanProgress { done: 0, total, path: e.to_string(), verdict: "error".into(), finished: true, cancelled: false },
-                    );
-                    scanning.store(false, Ordering::SeqCst);
+                    finish(0, total, e.to_string(), "error".into());
                     return;
                 }
             };
-            let mut cancelled = false;
+            let mut done = 0;
             for f in files {
-                if cancel.load(Ordering::Relaxed) {
-                    cancelled = true;
+                if cancelled() {
                     break;
                 }
                 let verdict = match cache.get_or_analyze(&f, AnalyzeOptions::fast(), Some(&cancel)) {
                     Ok(a) => a.verdict,
                     Err(_) => "error".to_string(),
                 };
-                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if cancelled() {
+                    break;
+                }
+                done += 1;
                 let _ = app2.emit(
                     SCAN_CHANNEL,
-                    ScanProgress { done: n, total, path: f.to_string_lossy().into_owned(), verdict, finished: false, cancelled: false },
+                    ScanProgress { done, total, path: f.to_string_lossy().into_owned(), verdict, finished: false, cancelled: false },
                 );
             }
-            let _ = app2.emit(
-                SCAN_CHANNEL,
-                ScanProgress {
-                    done: done.load(Ordering::Relaxed),
-                    total,
-                    path: String::new(),
-                    verdict: String::new(),
-                    finished: true,
-                    cancelled,
-                },
-            );
-            scanning.store(false, Ordering::SeqCst);
+            finish(done, total, String::new(), String::new());
         })
         .map_err(|e| {
             state.scanning.store(false, Ordering::SeqCst);
             e.to_string()
         })?;
 
-    Ok(total)
+    Ok(())
 }
 
 /// Request cancellation of the running scan (and any in-flight full-track analysis
@@ -228,30 +227,4 @@ pub fn quality_cached_results(app: AppHandle, state: State<'_, QualityState>) ->
         let rows = cache.list_verdicts_with_reason().map_err(|e| e.to_string())?;
         Ok(rows.into_iter().map(|(path, verdict, reason)| CachedRow { path, verdict, reason }).collect())
     })
-}
-
-/// Recursively collect audio-like files under `root` (depth-first, best-effort).
-fn collect_audio_files(root: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        // A single file path (not a directory) is accepted directly.
-        if root.is_file() && is_audio_like(root) {
-            out.push(root.to_path_buf());
-        }
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        match entry.file_type() {
-            Ok(ft) if ft.is_dir() => collect_audio_files(&path, out),
-            Ok(_) if is_audio_like(&path) => out.push(path),
-            _ => {}
-        }
-    }
-}
-
-fn is_audio_like(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
 }

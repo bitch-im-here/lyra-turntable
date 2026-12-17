@@ -30,6 +30,7 @@ const h = vi.hoisted(() => {
   // track key (mk() uses the title as the key). Empty by default so existing tests see
   // no pills; the verdict-pill test seeds it before rendering.
   let verdicts: { path: string; verdict: string; reason: string }[] = [];
+  const readTouched = vi.fn(async () => false);
   // fix-ux-003 B4: folder path -> the audio files inside it, so playlists_add expands
   // it (a folder is never added as one item). nextPick = what the file/folder dialog
   // returns. Mirrors the Rust expand_paths contract.
@@ -44,14 +45,22 @@ const h = vi.hoisted(() => {
   const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
     calls.push({ cmd, args });
     switch (cmd) {
+      case "default_touched_get": return readTouched();
       case "settings_get": return settings;
-      case "settings_set": settings = args.settings as typeof settings; return null;
+      case "settings_set": settings = { ...settings, ...args.settings as Partial<typeof settings> }; return null;
       case "engine_running": return true;
       case "devices": return [];
       case "take_pending": return [];
       case "artwork_read": return null;
       case "playlists_list": return playlists.map((p) => ({ ...p, itemCount: items[p.id]?.length ?? 0 }));
+      case "playlists_paths": return (items[args.id as string] ?? []).map((t) => t.key);
       case "playlists_items": return items[args.id as string] ?? [];
+      case "playlists_export_m3u": throw new Error("Export failed");
+      case "playlists_import_m3u": {
+        playlists = [...playlists, { id: "import", title: "Album", isCurrent: false, itemCount: 1 }];
+        items.import = [mk("Imported.flac")];
+        return "import";
+      }
       case "playlists_create": {
         const id = "pl" + (playlists.length + 1);
         playlists = [...playlists, { id, title: args.title as string, isCurrent: false, itemCount: 0 }];
@@ -74,10 +83,12 @@ const h = vi.hoisted(() => {
         const id = args.id as string;
         const list = items[id] ?? (items[id] = []);
         const seen = new Set(list.map((t) => t.key));
-        for (const p of expand((args.paths as string[]) ?? [])) {
+        const before = list.length;
+        const paths = expand((args.paths as string[]) ?? []);
+        for (const p of paths) {
           if (!seen.has(p)) { seen.add(p); list.push(mk(p)); }
         }
-        return null;
+        return { firstIndex: paths.length ? list.findIndex((t) => t.key === paths[0]) : null, added: list.length - before };
       }
       case "playlists_clear": items[args.id as string] = []; return null;
       case "quality_cached_results": return verdicts;
@@ -118,7 +129,7 @@ const h = vi.hoisted(() => {
     // seed the native-backend choice so readBackendSync picks native
     try { localStorage.setItem("tt.settings", JSON.stringify(settings)); } catch { /* ignore */ }
   };
-  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, setVerdicts, openDialog };
+  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, setVerdicts, openDialog, readTouched };
 });
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
@@ -148,7 +159,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: () => Promise.resolve(() => {}) }),
 }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: h.openDialog, save: vi.fn(async () => null) }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: h.openDialog, save: h.openDialog }));
 vi.mock("@tauri-apps/plugin-http", () => ({ fetch: vi.fn(async () => { throw new Error("no beefweb"); }) }));
 
 import App from "../../../src/App";
@@ -190,6 +201,54 @@ async function renderApp() {
 describe("App on native backend — every control + 0.4.1 fixes", () => {
   beforeEach(() => h.reset());
   afterEach(() => cleanup());
+
+  it.each([true, false])("clears scratch tracks only after a successful settings read (failure=%s)", async (failed) => {
+    await h.invoke("playlists_add", { id: "def", paths: ["keep.flac"] });
+    if (failed) h.readTouched.mockRejectedValueOnce(new Error("corrupt settings"));
+    await renderApp();
+    await waitFor(() => expect(calledWith("playlists_list").length).toBeGreaterThanOrEqual(3));
+    expect(calledWith("playlists_clear")).toHaveLength(failed ? 0 : 1);
+  });
+
+  it("shows the export error instead of confirming a failed save", async () => {
+    await renderApp();
+    h.setPick("Album.m3u8");
+    fireEvent.click(screen.getByRole("button", { name: /File/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Save playlist/ }));
+    expect(await screen.findByText(/Export failed/)).toBeTruthy();
+    expect(screen.queryByText("Playlist saved")).toBeNull();
+  });
+
+  it("opens M3U contents as the selected playlist", async () => {
+    await renderApp();
+    h.setPick("Album.m3u8");
+    fireEvent.click(screen.getByRole("button", { name: /File/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Open playlist/ }));
+    expect(await screen.findByText("Imported.flac")).toBeTruthy();
+    expect(calledWith("playlists_import_m3u")[0].args.path).toBe("Album.m3u8");
+    expect(calledWith("playlists_add")).toHaveLength(0);
+  });
+
+  it("opens an existing file at its original index without appending it", async () => {
+    await renderApp();
+    await h.invoke("playlists_add", { id: "def", paths: ["a.flac", "b.flac"] });
+    h.setPick(["b.flac"]);
+    fireEvent.click(screen.getByRole("button", { name: /File/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Open file/ }));
+    await waitFor(() => expect(engineSends()).toContain("playAt"));
+    expect(calledWith("engine_send").map(c => c.args.cmd)).toContainEqual({ type: "playAt", index: 1 });
+    expect(document.querySelectorAll(".list > li")).toHaveLength(2);
+  });
+
+  it("updates the playing queue after removing its next track", async () => {
+    const lis = await renderApp();
+    fireEvent.doubleClick(lis[0].querySelector("button.row") as HTMLElement);
+    await waitFor(() => expect(engineSends()).toContain("playAt"));
+    fireEvent.click(lis[1].querySelector("button.rm") as HTMLElement);
+    await waitFor(() => expect(calledWith("engine_send").map(c => c.args.cmd)).toContainEqual({
+      type: "updateQueue", paths: ["Alpha Track", "Charlie Tune"],
+    }));
+  });
 
   it("loads the selected playlist's tracks", async () => {
     const lis = await renderApp();
@@ -234,6 +293,24 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     h.calls.length = 0;
     await act(async () => h.emitEngine({ kind: "deviceReturned", message: "Sony Audio is back — switching to it." }));
     await waitFor(() => expect(calledWith("engine_start").length).toBeGreaterThan(0));
+  });
+
+  it("keeps a manually paused track quiet when its device returns", async () => {
+    const rows = await renderApp();
+    fireEvent.doubleClick(rows[1].querySelector("button.row") as HTMLElement);
+    await waitFor(() => expect(engineSends()).toContain("playAt"));
+    await act(async () => h.emitEngine({ kind: "state", state: "playing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await act(async () => h.emitEngine({ kind: "state", state: "paused" }));
+    h.calls.length = 0;
+    await act(async () => h.emitEngine({ kind: "deviceLost", message: "Disconnected" }));
+    await act(async () => h.emitEngine({ kind: "deviceReturned", message: "Connected" }));
+    expect(calledWith("engine_start")).toHaveLength(0);
+    expect(engineSends()).not.toContain("playAt");
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(calledWith("engine_send").some((c) =>
+      JSON.stringify(c.args.cmd) === JSON.stringify({ type: "playAt", index: 1 }),
+    )).toBe(true));
   });
 
   it("Play while the device is still gone re-opens on an available device (ux-005 #4 case 2)", async () => {
@@ -289,6 +366,7 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     await waitFor(() => expect(engineSends()).toContain("playAt"));
     const playAt = calledWith("engine_send").find((c) => (c.args as { cmd?: { type?: string; index?: number } }).cmd?.type === "playAt");
     expect((playAt!.args as { cmd: { index: number } }).cmd.index).toBe(1);
+    expect(calledWith("playlists_paths")).toHaveLength(1);
   });
 
   it("Enter on a focused row plays it", async () => {

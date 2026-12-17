@@ -17,7 +17,7 @@ import type { Appearance, TrackChart, LibChart } from "../appearance";
 import type { PlayerPrefs, PlayerStyle, CassetteColour, MeterStyle } from "../player";
 
 type Backend = "foobar" | "native";
-type Mode = "exclusive" | "shared" | "asio";
+type Mode = "exclusive" | "shared";
 type DsdMode = "auto" | "dop" | "native" | "pcm";
 
 type AppSettings = {
@@ -51,7 +51,10 @@ const DEFAULTS: AppSettings = { backend: "native", deviceId: "", deviceName: "",
 function loadLocal(): AppSettings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULTS, ...JSON.parse(raw) };
+    if (raw) {
+      const s = JSON.parse(raw);
+      return { ...DEFAULTS, ...s, mode: s.mode === "shared" ? "shared" : "exclusive" };
+    }
   } catch {
     /* storage unavailable */
   }
@@ -144,24 +147,45 @@ export function SettingsPanel({
   // Pending edit: update the draft only.
   const edit = (patch: Partial<AppSettings>) => setDraft((d) => ({ ...d, ...patch }));
 
-  const apply = () => {
+  const apply = async () => {
     // Did the OUTPUT config change (device / mode / DSD mode)? If so the running
     // stream must re-open on the new endpoint right away (A1) — saving alone kept the
     // sound on the device the engine opened at start. Compare against the previously
     // saved values before we overwrite them.
     const outputChanged =
-      draft.deviceId !== saved.deviceId || draft.mode !== saved.mode || draft.dsdMode !== saved.dsdMode;
-    setSaved(draft);
+      draft.deviceId !== saved.deviceId || draft.mode !== saved.mode || draft.dsdMode !== saved.dsdMode ||
+      draft.dsdDevices[draft.deviceId] !== saved.dsdDevices[saved.deviceId];
+    const settings = {
+      backend: draft.backend !== saved.backend ? draft.backend : undefined,
+      deviceId: draft.deviceId !== saved.deviceId ? draft.deviceId : undefined,
+      deviceName: draft.deviceName !== saved.deviceName ? draft.deviceName : undefined,
+      mode: draft.mode !== saved.mode ? draft.mode : undefined,
+      dsdMode: draft.dsdMode !== saved.dsdMode ? draft.dsdMode : undefined,
+      vuMeters: draft.vuMeters !== saved.vuMeters ? draft.vuMeters : undefined,
+      playerStyle: draft.playerStyle !== saved.playerStyle ? draft.playerStyle : undefined,
+      cassetteColour: draft.cassetteColour !== saved.cassetteColour ? draft.cassetteColour : undefined,
+      meterStyle: draft.meterStyle !== saved.meterStyle ? draft.meterStyle : undefined,
+      dsdDevices: Object.fromEntries(Object.entries(draft.dsdDevices)
+        .filter(([id, pref]) => pref !== saved.dsdDevices[id])),
+    };
+    let applied = draft;
     try {
-      localStorage.setItem(KEY, JSON.stringify(draft));
+      if (inTauri) applied = (await invoke<AppSettings>("settings_set", { settings })) ?? draft;
+    } catch (err) {
+      onToast?.(String(err));
+      return;
+    }
+    setSaved(applied);
+    setDraft(applied);
+    try {
+      localStorage.setItem(KEY, JSON.stringify(applied));
     } catch {
       /* storage unavailable */
     }
-    if (inTauri) void invoke("settings_set", { settings: draft }).catch(() => {});
-    onBackendChange?.(draft.backend);
-    onVuChange?.(draft.vuMeters);
-    onPlayerChange?.({ style: draft.playerStyle, colour: draft.cassetteColour, meters: draft.meterStyle });
-    if (outputChanged) onOutputApply?.({ backend: draft.backend, deviceId: draft.deviceId, deviceName: draft.deviceName, mode: draft.mode, dsdMode: draft.dsdMode });
+    if (settings.backend !== undefined) onBackendChange?.(applied.backend);
+    if (settings.vuMeters !== undefined) onVuChange?.(applied.vuMeters);
+    onPlayerChange?.({ style: applied.playerStyle, colour: applied.cassetteColour, meters: applied.meterStyle });
+    if (outputChanged) onOutputApply?.({ backend: applied.backend, deviceId: applied.deviceId, deviceName: applied.deviceName, mode: applied.mode, dsdMode: applied.dsdMode });
     onToast?.(S.settingsApplied);
   };
   const reset = () => setDraft(saved);
@@ -305,7 +329,6 @@ export function SettingsPanel({
             options={[
               { value: "exclusive", label: S.modeExclusive },
               { value: "shared", label: S.modeShared },
-              { value: "asio", label: S.modeAsio },
             ]}
           />
           <p className="hint">{S.modeHint}</p>

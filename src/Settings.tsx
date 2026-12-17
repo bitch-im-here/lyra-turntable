@@ -10,7 +10,7 @@ import { DsdDelivery, type DsdPref, defaultPref } from "./DsdDelivery";
 // still renders and can be driven. P4.5 consumes the persisted backend choice.
 
 type Backend = "foobar" | "native";
-type Mode = "exclusive" | "shared" | "asio";
+type Mode = "exclusive" | "shared";
 type DsdMode = "auto" | "dop" | "native" | "pcm";
 
 // Mirror of Rust `AppSettings` (serde camelCase) from src-tauri/src/settings.rs.
@@ -46,7 +46,10 @@ const DEFAULTS: AppSettings = { backend: "native", deviceId: "", deviceName: "",
 function loadLocal(): AppSettings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULTS, ...JSON.parse(raw) };
+    if (raw) {
+      const s = JSON.parse(raw);
+      return { ...DEFAULTS, ...s, mode: s.mode === "shared" ? "shared" : "exclusive" };
+    }
   } catch {
     /* storage unavailable */
   }
@@ -108,15 +111,20 @@ export function Settings({ onClose, onBackendChange, onOpenEq, onVuChange, onToa
 
   // Persist on every change. settings_set only writes a JSON file, so it is safe
   // even when the engine is not running (the backend swap is P4.5's job).
-  const save = (patch: Partial<AppSettings>) => {
-    const next = { ...s, ...patch };
+  const save = async (patch: Partial<AppSettings>) => {
+    let next = { ...s, ...patch, dsdDevices: { ...s.dsdDevices, ...patch.dsdDevices } };
+    try {
+      if (inTauri) next = (await invoke<AppSettings>("settings_set", { settings: patch })) ?? next;
+    } catch (err) {
+      onToast?.(String(err));
+      return;
+    }
     setS(next);
     try {
       localStorage.setItem(KEY, JSON.stringify(next));
     } catch {
       /* storage unavailable */
     }
-    if (inTauri) void invoke("settings_set", { settings: next }).catch(() => {});
     if (patch.backend) onBackendChange?.(patch.backend);
     if (patch.vuMeters !== undefined) onVuChange?.(patch.vuMeters);
   };
@@ -127,7 +135,7 @@ export function Settings({ onClose, onBackendChange, onOpenEq, onVuChange, onToa
   const deviceName = dev ? dev.name : S.deviceSystemDefault;
   const signature = dev ? `${dev.name}|${maxRateKHz(dev) ?? "?"}` : "default";
   const pref: DsdPref = s.dsdDevices[s.deviceId] ?? defaultPref;
-  const savePref = (p: DsdPref) => save({ dsdDevices: { ...s.dsdDevices, [s.deviceId]: p } });
+  const savePref = (p: DsdPref) => save({ dsdDevices: { [s.deviceId]: p } });
 
   return (
     <div className="modal" onClick={onClose}>
@@ -184,7 +192,7 @@ export function Settings({ onClose, onBackendChange, onOpenEq, onVuChange, onToa
           />
         </fieldset>
 
-        {/* Output mode: exclusive (bit-perfect) / shared / ASIO. */}
+        {/* Output mode: exclusive (bit-perfect) / shared. */}
         <fieldset className="sfield">
           <legend><label htmlFor="set-mode">{S.modeLabel}</label></legend>
           <Dropdown<Mode>
@@ -194,7 +202,6 @@ export function Settings({ onClose, onBackendChange, onOpenEq, onVuChange, onToa
             options={[
               { value: "exclusive", label: S.modeExclusive },
               { value: "shared", label: S.modeShared },
-              { value: "asio", label: S.modeAsio },
             ]}
           />
           <p className="hint">{S.modeHint}</p>

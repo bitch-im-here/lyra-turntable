@@ -9,13 +9,8 @@
 //!    level and remembers the old value.
 //! 2. [`dsd_test_play`] writes a near-silent DSD64 `.dsf` and (re)starts the
 //!    engine with `force_dop` on the device under test, then plays it (~6 s).
-//! 3. The user answers Yes/No. The webview persists the per-device DSD preference
-//!    (`settings_set`) and restores the endpoint volume, then [`dsd_test_stop`]
-//!    tears the test engine down. The next transport command lazily restarts the
-//!    engine from the (now updated) persisted settings.
-//!
-//! Playing a near-silent signal with a lowered volume keeps the test ear-safe
-//! even on a DAC that does not understand DoP.
+//! 3. The webview calls [`dsd_test_stop`] before restoring the endpoint volume.
+//!    A successful confirmation can then enable DoP for this device.
 
 use lyra_core::{DsdRate, EngineCommand, OutputMode, TrackRef};
 use lyra_engine::EngineConfig;

@@ -21,10 +21,12 @@ use lyra_library::{
     cache_album_cover, AlbumDetail, AlbumIndex, AlbumPage, AlbumQuery, FacetCounts, LibraryTrack,
     TagCache,
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
+
+use crate::{audio_files::collect_audio_files, settings::config_dir};
 
 /// Audio-like extensions the album scan considers.
-const AUDIO_EXTENSIONS: &[&str] = &[
+pub(super) const AUDIO_EXTENSIONS: &[&str] = &[
     "flac", "wav", "wave", "aif", "aiff", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "ape",
     "wv", "mpc", "dsf", "dff",
 ];
@@ -32,12 +34,6 @@ const AUDIO_EXTENSIONS: &[&str] = &[
 /// Tauri-managed album index, rebuilt by [`albums_build`].
 #[derive(Default)]
 pub struct AlbumsState(Mutex<Option<AlbumIndex>>);
-
-fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
-}
 
 /// Build (or rebuild) the album index from `roots`. Returns the number of albums.
 ///
@@ -57,7 +53,7 @@ pub fn albums_build(app: AppHandle, state: State<'_, AlbumsState>, roots: Vec<St
 
     let mut files: Vec<PathBuf> = Vec::new();
     for root in &roots {
-        collect_audio_files(Path::new(root), &mut files);
+        collect_audio_files(Path::new(root), AUDIO_EXTENSIONS, &mut files, &|| false);
     }
 
     let mut tracks: Vec<LibraryTrack> = Vec::with_capacity(files.len());
@@ -131,31 +127,6 @@ pub fn album_cover(app: AppHandle, state: State<'_, AlbumsState>, id: String) ->
     };
     let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
     Ok(Some(format!("data:{mime};base64,{b64}")))
-}
-
-/// Recursively collect audio-like files under `root` (best-effort).
-fn collect_audio_files(root: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        if root.is_file() && is_audio_like(root) {
-            out.push(root.to_path_buf());
-        }
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        match entry.file_type() {
-            Ok(ft) if ft.is_dir() => collect_audio_files(&path, out),
-            Ok(_) if is_audio_like(&path) => out.push(path),
-            _ => {}
-        }
-    }
-}
-
-fn is_audio_like(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
 }
 
 /// File modification time in whole Unix seconds (0 if unreadable) — the "added" key.

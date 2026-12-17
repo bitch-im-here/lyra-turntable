@@ -14,7 +14,7 @@ const TEST_VOLUME = 0.12; // endpoint volume held during the test
 export type DsdPref = { delivery: "pcm" | "dop"; dopTested: boolean; signature: string };
 export const defaultPref: DsdPref = { delivery: "pcm", dopTested: false, signature: "" };
 
-type Phase = "idle" | "testing" | "done";
+type Phase = "idle" | "starting" | "testing" | "stopping";
 
 export function DsdDelivery({
   deviceId,
@@ -44,17 +44,16 @@ export function DsdDelivery({
 }) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [elapsed, setElapsed] = useState(0); // seconds into the test
-  const prevVolume = useRef<number>(1);
-  const timer = useRef<number | undefined>(undefined);
+  const session = useRef<{ finish: (accept: boolean, message?: string) => void } | null>(null);
 
   const io = ipc ?? {
-    volGet: (d: string) => invoke<number>("endpoint_volume_get", { deviceId: d }).catch(() => 1),
-    volSet: (d: string, v: number) => invoke<void>("endpoint_volume_set", { deviceId: d, level: v }).catch(() => undefined),
+    volGet: (d: string) => invoke<number>("endpoint_volume_get", { deviceId: d }),
+    volSet: (d: string, v: number) => invoke<void>("endpoint_volume_set", { deviceId: d, level: v }),
     testPlay: (d: string) => invoke<string>("dsd_test_play", { deviceId: d }).then(() => undefined),
-    testStop: () => invoke<void>("dsd_test_stop").catch(() => undefined),
+    testStop: () => invoke<void>("dsd_test_stop"),
     // R20: crash-safe restore — persisted on disk, honored on next start / exit.
-    armRestore: (d: string, v: number) => invoke<void>("dsd_test_arm_restore", { deviceId: d, level: v }).catch(() => undefined),
-    disarmRestore: () => invoke<void>("dsd_test_disarm_restore").catch(() => undefined),
+    armRestore: (d: string, v: number) => invoke<void>("dsd_test_arm_restore", { deviceId: d, level: v }),
+    disarmRestore: () => invoke<void>("dsd_test_disarm_restore"),
   };
 
   // The selected delivery actually in force. DoP is only honoured once tested; a
@@ -63,31 +62,13 @@ export function DsdDelivery({
   const dopActive = pref.delivery === "dop" && pref.dopTested && !sigChanged;
   const noDevice = deviceId === "";
 
-  // Clean up any running test on unmount (restore volume + stop the engine).
   useEffect(() => {
+    setPhase("idle");
     return () => {
-      window.clearTimeout(timer.current);
-      if (phase === "testing") {
-        void io.volSet(deviceId, prevVolume.current);
-        void io.testStop();
-      }
+      session.current?.finish(false);
+      session.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // While testing, auto-cancel if the engine reports an error (e.g. device unplugged).
-  useEffect(() => {
-    if (phase !== "testing" || !inTauri) return;
-    let alive = true;
-    const un = listen<{ kind: string }>("engine://event", (e) => {
-      if (alive && e.payload?.kind === "error") void finish(false, S.dsdTestUnplugged);
-    });
-    return () => {
-      alive = false;
-      void un.then((f) => f());
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase]);
+  }, [deviceId]);
 
   const pick = (delivery: "pcm" | "dop") => {
     if (delivery === "pcm") {
@@ -107,43 +88,76 @@ export function DsdDelivery({
       onToast?.(S.dsdNoDevice);
       return;
     }
-    setElapsed(0);
-    setPhase("testing");
-    prevVolume.current = await io.volGet(deviceId);
-    // R20: persist the pre-test volume BEFORE lowering it, so a close/crash mid-test
-    // cannot leave the DAC turned down — the next start / app exit restores it.
-    await io.armRestore?.(deviceId, prevVolume.current);
-    await io.volSet(deviceId, TEST_VOLUME);
-    await io.testPlay(deviceId);
-    const t0 = Date.now();
-    const tick = () => {
-      const e = (Date.now() - t0) / 1000;
-      setElapsed(e);
-      if (e < 6) timer.current = window.setTimeout(tick, 100);
+    if (session.current) return;
+    let ended = false;
+    let message: string | undefined;
+    let answer!: (accepted: boolean) => void;
+    const decision = new Promise<boolean>((resolve) => { answer = resolve; });
+    const active = {
+      finish(accepted: boolean, reason?: string) {
+        if (ended) return;
+        ended = true;
+        message = reason;
+        answer(accepted);
+      },
     };
-    tick();
-  };
-
-  // End the test: restore the endpoint volume, stop the engine, persist the result.
-  const finish = async (accepted: boolean, toast?: string) => {
-    window.clearTimeout(timer.current);
+    session.current = active;
+    setElapsed(0);
+    setPhase("starting");
+    let armed = false;
+    let started = false;
+    let accepted = false;
+    let timer: number | undefined;
+    let unlisten: (() => void) | undefined;
     try {
-      await io.volSet(deviceId, prevVolume.current);
-      // R20: volume is back — drop the persisted restore so the next start does nothing.
-      await io.disarmRestore?.();
+      const previous = await io.volGet(deviceId);
+      if (!Number.isFinite(previous) || previous < 0 || previous > 1) throw new Error(S.dsdTestError);
+      if (ended) return;
+      await io.armRestore?.(deviceId, previous);
+      armed = true;
+      try {
+        if (ended) return;
+        await io.volSet(deviceId, Math.min(previous, TEST_VOLUME));
+        if (ended) return;
+        if (inTauri) {
+          unlisten = await listen<{ kind: string }>("engine://event", ({ payload }) => {
+            if (payload.kind === "error" || payload.kind === "deviceLost") active.finish(false, S.dsdTestUnplugged);
+          });
+        }
+        if (ended) return;
+        started = true;
+        await io.testPlay(deviceId);
+        if (ended) return;
+        setPhase("testing");
+        const t0 = Date.now();
+        const tick = () => {
+          const seconds = (Date.now() - t0) / 1000;
+          setElapsed(seconds);
+          if (seconds < 6) timer = window.setTimeout(tick, 100);
+        };
+        tick();
+        accepted = await decision;
+      } finally {
+        window.clearTimeout(timer);
+        unlisten?.();
+        if (session.current === active) setPhase("stopping");
+        // Never raise the endpoint while the test stream may still be running.
+        if (started) await io.testStop();
+        await io.volSet(deviceId, previous);
+        await io.disarmRestore?.();
+        armed = false;
+      }
+      if (session.current !== active) return;
+      onSave(accepted ? { delivery: "dop", dopTested: true, signature } : { ...pref, delivery: "pcm" });
+      onToast?.(accepted ? S.dsdTestPassed : message ?? S.dsdTestFailed);
+    } catch {
+      onToast?.(armed ? S.dsdRestorePending : S.dsdTestError);
     } finally {
-      await io.testStop();
+      if (session.current === active) {
+        session.current = null;
+        setPhase("idle");
+      }
     }
-    if (accepted) {
-      onSave({ delivery: "dop", dopTested: true, signature });
-      onToast?.(S.dsdTestPassed);
-    } else {
-      onSave({ delivery: "pcm", dopTested: pref.dopTested, signature: pref.signature });
-      if (toast) onToast?.(toast);
-      else onToast?.(S.dsdTestFailed);
-    }
-    setPhase("done");
-    setTimeout(() => setPhase("idle"), 0);
   };
 
   const pctTest = Math.min(100, (elapsed / 5) * 100);
@@ -184,7 +198,7 @@ export function DsdDelivery({
       )}
 
       <div className="dsd-testrow">
-        <button type="button" className="dsd-testbtn" onClick={() => void startTest()} disabled={noDevice || phase === "testing"}>
+        <button type="button" className="dsd-testbtn" onClick={() => void startTest()} disabled={noDevice || phase !== "idle"}>
           🛡 {S.dsdTestButton}
         </button>
         <span className="hint">{S.dsdTestButtonHint}</span>
@@ -197,7 +211,7 @@ export function DsdDelivery({
       </div>
 
       {phase === "testing" && (
-        <div className="modal" role="dialog" aria-modal="true" aria-label={S.dsdTestTitle} onClick={() => void finish(false, S.dsdTestFailed)}>
+        <div className="modal" role="dialog" aria-modal="true" aria-label={S.dsdTestTitle} onClick={() => session.current?.finish(false)}>
           <div className="dialog dsd-test" onClick={(e) => e.stopPropagation()}>
             <h2>🛡 {S.dsdTestTitle}</h2>
             <div className="dsd-warn">
@@ -212,13 +226,13 @@ export function DsdDelivery({
             <div className="dsd-progress">
               <div className="mono dsd-progress-row"><span>{S.dsdTestPlaying}</span><span>{Math.max(0, Math.ceil(5 - elapsed))} s</span></div>
               <div className="dsd-bar"><i style={{ width: `${pctTest}%` }} /></div>
-              <div className="mono dsd-held"><span className="dot" />{S.dsdTestVolumeHeld} ({Math.round(TEST_VOLUME * 100)}%)</div>
+              <div className="mono dsd-held"><span className="dot" />{S.dsdTestVolumeHeld} (≤ {Math.round(TEST_VOLUME * 100)}%)</div>
             </div>
             <div className="dsd-confirm">
               <p className="dsd-q">{S.dsdTestQuestion}</p>
               <div className="dsd-ans">
-                <button type="button" className="dsd-yes" onClick={() => void finish(true)}>✓ {S.dsdTestYes}</button>
-                <button type="button" className="dsd-no" onClick={() => void finish(false, S.dsdTestFailed)}>{S.dsdTestNo}</button>
+                <button type="button" className="dsd-yes" onClick={() => session.current?.finish(true)}>✓ {S.dsdTestYes}</button>
+                <button type="button" className="dsd-no" onClick={() => session.current?.finish(false)}>{S.dsdTestNo}</button>
               </div>
               <p className="hint">{S.dsdTestKeepPcm}</p>
             </div>

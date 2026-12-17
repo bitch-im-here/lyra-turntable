@@ -173,7 +173,7 @@ test.describe("feat-ui-002 stress", () => {
 
   test("fast EQ fader drags and preset switching", async ({ page }) => {
     await load(page);
-    await page.getByRole("button", { name: /open the equalizer/i }).click();
+    await page.getByRole("toolbar", { name: "Features" }).getByRole("button", { name: "Equalizer", exact: true }).click();
     await page.getByLabel(/enable eq/i).check({ force: true });
     const tracks = page.locator(".eq-faders .eq-track");
     for (let i = 0; i < 10; i++) {

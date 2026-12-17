@@ -225,6 +225,9 @@ fn run_engine(cli: &Cli) -> Result<(), String> {
 
     engine.shutdown();
     session.print_summary();
+    if session.errors > 0 {
+        return Err(format!("playback reported {} error(s)", session.errors));
+    }
     Ok(())
 }
 

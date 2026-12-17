@@ -41,7 +41,7 @@ The optional Soulseek plugin needs your own Soulseek account and downloads slskd
 <sub>Screenshots are taken automatically from the real app by the test suite (`docs/benchmarks/img/`).</sub>
 
 **Highlights**
-- ðŸŽ›ï¸ **Standalone engine**: Lyra's own Rust decoders feed a WASAPI-exclusive / ASIO output. Install Lyra alone â€” nothing else â€” and playback is bit-perfect.
+- ðŸŽ›ï¸ **Standalone engine**: Lyra's own Rust decoders feed a WASAPI-exclusive output. Install Lyra alone â€” nothing else â€” and playback is bit-perfect.
 - ðŸŽšï¸ **Needle drop**: click any groove to seek, and the tonearm follows the track position
 - ðŸ’¿ Album art is printed on the record label; the record spins at 33â…“ while playing and stops on pause
 - ðŸŸ¢ A **bit-perfect badge** on the turntable shows the exact path, e.g. `FLAC 24/96 â†’ 24/96 âœ“`. The volume knob locks at 0 dB while bit-perfect, with a tooltip saying why
@@ -65,8 +65,8 @@ The optional Soulseek plugin needs your own Soulseek account and downloads slskd
 ## How it works
 
 **Lyra 1.0 is a standalone player.** Its own Rust audio engine (the *Lyra Engine*)
-decodes the file and sends the samples to the DAC through **WASAPI exclusive** or
-**ASIO**, without resampling, mixing or digital volume along the way. foobar2000 is
+decodes the file and sends the samples to the DAC through **WASAPI exclusive**
+without resampling, mixing or digital volume along the way. foobar2000 is
 **not installed, launched or required**.
 
 foobar2000 still exists as a **hidden "Advanced / Legacy" backend** for anyone who
@@ -86,7 +86,7 @@ is the default and only normal backend.
 | Component | Notes |
 |---|---|
 | Windows 10/11 x64 | WebView2 is preinstalled. No other software needed for playback |
-| A DAC (optional but recommended) | Any WASAPI device works; a USB DAC with an **ASIO** driver is the most stable path and the only way to play **native DSD** |
+| A DAC (optional but recommended) | Any WASAPI device works. DoP requires a compatible DAC |
 
 **foobar2000 is not required.** It is only consulted if you deliberately switch to the
 hidden legacy backend (see [Settings](#4-using-lyra)); even then Lyra starts it hidden
@@ -126,7 +126,7 @@ Lyra shows a **bit-perfect badge** on the turntable while it plays: green with a
 means the samples reached the output API unchanged (e.g. `FLAC 24/96 â†’ 24/96 âœ“`), amber
 with a `âœ—` means the device forced a conversion (e.g. `â†’ shared 48k âœ—`).
 
-> Bit-perfect is proven to the **WASAPI / ASIO API boundary** on this hardware â€” the bits
+> Bit-perfect is proven to the **WASAPI API boundary** on this hardware â€” the bits
 > Lyra hands the output API match the file. What the DAC does after that is up to the DAC.
 
 ### 3.1 Choose an exclusive output (Lyra âš™ Settings)
@@ -134,7 +134,6 @@ Open **Settings** (the âš™ button):
 - **Output device**: pick your DAC. The list shows each device's highest exclusive-mode rate.
 - **Output mode**:
   - **Exclusive** (WASAPI exclusive): built into Windows, works with any DAC, bit-perfect.
-  - **ASIO**: needs the manufacturer's ASIO driver. Usually more stable, and the only way to play **native DSD**.
   - **Shared**: goes through the Windows mixer (not bit-perfect) â€” only for troubleshooting.
 - **DSD delivery** (per output device): **Convert to PCM** (the safe default, always plays) or
   **DoP** (bit-perfect DSD to a DoP-capable DAC). DoP only turns on after a **Test DoP** â€” see 3.4.
@@ -159,7 +158,7 @@ for faithful playback.
 ### 3.4 Hi-res PCM and DSD
 
 **PCM (FLAC, WAV â€” 44.1 up to 192 kHz, 16/24-bit):** nothing else to do. With WASAPI
-exclusive or ASIO the DAC switches to each track's native sample rate; its display or
+exclusive the DAC switches to each track's native sample rate; its display or
 indicator light should change accordingly, e.g. 44.1 â†’ 96 â†’ 192 kHz.
 
 **DSD (`.dsf`, `.dff` â€” uncompressed DSD):** the delivery is chosen **per output device** in
@@ -180,7 +179,7 @@ Check: while a DSD file plays over DoP, the DAC should show **DSD64**, **DSD128*
 With **Convert to PCM**, Lyra decodes to PCM and the badge says so.
 
 ### 3.5 Quick checklist
-- [ ] Output mode = Exclusive or ASIO (not Shared)
+- [ ] Output mode = Exclusive (not Shared)
 - [ ] Output device = your DAC
 - [ ] Knob at maximum, listening level set on the DAC/amp (recommended)
 - [ ] Windows: exclusive mode allowed, enhancements and spatial sound off
@@ -259,9 +258,9 @@ then, those formats only play through the legacy foobar2000 backend.
 
 | Symptom | Check |
 |---|---|
-| Badge is amber `âœ—` / "shared" | You are in Shared output mode, or the device rejected the file's rate in exclusive mode. Set mode = Exclusive or ASIO, and confirm the device accepts the rate (section 3.1) |
-| DAC doesn't change sample rate | You are in Shared mode. Switch to Exclusive or ASIO. On a laptop, also check which rates the built-in output accepts (section 7.2) |
-| Clicks or dropouts in exclusive mode | A short tick when a track starts, changes or is seeked is a known 1.0 issue (see [Known issues](#known-issues)). Ticks in the middle of a track are not expected: try ASIO if your DAC has a driver, and report it |
+| Badge is amber `âœ—` / "shared" | You are in Shared output mode, or the device rejected the file's rate in exclusive mode. Set mode = Exclusive, and confirm the device accepts the rate (section 3.1) |
+| DAC doesn't change sample rate | You are in Shared mode. Switch to Exclusive. On a laptop, also check which rates the built-in output accepts (section 7.2) |
+| Clicks or dropouts in exclusive mode | A short tick when a track starts, changes or is seeked is a known 1.0 issue (see [Known issues](#known-issues)). Ticks in the middle of a track are not expected. Please report them |
 | DSD plays as PCM | Your DAC has no DSD support, so Lyra uses DSDâ†’PCM. For native DSD/DoP you need a DSD-capable DAC (section 7) |
 | Sound is "wider", louder or coloured | Windows *Audio enhancements* or *Spatial sound* (e.g. Dolby Atmos) is on. Turn both **Off** for the output device |
 | Lyra is missing from *Open with* | Launch Lyra once (it registers on first run). Lyra never makes itself the default app |
@@ -273,17 +272,16 @@ then, those formats only play through the legacy foobar2000 backend.
 
 Lyra 1.0's audio is its own Rust engine, built as a Cargo workspace of small services.
 Quality comes from three things Lyra does itself: exact decoders (FLAC cross-checked
-bit-for-bit against libFLAC), an output path that never touches samples (WASAPI exclusive
-/ ASIO), and correct DSD handling (native DSD over ASIO, DoP over WASAPI, or DSDâ†’PCM,
-chosen automatically from the device).
+bit-for-bit against libFLAC), WASAPI exclusive output, and
+per-device DSD delivery via DoP or conversion to PCM.
 
 A bit-perfect engine can match a reference player, not beat it; the goal was to *prove*
 it matches, file by file â€” which it now does for FLAC and WAV against libFLAC.
 
 ### 7.1 What is proven, and what is pending hardware
-- **FLAC + WAV:** bit-identical to libFLAC across the test corpus; bit-perfect to the WASAPI / ASIO API boundary on this machine.
+- **FLAC + WAV:** bit-identical to libFLAC across the test corpus; bit-perfect to the WASAPI API boundary on this machine.
 - **DSD â†’ PCM:** works on the development laptop (built-in Senary codec, no DSD DAC), so DSD files are playable everywhere.
-- **Native DSD over ASIO** and **DoP over WASAPI** are implemented and unit-tested, but their end-to-end hardware verification is **pending a DSD-capable DAC** â€” the dev laptop cannot output raw DSD. See the release notes for the full pending list.
+- **DoP over WASAPI** still needs verification on a DSD-capable DAC. ASIO output is unavailable.
 
 ### Known issues
 - **DSDâ†’PCM start-up tick â€” fixed in 1.0.2 (ADR-017).** The first fraction of a second of a
@@ -318,7 +316,7 @@ it matches, file by file â€” which it now does for FLAC and WAV against lib
 **Still pending**
 - Underrun fixes (DSD start-up, track change / seek) â€” 1.0.2.
 - UI tests in the real WebView2 window (needs tauri-driver + msedgedriver).
-- Hardware checks that need equipment: loopback A/B vs foobar2000, CPU comparison vs foobar2000, ASIO on the Sony NW-A55 (Sony driver), native DSD / DoP on a DSD-capable DAC.
+- Hardware checks that need equipment: loopback A/B vs foobar2000, CPU comparison vs foobar2000, DoP on a DSD-capable DAC.
 
 The full list of known weaknesses lives in [`docs/BACKLOG-polish.md`](docs/BACKLOG-polish.md#known-weaknesses-as-of-041-2026-11-26).
 
@@ -329,7 +327,7 @@ Bit-perfect only works at rates the output device accepts. On the development la
 accept **44.1â€“192 kHz, 16/24/32-bit**, so FLAC up to 24/192 plays bit-perfect there. It has
 no DSD support, so DSD plays as DSDâ†’PCM 176.4 kHz. Also verified on a **Sony NW-A55 in
 USB-DAC mode** (Windows class driver): FLAC 16/44.1, 24/96 and 24/192 bit-perfect, 0 underruns.
-Native DSD needs an external DAC with DSD support (ASIO for native DSD).
+DoP requires an external DAC with DoP support.
 
 ### 7.3 How it is built
 The engine is built by Claude Code subagents (`.claude/agents/lyra-*`), one per service,

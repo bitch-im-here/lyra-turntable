@@ -552,6 +552,28 @@ fn pause_keeps_loaded_then_resumes() {
 }
 
 #[test]
+fn editing_paused_queue_keeps_track_and_changes_next() {
+    let (engine, rx) = fake_engine(None);
+    engine.send(queue(&["a", "b", "c"]));
+    engine.send(EngineCommand::Play);
+    collect_until(&rx, Duration::from_secs(1), |e| matches!(e, EngineEvent::State(PlayState::Playing)));
+    engine.send(EngineCommand::Pause);
+    collect_until(&rx, Duration::from_secs(1), |e| matches!(e, EngineEvent::State(PlayState::Paused)));
+    engine.send(EngineCommand::UpdateQueue(vec![TrackRef::file("d"), TrackRef::file("a"), TrackRef::file("c")]));
+    engine.send(EngineCommand::Play);
+    let resumed = collect_until(&rx, Duration::from_secs(1), |e| matches!(e, EngineEvent::State(PlayState::Playing)));
+    assert!(track_paths(&resumed).is_empty());
+    assert!(!resumed.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
+    engine.send(EngineCommand::Next);
+    let next = collect_until(&rx, Duration::from_secs(1), |e| matches!(e, EngineEvent::Track(_)));
+    assert_eq!(track_paths(&next), vec!["c"]);
+    engine.send(EngineCommand::UpdateQueue(Vec::new()));
+    let end = collect_until(&rx, Duration::from_secs(1), |e| matches!(e, EngineEvent::State(PlayState::Stopped)));
+    assert!(end.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
+    engine.shutdown();
+}
+
+#[test]
 fn queue_navigation_moves_and_stops_at_end() {
     let (engine, rx) = fake_engine(None);
     engine.send(queue(&["a.flac", "b.flac", "c.flac"]));

@@ -54,7 +54,7 @@ type UiCommand =
   | { type: "play" | "pause" | "stop" | "next" | "prev" }
   | { type: "playAt"; index: number }
   | { type: "seek"; seconds: number }
-  | { type: "setQueue"; paths: string[] };
+  | { type: "setQueue" | "updateQueue"; paths: string[] };
 
 // --- Pure mapping helpers (exported so they can be unit-tested later) ----------
 
@@ -173,6 +173,8 @@ export function useNativeBackend(): PlayerBackend {
   // whatever device is available (case 2); the saved device returning resumes on it
   // (case 4). Cleared once we re-open on any device.
   const autoPausedByLoss = useRef(false);
+  const manuallyPaused = useRef(false);
+  const reopenWhenPlaying = useRef(false);
   const posRef = useRef(0); // latest position (seconds), for resume-after-device-switch
   posRef.current = pos;
   const trackPath = useRef<string>(""); // current track path, for artwork fetches
@@ -196,19 +198,42 @@ export function useNativeBackend(): PlayerBackend {
     }
   }, []);
 
-  const loadList = useCallback(async (id: string) => {
-    if (!inTauri) return;
-    try {
-      const items = (await invoke("playlists_items", { id })) as TrackDto[];
-      // Index-composite keys keep React list keys unique even with duplicate paths.
-      setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
-      // Keep the picker's "title · N" count in step with the list just loaded.
-      setPlaylists((pls) => pls.map((p) => (p.id === id ? { ...p, itemCount: items.length } : p)));
-      if (id === queueOwner.current) queuePaths.current = items.map((it) => it.key);
-    } catch {
-      setList([]);
+  const syncQueue = useCallback((id: string, paths: string[]) => {
+    if (queueOwner.current !== id) return;
+    const old = queuePaths.current;
+    if (paths.length === old.length && paths.every((path, i) => path === old[i])) return;
+    const index = paths.indexOf(old[playingIdxRef.current]);
+    queuePaths.current = paths;
+    playingIdxRef.current = index;
+    setPlayingIdx(index);
+    if (index < 0) {
+      autoPausedByLoss.current = false;
+      manuallyPaused.current = false;
+      reopenWhenPlaying.current = false;
+      setState("stopped");
+      setTrack(null);
+      trackPath.current = "";
+      setPos(0);
+      setDur(0);
+      setArt(null);
+      setLevel(null);
     }
-  }, []);
+    send({ type: "updateQueue", paths });
+  }, [send]);
+
+  const loadList = useCallback(async (id: string) => {
+    if (!inTauri) return 0;
+    try {
+      const items = await invoke<TrackDto[]>("playlists_items", { id });
+      if (id === selRef.current) setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
+      setPlaylists((pls) => pls.map((p) => (p.id === id ? { ...p, itemCount: items.length } : p)));
+      syncQueue(id, items.map((it) => it.key));
+      return items.length;
+    } catch {
+      if (id === selRef.current) setList([]);
+      return 0;
+    }
+  }, [syncQueue]);
 
   const loadPlaylists = useCallback(async () => {
     if (!inTauri) return null;
@@ -236,8 +261,7 @@ export function useNativeBackend(): PlayerBackend {
   const pathsOf = useCallback(async (id: string): Promise<string[]> => {
     if (!inTauri) return [];
     try {
-      const items = (await invoke("playlists_items", { id })) as TrackDto[];
-      return items.map((it) => it.key);
+      return await invoke<string[]>("playlists_paths", { id });
     } catch {
       return [];
     }
@@ -248,6 +272,9 @@ export function useNativeBackend(): PlayerBackend {
     async (id: string, i: number) => {
       const paths = await pathsOf(id);
       if (!paths.length) return;
+      manuallyPaused.current = false;
+      reopenWhenPlaying.current = false;
+      autoPausedByLoss.current = false;
       // Always (re)load the queue before PlayAt. The engine can be restarted behind
       // our back — e.g. switching to the foobar2000 backend shuts it down — and then
       // its queue is empty while our cached owner still matched, giving
@@ -257,6 +284,7 @@ export function useNativeBackend(): PlayerBackend {
       queuePaths.current = paths;
       send({ type: "setQueue", paths });
       setPlayingPl(id);
+      playingIdxRef.current = i;
       setPlayingIdx(i);
       send({ type: "playAt", index: i });
     },
@@ -296,21 +324,29 @@ export function useNativeBackend(): PlayerBackend {
   //   * the hot-plug watcher: the saved device returned, or the followed Windows
   //     default changed (`resolve_device` now finds the right endpoint).
   // Mirrors foobar2000, which re-opens its output immediately on a device change.
-  const reopenOutput = useCallback(async (cfg?: { deviceId: string; mode: string; dsdMode: string }) => {
+  const reopenOutput = useCallback(async (cfg?: { deviceId: string; mode: string; dsdMode: string }, resume = false) => {
     if (!inTauri) return;
+    if (manuallyPaused.current) {
+      reopenWhenPlaying.current = true;
+      return;
+    }
     let next = cfg;
     if (!next) {
       next = { deviceId: "", mode: "exclusive", dsdMode: "auto" };
       try {
         const s = JSON.parse(localStorage.getItem("tt.settings") || "{}");
-        next = { deviceId: s.deviceId || "", mode: s.mode || "exclusive", dsdMode: s.dsdMode || "auto" };
+        next = { deviceId: s.deviceId || "", mode: s.mode === "shared" ? "shared" : "exclusive", dsdMode: s.dsdMode || "auto" };
       } catch { /* use defaults */ }
     }
     // Only re-open when the native engine is actually up; otherwise the next play
     // starts it on the freshly-saved settings anyway (no spurious device open).
     const running = await invoke<boolean>("engine_running", {}).catch(() => false);
     if (!running) return;
-    const wasPlaying = stateRef.current !== "stopped";
+    if (manuallyPaused.current) {
+      reopenWhenPlaying.current = true;
+      return;
+    }
+    const wasPlaying = stateRef.current === "playing" || resume;
     const id = queueOwner.current ?? selRef.current;
     const idx = Math.max(0, playingIdxRef.current);
     const at = posRef.current;
@@ -344,7 +380,6 @@ export function useNativeBackend(): PlayerBackend {
       }
     }
   }, [pathsOf]);
-  const resumeOnSavedDevice = useCallback(() => reopenOutput(), [reopenOutput]);
 
   // Subscribe to the engine event stream and map events onto React state.
   useEffect(() => {
@@ -358,6 +393,7 @@ export function useNativeBackend(): PlayerBackend {
       setConnected(true);
       switch (ev.kind) {
         case "state":
+          stateRef.current = ev.state;
           setState(ev.state);
           if (ev.state === "stopped") setLevel(null); // rest the needles
           break;
@@ -373,7 +409,10 @@ export function useNativeBackend(): PlayerBackend {
           }
           // Derive the playing index from the queue the engine is playing.
           const idx = queuePaths.current.indexOf(ev.path);
-          if (idx >= 0) setPlayingIdx(idx);
+          if (idx >= 0) {
+            playingIdxRef.current = idx;
+            setPlayingIdx(idx);
+          }
           break;
         }
         case "format":
@@ -400,15 +439,22 @@ export function useNativeBackend(): PlayerBackend {
           // Remember it was auto-paused so a manual Play re-opens on an available device.
           setStatus(ev.message);
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
-          if (stateRef.current !== "stopped") { autoPausedByLoss.current = true; setState("paused"); }
+          if (manuallyPaused.current) {
+            reopenWhenPlaying.current = true;
+          } else if (stateRef.current !== "stopped") {
+            autoPausedByLoss.current = true;
+            stateRef.current = "paused";
+            setState("paused");
+          }
           break;
         case "deviceReturned":
           // ux-005 #4 cases 3 & 4: the saved device is back → switch playback to it and
           // keep going (whether we were paused by the unplug or playing on the fallback).
           setStatus(ev.message);
           setLastNotice((n) => ({ message: ev.message, seq: (n?.seq ?? 0) + 1 }));
+          const interrupted = autoPausedByLoss.current;
           autoPausedByLoss.current = false;
-          void resumeOnSavedDevice();
+          void reopenOutput(undefined, interrupted);
           break;
         case "deviceOpened":
           // The engine opened a concrete endpoint — record where audio actually plays (A1).
@@ -443,7 +489,7 @@ export function useNativeBackend(): PlayerBackend {
       alive = false;
       if (unlisten) unlisten();
     };
-  }, [loadArt, refresh, resumeOnSavedDevice]);
+  }, [loadArt, refresh, reopenOutput]);
 
   return {
     connected,
@@ -466,12 +512,15 @@ export function useNativeBackend(): PlayerBackend {
       // whatever device is now available (the saved one is still gone → the engine
       // falls back to the default), keeping position — instead of trying to resume on
       // the dead endpoint. Any other Play/Pause is the normal transport.
-      if (stateRef.current !== "playing" && autoPausedByLoss.current) {
+      const pause = stateRef.current === "playing";
+      manuallyPaused.current = pause;
+      if (!pause && (autoPausedByLoss.current || reopenWhenPlaying.current)) {
         autoPausedByLoss.current = false;
-        void reopenOutput();
+        reopenWhenPlaying.current = false;
+        void reopenOutput(undefined, true);
         return;
       }
-      void transport(stateRef.current === "playing" ? "pause" : "play");
+      void transport(pause ? "pause" : "play");
     },
     next: () => void transport("next"),
     prev: () => void transport("prev"),
@@ -515,6 +564,7 @@ export function useNativeBackend(): PlayerBackend {
       if (!inTauri) return;
       await invoke("playlists_delete", { id });
       if (queueOwner.current === id) {
+        syncQueue(id, []);
         queueOwner.current = null;
         queuePaths.current = [];
       }
@@ -542,32 +592,9 @@ export function useNativeBackend(): PlayerBackend {
     refresh,
     // A1: re-open the output on a new device/mode/DSD without losing the user's place.
     reopenOutput,
-    // Native adds write synchronously, but poll like FoobarBackend so callers that
-    // add then wait (Open-with / Default Playlist flow) keep working unchanged.
-    waitForItems: async (atLeast, ms = 6000) => {
-      if (!inTauri) return false;
-      const t0 = Date.now();
-      while (Date.now() - t0 < ms) {
-        const id = selRef.current;
-        if (id) {
-          try {
-            const items = (await invoke("playlists_items", { id })) as TrackDto[];
-            if (items.length >= atLeast) {
-              setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
-              // Keep the picker's "title · N" count in step with the list just loaded
-              // (fix-ux-003 B6: the count showed "· 0" while a row was listed because this
-              // fast path updated `list` but not the playlist's itemCount).
-              setPlaylists((pls) => pls.map((p) => (p.id === id ? { ...p, itemCount: items.length } : p)));
-              if (id === queueOwner.current) queuePaths.current = items.map((it) => it.key);
-              return true;
-            }
-          } catch {
-            /* keep polling */
-          }
-        }
-        await new Promise((r) => setTimeout(r, 150));
-      }
-      return false;
+    waitForItems: async (atLeast) => {
+      const id = selRef.current;
+      return !!id && (await loadList(id)) >= atLeast;
     },
     // Find the Default Playlist, or create an empty one (without selecting it),
     // mirroring FoobarBackend so the Default Playlist startup rules are identical.
@@ -588,7 +615,7 @@ export function useNativeBackend(): PlayerBackend {
     },
     clearById: async (id) => {
       await invoke("playlists_clear", { id }).catch(() => {});
-      if (id === selRef.current) await loadList(id);
+      if (id === selRef.current || id === queueOwner.current) await loadList(id);
     },
     playIn: (id, i) => void play(id, i),
     playingPlaylist: playingPl,

@@ -1,0 +1,66 @@
+# Logging with `applog` (how to write a log line in Lyra)
+
+Why and how it was chosen: `docs/superpowers/specs/2026-12-18-applog-design.md`.
+
+## Call
+
+```rust
+use applog::applog;
+applog!(info, CRT_ENG, 1, "track changed", P1(path), P2("frames", n));
+```
+
+- The id is a number greater than 0, sequential per tag, unique for that tag.
+- Log line: `ts=<local time>, LEVEL, tag=<tag>, id=<n>, "message", ...`. To find the code behind
+  `tag=CRT_ENG, id=12` run `rg -U '\bCRT_ENG,\s*0*12\b'`. A line with `target` comes from a library.
+
+## Files
+
+In the app config dir `%APPDATA%\com.hoai.turntable\` (or `LYRA_CONFIG_DIR`): `applog.conf` and
+`logs/app.<date>.log`. The app creates a default `applog.conf` on first run and sets the working
+directory there at the start of `run()`. Set `level=debug` in the file; it applies in about 1 second.
+
+## Tags
+
+`APP_` is the Tauri shell (`src-tauri/src`), `CRT_` is a crate under `crates/`.
+
+| Tag | Scope |
+|---|---|
+| `APP_MAIN` | `lib.rs`, `audio_files.rs` |
+| `APP_ENG` | `engine.rs` |
+| `APP_DEV` | `devicewatch.rs`, `volume.rs` |
+| `APP_DOP` | `dop_restore.rs`, `dsd_test.rs` |
+| `APP_CFG` | `settings.rs`, `eq.rs`, `crossfeed.rs`, `signalpath.rs` |
+| `APP_LIB` | `library.rs`, `albums.rs` |
+| `APP_QA` | `quality.rs` |
+| `APP_RG` | `replaygain.rs` |
+| `APP_SLSK` | `soulseek.rs` |
+| `CRT_ENG` | `lyra-engine`: `worker`, `control`, `handle` |
+| `CRT_ENG_SRC` | `lyra-engine`: `source`, `routing`, `sink`, `dsp` |
+| `CRT_OUT` | `lyra-output`: `handle`, `negotiate`, `types` |
+| `CRT_OUT_WAS` | `lyra-output`: `wasapi_backend`, `mmcss` |
+| `CRT_OUT_ASIO` | `lyra-output`: `asio_backend` |
+| `CRT_DEC` | `lyra-decode` |
+| `CRT_DSD` | `lyra-dsd` |
+| `CRT_LIB_TAG` | `lyra-library`: `tags`, `artwork`, `cue` |
+| `CRT_LIB_PL` | `lyra-library`: `playlists` |
+| `CRT_LIB_CACHE` | `lyra-library`: `cache` |
+| `CRT_LIB_ALB` | `lyra-library`: `albums`, `replaygain` |
+| `CRT_ANA` | `lyra-analysis` |
+| `CRT_SLSK` | `lyra-soulseek` |
+| `CRT_EQ` | `lyra-eq` (config load errors only) |
+
+A new area needs a new tag added to this table.
+
+## Levels
+
+`error` = a feature is lost. `warn` = fallback or skipped item. `info` = lifecycle event.
+`debug` = event detail.
+
+## Rules
+
+- Never log in the real-time path (feeder thread, ring buffer, EQ sample processing) or per frame
+  or per sample. Use `LYRA_DIAG` there.
+- Never log secrets (Soulseek credentials, tokens).
+- Do not use `eprintln!` for diagnostics in app or library code. The tools (`lyra-play`,
+  `lyra-probe`, `lyra-fuzz`) keep `println!` as their output.
+- The workspace test that calls `applog::assert_unique_ids` must pass after every new log line.

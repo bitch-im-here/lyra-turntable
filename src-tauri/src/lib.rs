@@ -15,6 +15,7 @@ mod engine;
 mod eq;
 mod foobar;
 mod library;
+mod logging;
 mod paths;
 mod quality;
 mod replaygain;
@@ -65,12 +66,21 @@ fn install_webview_crash_recovery(_app: &AppHandle) {}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    foobar::set_pending(foobar::files_from(std::env::args().skip(1)));
+    // Absolutize before logging::init() moves the working directory (Open with can pass relative paths).
+    let args = logging::absolutize_args(std::env::args().skip(1), &std::env::current_dir().unwrap_or_default());
+    logging::init();
+    applog::applog!(info, APP_MAIN, 1, "app started",
+        P2("version", env!("CARGO_PKG_VERSION")),
+        P2("config_dir", std::env::current_dir().unwrap_or_default().display().to_string()),
+        P2("args", args.len()));
+    foobar::set_pending(foobar::files_from(args));
 
     let app = tauri::Builder::default()
         // must be the first plugin: a second launch (e.g. Open with) hands its files to this window
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let files = foobar::files_from(argv.into_iter().skip(1));
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            // The second process's own cwd decides what a relative path means.
+            let files = foobar::files_from(logging::absolutize_args(argv.into_iter().skip(1), Path::new(&cwd)));
+            applog::applog!(info, APP_MAIN, 2, "second launch handed over", P2("files", files.len()));
             if !files.is_empty() {
                 let _ = app.emit("open-files", files);
             }

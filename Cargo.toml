@@ -30,6 +30,8 @@ repository = "https://github.com/hoaipham-ru/lyra-turntable"
 # their own crate-specific deps and promote a dep here only when it is shared.
 [workspace.dependencies]
 thiserror = "2"
+# File logging (docs/APPLOG.md). Git dependency; Cargo.lock pins the commit.
+applog = { git = "https://github.com/caihuuthuc/applog-crate.git" }
 
 # Profiles are only honored at the workspace root (a profile in a member is
 # ignored with a warning). The release profile moved here from `src-tauri`.

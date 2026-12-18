@@ -428,6 +428,7 @@ impl Control {
     /// Emit a state change only when the state actually changes.
     fn set_state(&mut self, state: PlayState) {
         if self.state != state {
+            applog::applog!(info, CRT_ENG, 1, "state changed", P2("from", format!("{:?}", self.state)), P2("to", format!("{state:?}")));
             self.state = state;
             self.emit(EngineEvent::State(state));
         }

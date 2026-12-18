@@ -89,6 +89,22 @@ pub(super) fn build_update(
 ) -> (SearchUpdate, (usize, usize)) {
     let (filtered, match_count) = filter_result_groups(full_groups, filters);
     let (groups, kept, truncated) = cap_groups(filtered, cap);
+    let total: usize = full_groups.iter().map(|g| g.file_count).sum();
+    if filters.is_active() && match_count == 0 && total > 0 && first_zero_report(id, filters, total) {
+        // The reported symptom: a filter that removes every file. A file with no reported
+        // bit depth / sample rate is dropped when the matching minimum is set.
+        let files = full_groups.iter().flat_map(|g| &g.folders).flat_map(|f| &f.files);
+        let (no_depth, no_rate) = files.fold((0usize, 0usize), |(d, r), f| {
+            (d + usize::from(f.bit_depth.is_none()), r + usize::from(f.sample_rate.is_none()))
+        });
+        applog::applog!(warn, APP_SLSK, 1, "filter left no results",
+            P2("search", id), P2("filters", describe_filters(filters)), P2("total_files", total),
+            P2("files_without_bit_depth", no_depth), P2("files_without_sample_rate", no_rate));
+    }
+    applog::applog!(debug, APP_SLSK, 2, "search update built",
+        P2("search", id), P2("filters", describe_filters(filters)), P2("total_files", total),
+        P2("matching_files", match_count), P2("emitted_files", kept), P2("emitted_groups", groups.len()),
+        P2("truncated", truncated));
     let sig = (kept, groups.len());
     let update = SearchUpdate {
         id: id.to_string(),
@@ -125,6 +141,28 @@ pub(super) struct SearchHandle {
     /// The latest raw `(state, is_complete, response_count, file_count)` so a
     /// re-emit on a filter change carries honest counts and the right `finished` flag.
     pub(super) meta: Arc<Mutex<SearchMeta>>,
+}
+
+/// True the first time this (search, filters, total) ends with zero matches. `build_update`
+/// runs on every poll tick, so the warning would otherwise repeat for the whole search.
+/// shortcut: remembers only the last report, so two searches updating alternately warn again.
+fn first_zero_report(id: &str, filters: &SearchFilters, total: usize) -> bool {
+    static LAST: Mutex<Option<(String, String, usize)>> = Mutex::new(None);
+    let key = (id.to_string(), describe_filters(filters), total);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref() == Some(&key) {
+        return false;
+    }
+    *last = Some(key);
+    true
+}
+
+/// Compact description of the active filters for the log.
+pub(super) fn describe_filters(f: &SearchFilters) -> String {
+    format!(
+        "formats={:?} lossless_only={} min_bit_depth={:?} min_sample_rate={:?}",
+        f.formats, f.lossless_only, f.min_bit_depth, f.min_sample_rate
+    )
 }
 
 /// The slskd-side counters for the latest poll (so a filter-change re-emit matches
@@ -501,6 +539,23 @@ mod tests {
             decide_downloads_dir(None, Some("F:\\Soulseek"), old, music, false),
             PathBuf::from("F:\\Soulseek"),
         );
+    }
+
+    #[test]
+    fn zero_result_warning_repeats_only_when_something_changes() {
+        let f = SearchFilters { formats: vec!["dsf".into()], ..Default::default() };
+        assert!(first_zero_report("s-warn", &f, 100));
+        assert!(!first_zero_report("s-warn", &f, 100), "same search, filters and total: silent");
+        assert!(first_zero_report("s-warn", &f, 120), "more results arrived: report again");
+        let g = SearchFilters { formats: vec!["dff".into()], ..Default::default() };
+        assert!(first_zero_report("s-warn", &g, 120), "filters changed: report again");
+    }
+
+    #[test]
+    fn describe_filters_lists_active_values() {
+        let f = SearchFilters { formats: vec!["flac".into()], lossless_only: true, min_bit_depth: Some(24), min_sample_rate: None };
+        let d = describe_filters(&f);
+        assert!(d.contains("flac") && d.contains("lossless_only=true") && d.contains("Some(24)"), "{d}");
     }
 
     #[test]

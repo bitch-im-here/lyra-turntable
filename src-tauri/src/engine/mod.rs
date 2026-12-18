@@ -75,6 +75,7 @@ fn start_resolved(app: &AppHandle, state: &EngineState, mut config: lyra_engine:
     apply_resolved_device(&mut config, device);
     start(app, state, config)?;
     if let Some(message) = notice {
+        applog::applog!(warn, APP_ENG, 13, "device fell back to the default", P2("message", &message));
         let _ = app.emit(EVENT_CHANNEL, EnginePayload::DeviceFallback { message });
     }
     Ok(())
@@ -86,21 +87,26 @@ fn start_resolved(app: &AppHandle, state: &EngineState, mut config: lyra_engine:
 /// its events to the webview. Restarting first tears down any running engine, so
 /// two engines never produce sound at once.
 fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig) -> Result<(), String> {
-    // Tear down an existing engine before opening another device.
-    stop(state);
-
     let eq_enabled = config.eq.enabled;
     let crossfeed_label = crossfeed_preset_label(&config.crossfeed);
     let mode_label = output_mode_label(config.mode).to_string();
     let output_shared = matches!(config.mode, lyra_core::OutputMode::WasapiShared);
     let device_name = device_label(&config.device);
-    let (handle, rx) = Engine::new(config).map_err(|e| e.to_string())?;
+    applog::applog!(info, APP_ENG, 1, "engine start requested",
+        P2("device", &device_name), P2("mode", &mode_label), P2("was_running", state.0.lock().unwrap().is_some()));
+    // Tear down an existing engine before opening another device.
+    stop(state);
+
+    let (handle, rx) = Engine::new(config).map_err(|e| {
+        applog::applog!(error, APP_ENG, 2, "engine create failed", P2("device", &device_name), P2("error", e.to_string()));
+        e.to_string()
+    })?;
     let shared = Arc::new(Shared::default());
     shared.eq_enabled.store(eq_enabled, Ordering::Relaxed);
     *shared.crossfeed_label.lock().unwrap() = crossfeed_label;
     *shared.output_mode_label.lock().unwrap() = mode_label;
     shared.output_shared.store(output_shared, Ordering::Relaxed);
-    *shared.device_name.lock().unwrap() = device_name;
+    *shared.device_name.lock().unwrap() = device_name.clone();
     let thread_shared = Arc::clone(&shared);
     let app = app.clone();
     let event_thread = std::thread::Builder::new()
@@ -116,9 +122,13 @@ fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig
                 }
             }
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            applog::applog!(error, APP_ENG, 3, "engine event thread failed to start", P2("error", e.to_string()));
+            e.to_string()
+        })?;
 
     *state.0.lock().unwrap() = Some(EngineRuntime { handle: Some(handle), event_thread: Some(event_thread), shared });
+    applog::applog!(info, APP_ENG, 4, "engine started", P2("device", &device_name));
     Ok(())
 }
 
@@ -143,12 +153,17 @@ pub(crate) fn send_to_engine(state: &EngineState, cmd: EngineCommand) {
 fn stop(state: &EngineState) {
     let runtime = state.0.lock().unwrap().take();
     if let Some(mut runtime) = runtime {
+        let t0 = std::time::Instant::now();
+        applog::applog!(info, APP_ENG, 5, "engine stop begin");
         if let Some(handle) = runtime.handle.take() {
             handle.shutdown(); // joins the engine's own threads, releases the device
         }
         if let Some(join) = runtime.event_thread.take() {
-            join.join().ok();
+            if join.join().is_err() {
+                applog::applog!(error, APP_ENG, 6, "engine event thread panicked");
+            }
         }
+        applog::applog!(info, APP_ENG, 7, "engine stopped", P2("elapsed_ms", t0.elapsed().as_millis() as u64));
     }
 }
 
@@ -193,7 +208,10 @@ pub(super) fn restart_settings(mut saved: settings::AppSettings, config: EngineC
 #[tauri::command]
 pub fn engine_start(app: AppHandle, state: State<'_, EngineState>, config: EngineConfigDto) -> Result<(), String> {
     let s = restart_settings(settings::load(&app), config);
-    start_resolved(&app, &state, s.to_engine_config(), &s.device_name)
+    // The webview swallows this Err, so it is logged here.
+    start_resolved(&app, &state, s.to_engine_config(), &s.device_name).inspect_err(|e| {
+        applog::applog!(error, APP_ENG, 8, "engine_start failed", P2("device_id", &s.device_id), P2("error", e));
+    })
 }
 
 /// Shut the native engine down and release its device. Call when switching away
@@ -245,6 +263,16 @@ pub fn engine_status(state: State<'_, EngineState>) -> EngineStatusDto {
     EngineStatusDto { running: true, open_device_id, open_device_name, state, position_ms }
 }
 
+/// Short log description of a command: queue commands carry every file path, so only
+/// their length is logged (one line must not hold a whole playlist).
+fn cmd_label(cmd: &UiCommand) -> String {
+    match cmd {
+        UiCommand::SetQueue { paths } => format!("SetQueue({} paths)", paths.len()),
+        UiCommand::UpdateQueue { paths } => format!("UpdateQueue({} paths)", paths.len()),
+        other => format!("{other:?}"),
+    }
+}
+
 /// Send a transport command, lazily starting the engine from persisted settings
 /// on the first command. Never blocks on decode or device I/O.
 #[tauri::command]
@@ -254,7 +282,13 @@ pub fn engine_send(app: AppHandle, state: State<'_, EngineState>, cmd: UiCommand
     // empty, so Play/Next/Prev are NOT forwarded: the webview reloads the queue and
     // plays the intended track instead.
     let editing = matches!(cmd, UiCommand::UpdateQueue { .. });
-    let fresh = !editing && ensure_started(&app, &state)?;
+    let fresh = !editing
+        && ensure_started(&app, &state).inspect_err(|e| {
+            applog::applog!(error, APP_ENG, 9, "engine_send could not start the engine", P2("error", e));
+        })?;
+    if fresh {
+        applog::applog!(info, APP_ENG, 10, "engine started lazily by a command", P2("cmd", cmd_label(&cmd)));
+    }
     if fresh && matches!(cmd, UiCommand::Play | UiCommand::Next | UiCommand::Prev) {
         return Ok(true);
     }
@@ -262,7 +296,11 @@ pub fn engine_send(app: AppHandle, state: State<'_, EngineState>, cmd: UiCommand
     if editing && guard.is_none() {
         return Ok(false);
     }
-    let runtime = guard.as_ref().ok_or("engine not running")?;
+    let runtime = guard.as_ref().ok_or_else(|| {
+        applog::applog!(error, APP_ENG, 11, "engine_send with no engine running", P2("cmd", cmd_label(&cmd)));
+        "engine not running"
+    })?;
+    applog::applog!(debug, APP_ENG, 12, "engine command", P2("cmd", cmd_label(&cmd)));
     let engine_cmd = match cmd {
         UiCommand::Play => EngineCommand::Play,
         UiCommand::Pause => EngineCommand::Pause,
@@ -379,5 +417,19 @@ fn output_mode_label(mode: lyra_core::OutputMode) -> &'static str {
 pub fn shutdown_on_exit(app: &AppHandle) {
     if let Some(state) = app.try_state::<EngineState>() {
         stop(&state);
+    }
+}
+
+#[cfg(test)]
+mod cmd_label_tests {
+    use super::{cmd_label, UiCommand};
+
+    #[test]
+    fn queue_commands_log_only_their_length() {
+        let paths: Vec<String> = (0..1000).map(|i| format!(r"D:\music\album\track{i}.flac")).collect();
+        let label = cmd_label(&UiCommand::SetQueue { paths: paths.clone() });
+        assert_eq!(label, "SetQueue(1000 paths)");
+        assert_eq!(cmd_label(&UiCommand::UpdateQueue { paths }), "UpdateQueue(1000 paths)");
+        assert_eq!(cmd_label(&UiCommand::PlayAt { index: 3 }), "PlayAt { index: 3 }");
     }
 }

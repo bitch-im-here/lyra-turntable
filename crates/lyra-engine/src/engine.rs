@@ -42,6 +42,8 @@ impl Engine {
         // `mark` calls (DSD probes during the first load, before the device opens)
         // would short-circuit on a still-false `enabled()` and be lost.
         lyra_output::diag::init();
+        applog::applog!(info, CRT_ENG, 2, "engine created",
+            P2("device", format!("{:?}", config.device)), P2("mode", format!("{:?}", config.mode)));
         let opts = OutputOptions {
             tap_path: config.tap_path.clone(),
             allow_poll_fallback: config.allow_poll_fallback,

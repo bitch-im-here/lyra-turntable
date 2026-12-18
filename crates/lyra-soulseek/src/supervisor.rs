@@ -215,12 +215,17 @@ impl Supervisor {
             return Ok(());
         }
         // Port-in-use handling: prefer the configured port, else the next free one.
-        let port = claim_port(self.config.web_port)
-            .ok_or(Error::PortInUse(self.config.web_port))?;
+        let port = claim_port(self.config.web_port).ok_or_else(|| {
+            applog::applog!(error, CRT_SLSK, 5, "no free port for slskd", P2("preferred", self.config.web_port));
+            Error::PortInUse(self.config.web_port)
+        })?;
         self.config.web_port = port;
 
         let spec = self.build_spec()?;
-        let child = self.spawner.spawn(&spec)?;
+        let child = self.spawner.spawn(&spec).inspect_err(|e| {
+            applog::applog!(error, CRT_SLSK, 6, "slskd failed to spawn", P2("error", e.to_string()));
+        })?;
+        applog::applog!(info, CRT_SLSK, 4, "slskd started", P2("pid", child.pid()), P2("port", port));
         self.child = Some(child);
         self.died_at = None;
         Ok(())
@@ -243,6 +248,7 @@ impl Supervisor {
     pub fn stop(&mut self) -> Result<()> {
         if let Some(mut child) = self.child.take() {
             if child.is_alive() {
+                applog::applog!(info, CRT_SLSK, 7, "slskd stopping", P2("pid", child.pid()));
                 child.kill()?;
             }
         }

@@ -71,6 +71,7 @@ pub fn verify_file_sha256(path: &Path, expected: &str) -> Result<()> {
         return Ok(());
     }
     // Refuse and delete the untrusted download.
+    applog::applog!(error, CRT_SLSK, 8, "slskd download failed its hash check", P2("expected", expected), P2("actual", &actual));
     let _ = std::fs::remove_file(path);
     Err(Error::HashMismatch { expected: expected.to_string(), actual })
 }
@@ -182,6 +183,7 @@ pub fn ensure_slskd_reporting(
     std::fs::create_dir_all(install_dir)?;
     let tmp = install_dir.join(format!("{WIN_X64_ASSET}.download"));
     // Fetch the asset.
+    applog::applog!(info, CRT_SLSK, 9, "downloading slskd", P2("url", download_url()));
     download(&download_url(), &tmp)?;
     // Verify before trusting a single byte of it.
     on_phase(InstallPhase::Verifying);
@@ -190,6 +192,7 @@ pub fn ensure_slskd_reporting(
     on_phase(InstallPhase::Extracting);
     let exe = extract(&tmp, install_dir)?;
     let _ = std::fs::remove_file(&tmp);
+    applog::applog!(info, CRT_SLSK, 10, "slskd installed", P2("exe", exe.display().to_string()));
     Ok(exe)
 }
 

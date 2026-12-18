@@ -97,7 +97,9 @@ pub struct ProbeInfo {
 /// Returns [`lyra_core::LyraError`] for an unsupported container, an unreadable
 /// file, or a stream with no decodable audio track.
 pub fn open(path: &Path, opts: &OpenOptions) -> Result<Box<dyn Decoder>> {
-    let dec = backend::open(path, opts)?;
+    let dec = backend::open(path, opts).inspect_err(|e| {
+        applog::applog!(error, CRT_DEC, 1, "cannot open audio file", P2("path", path.display().to_string()), P2("error", e.to_string()));
+    })?;
     Ok(Box::new(dec))
 }
 
@@ -106,6 +108,8 @@ pub fn open(path: &Path, opts: &OpenOptions) -> Result<Box<dyn Decoder>> {
 /// # Errors
 /// Same conditions as [`open`].
 pub fn probe(path: &Path) -> Result<ProbeInfo> {
-    let dec = backend::open(path, &OpenOptions::default())?;
+    let dec = backend::open(path, &OpenOptions::default()).inspect_err(|e| {
+        applog::applog!(warn, CRT_DEC, 2, "cannot probe audio file", P2("path", path.display().to_string()), P2("error", e.to_string()));
+    })?;
     Ok(dec.probe_info())
 }

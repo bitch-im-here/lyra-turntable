@@ -174,6 +174,11 @@ export function SlskSearch({
   // filter below is a harmless instant second pass while that round-trips. Skip the
   // initial render and any time there's no active search.
   const firstFilterPush = useRef(true);
+  // Read through a ref: the parent passes a new `onToast` function on every render, and
+  // listing it as a dependency re-pushed the filters (re-filter + re-emit of the whole result)
+  // on every parent render, about 18 times a second while music plays.
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
   useEffect(() => {
     if (firstFilterPush.current) {
       firstFilterPush.current = false;
@@ -181,8 +186,8 @@ export function SlskSearch({
     }
     const id = searchIdRef.current;
     if (!id) return;
-    io.setSearchFilters(id, uiToBackendFilters(filters)).catch((e) => onToast?.(String(e)));
-  }, [filters, io, onToast]);
+    io.setSearchFilters(id, uiToBackendFilters(filters)).catch((e) => onToastRef.current?.(String(e)));
+  }, [filters, io]);
 
   // Live UI filtering (instant on chip toggle; also runs on every live update).
   const filtered = useMemo(() => filterGroups(update?.groups ?? [], filters), [update, filters]);

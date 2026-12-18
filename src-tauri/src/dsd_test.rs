@@ -32,6 +32,7 @@ pub fn dsd_test_play(app: AppHandle, state: State<'_, EngineState>, device_id: S
     let path = dir.join("dop-test-dsd64.dsf");
     lyra_dsd::write_silent_dsf(&path, DsdRate::Dsd64, TEST_SECONDS).map_err(|e| e.to_string())?;
 
+    applog::applog!(info, APP_DOP, 2, "DoP test starting", P2("device_id", &device_id));
     let device = if device_id.is_empty() { DeviceId::Default } else { DeviceId::Endpoint(device_id) };
     // Exclusive + force_dop is exactly the path the "DoP" delivery would use, so a
     // passing test proves the real playback path works.
@@ -49,5 +50,6 @@ pub fn dsd_test_play(app: AppHandle, state: State<'_, EngineState>, device_id: S
 /// engine from persisted settings on its next transport command.
 #[tauri::command]
 pub fn dsd_test_stop(state: State<'_, EngineState>) {
+    applog::applog!(info, APP_DOP, 3, "DoP test stopping");
     crate::engine::engine_shutdown(state);
 }

@@ -556,15 +556,19 @@ impl Playlists {
     /// Returns [`LyraError::Io`] if the file cannot be read or a database error
     /// occurs.
     pub fn import_m3u(&mut self, path: &Path) -> Result<i64> {
-        let bytes = std::fs::read(path)
-            .map_err(|e| LyraError::Io(format!("reading m3u {}: {e}", path.display())))?;
+        let bytes = std::fs::read(path).map_err(|e| {
+            applog::applog!(error, CRT_LIB_PL, 1, "cannot read m3u", P2("path", path.display().to_string()), P2("error", e.to_string()));
+            LyraError::Io(format!("reading m3u {}: {e}", path.display()))
+        })?;
         let items = parse_m3u(&bytes, path.parent());
         let title = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("Imported Playlist")
             .to_string();
-        Ok(self.store_import(&title, items, 0)?.playlist_id)
+        let id = self.store_import(&title, items, 0)?.playlist_id;
+        applog::applog!(info, CRT_LIB_PL, 2, "m3u stored", P2("playlist", id), P2("title", &title));
+        Ok(id)
     }
 
     /// Export a playlist to an `.m3u8` file (UTF-8, `#EXTM3U` header, one path per

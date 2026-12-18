@@ -20,6 +20,42 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-18 - Soulseek filters pushed ~18 times a second (found with the first applog run)
+- **Symptom:** After a search, applying a quality filter showed no results (or flickered); the app felt heavy.
+- **Root cause:** `app.2026-12-18.log` had 1722 lines `tag=APP_SLSK, id=6, "search filters changed"` in about 90 s,
+  with `formats=[]` (no filter chosen), starting before the user touched a chip. `SlskSearch.tsx` pushes the filters to
+  Rust in an effect that listed `onToast` as a dependency. `App.tsx` passes `say`, a function created again on every
+  render, and App re-renders on every engine position tick while music plays. So every tick re-ran the effect, and each
+  run made Rust re-filter and re-emit the whole result (7k-14k files, up to 2000 shipped). Reproduced first with a
+  component test: 5 re-renders gave 5 backend calls.
+- **Fix:** `src/features/soulseek/SlskSearch.tsx` reads `onToast` through a ref and drops it from the effect
+  dependencies. Test `does not re-push filters when only the onToast identity changes` in
+  `tests/ui/component/soulseek-filter.test.tsx`.
+- **Alternatives considered:** wrap `say` in `useCallback` in `App.tsx` (fixes only this caller; the next unstable
+  prop would bring the bug back); debounce the push in Rust (hides the loop instead of removing it).
+- **Strengths:** removes the cause for any parent; small; covered by a test that fails without the fix.
+- **Weaknesses / trade-offs:** not proven to be the only reason a filter shows zero results. In the same log, a
+  filter of `dsf`+`dff` with a minimum bit depth/sample rate also returned nothing; 4244 of 7409 files report no
+  bit depth, and the filter drops files with no reported value. That is a separate question, still open.
+- **Lessons:** an effect that calls the backend must not depend on callback props; log the call rate of any
+  UI-to-backend push.
+- **Evidence:** `%APPDATA%\com.hoai.turntable\logs\app.2026-12-18.log`, UI component tests 214+1 pass.
+
+## 2026-12-18 - Window never centred after the startup size fit (permission missing)
+- **Symptom:** window resize/centre behaved wrongly; no error anywhere.
+- **Root cause:** the first applog run recorded `window.fit_failed ... "window.center not allowed. Permissions
+  associated with this command: core:window:allow-center"`. `src/App.tsx` calls `win.center()` after `setSize`, but
+  `src-tauri/capabilities/default.json` never granted `core:window:allow-center`. The old code had an empty
+  `catch { /* window gone */ }`, which hid the rejection.
+- **Fix:** added `core:window:allow-center` to `default.json`; test `window_calls_used_by_the_webview_are_permitted`
+  in `src-tauri/tests/applog_ids.rs`. The empty catch now reports through `uiLog`.
+- **Alternatives considered:** remove the `center()` call (the window would then stay at the OS-chosen position).
+- **Strengths:** one line of config, covered by a test.
+- **Weaknesses / trade-offs:** the test checks the file text, not Tauri's real permission check; a new window API
+  call still needs a new permission by hand.
+- **Lessons:** never swallow a rejected promise silently; report it.
+- **Evidence:** log lines `tag=APP_UI, id=1, "window.fit_failed"` at 14:14:07.
+
 ## 2026-12-16 - slsk-polish: Soulseek open items after v1.1.0 (R70–R73)
 - **Symptom (five open items Hoai flagged on the v1.1.0 Soulseek plugin):**
   1. The Settings → Shared folders picker never listed the user's library roots — it only offered

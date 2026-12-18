@@ -15,12 +15,14 @@ mod engine;
 mod eq;
 mod foobar;
 mod library;
+mod logging;
 mod paths;
 mod quality;
 mod replaygain;
 mod settings;
 mod signalpath;
 mod soulseek;
+mod uilog;
 mod volume;
 mod window_aspect;
 
@@ -50,7 +52,7 @@ fn install_webview_crash_recovery(app: &AppHandle) {
                     let mut k = Default::default();
                     a.ProcessFailedKind(&mut k).ok().map(|_| k)
                 });
-                eprintln!("webview ProcessFailed (kind={kind:?}) — reloading to recover");
+                applog::applog!(error, APP_MAIN, 5, "webview process failed, reloading", P2("kind", format!("{kind:?}")));
                 let _ = core_for_reload.Reload();
                 Ok(())
             }));
@@ -65,12 +67,21 @@ fn install_webview_crash_recovery(_app: &AppHandle) {}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    foobar::set_pending(foobar::files_from(std::env::args().skip(1)));
+    // Absolutize before logging::init() moves the working directory (Open with can pass relative paths).
+    let args = logging::absolutize_args(std::env::args().skip(1), &std::env::current_dir().unwrap_or_default());
+    logging::init();
+    applog::applog!(info, APP_MAIN, 1, "=== START ===",
+        P2("version", env!("CARGO_PKG_VERSION")),
+        P2("config_dir", std::env::current_dir().unwrap_or_default().display().to_string()),
+        P2("args", args.len()));
+    foobar::set_pending(foobar::files_from(args));
 
     let app = tauri::Builder::default()
         // must be the first plugin: a second launch (e.g. Open with) hands its files to this window
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let files = foobar::files_from(argv.into_iter().skip(1));
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            // The second process's own cwd decides what a relative path means.
+            let files = foobar::files_from(logging::absolutize_args(argv.into_iter().skip(1), std::path::Path::new(&cwd)));
+            applog::applog!(info, APP_MAIN, 2, "second launch handed over", P2("files", files.len()));
             if !files.is_empty() {
                 let _ = app.emit("open-files", files);
             }
@@ -175,7 +186,27 @@ pub fn run() {
             soulseek::soulseek_library_roots,
             soulseek::soulseek_test_emit_search,
             window_aspect::window_set_aspect,
+            uilog::ui_log,
         ])
+        .on_window_event(|window, event| match event {
+            // The window is fixed-size, so any of these is worth a line when "resize" misbehaves.
+            tauri::WindowEvent::Resized(size) => {
+                applog::applog!(info, APP_WIN, 1, "window resized",
+                    P2("label", window.label()), P2("width", size.width), P2("height", size.height));
+            }
+            tauri::WindowEvent::ScaleFactorChanged { scale_factor, new_inner_size, .. } => {
+                applog::applog!(info, APP_WIN, 2, "window scale factor changed",
+                    P2("label", window.label()), P2("scale", scale_factor),
+                    P2("width", new_inner_size.width), P2("height", new_inner_size.height));
+            }
+            tauri::WindowEvent::Moved(pos) => {
+                applog::applog!(debug, APP_WIN, 3, "window moved", P2("x", pos.x), P2("y", pos.y));
+            }
+            tauri::WindowEvent::Focused(on) => {
+                applog::applog!(debug, APP_WIN, 4, "window focus", P2("focused", on));
+            }
+            _ => {}
+        })
         .setup(|app| {
             // Under the real-app test harness (LYRA_E2E=1) skip the HKCU "Open with"
             // registration so the suite never modifies the real machine's file
@@ -220,6 +251,7 @@ pub fn run() {
             // Stop the Soulseek sidecar + its poll threads (kill only what we started).
             soulseek::shutdown_on_exit(&app.state::<soulseek::SoulseekState>());
             foobar::shutdown_on_exit();
+            applog::applog!(info, APP_MAIN, 3, "=== END ===");
         }
     });
 }

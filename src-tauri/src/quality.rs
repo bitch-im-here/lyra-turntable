@@ -115,6 +115,7 @@ pub fn quality_scan_library(
         return Err("a scan is already in progress".into());
     }
     state.cancel.store(false, Ordering::SeqCst);
+    applog::applog!(info, APP_QA, 1, "library scan requested", P2("roots", roots.len()));
 
     let db = match db_path(&app) {
         Ok(p) => p,
@@ -134,6 +135,7 @@ pub fn quality_scan_library(
             let cancelled = || cancel.load(Ordering::Relaxed);
             let finish = |done, total, path, verdict| {
                 let cancelled = cancelled();
+                applog::applog!(info, APP_QA, 2, "library scan finished", P2("done", done), P2("total", total), P2("cancelled", cancelled));
                 scanning.store(false, Ordering::SeqCst);
                 let _ = app2.emit(SCAN_CHANNEL, ScanProgress { done, total, path, verdict, finished: true, cancelled });
             };
@@ -160,6 +162,7 @@ pub fn quality_scan_library(
             let mut cache = match AnalysisCache::open(&db) {
                 Ok(c) => c,
                 Err(e) => {
+                    applog::applog!(error, APP_QA, 3, "analysis cache could not be opened", P2("error", e.to_string()));
                     finish(0, total, e.to_string(), "error".into());
                     return;
                 }
@@ -196,6 +199,7 @@ pub fn quality_scan_library(
 /// that was handed the token). No-op if nothing is running.
 #[tauri::command]
 pub fn quality_cancel(state: State<'_, QualityState>) {
+    applog::applog!(info, APP_QA, 4, "library scan cancel requested");
     state.cancel.store(true, Ordering::SeqCst);
 }
 

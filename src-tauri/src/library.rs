@@ -177,19 +177,19 @@ pub fn migrate_foobar_once(app: &AppHandle) {
         Ok(report) => {
             for (title, result) in &report {
                 match result {
-                    Ok(s) => eprintln!("foobar migrate: {title:?} — {} imported, {} skipped", s.imported, s.skipped),
-                    Err(e) => eprintln!("foobar migrate: {title:?} — skipped ({e})"),
+                    Ok(s) => applog::applog!(info, APP_LIB, 1, "foobar playlist migrated", P2("title", title), P2("imported", s.imported), P2("skipped", s.skipped)),
+                    Err(e) => applog::applog!(warn, APP_LIB, 2, "foobar playlist skipped", P2("title", title), P2("error", e.to_string())),
                 }
             }
             // Mark done even if individual playlists failed: we attempted the
             // migration against a real profile, so it must not run again.
             if let Err(e) = crate::settings::update(app, |s| s.foobar_migrated = true) {
-                eprintln!("foobar migrate: could not persist guard ({e}); may retry next start");
+                applog::applog!(error, APP_LIB, 3, "foobar migrate: could not persist guard, may retry next start", P2("error", e.to_string()));
             }
         }
         // Could not even read the index: leave the guard unset so a transient
         // failure (e.g. a locked profile) can retry on a later start.
-        Err(e) => eprintln!("foobar migrate: aborted ({e}); will retry next start"),
+        Err(e) => applog::applog!(error, APP_LIB, 4, "foobar migrate aborted, will retry next start", P2("error", e.to_string())),
     }
 }
 
@@ -217,7 +217,12 @@ pub fn playlists_list(app: AppHandle, state: State<'_, LibraryState>) -> Result<
 /// explicit id, so no persisted current is needed).
 #[tauri::command]
 pub fn playlists_create(app: AppHandle, state: State<'_, LibraryState>, title: String) -> Result<String, String> {
-    with_store(&app, &state, |store| store.create(&title, false).map(|id| id.to_string()).map_err(|e| e.to_string()))
+    let r = with_store(&app, &state, |store| store.create(&title, false).map(|id| id.to_string()).map_err(|e| e.to_string()));
+    match &r {
+        Ok(id) => applog::applog!(info, APP_LIB, 5, "playlist created", P2("id", id), P2("title", &title)),
+        Err(e) => applog::applog!(error, APP_LIB, 6, "playlist create failed", P2("title", &title), P2("error", e)),
+    }
+    r
 }
 
 /// List the items of a playlist, each resolved to a display row via `read_tags`.
@@ -469,6 +474,7 @@ pub fn playlists_reorder_list(app: AppHandle, state: State<'_, LibraryState>, id
 /// cannot be deleted - it is recreated on every start anyway.
 #[tauri::command]
 pub fn playlists_delete(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<(), String> {
+    applog::applog!(info, APP_LIB, 7, "playlist delete requested", P2("id", &id));
     let pid = parse_id(&id)?;
     with_store(&app, &state, |store| {
         let is_default = store
@@ -493,7 +499,12 @@ pub fn playlists_clear(app: AppHandle, state: State<'_, LibraryState>, id: Strin
 /// Import an m3u/m3u8 file as a new playlist, returning its new id.
 #[tauri::command]
 pub fn playlists_import_m3u(app: AppHandle, state: State<'_, LibraryState>, path: String) -> Result<String, String> {
-    with_store(&app, &state, |store| store.import_m3u(Path::new(&path)).map(|id| id.to_string()).map_err(|e| e.to_string()))
+    let r = with_store(&app, &state, |store| store.import_m3u(Path::new(&path)).map(|id| id.to_string()).map_err(|e| e.to_string()));
+    match &r {
+        Ok(id) => applog::applog!(info, APP_LIB, 8, "m3u imported", P2("id", id), P2("path", &path)),
+        Err(e) => applog::applog!(error, APP_LIB, 9, "m3u import failed", P2("path", &path), P2("error", e)),
+    }
+    r
 }
 
 /// Export a playlist to an m3u file at `path`.

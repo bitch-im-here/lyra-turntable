@@ -126,8 +126,11 @@ impl AnalysisCache {
         if let Some(a) = self.get(path, need_full)? {
             return Ok(a);
         }
-        let a = crate::analyze(path, opts, cancel)?;
+        let a = crate::analyze(path, opts, cancel).inspect_err(|e| {
+            applog::applog!(warn, CRT_ANA, 1, "analysis failed", P2("path", path.display().to_string()), P2("error", e.to_string()));
+        })?;
         self.put(&a)?;
+        applog::applog!(debug, CRT_ANA, 2, "analysis done", P2("path", path.display().to_string()));
         Ok(a)
     }
 

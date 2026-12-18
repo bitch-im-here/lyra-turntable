@@ -499,12 +499,15 @@ impl Worker {
         let reuse = self.sink.is_some() && self.current_device_spec == Some(resolved.device_spec);
         if !reuse {
             self.sink = None; // release the old device before opening the next
+            applog::applog!(info, CRT_ENG_SRC, 1, "opening sink", P2("spec", format!("{:?}", resolved.device_spec)));
             match (self.sink_factory)(&resolved.device_spec) {
                 Ok(s) => {
+                    applog::applog!(info, CRT_ENG_SRC, 2, "sink opened");
                     self.sink = Some(s);
                     self.current_device_spec = Some(resolved.device_spec);
                 }
                 Err(e) => {
+                    applog::applog!(error, CRT_ENG_SRC, 3, "sink open failed", P2("error", e.to_string()));
                     self.evt(WorkerEvt::OpenFailed(e));
                     self.current_device_spec = None;
                     return;
@@ -1210,12 +1213,15 @@ impl Worker {
         let respec = self.respec.take().unwrap();
 
         self.sink = None; // drain complete: release the old device
+        applog::applog!(info, CRT_ENG_SRC, 4, "re-opening sink for a new spec", P2("spec", format!("{:?}", respec.resolved.device_spec)));
         match (self.sink_factory)(&respec.resolved.device_spec) {
             Ok(s) => {
+                applog::applog!(info, CRT_ENG_SRC, 5, "sink re-opened");
                 self.sink = Some(s);
                 self.current_device_spec = Some(respec.resolved.device_spec);
             }
             Err(e) => {
+                applog::applog!(error, CRT_ENG_SRC, 6, "sink re-open failed", P2("error", e.to_string()));
                 self.evt(WorkerEvt::OpenFailed(e));
                 self.current_device_spec = None;
                 self.decoder = None;
@@ -1295,6 +1301,7 @@ impl Worker {
         }
         if sink.device_lost() && !self.device_lost_reported {
             self.device_lost_reported = true;
+            applog::applog!(warn, CRT_ENG_SRC, 7, "output device lost");
             // A lost device may be the system default switching; the next open probes
             // fresh caps rather than trusting the cached ones (ADR-017 fix 3).
             self.source.invalidate_caps();

@@ -98,6 +98,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "applog"
+version = "0.2.0"
+source = "git+https://github.com/caihuuthuc/applog-crate.git#9347e824c8f30d2bebefebf250eeb022ed4e9026"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2624,6 +2636,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 name = "lyra-analysis"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "lyra-core",
  "lyra-decode",
  "rusqlite",
@@ -2649,6 +2662,7 @@ dependencies = [
 name = "lyra-decode"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "lyra-core",
  "symphonia",
 ]
@@ -2657,6 +2671,7 @@ dependencies = [
 name = "lyra-dsd"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "lyra-core",
 ]
 
@@ -2664,6 +2679,7 @@ dependencies = [
 name = "lyra-engine"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "crossbeam-channel",
  "lyra-core",
  "lyra-crossfeed",
@@ -2696,6 +2712,7 @@ dependencies = [
 name = "lyra-library"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "lofty",
  "lyra-analysis",
  "lyra-core",
@@ -2712,6 +2729,7 @@ dependencies = [
 name = "lyra-output"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "asio-sys",
  "lyra-core",
  "rtrb",
@@ -2756,6 +2774,7 @@ dependencies = [
 name = "lyra-soulseek"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "getrandom 0.2.17",
  "hex",
  "reqwest 0.12.28",
@@ -4427,6 +4446,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sharded-slab"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
+dependencies = [
+ "lazy_static",
+]
+
+[[package]]
 name = "shlex"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5306,6 +5334,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "thread_local"
+version = "1.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "time"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5584,6 +5621,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracing-subscriber"
+version = "0.3.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
+dependencies = [
+ "sharded-slab",
+ "thread_local",
+ "tracing-core",
+]
+
+[[package]]
 name = "tray-icon"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5615,6 +5663,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 name = "turntable"
 version = "1.1.0"
 dependencies = [
+ "applog",
  "base64 0.22.1",
  "lyra-analysis",
  "lyra-core",

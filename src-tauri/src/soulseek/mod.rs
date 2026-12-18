@@ -41,7 +41,7 @@ use lyra_soulseek::{
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use models::{
-    build_update, classify_enable_error, collapse_roots, decide_downloads_dir, dir_has_files,
+    build_update, classify_enable_error, collapse_roots, decide_downloads_dir, describe_filters, dir_has_files,
     emit_file_cap, music_base, parent_dir_of, ImportItem, SearchHandle, TransferSnapshot,
 };
 use pollers::{
@@ -435,10 +435,16 @@ pub fn soulseek_search(
     let filters = filters.unwrap_or_default();
     let client = client_of(&state)?;
 
+    let query_len = query.chars().count();
     let created = client
         .create_search(&lyra_soulseek::SearchRequest { search_text: query, ..Default::default() })
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            applog::applog!(error, APP_SLSK, 4, "search request failed", P2("query_len", query_len), P2("error", e.to_string()));
+            e.to_string()
+        })?;
     let id = created.id.clone();
+    applog::applog!(info, APP_SLSK, 3, "search started",
+        P2("search", &id), P2("query_len", query_len), P2("filters", describe_filters(&filters)));
 
     // Seed the handle with the initial filters (usually none — the UI filters by
     // toggling chips, which call `soulseek_set_search_filters`).
@@ -472,9 +478,15 @@ pub fn soulseek_set_search_filters(
     // Clone the Arc-backed handle out of the map so we don't hold the Inner lock while
     // filtering/emitting.
     let handle = state.inner.lock().unwrap().searches.get(&id).cloned();
-    let Some(handle) = handle else { return Ok(()) };
+    let Some(handle) = handle else {
+        // Returns Ok today, so the webview sees nothing: this is the only trace.
+        applog::applog!(warn, APP_SLSK, 5, "set filters for an unknown search", P2("search", &id));
+        return Ok(());
+    };
 
     *handle.filters.lock().unwrap() = filters.clone();
+    applog::applog!(info, APP_SLSK, 6, "search filters changed",
+        P2("search", &id), P2("filters", describe_filters(&filters)), P2("has_results", handle.latest.lock().unwrap().is_some()));
 
     // Re-emit immediately from the latest full result, if we have one yet.
     let full = handle.latest.lock().unwrap().clone();
@@ -482,7 +494,9 @@ pub fn soulseek_set_search_filters(
         let meta = handle.meta.lock().unwrap().clone();
         let cap = emit_file_cap();
         let (update, _sig) = build_update(&id, &meta, &full, &filters, cap);
-        let _ = app.emit(&format!("soulseek://search/{id}"), &update);
+        if let Err(e) = app.emit(&format!("soulseek://search/{id}"), &update) {
+            applog::applog!(error, APP_SLSK, 7, "emit after filter change failed", P2("search", &id), P2("error", e.to_string()));
+        }
     }
     Ok(())
 }

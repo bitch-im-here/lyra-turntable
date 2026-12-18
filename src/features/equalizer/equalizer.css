@@ -1,0 +1,129 @@
+/* ---- Equalizer overlay (ADR-018) — two-column (deck left, EQ panel right) with a
+   full-width status strip at the bottom, matching design-002. ---- */
+/* R19: the EQ fills the app BELOW the one fixed title bar (40px) — it must NOT cover
+   File/menu/window controls. Absolute inside the (position:relative) .appframe so it
+   tracks the frame's real size at any width; z below the title bar (z-30) so the File
+   menu dropdown and the menu stay clickable above it. (fix/ux-001's R21 version used
+   position:fixed;inset:0 which re-covered the title bar — kept the R19 placement here.)
+   R21 (scale-to-fit): the whole app tree is `zoom`-scaled, so the overlay scales up with
+   everything else on a big window. The left deck column widens with the frame height
+   (`--frameh`) so on a tall logical layout the width-limited deck/VU grow to FILL the
+   taller column instead of leaving a big empty band (R8/R21); it stays 430 px at the
+   design height and never eats more than ~560 px of the EQ panel. */
+/* Inset to the SHELL's padding (10 top / 16 sides / 16 bottom) so the EQ deck column lines up
+   EXACTLY with the main deck — the deck must not move when you open the EQ (review-2 #3). The
+   M3 rail / M2 dock overrides below widen the left / bottom inset to clear the menu band. */
+.eq-overlay { position: absolute; inset: 10px 16px 16px 16px; z-index: 20; display: grid; grid-template-columns: 560px 1fr; grid-template-rows: minmax(0,1fr) auto;
+  background-color: var(--color-bg); }
+.eq-overlay.has-drawer { grid-template-columns: 560px 24px 1fr; }
+.eq-overlay .eq-deck { grid-row: 1; grid-column: 1; height: 100%; min-width: 0; border-right: 1px solid var(--color-border); justify-content: flex-start; }
+.eq-overlay.has-drawer > .eq-deck { border-right: 0; }
+.eq-overlay.has-drawer > .drawer { grid-row: 1; grid-column: 2; align-self: center; justify-self: end; z-index: 5; }
+.appframe.eq-open .shell { visibility: hidden; }
+.eq-overlay > .eq-panel { grid-row: 1; grid-column: 2; align-self: stretch; justify-self: stretch; width: auto; height: 100%; max-height: none; border-radius: 0; box-shadow: none; }
+.eq-overlay.has-drawer > .eq-panel { grid-column: 3; border-left: 1px solid var(--color-border); }
+/* When no deck is supplied (back-compat) the panel is a centered card. */
+.eq-overlay:not(:has(.eq-deck)) { place-items: center; grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.eq-overlay:not(:has(.eq-deck)) > .eq-panel { justify-self: center; align-self: center; width: min(840px, 94%); height: auto; max-height: 94vh; border-radius: 12px; box-shadow: 0 26px 60px rgba(0,0,0,.35); }
+.eq-panel { overflow: auto; display: flex; flex-direction: column; gap: 10px;
+  background: var(--color-bg); color: var(--color-fg);
+  border-radius: 12px; box-shadow: 0 26px 60px rgba(0,0,0,.35); padding: 14px 22px 14px; }
+/* Full-width status strip along the bottom (design-002). */
+.eq-statusstrip { grid-row: 2; grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 44px; height: auto; padding: 7px 16px;
+  border-top: 1px solid var(--color-border); background: var(--color-surface-alt); font: 11px var(--font-mono); color: var(--color-muted); overflow: hidden; }
+.eq-statusstrip .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--color-bitperfect); flex: none; }
+.eq-statusstrip .sp { flex: 1 1 0; min-width: 0; }
+.eq-statusstrip .chip { padding: 4px 10px; border-radius: 9999px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-fg); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.eq-statusstrip .eq-status-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; max-width: 55%; color: var(--color-fg); }
+.eq-win { display: flex; gap: 2px; flex: none; align-self: flex-start; }
+.eq-head { display: flex; align-items: flex-start; gap: 10px; }
+.eq-kicker { font: 600 11px var(--font-sans); letter-spacing: .06em; color: var(--color-crimson); margin: 0; text-transform: uppercase; }
+.eq-h1 { font-size: clamp(18px, 1.2vw + 14px, 28px); font-weight: 600; margin: 2px 0 0; color: var(--color-fg); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.eq-np { font-size: 13px; font-style: italic; color: var(--color-muted); margin: 3px 0 0; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.eq-head-sp { flex: 1; }
+.eq-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.eq-toggle { position: relative; display: inline-flex; align-items: center; gap: 9px; font: 12px var(--font-mono); color: var(--color-muted); cursor: pointer; white-space: nowrap; flex: none; }
+.eq-toggle input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.eq-switch { width: 52px; height: 26px; border-radius: 14px; background: var(--color-track); position: relative; border: 1px solid var(--color-border); display: inline-block; transition: background .15s; }
+.eq-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--color-surface); box-shadow: 0 1px 2px rgba(0,0,0,.4); transition: left .15s; }
+.eq-toggle input:checked + .eq-switch { background: var(--color-fg); }
+.eq-toggle input:checked + .eq-switch::after { left: 28px; }
+.eq-toggle input:focus-visible + .eq-switch { outline: 2px solid var(--color-crimson); outline-offset: 2px; }
+.eq-hint { font: 12px var(--font-mono); color: var(--color-muted); font-style: italic; }
+.eq-btn { height: 32px; padding: 0 13px; border-radius: 8px; font: 500 12px var(--font-mono); border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-fg); cursor: pointer; }
+.eq-btn:hover { background: var(--color-fg); color: var(--color-bg); }
+.eq-tabs { flex: none; display: inline-flex; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; align-self: flex-start; }
+.eq-tabs button { height: 32px; padding: 0 20px; font: 12.5px var(--font-mono); background: var(--color-surface); border: 0; border-right: 1px solid var(--color-border); color: var(--color-muted); cursor: pointer; }
+.eq-tabs button:last-child { border-right: 0; }
+.eq-tabs button.on { background: var(--color-fg); color: var(--color-bg); font-weight: 600; }
+.eq-curve { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 12px; padding: 10px; flex: none; }
+.eq-curve svg { width: 100%; height: auto; display: block; }
+.eq-cf { fill: rgba(156, 47, 34, .12); stroke: none; }
+.eq-gt { font: 9.5px var(--font-mono); fill: var(--color-muted); }
+.eq-node-n { font: 9px var(--font-mono); fill: #fff; }
+.eq-faders { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 12px; padding: 14px 8px 10px; }
+.eq-fader { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.eq-fv { font: 10px var(--font-mono); color: var(--color-crimson); font-variant-numeric: tabular-nums; }
+.eq-track { position: relative; width: 8px; height: clamp(92px, 18vh, 160px); border-radius: 5px; cursor: ns-resize; touch-action: none;
+  box-shadow: inset 0 0 3px rgba(0,0,0,.22); background: var(--color-track); }
+.eq-track:focus-visible { outline: 2px solid var(--color-crimson); outline-offset: 3px; }
+.eq-knob { position: absolute; left: 50%; transform: translate(-50%, -50%); width: 26px; height: 16px; border-radius: 4px; background: var(--color-fg); box-shadow: 0 2px 3px rgba(0,0,0,.4); border: 1px solid var(--color-border); pointer-events: none; }
+.eq-knob::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 2px; background: #f2a33a; border-radius: 1px; transform: translateY(-50%); }
+.eq-fl { font: 9.5px var(--font-mono); color: var(--color-muted); }
+.eq-param { display: flex; flex-direction: column; gap: 12px; }
+.eq-filters, .eq-autoeq { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 12px; padding: 12px 14px; }
+.eq-filters table { width: 100%; border-collapse: collapse; font: 12px var(--font-mono); table-layout: fixed; color: var(--color-fg); }
+.eq-filters col.c-num { width: 30px; } .eq-filters col.c-type { width: auto; } .eq-filters col.c-n { width: 62px; } .eq-filters col.c-on { width: 28px; } .eq-filters col.c-del { width: 26px; }
+.eq-on-dot { width: 15px; height: 15px; border-radius: 50%; border: 2px solid; padding: 0; cursor: pointer; display: inline-block; }
+.eq-filters th { text-align: left; font-weight: 500; color: var(--color-muted); border-bottom: 1px solid var(--color-border); padding: 5px 4px; font-size: 10.5px; text-transform: uppercase; }
+.eq-filters td { padding: 5px 4px; border-bottom: 1px solid var(--color-border-subtle); }
+.eq-filters tr.sel { background: var(--color-surface-alt); }
+.eq-nn { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; color: #fff; align-items: center; justify-content: center; font-size: 10px; }
+.eq-num { width: 56px; height: 26px; border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-bg); color: var(--color-fg); font: 11px var(--font-mono); padding: 0 4px; }
+.eq-del { width: 22px; height: 22px; border-radius: 4px; color: var(--color-muted); font-size: 15px; }
+.eq-del:hover { background: var(--color-crimson); color: #fff; }
+.eq-empty { color: var(--color-muted); font-style: italic; text-align: center; padding: 12px; }
+.eq-autoeq h3 { font: 12px var(--font-mono); text-transform: uppercase; color: var(--color-muted); margin: 0 0 10px; }
+.eq-autoeq-note { margin-top: 10px; background: var(--color-ok-bg); border: 1px solid var(--color-ok-border); border-radius: 8px; padding: 9px 11px; font: 11.5px var(--font-mono); color: var(--color-bitperfect); }
+.eq-autoeq-note.err { background: var(--color-err-bg); border-color: var(--color-err-border); color: var(--color-crimson); }
+.eq-foot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 240px); gap: 18px; align-items: start; margin-top: 2px; flex: none; }
+.eq-label { font: 11px var(--font-mono); color: var(--color-muted); margin: 0 0 7px; text-transform: uppercase; letter-spacing: .04em; }
+.eq-preamp input[type=range] { width: 100%; accent-color: var(--color-crimson); }
+.eq-headroom { margin-top: 9px; display: flex; align-items: center; gap: 8px; font: 11px var(--font-mono); color: var(--color-processed); white-space: nowrap; }
+.eq-hr-toggle { display: inline-flex; align-items: center; }
+.eq-hr-toggle input { width: auto; height: auto; accent-color: var(--color-processed); }
+.eq-hr-val { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
+.eq-mini-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ---- Equalizer responsive (bug: "when it shrinks the display is very ugly") ----
+   Never overlap, never clip, never horizontal-scroll. The panel always has room:
+   as the window narrows the deck column shrinks, then the deck stacks above (short),
+   then it hides entirely and the panel owns the window. */
+.eq-overlay { overflow: hidden; overscroll-behavior: contain; }
+/* `min-height: 0` defeats the grid/flex default (`min-height: auto`) that would let
+   the panel grow to its content height and spill the faders under the bottom status
+   strip; with it bounded to its grid row, overflow-y:auto scrolls instead. */
+.eq-panel { overflow-x: hidden; overflow-y: auto; min-width: 0; min-height: 0; }
+.eq-overlay > .eq-panel { min-height: 0; }
+.eq-faders { gap: 2px; }
+.eq-fader { min-width: 0; }
+.eq-fv, .eq-fl { font-size: clamp(8px, 1.1vw, 10px); white-space: nowrap; }
+/* PREAMP + PRESET never overlap: the preset column may shrink instead of clipping. */
+.eq-foot { grid-template-columns: minmax(0, 1fr) minmax(0, 240px); }
+.eq-preamp, .eq-preset { min-width: 0; }
+.eq-tabs, .eq-controls { max-width: 100%; }
+
+/* Distribute the sections to FILL the column on a tall window (R21 scale-to-fit makes
+   tall logical layouts common; review-2 #4: no big empty band at the bottom). We must
+   NOT centre (that pushes tabs under the chart / crops the top when content ≈ panel
+   height — Round 2 bug #1); `space-between` only adds space when there is SPARE height,
+   so when the content is tall it stays top-anchored and `overflow-y:auto` scrolls — the
+   top is never cropped. Extra height becomes even breathing room between sections, not a
+   170px dead band under the preamp. */
+.eq-panel { justify-content: space-between; }
+
+/* ux-005 #1: the EQ view is a fixed composition (deck 560 + panel) scaled uniformly with
+   the rest of the stage — no responsive collapse. */
+

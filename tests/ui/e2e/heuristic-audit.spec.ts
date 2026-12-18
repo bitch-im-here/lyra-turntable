@@ -32,7 +32,7 @@ test.describe("accessibility (axe-core) — 0 serious/critical", () => {
   test("Equalizer screen", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 820 });
     await load(page);
-    await page.getByRole("button", { name: /open the equalizer/i }).click();
+    await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();
     await page.getByLabel(/enable eq/i).check({ force: true });
     await axeSerious(page, ".eq-overlay");
   });

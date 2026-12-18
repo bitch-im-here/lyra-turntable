@@ -14,7 +14,7 @@ use lyra_core::OutputMode;
 use lyra_engine::EngineConfig;
 use lyra_output::DeviceId;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 /// Per-device DSD delivery preference (feat-ui-002, design-003). Remembered per
 /// endpoint id. `"pcm"` (the safe default) always plays; `"dop"` is honoured only
@@ -192,24 +192,9 @@ impl AppSettings {
     }
 }
 
-/// The app config dir (created if needed). Honors a `LYRA_CONFIG_DIR` override so
-/// the real-app test harness can isolate settings + the playlist DB from the
-/// installed app's real profile (`app_config_dir()` on Windows ignores the APPDATA
-/// env var, as it reads the known-folder path). Shared with [`crate::library`].
-pub fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = match std::env::var_os("LYRA_CONFIG_DIR") {
-        // A set-but-empty override must NOT resolve to the process cwd: fall back to the
-        // real app config dir (reconciled with test/hw-002, 24e1c9b).
-        Some(d) if !d.is_empty() => PathBuf::from(d),
-        _ => app.path().app_config_dir().map_err(|e| e.to_string())?,
-    };
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
-}
-
 /// Path to the settings file, creating the config dir if needed.
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(config_dir(app)?.join("settings.json"))
+    Ok(crate::paths::config_dir(app)?.join("settings.json"))
 }
 
 fn read_settings(path: &Path) -> Result<Option<AppSettings>, String> {

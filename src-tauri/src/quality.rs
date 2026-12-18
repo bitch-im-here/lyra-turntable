@@ -45,7 +45,7 @@ pub struct QualityState {
 /// `LYRA_CONFIG_DIR`-aware config dir with settings so the test harness isolates the
 /// analysis cache from the installed app's real profile (reconciled with test/hw-002).
 fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(crate::settings::config_dir(app)?.join("analysis.sqlite"))
+    Ok(crate::paths::config_dir(app)?.join("analysis.sqlite"))
 }
 
 /// Run `f` against the cache, opening it on first use.

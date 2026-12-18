@@ -54,6 +54,8 @@ pub struct TrackDto {
     /// Stable per-item key: the source file path (the webview needs it to build
     /// the engine play queue).
     pub key: String,
+    /// Per-playlist track repeat count (`>= 1`, default `1`).
+    pub loop_count: u32,
 }
 
 /// Tags read from one file, keyed path → `(key, value)` pairs.
@@ -74,7 +76,7 @@ pub struct LibraryState(Mutex<Option<Playlists>>);
 /// `LYRA_CONFIG_DIR`-aware config dir with settings so the real-app test harness
 /// isolates the playlist store from the installed app's real profile.
 fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(crate::settings::config_dir(app)?.join("playlists.sqlite"))
+    Ok(crate::paths::config_dir(app)?.join("playlists.sqlite"))
 }
 
 /// Run `f` against the playlist store, opening it on first use. The store stays
@@ -108,7 +110,7 @@ fn file_stem(path: &str) -> String {
 
 /// Resolve one playlist item to its display row via `read_tags`, falling back to
 /// the file name when the file is missing or untaggable (never fails).
-fn track_dto(item: &TrackRef, cache: Option<&mut TagCache>) -> TrackDto {
+fn track_dto(item: &TrackRef, loop_count: u32, cache: Option<&mut TagCache>) -> TrackDto {
     let path = item.path.clone();
     let (title, artist, album, length) = match cache
         .and_then(|cache| cache.get_or_read(Path::new(&path)).ok())
@@ -122,7 +124,7 @@ fn track_dto(item: &TrackRef, cache: Option<&mut TagCache>) -> TrackDto {
         ),
         Err(_) => (file_stem(&path), String::new(), String::new(), 0.0),
     };
-    TrackDto { title, artist, album, length, key: path }
+    TrackDto { title, artist, album, length, key: path, loop_count: loop_count.max(1) }
 }
 
 /// Every track file path across all playlists, in playlist/item order (slsk-polish
@@ -222,9 +224,9 @@ pub fn playlists_create(app: AppHandle, state: State<'_, LibraryState>, title: S
 #[tauri::command]
 pub fn playlists_items(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<Vec<TrackDto>, String> {
     let pid = parse_id(&id)?;
-    let items = with_store(&app, &state, |store| store.items(pid).map_err(|e| e.to_string()))?;
-    let mut cache = TagCache::open(&crate::settings::config_dir(&app)?.join("tags.sqlite")).ok();
-    Ok(items.iter().map(|item| track_dto(item, cache.as_mut())).collect())
+    let items = with_store(&app, &state, |store| store.items_with_loops(pid).map_err(|e| e.to_string()))?;
+    let mut cache = TagCache::open(&crate::paths::config_dir(&app)?.join("tags.sqlite")).ok();
+    Ok(items.iter().map(|(item, loops)| track_dto(item, *loops, cache.as_mut())).collect())
 }
 
 /// Return playback paths in playlist order without opening any audio files.
@@ -233,6 +235,18 @@ pub fn playlists_paths(app: AppHandle, state: State<'_, LibraryState>, id: Strin
     let pid = parse_id(&id)?;
     with_store(&app, &state, |store| {
         store.items(pid).map(|items| items.into_iter().map(|item| item.path).collect()).map_err(|e| e.to_string())
+    })
+}
+
+/// Return per-track loop counts in playlist order without opening any audio files.
+#[tauri::command]
+pub fn playlists_loops(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<Vec<u32>, String> {
+    let pid = parse_id(&id)?;
+    with_store(&app, &state, |store| {
+        store
+            .items_with_loops(pid)
+            .map(|items| items.into_iter().map(|(_, loops)| loops).collect())
+            .map_err(|e| e.to_string())
     })
 }
 
@@ -253,6 +267,19 @@ fn append_paths(store: &mut Playlists, pid: i64, paths: &[String]) -> Result<Add
         store.add_items(pid, &items).map_err(|e| e.to_string())?;
     }
     Ok(AddResult { first_index, added: items.len() })
+}
+
+/// Set how many times (`1..=99`) an item in a playlist plays before advancing.
+#[tauri::command]
+pub fn playlists_set_loop(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    id: String,
+    index: usize,
+    loop_count: u32,
+) -> Result<(), String> {
+    let pid = parse_id(&id)?;
+    with_store(&app, &state, |store| store.set_item_loop(pid, index, loop_count).map_err(|e| e.to_string()))
 }
 
 /// Append file paths to a playlist (each becomes a whole-file item).
@@ -429,6 +456,13 @@ pub fn playlists_remove(app: AppHandle, state: State<'_, LibraryState>, id: Stri
 pub fn playlists_reorder(app: AppHandle, state: State<'_, LibraryState>, id: String, from: usize, to: usize) -> Result<(), String> {
     let pid = parse_id(&id)?;
     with_store(&app, &state, |store| store.reorder(pid, from, to).map_err(|e| e.to_string()))
+}
+
+/// Reorder a playlist's items by `order` (sort by title/artist/duration).
+#[tauri::command]
+pub fn playlists_reorder_list(app: AppHandle, state: State<'_, LibraryState>, id: String, order: Vec<usize>) -> Result<(), String> {
+    let pid = parse_id(&id)?;
+    with_store(&app, &state, |store| store.reorder_order(pid, &order).map_err(|e| e.to_string()))
 }
 
 /// Delete a whole playlist (its items go with it). The scratch "Default Playlist"

@@ -10,15 +10,17 @@
 // go through the injectable `SlskIo` (real one in io.ts; tests pass a mock).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { S } from "../../strings";
+import { S } from "../../shared/i18n";
 import { realSlskIo } from "./io";
 import {
   activeCount,
   needsSetup,
   type EnableConfig,
+  type EnableError,
   type EnableProgress,
   type ImportItem,
   type SlskIo,
+  isSucceeded,
   type SoulseekStatus,
   type Transfer,
   type TransferSnapshot,
@@ -29,7 +31,7 @@ import { SlskDownloads } from "./SlskDownloads";
 import { SlskSettings } from "./SlskSettings";
 
 export type SlskTab = "search" | "downloads" | "settings";
-export type EnableError = { kind: NonNullable<EnableProgress["kind"]>; message: string };
+export type { EnableError };
 
 export function SoulseekPanel({
   io = realSlskIo,
@@ -64,13 +66,34 @@ export function SoulseekPanel({
   const ioRef = useRef(io);
   ioRef.current = io;
 
+  const hydrateDownloads = useCallback(async () => {
+    try {
+      const [snap, resolved] = await Promise.all([
+        ioRef.current.transfers?.().catch(() => null),
+        ioRef.current.imports?.().catch(() => null),
+      ]);
+      if (snap?.transfers) setTransfers(snap.transfers);
+      if (resolved?.length) {
+        setImports((m) => {
+          const next = { ...m };
+          for (const p of resolved) next[`${p.username}\u0000${p.filename}`] = p.path;
+          return next;
+        });
+      }
+    } catch {
+      /* ignore hydration failures while sidecar is starting */
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
-      setStatus(await ioRef.current.status());
+      const st = await ioRef.current.status();
+      setStatus(st);
+      if (st?.running) void hydrateDownloads();
     } catch {
       /* backend not up (outside Tauri) — keep null → setup shows */
     }
-  }, []);
+  }, [hydrateDownloads]);
 
   // Initial status + a light poll so serverState (login) and running reflect reality.
   useEffect(() => {
@@ -161,6 +184,15 @@ export function SoulseekPanel({
     [imports],
   );
 
+  // If the user navigates to Downloads while succeeded items have no localPath yet,
+  // re-query resolved imports cleanly so previously completed files never stay stuck.
+  useEffect(() => {
+    if (tab !== "downloads" || !status?.running) return;
+    if (transfers.some((t) => isSucceeded(t) && !imports[`${t.username}\u0000${t.filename}`])) {
+      void hydrateDownloads();
+    }
+  }, [tab, status?.running, transfers, imports, hydrateDownloads]);
+
   const badge = useMemo(() => activeCount(transfers), [transfers]);
   const setup = needsSetup(status);
 
@@ -225,6 +257,7 @@ export function SoulseekPanel({
                 localPathFor={localPathFor}
                 onPlayPath={onPlayPath}
                 onShowInLibrary={onShowInLibrary}
+                onOpenFolder={io.openFolder ? (path) => { void io.openFolder?.(path).catch((e) => onToast?.(String(e))); } : undefined}
                 onToast={onToast}
               />
             )}
@@ -236,6 +269,7 @@ export function SoulseekPanel({
                 onEnable={(cfg) => void enable(undefined, cfg)}
                 onDisable={() => void disable()}
                 onApplied={() => void refresh()}
+                onOpenFolder={io.openFolder ? (path) => { void io.openFolder?.(path).catch((e) => onToast?.(String(e))); } : undefined}
                 onDirty={onDirty}
                 onToast={onToast}
               />

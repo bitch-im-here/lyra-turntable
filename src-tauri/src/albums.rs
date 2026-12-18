@@ -23,7 +23,7 @@ use lyra_library::{
 };
 use tauri::{AppHandle, State};
 
-use crate::{audio_files::collect_audio_files, settings::config_dir};
+use crate::{audio_files::collect_audio_files, paths::config_dir};
 
 /// Audio-like extensions the album scan considers.
 pub(super) const AUDIO_EXTENSIONS: &[&str] = &[

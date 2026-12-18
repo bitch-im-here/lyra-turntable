@@ -41,6 +41,15 @@ pub enum EngineEvent {
     },
     /// A new track started; carries its resolved info.
     Track(TrackInfo),
+    /// Current loop pass (`1..=total`) for the playing queue item.
+    LoopPass {
+        /// Zero-based source queue item index.
+        index: usize,
+        /// Current 1-based repetition pass.
+        pass: u32,
+        /// Total configured plays for this item.
+        total: u32,
+    },
     /// The source/device formats were negotiated.
     Format {
         /// The decoded source format.

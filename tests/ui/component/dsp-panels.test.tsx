@@ -24,11 +24,8 @@ const h = vi.hoisted(() => {
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: h.listen }));
 
-import { Crossfeed, defaultCrossfeed, deviceKind, type CrossfeedSettings } from "../../../src/dsp/Crossfeed";
-import { ReplayGain, defaultRg, isAlbumInOrder, type RgSettings, type ResolvedGain } from "../../../src/dsp/ReplayGain";
-import { SignalPathView } from "../../../src/dsp/SignalPath";
-import type { SignalPath } from "../../../src/dsp/useSignalPath";
-import { flatConfig } from "../../../src/eq-dsp";
+import { Crossfeed, defaultCrossfeed, deviceKind, type CrossfeedSettings, ReplayGain, defaultRg, isAlbumInOrder, type RgSettings, type ResolvedGain, SignalPathView, type SignalPath } from "../../../src/features/dsp";
+import { flatConfig } from "../../../src/features/equalizer";
 
 // ---- Crossfeed -------------------------------------------------------------
 

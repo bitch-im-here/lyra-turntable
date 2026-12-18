@@ -6,10 +6,9 @@
 // states: wrong password, port busy (auto-bumped), download failed (Retry).
 
 import { useState } from "react";
-import { S } from "../../strings";
-import type { EnableProgress, SoulseekStatus } from "./types";
+import { S } from "../../shared/i18n";
+import type { EnableError, EnableProgress, SoulseekStatus } from "./types";
 import { isLoggedIn } from "./types";
-import type { EnableError } from "./SoulseekPanel";
 
 const POINTS = [S.slskPoint1, S.slskPoint2, S.slskPoint3, S.slskPoint4] as const;
 

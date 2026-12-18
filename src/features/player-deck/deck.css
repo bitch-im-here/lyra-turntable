@@ -1,0 +1,95 @@
+/* Left deck column (feat-ui-002): VU meters + deck + Now playing, stacked. */
+/* `safe center`: centre the left column when it fits, but TOP-align it if it is taller
+   than the space (so the VU meters are never cropped at the top when the window shrinks
+   — Round 2 bug #3); the deck items also scale down with the window height (above). */
+/* TOP-aligned (not centred): the VU/deck/now-playing sit at deterministic logical
+   positions, so the relative-geometry invariant is exact across scales — a centred group's
+   offset rounds differently per `zoom` scale (review-1 #1). The art nearly fills the column,
+   so the small remainder sits below the now-playing card (well under R8's 120px). */
+.deck { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 10px; padding: 8px 10px; overflow: hidden; }
+/* Explicit aspect-ratio so the SVG does not collapse to 0 height as a flex item.
+   The max-width grows on large windows (so the deck column is not a sea of empty
+   space when maximized) but never below the approved default size. The max-height
+   (vh) makes the whole left column SCALE DOWN to fit a short window instead of being
+   cropped at the top (keeps aspect — height caps width via aspect-ratio). */
+/* The VU + deck scale to fit the deck column's height: their max-height is a fraction
+   of `--frameh` (the app frame's real height, set by a ResizeObserver in App.tsx — this
+   is reliable across the capped frame at any window size, where container-query/vh units
+   did not constrain). max-height + aspect-ratio shrinks BOTH dimensions, so the whole
+   left column fits WITHOUT cropping the Now-playing card below. When there is room the
+   max-width caps them instead. */
+/* ux-005 #2 — the deck + VU DOMINATE the left column (fixed sizes on the fixed canvas).
+   The whole stage scales uniformly, so these never need to flex to the window. */
+.deck-svg { height: 455px; aspect-ratio: 640 / 500; width: auto; max-width: 100%; flex: none; display: block; }
+.vu-panel { height: 134px; aspect-ratio: 520 / 130; width: auto; max-width: 100%; flex: none; display: block; }
+
+/* Now playing card (approved design-left-column.md geometry) */
+/* The Now-playing card FILLS the deck column (up to the 580px cap) so the deck content
+   reaches the column's right edge — the drawer tab stays flush on the card's left edge
+   (R1 #4) with no wide empty band between the deck content and the card (review-6
+   noWideColumnGap). The VU + turntable above stay centred/aspect-capped. */
+/* Fixed height (ux-005 review-1 #1): the now-playing card is a DETERMINISTIC size (title
+   clamps to 2 lines), so the deck column's content height — hence every anchor's position —
+   is identical across scales, and it fits both the main column and the shorter EQ deck
+   column without clipping or leaving an R8 empty band. */
+.np-card { width: 100%; max-width: 580px; height: 160px; overflow: hidden; flex: none; box-sizing: border-box;
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 12px; padding: 12px 18px; }
+.np-kicker { margin: 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--color-crimson); }
+/* Long titles (Vietnamese with diacritics) truncate to 2 lines with an ellipsis */
+.np-title { margin: 4px 0 0; font-size: clamp(16px, 1.6vw + 10px, 22px); font-weight: 600; line-height: 1.12; overflow-wrap: anywhere;
+  color: var(--color-fg);
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.np-sub { margin: 2px 0 0; font-size: 14px; font-style: italic; color: var(--color-muted); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.np-bar { margin-top: 12px; height: 6px; border-radius: 3px; background: var(--color-track); position: relative; cursor: pointer; touch-action: none; }
+.np-bar.disabled { cursor: default; opacity: .7; }
+.np-bar:focus-visible { outline: 2px solid var(--color-crimson); outline-offset: 3px; }
+.np-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--color-crimson); border-radius: 3px; }
+.np-dot { position: absolute; top: 50%; width: 14px; height: 14px; border-radius: 50%; background: var(--color-crimson); transform: translate(-50%, -50%); }
+.np-times { display: flex; justify-content: space-between; margin-top: 7px; font-size: 11px; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.np-next { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--color-border-subtle); font-size: 11px; color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mono { font-family: var(--font-mono); }
+
+/* Transport on the Now-playing title row (ui-007 / design-006, Option A). */
+.np-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.np-headtext { flex: 1; min-width: 0; }
+.np-transport { flex: none; display: flex; gap: 5px; padding: 5px; border-radius: 8px; background: var(--color-dock-bg); }
+.np-key { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  width: 44px; height: 42px; padding: 0; border-radius: 5px; background: var(--color-surface); border: 1px solid var(--color-border);
+  color: var(--color-fg); cursor: pointer; }
+.np-key > svg { width: 16px; height: 14px; display: block; }
+.np-key > svg path { stroke: var(--color-fg); stroke-width: 2.2; fill: var(--color-fg); stroke-linejoin: round; }
+.np-key > span { font-family: var(--font-mono); font-size: 7.5px; letter-spacing: .09em; color: var(--color-muted); }
+.np-key-lbl::after { content: attr(data-k); }
+.np-key:hover { background: var(--color-surface-alt); }
+.np-key:active { transform: translateY(1.5px); }
+.np-key-main { background: var(--color-surface-alt); border-color: var(--color-crimson); }
+.np-key:focus-visible { outline: 2px solid var(--color-crimson); outline-offset: 2px; }
+
+/* In collapsed solo-deck mode, expand the deck column to fill flush up to the drawer/dock width. */
+.shell.closed > .deck { padding: 8px 0; }
+.shell.closed .deck-svg { height: 460px; max-width: 100%; }
+.shell.closed .vu-panel { height: 144px; max-width: 100%; }
+.shell.closed .np-card { max-width: none; }
+
+/* Cassette reels (ui-007): spin while playing, freeze on pause. The LED meter's motion
+   is handled in JS; the platter + reels honour prefers-reduced-motion below. */
+.reel { animation: reelspin 2.6s linear infinite; }
+.reel.paused { animation-play-state: paused; }
+@keyframes reelspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .reel, .spin { animation: none; }
+}
+
+.spin { animation: spin 1.8s linear infinite; }
+.spin.paused { animation-play-state: paused; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.lamp { filter: drop-shadow(0 0 6px #f2a33a); }
+.pkey:hover rect:first-child { fill: #fffaf0; }
+.pkey:active { transform: translateY(1.5px); }
+.pkey:focus-visible { outline: none; }
+/* The volume knob is a [role=slider]; it must show a visible focus ring (was
+   outline:none with no replacement — accessibility audit). */
+.deck-svg [role=slider]:focus-visible { outline: 2.5px solid #9c2f22; outline-offset: 2px; border-radius: 6px; }
+.pkey:focus-visible rect:first-child { stroke: #9c2f22; stroke-width: 2; }
+

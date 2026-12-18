@@ -1,0 +1,46 @@
+/* ---- Design System Primitives (`src/components/ds/`) ---- */
+.ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 36px; padding: 0 16px; border-radius: 8px;
+  font: 600 13px/1 var(--font-sans); white-space: nowrap; transition: background .12s, border-color .12s, color .12s; }
+.ds-btn:disabled { opacity: .45; cursor: default; }
+.ds-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.ds-btn-primary { background: var(--color-primary); color: var(--color-on-primary); border: 1px solid transparent; }
+.ds-btn-primary:hover:not(:disabled) { background: var(--color-primary-hover); }
+.ds-btn-secondary { background: var(--color-surface); color: var(--color-primary); border: 1px solid var(--color-primary); }
+.ds-btn-secondary:hover:not(:disabled) { background: var(--color-surface-alt); }
+.ds-btn-ghost { background: var(--color-surface); color: var(--color-fg); border: 1px solid var(--color-border); }
+.ds-btn-ghost:hover:not(:disabled) { background: var(--color-surface-alt); }
+
+.ds-signal-badge { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px;
+  border-radius: 9999px; font: 600 11.5px/1 var(--font-sans); color: var(--color-on-status);
+  white-space: nowrap; max-width: 240px; overflow: hidden; }
+.ds-signal-label { overflow: hidden; text-overflow: ellipsis; }
+.ds-signal-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; opacity: .9; }
+.ds-signal-bitPerfect { background: var(--color-bitperfect); }
+.ds-signal-processed { background: var(--color-processed); }
+.ds-signal-idle { background: var(--color-muted); }
+
+.ds-metric-tile { display: flex; flex-direction: column; gap: 3px; min-width: 0;
+  padding: 10px 12px; border-radius: 8px; background: var(--color-surface); border: 1px solid var(--color-border); }
+.ds-metric-k { font: 600 10px/1.2 var(--font-sans); letter-spacing: .04em; text-transform: uppercase; color: var(--color-muted); }
+.ds-metric-v { font: 600 15px/1.25 var(--font-display); color: var(--color-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-metric-warn .ds-metric-v { color: var(--color-processed); }
+.ds-metric-ok .ds-metric-v { color: var(--color-bitperfect); }
+@media (prefers-reduced-motion: reduce) { .ds-btn { transition: none; } }
+
+.shell { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 10px 14px 14px 6px; align-items: center; }
+/* ---- app-drawn dropdown (native <select> popups do not open in this window) ---- */
+.dd { position: relative; }
+.plhead .dd { flex: 1; min-width: 0; }
+.dd-btn { width: 100%; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); font: 12.5px var(--font-mono); color: var(--color-fg); text-align: left; }
+.dd-btn:hover, .dd.open .dd-btn { border-color: var(--color-fg); }
+.dd-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.dd-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-caret { flex: none; opacity: .6; }
+.dd-list { position: absolute; z-index: 40; top: 33px; left: 0; right: 0; max-height: 220px; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 4px; list-style: none; background: var(--color-surface); color: var(--color-fg); border: 1px solid var(--color-border); border-radius: 8px; box-shadow: 0 12px 28px rgba(0,0,0,.35); }
+.dd-list li { padding: 7px 8px; border-radius: 4px; font: 12.5px var(--font-mono); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dd-list li.sel { font-weight: 600; }
+.dd-list li.hi { background: var(--color-fg); color: var(--color-bg); }
+/* ux-006 #1 — open UPWARD when there isn't room below */
+.dd-list.up { top: auto; bottom: 33px; }
+

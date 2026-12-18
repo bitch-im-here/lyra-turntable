@@ -113,7 +113,7 @@ test("real-exe deck stays put across screens — bottom dock", async () => {
 // resize, maximize or zoom it. (The app itself still sizes the window once at startup via
 // the IPC — that is how the small-work-area shrink works — so we assert the USER-facing
 // guarantees, not that the programmatic IPC is blocked.)
-test("the window is fixed: not user-resizable / maximizable, no zoom, no maximize button", async () => {
+test("the window is dynamic: user-resizable and maximizable, with maximize button and zoom locked", async () => {
   test.setTimeout(60_000);
   const q = (c: string) => page.evaluate((cc) => {
     const f = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (c: string, a: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__?.invoke;
@@ -121,17 +121,15 @@ test("the window is fixed: not user-resizable / maximizable, no zoom, no maximiz
   }, c);
   const read = () => page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
 
-  // (1) The OS window is declared non-resizable + non-maximizable (the user cannot drag a
-  // border or maximize).
-  expect(await q("plugin:window|is_resizable"), "window must NOT be user-resizable").toBe(false);
-  expect(await q("plugin:window|is_maximizable"), "window must NOT be maximizable").toBe(false);
+  // (1) The OS window allows dynamic user resizing and maximize.
+  expect(await q("plugin:window|is_resizable"), "window must be user-resizable").toBe(true);
+  expect(await q("plugin:window|is_maximizable"), "window must be maximizable").toBe(true);
 
-  // (2) There is no maximize control in the title bar (only pin, minimize, close).
-  const maxBtn = page.locator('.winbtns .wb[aria-label="Maximize"], .winbtns .wb[aria-label="Restore"]');
-  expect(await maxBtn.count(), "no maximize/restore button in the title bar").toBe(0);
+  // (2) Maximize/Restore control is present in the title bar.
+  const maxBtn = page.locator('.winbtns .wb[aria-label="Maximize"], .winbtns .wb[aria-label="Restore window"]');
+  expect(await maxBtn.count(), "maximize/restore button present in title bar").toBe(1);
 
-  // (3) Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel do NOT change the window/composition size
-  // (zoom is disabled).
+  // (3) Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel do NOT change the browser zoom.
   const before = await read();
   await page.keyboard.press("Control+=");
   await page.keyboard.press("Control+=");
@@ -143,15 +141,9 @@ test("the window is fixed: not user-resizable / maximizable, no zoom, no maximiz
   await page.waitForTimeout(150);
   const after = await read();
   expect(after, "Ctrl-zoom / Ctrl+wheel must not change the size").toEqual(before);
-  // The stage scale (--ui-scale) is unchanged by the zoom attempts.
+  // The stage scale (--ui-scale) stays valid.
   const scaleUnchanged = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--ui-scale"));
-  expect(parseFloat(scaleUnchanged), "stage scale stays fixed").toBeGreaterThan(0);
-
-  // (4) Double-clicking the title bar does NOT maximize (maximizable:false).
-  const sizeBeforeDbl = await read();
-  await page.locator(".titlebar").dblclick({ position: { x: 300, y: 10 } }).catch(() => {});
-  await page.waitForTimeout(200);
-  expect(await read(), "double-click the title bar must not maximize").toEqual(sizeBeforeDbl);
+  expect(parseFloat(scaleUnchanged), "stage scale stays valid").toBeGreaterThan(0);
 });
 
 // ux-006 review-1 — small-work-area fallback: when the window is smaller than the design

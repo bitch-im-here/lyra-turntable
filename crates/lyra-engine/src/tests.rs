@@ -2415,3 +2415,55 @@ fn meter_mono_duplicates_into_both_lanes() {
     assert!((peak[0] - 1.0).abs() < 0.01 && (peak[1] - 1.0).abs() < 0.01, "mono → both lanes");
     assert!((sumsq[0] - sumsq[1]).abs() < 1e-9, "both lanes equal for mono");
 }
+
+#[test]
+fn looped_queue_next_plays_all_passes_of_next_track() {
+    let mut table = HashMap::new();
+    table.insert(
+        tref("t1", None),
+        TrackSpec { image_key: "t1".into(), image_total: Some(120_000), virtual_start: 0, virtual_end: Some(120_000), spec: SPEC },
+    );
+    table.insert(
+        tref("t2", None),
+        TrackSpec { image_key: "t2".into(), image_total: Some(6_000), virtual_start: 0, virtual_end: Some(6_000), spec: SPEC },
+    );
+    let (_h, engine, rx) = Harness::build(table, None, true);
+    engine.send(EngineCommand::SetQueue(vec![tref("t1", None), tref("t2", None)]));
+    engine.send(EngineCommand::SetQueueLoops(vec![2, 2]));
+    engine.send(EngineCommand::PlayAt(0));
+
+    let started_t1 = collect_until(&rx, Duration::from_secs(2), |e| {
+        matches!(e, EngineEvent::State(PlayState::Playing))
+    });
+    assert!(
+        started_t1.iter().any(|e| matches!(e, EngineEvent::Track(info) if info.track.path == "t1")),
+        "started_t1={started_t1:?}"
+    );
+
+    // 1st Next steps to pass 2/2 of t1; 2nd Next advances to t2 (1/2 -> 2/2).
+    engine.send(EngineCommand::Next);
+    let t1_pass2 = collect_until(&rx, Duration::from_secs(2), |e| {
+        matches!(e, EngineEvent::LoopPass { index: 0, pass: 2, total: 2 })
+    });
+    assert!(t1_pass2.iter().any(|e| matches!(e, EngineEvent::LoopPass { index: 0, pass: 2, total: 2 })));
+
+    engine.send(EngineCommand::Next);
+
+    let events = collect_until(&rx, Duration::from_secs(4), |e| {
+        matches!(e, EngineEvent::State(PlayState::Stopped))
+    });
+    let t2_tracks: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, EngineEvent::Track(info) if info.track.path == "t2"))
+        .collect();
+    let t2_passes: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            EngineEvent::LoopPass { index: 1, pass, total } => Some((*pass, *total)),
+            _ => None,
+        })
+        .collect();
+    assert!(!events.iter().any(|e| matches!(e, EngineEvent::Error(_))), "no error events: {events:?}");
+    assert_eq!(t2_passes, vec![(1, 2), (2, 2)], "expected both passes of t2, tracks={t2_tracks:?}, events={events:?}");
+    engine.shutdown();
+}

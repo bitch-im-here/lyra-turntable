@@ -1,0 +1,68 @@
+/* Transparent frameless window: only the turntable and the index card are visible. */
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+/* `overflow: clip` so the window root is never a scroll container either — focus
+   auto-scroll can't shift the whole app under the frame (fix-ux-003 R19). */
+html, body, #root { margin: 0; height: 100%; background: transparent; overflow: clip; }
+
+/* ---- Core colours design tokens (exported from Lyra_Turntable_Design.figcraft) ---- */
+:root {
+  --color-bg: #F6F0E3;
+  --color-fg: #24201C;
+  --color-primary: #3B5BDB;
+  --color-primary-hover: #2F4BC4;
+  --color-on-primary: #FFFFFF;
+  --color-surface: #FCF8EF;
+  --color-surface-alt: #ECE2CE;
+  --color-surface-soft: #F6F0E3;
+  --color-border: #D6CAB4;
+  --color-border-subtle: #E4D8C2;
+  --color-muted: #5C5348;
+  --color-crimson: #9C2F22;
+  --color-crimson-hover: #82251A;
+  --color-bitperfect: #2A6837;
+  --color-processed: #8C580C;
+  --color-on-status: #FFFFFF;
+  --color-dock-bg: #24201C;
+  --color-dock-fg: #EFE7D6;
+  --color-dock-active: #9C2F22;
+  --color-track: #DFD3BC;
+  --color-ok-bg: #E9F3E7;
+  --color-ok-border: #B8D6B4;
+  --color-warn-bg: #FBF1DF;
+  --color-warn-border: #E0BD7D;
+  --color-err-bg: #FAEEE8;
+  --color-err-border: #E0B6A8;
+  --font-display: "Newsreader", Georgia, serif;
+  --font-sans: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "DM Mono", monospace;
+}
+
+[data-core-colours="Dark"] {
+  --color-bg: #181512;
+  --color-fg: #F5EFE3;
+  --color-primary: #6B8AFF;
+  --color-primary-hover: #859FFF;
+  --color-on-primary: #0F1428;
+  --color-surface: #221E1A;
+  --color-surface-alt: #2C2621;
+  --color-surface-soft: #1F1B17;
+  --color-border: #3F372F;
+  --color-border-subtle: #332C25;
+  --color-muted: #AEA294;
+  --color-crimson: #E05A47;
+  --color-crimson-hover: #EE715F;
+  --color-bitperfect: #52B867;
+  --color-processed: #E6AB45;
+  --color-on-status: #FFFFFF;
+  --color-dock-bg: #12100E;
+  --color-dock-fg: #F5EFE3;
+  --color-dock-active: #9C2F22;
+  --color-track: #3B332B;
+  --color-ok-bg: #1B2D1F;
+  --color-ok-border: #325C3B;
+  --color-warn-bg: #2E2416;
+  --color-warn-border: #6E5122;
+  --color-err-bg: #311D1B;
+  --color-err-border: #733932;
+}
+

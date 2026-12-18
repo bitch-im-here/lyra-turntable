@@ -3,8 +3,7 @@
 // on-dot appears for "on" features, and clicking an entry calls onSelect.
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
-import { FeatureMenu } from "../../../src/menu/FeatureMenu";
-import { FEATURES } from "../../../src/menu/features";
+import { FeatureMenu, FEATURES } from "../../../src/features/feature-dock";
 
 afterEach(() => cleanup());
 

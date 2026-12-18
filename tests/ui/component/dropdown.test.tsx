@@ -6,7 +6,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import { useState } from "react";
-import { Dropdown } from "../../../src/Dropdown";
+import { Dropdown } from "../../../src/shared/ui";
 
 afterEach(() => cleanup());
 

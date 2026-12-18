@@ -504,9 +504,11 @@ export async function drawerInsideWindow(page: Page, where = ""): Promise<void> 
       out.push(`drawer outside viewport (left ${Math.round(r.left)}, right ${Math.round(r.right)}/${W})`);
     if (frame && (r.right > frame.right - 0.5 || r.left < frame.left - 0.5))
       out.push(`drawer clipped by frame (right ${Math.round(r.right)} vs frame ${Math.round(frame.right)})`);
-    // The tab must be hit-testable at its centre (not covered by the frame edge / rail).
+    // The tab must be hit-testable at its centre (not covered by the frame edge / rail),
+    // unless a transient menu/dropdown popover is intentionally open over the stage.
     const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-    if (hit && d !== hit && !d.contains(hit) && !hit.contains(d)) out.push(`drawer not hit-testable (got ${(hit.className || hit.tagName).toString().slice(0, 16)})`);
+    if (hit && d !== hit && !d.contains(hit) && !hit.contains(d) && !hit.closest(".popover, .dd-list"))
+      out.push(`drawer not hit-testable (got ${(hit.className || hit.tagName).toString().slice(0, 16)})`);
     return out.length ? out : null;
   });
   // The playlist card slides via a `transform .22s` transition when the drawer toggles,

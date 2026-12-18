@@ -4,7 +4,7 @@
 // read-only: the panels never call a write command.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, act, within } from "@testing-library/react";
-import type { Analysis, ScanProgress } from "../../../src/quality/types";
+import type { Analysis, ScanProgress } from "../../../src/features/quality";
 
 // Controllable Tauri event bus so the test can emit scan progress.
 const h = vi.hoisted(() => {
@@ -36,14 +36,11 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: h.listen }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => null) }));
 
-import { QualityTrack } from "../../../src/quality/QualityTrack";
-import { QualityLibrary } from "../../../src/quality/QualityLibrary";
-import { useLibraryScan } from "../../../src/quality/useQuality";
+import { QualityTrack, QualityLibrary, useLibraryScan, RulerSummary, SpectrumCurve, VerdictDonut, WorstFirstList } from "../../../src/features/quality";
 
 function Library(props: Omit<React.ComponentProps<typeof QualityLibrary>, "scan">) {
   return <QualityLibrary {...props} scan={useLibraryScan()} />;
 }
-import { RulerSummary, SpectrumCurve, VerdictDonut, WorstFirstList } from "../../../src/quality/charts";
 
 function fakeAnalysis(over: Partial<Analysis> = {}): Analysis {
   return {

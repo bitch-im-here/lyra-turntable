@@ -6,7 +6,7 @@
 // read the imported local path.
 
 import { useCallback } from "react";
-import { S } from "../../strings";
+import { S } from "../../shared/i18n";
 import {
   humanSize,
   humanSpeed,
@@ -26,6 +26,7 @@ export function SlskDownloads({
   localPathFor,
   onPlayPath,
   onShowInLibrary,
+  onOpenFolder,
   onToast,
 }: {
   io: SlskIo;
@@ -34,6 +35,7 @@ export function SlskDownloads({
   localPathFor: (t: Transfer) => string | null;
   onPlayPath?: (path: string) => void;
   onShowInLibrary?: (path: string) => void;
+  onOpenFolder?: (path: string) => void;
   onToast?: (msg: string) => void;
 }) {
   // Header count: "active" = currently downloading (design wording); the live tab
@@ -98,12 +100,14 @@ export function SlskDownloads({
             <TransferRow
               key={t.id}
               t={t}
+              downloadsDir={downloadsDir}
               localPath={localPathFor(t)}
               onCancel={() => void cancel(t)}
               onRetry={() => void retry(t)}
               onClear={() => void cancel(t)}
               onPlay={onPlayPath}
               onShow={onShowInLibrary}
+              onOpenFolder={onOpenFolder}
             />
           ))}
         </ol>
@@ -114,6 +118,11 @@ export function SlskDownloads({
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
           {downloadsDir ? shortPath(downloadsDir) : "…"}
         </span>
+        {onOpenFolder && downloadsDir && (
+          <button type="button" className="slsk-ghost slsk-dl-openfoot" onClick={() => onOpenFolder(downloadsDir)}>
+            {S.slskOpenFolder}
+          </button>
+        )}
         {totalSpeed > 0 && <span className="slsk-dl-speed">{humanSpeed(totalSpeed)} {S.slskTotal}</span>}
       </div>
     </div>
@@ -122,20 +131,24 @@ export function SlskDownloads({
 
 function TransferRow({
   t,
+  downloadsDir,
   localPath,
   onCancel,
   onRetry,
   onClear,
   onPlay,
   onShow,
+  onOpenFolder,
 }: {
   t: Transfer;
+  downloadsDir: string | null;
   localPath: string | null;
   onCancel: () => void;
   onRetry: () => void;
   onClear: () => void;
   onPlay?: (path: string) => void;
   onShow?: (path: string) => void;
+  onOpenFolder?: (path: string) => void;
 }) {
   const done = isSucceeded(t);
   const failed = isFailed(t);
@@ -164,9 +177,21 @@ function TransferRow({
                 <button type="button" className="slsk-ghost" onClick={() => onShow?.(localPath)}>
                   {S.slskShowInLibrary}
                 </button>
+                {onOpenFolder && (
+                  <button type="button" className="slsk-ghost" onClick={() => onOpenFolder(localPath)}>
+                    {S.slskOpenFolder}
+                  </button>
+                )}
               </>
             ) : (
-              <span className="slsk-dl-importing" role="status">{S.slskImporting}</span>
+              <>
+                <span className="slsk-dl-importing" role="status">{S.slskImporting}</span>
+                {onOpenFolder && downloadsDir && (
+                  <button type="button" className="slsk-ghost" onClick={() => onOpenFolder(downloadsDir)}>
+                    {S.slskOpenFolder}
+                  </button>
+                )}
+              </>
             )
           ) : failed ? (
             <>

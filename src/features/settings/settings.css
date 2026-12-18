@@ -1,0 +1,87 @@
+/* ---- Per-device DSD delivery + Test DoP flow ---- */
+.dsd-radios { display: flex; flex-direction: column; gap: 9px; }
+.dialog .dsd-opt, .dsd-opt { display: flex; align-items: flex-start; gap: 9px; margin: 0; font: 15px var(--font-display); color: var(--color-fg); cursor: pointer; }
+.dsd-opt input, .dsd-field input[type="checkbox"] { width: auto; height: auto; max-width: 18px; margin-top: 3px; accent-color: var(--color-crimson); }
+.dsd-opt input:disabled { cursor: not-allowed; }
+.dsd-sub { font: 12px var(--font-mono); color: var(--color-muted); }
+.dsd-tag { font: 11px var(--font-mono); color: var(--color-muted); margin-left: 2px; }
+.dsd-tag.ok { color: var(--color-bitperfect); }
+.dsd-tag.warn { font-size: 9.5px; color: var(--color-processed); background: var(--color-warn-bg); border: 1px solid var(--color-warn-border); border-radius: 9px; padding: 1px 7px; }
+.dsd-remember { display: flex; align-items: center; gap: 6px; }
+.dsd-retest { margin-top: 10px; display: flex; align-items: center; gap: 10px; background: var(--color-warn-bg); border: 1px solid var(--color-warn-border); border-radius: 8px; padding: 8px 10px; font: 12px var(--font-mono); color: var(--color-processed); }
+.dsd-testrow { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--color-border-subtle); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dsd-testbtn { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 8px; background: var(--color-surface); border: 1px solid var(--color-primary); color: var(--color-primary); font: 600 13px var(--font-sans); cursor: pointer; }
+.dsd-testbtn:hover:not(:disabled) { background: var(--color-primary); color: var(--color-on-primary); }
+.dsd-testbtn:disabled { opacity: .5; cursor: default; }
+.dsd-badges { margin-top: 10px; display: flex; gap: 7px; flex-wrap: wrap; }
+.dsd-chip { font: 10px var(--font-mono); padding: 4px 9px; border-radius: 12px; white-space: nowrap; }
+.dsd-chip.on { color: #fff; }
+.dsd-chip:not(.on) { background: var(--color-surface-alt) !important; color: var(--color-muted); border: 1px solid var(--color-border); }
+
+/* Test DoP dialog */
+.dialog.dsd-test { width: 440px; max-height: 90vh; overflow: auto; }
+.dsd-warn { margin-top: 2px; background: var(--color-warn-bg); border: 1px solid var(--color-warn-border); border-left: 4px solid var(--color-crimson); border-radius: 8px; padding: 12px 14px; }
+.dsd-warn p { margin: 0; font-size: 13px; color: var(--color-muted); line-height: 1.45; }
+.dsd-warn p b { color: var(--color-crimson); }
+.dsd-steps { list-style: none; margin: 9px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; font-size: 11.5px; color: var(--color-muted); }
+.dsd-steps li { display: flex; align-items: center; gap: 8px; }
+.dsd-step-n { width: 17px; height: 17px; border-radius: 50%; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; flex: none; }
+.dsd-step-n.ok { background: var(--color-bitperfect); }
+.dsd-step-n.warn { background: var(--color-processed); }
+.dsd-progress { margin-top: 14px; }
+.dsd-progress-row { display: flex; justify-content: space-between; font-size: 11px; color: var(--color-muted); }
+.dsd-bar { margin-top: 5px; height: 8px; border-radius: 4px; background: var(--color-track); overflow: hidden; }
+.dsd-bar i { display: block; height: 100%; background: var(--color-bitperfect); transition: width .1s linear; }
+.dsd-held { margin-top: 6px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--color-processed); }
+.dsd-held .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-processed); display: inline-block; }
+.dsd-confirm { margin-top: 14px; background: var(--color-surface-alt); border: 1px solid var(--color-border); border-radius: 9px; padding: 14px 16px; }
+.dsd-q { margin: 0 0 12px; font-size: 16px; font-weight: 600; color: var(--color-fg); }
+.dsd-ans { display: flex; gap: 10px; }
+.dsd-ans button { flex: 1; height: 46px; border-radius: 8px; font: 600 13.5px var(--font-sans); cursor: pointer; }
+.dsd-yes { background: var(--color-bitperfect); color: #fff; border: 0; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.dsd-no { background: var(--color-surface); color: var(--color-crimson); border: 1px solid var(--color-crimson); }
+.dialog .dsd-field { margin-bottom: 14px; }
+
+/* field styling for panels */
+.featpanel .sfield { border: 0; margin: 0; padding: 0; }
+.featpanel legend { padding: 0; font: 600 11.5px var(--font-sans); letter-spacing: .02em; color: var(--color-muted); margin-bottom: 6px; }
+.featpanel legend label { display: inline; font: inherit; color: inherit; margin: 0; }
+.featpanel .radios { display: flex; flex-direction: column; gap: 6px; }
+.featpanel .radios label { display: flex; align-items: center; gap: 8px; margin: 0; font: 14px var(--font-display); color: var(--color-fg); cursor: pointer; }
+.featpanel .radios input { width: auto; height: auto; accent-color: var(--color-crimson); }
+.featpanel .hint { margin: 6px 0 0; font-size: 12.5px; font-style: italic; color: var(--color-muted); }
+.featpanel .advanced { margin-top: 8px; border-top: 1px solid var(--color-border-subtle); padding-top: 8px; }
+.featpanel .advanced > summary { font: 12px var(--font-mono); color: var(--color-muted); cursor: pointer; list-style: revert; }
+.featpanel .eq-btn { align-self: flex-start; }
+
+/* ---- Settings panel (Apply / R14) ---- */
+.featpanel.set-panel { display: flex; flex-direction: column; padding: 16px 20px 0; overflow: hidden; }
+.set-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.set-unsaved { flex: none; font: 600 11px var(--font-mono); color: var(--color-processed); background: var(--color-warn-bg);
+  border: 1px solid var(--color-warn-border); border-radius: 9999px; padding: 3px 10px; white-space: nowrap; }
+.set-body { display: flex; flex-direction: column; gap: 14px; flex: 1 1 auto; min-height: 0;
+  overflow-y: auto; overflow-x: hidden; padding-bottom: 14px; }
+.set-dsd-wrap { margin: 0; }
+.set-appearance { background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 10px; padding: 12px 14px; }
+.set-seg { margin-top: 9px; }
+.set-seg-label { display: block; font: 600 10.5px var(--font-sans); color: var(--color-muted); margin-bottom: 5px; text-transform: uppercase; letter-spacing: .04em; }
+.set-seg-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.set-seg-opt { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid var(--color-border); border-radius: 8px;
+  background: var(--color-surface); font: 12px var(--font-mono); color: var(--color-muted); cursor: pointer; }
+.set-seg-opt.on { background: var(--color-fg); color: var(--color-bg); border-color: var(--color-fg); font-weight: 600; }
+.set-seg-opt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.set-seg:focus-within .set-seg-opt:has(input:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.set-applybar { flex: none; z-index: 2; margin: 0 -20px; padding: 10px 20px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--color-surface-alt); border-top: 1px solid var(--color-border); }
+.set-applybar-note { font: 11px var(--font-mono); color: var(--color-muted); }
+.set-applybar-btns { display: flex; gap: 8px; }
+.set-applybar button { height: 34px; padding: 0 16px; border-radius: 8px; font: 600 13px var(--font-sans); cursor: pointer; }
+.set-applybar .primary { background: var(--color-primary); color: var(--color-on-primary); border: 0; }
+.set-applybar .primary:hover:not(:disabled) { background: var(--color-primary-hover); }
+.set-applybar .ghost { border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-fg); }
+.set-applybar .primary:disabled, .set-applybar .ghost:disabled { opacity: .45; cursor: default; }
+
+/* (ux-005 #1: the old window-width @media reflows are removed — the stage is a fixed
+   composition that only scales, so the Settings DSD panel keeps one stacked layout.) */
+

@@ -5,8 +5,8 @@
 // bit-perfect lock the knob is a no-op and marked disabled.
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
-import { Turntable } from "../../../src/Turntable";
-import type { PlayerView } from "../../../src/backend/PlayerBackend";
+import { Turntable } from "../../../src/features/player-deck";
+import type { PlayerView } from "../../../src/entities/playback";
 
 afterEach(() => cleanup());
 

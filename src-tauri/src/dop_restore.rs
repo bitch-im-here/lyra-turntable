@@ -55,7 +55,7 @@ fn clear_rec(dir: &Path) -> Result<(), String> {
 /// finish cleanly. The webview calls this right BEFORE it lowers the volume.
 #[tauri::command]
 pub fn dsd_test_arm_restore(app: AppHandle, device_id: String, level: f32) -> Result<(), String> {
-    let dir = crate::settings::config_dir(&app)?;
+    let dir = crate::paths::config_dir(&app)?;
     if device_id.is_empty() || !(0.0..=1.0).contains(&level) {
         return Err("Invalid DoP device or volume".into());
     }
@@ -65,12 +65,12 @@ pub fn dsd_test_arm_restore(app: AppHandle, device_id: String, level: f32) -> Re
 /// Disarm: the webview restored the volume itself (normal finish), so drop the record.
 #[tauri::command]
 pub fn dsd_test_disarm_restore(app: AppHandle) -> Result<(), String> {
-    clear_rec(&crate::settings::config_dir(&app)?)
+    clear_rec(&crate::paths::config_dir(&app)?)
 }
 
 /// A disconnected endpoint may return before the next startup or exit.
 pub fn restore_if_armed(app: &AppHandle) {
-    let Ok(dir) = crate::settings::config_dir(app) else { return };
+    let Ok(dir) = crate::paths::config_dir(app) else { return };
     if let Err(e) = restore(&dir, crate::volume::endpoint_volume_set) {
         eprintln!("DoP volume restore pending: {e}");
     }

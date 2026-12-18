@@ -162,4 +162,79 @@ test.describe("Lyra Turntable UI — browser e2e (mocked IPC)", () => {
     await expect(drawer).toHaveAttribute("aria-expanded", "false");
     await shot(page, "07-sidebar-collapsed");
   });
+
+  test("per-track loop count updates playlist and sends setQueueLoops", async ({ page }) => {
+    await load(page);
+    const input = page.getByLabel("Loop count for Bravo Song");
+    await input.fill("3");
+    await input.press("Enter");
+    await expect.poll(async () =>
+      (await ipc(page)).some((c) => c.cmd === "playlists_set_loop" && c.args.index === 1 && c.args.loopCount === 3),
+    ).toBe(true);
+    await expect(page.locator(".list > li").nth(1).locator(".row-loop.on")).toBeVisible();
+    await page.locator(".list > li").nth(1).locator("button.row").dblclick();
+    await expect.poll(async () =>
+      (await ipc(page)).some(
+        (c) =>
+          c.cmd === "engine_send" &&
+          (c.args.cmd as { type?: string; loops?: number[] })?.type === "setQueueLoops" &&
+          (c.args.cmd as { loops?: number[] })?.loops?.[1] === 3,
+      ),
+    ).toBe(true);
+  });
+
+  test("playlist search filters case/space-insensitively and sort reorders persisted list", async ({ page }) => {
+    await load(page);
+    const search = page.getByLabel("Search tracks");
+    await search.fill("bravo  song");
+    await expect(page.locator(".list > li")).toHaveCount(1);
+    await expect(page.locator(".list > li .t").first()).toContainText("Bravo Song");
+    await page.getByRole("button", { name: "Clear search" }).click();
+    await expect(page.locator(".list > li")).toHaveCount(3);
+
+    await page.getByRole("button", { name: /^Sort playlist/ }).click();
+    await page.getByRole("option", { name: "Title · Z–A" }).click();
+    await expect.poll(async () =>
+      (await ipc(page)).some((c) => c.cmd === "playlists_reorder_list"),
+    ).toBe(true);
+    await expect(page.locator(".list > li .t").first()).toContainText("Charlie Tune");
+  });
+
+  test("dynamic resize scales the stage cleanly across small and large windows with Maximize control", async ({ page }) => {
+    await load(page);
+    await expect(page.getByRole("button", { name: "Maximize" })).toBeVisible();
+    for (const [w, h] of [[680, 520], [1280, 900]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(80);
+      const metrics = await page.evaluate(() => {
+        const frame = document.querySelector(".appframe")?.getBoundingClientRect();
+        const stage = document.querySelector(".stage")?.getBoundingClientRect();
+        return {
+          fitW: !!frame && !!stage && stage.width <= frame.width + 1,
+          fitH: !!frame && !!stage && stage.height <= frame.height + 1,
+          scale: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 0,
+        };
+      });
+      expect(metrics.fitW).toBe(true);
+      expect(metrics.fitH).toBe(true);
+      expect(metrics.scale).toBeGreaterThan(0.3);
+    }
+  });
+
+  test("collapse toggle works on Settings and Equalizer screens as well as Playlists", async ({ page }) => {
+    await load(page);
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+    await page.locator(".shell .drawer").click();
+    await expect(page.locator(".shell.closed")).toBeVisible();
+    await page.locator(".shell .drawer").click();
+    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Equalizer" }).first().click();
+    await expect(page.getByRole("dialog", { name: "Equalizer" })).toBeVisible();
+    await page.locator(".eq-overlay .drawer").click();
+    await expect(page.getByRole("dialog", { name: "Equalizer" })).toBeHidden();
+    await page.locator(".shell .drawer").click();
+    await expect(page.getByRole("dialog", { name: "Equalizer" })).toBeVisible();
+  });
 });

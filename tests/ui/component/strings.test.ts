@@ -2,7 +2,7 @@
 // asserts the active language is English and that no string the app renders from
 // the table contains a Vietnamese precomposed Latin letter.
 import { describe, it, expect } from "vitest";
-import { S, lang } from "../../../src/strings";
+import { S, lang } from "../../../src/shared/i18n";
 
 // U+00C0..U+1EF9 minus the math symbols × (00D7) and ÷ (00F7).
 const VIET = /[À-ÖØ-öø-ɏḀ-ỿ]/;

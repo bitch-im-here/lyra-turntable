@@ -16,8 +16,8 @@
 // p4.ps1's per-spec "Format:" lines; see the P4 report's badge note.
 import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup } from "@testing-library/react";
-import { Badge } from "../../../src/Badge";
-import type { PlayerView } from "../../../src/backend/PlayerBackend";
+import { Badge } from "../../../src/features/player-deck";
+import type { PlayerView } from "../../../src/entities/playback";
 
 const GREEN = "#2f6b3a";
 const AMBER = "#9c6a1e";

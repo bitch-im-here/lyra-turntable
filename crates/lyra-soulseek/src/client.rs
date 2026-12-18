@@ -87,6 +87,7 @@ impl SlskdClient {
         path: &str,
         body: Option<&Value>,
     ) -> Result<String> {
+        let method_name = method.to_string();
         let mut req = self
             .http
             .request(method, self.url(path))
@@ -95,12 +96,25 @@ impl SlskdClient {
         if let Some(b) = body {
             req = req.json(b);
         }
-        let resp = req.send().map_err(|e| Error::Transport(scrub(e.to_string(), &self.api_key)))?;
+        // Method, path and status only: never headers (X-API-Key) or bodies.
+        let method_name = method_name.as_str();
+        let t0 = std::time::Instant::now();
+        let resp = req.send().map_err(|e| {
+            let msg = scrub(e.to_string(), &self.api_key);
+            applog::applog!(warn, CRT_SLSK, 2, "slskd request failed",
+                P2("method", method_name), P2("path", path), P2("error", &msg));
+            Error::Transport(msg)
+        })?;
         let status = resp.status();
         let text = resp.text().unwrap_or_default();
+        let elapsed_ms = t0.elapsed().as_millis() as u64;
         if status.is_success() {
+            applog::applog!(debug, CRT_SLSK, 1, "slskd request",
+                P2("method", method_name), P2("path", path), P2("status", status.as_u16()), P2("elapsed_ms", elapsed_ms));
             return Ok(text);
         }
+        applog::applog!(warn, CRT_SLSK, 3, "slskd request rejected",
+            P2("method", method_name), P2("path", path), P2("status", status.as_u16()), P2("elapsed_ms", elapsed_ms));
         if status.as_u16() == 401 || status.as_u16() == 403 {
             return Err(Error::Unauthorized);
         }

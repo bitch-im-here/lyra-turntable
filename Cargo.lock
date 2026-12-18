@@ -2770,6 +2770,7 @@ dependencies = [
 name = "lyra-soulseek"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "getrandom 0.2.17",
  "hex",
  "reqwest 0.12.28",

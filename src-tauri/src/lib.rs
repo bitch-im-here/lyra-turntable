@@ -80,7 +80,7 @@ pub fn run() {
         // must be the first plugin: a second launch (e.g. Open with) hands its files to this window
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             // The second process's own cwd decides what a relative path means.
-            let files = foobar::files_from(logging::absolutize_args(argv.into_iter().skip(1), Path::new(&cwd)));
+            let files = foobar::files_from(logging::absolutize_args(argv.into_iter().skip(1), std::path::Path::new(&cwd)));
             applog::applog!(info, APP_MAIN, 2, "second launch handed over", P2("files", files.len()));
             if !files.is_empty() {
                 let _ = app.emit("open-files", files);

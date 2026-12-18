@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { inTauri, invokeTauri as invoke, readSettingsMirror } from "../../shared/api/tauri";
+import { uiLog } from "../../uiLog";
 import type { MeterLevel, PlayerBackend, Track } from "./types";
 import {
   friendlyEngineError,
@@ -62,7 +63,7 @@ export function useNativeBackend(): PlayerBackend {
 
   const send = useCallback((cmd: UiCommand) => {
     if (!inTauri) return;
-    void invoke("engine_send", { cmd }).catch(() => {});
+    void invoke("engine_send", { cmd }).catch((e) => uiLog("error", "engine.send_failed", { cmd: cmd.type, error: String(e) }));
   }, []);
 
   const syncQueue = useCallback((id: string, paths: string[]) => {
@@ -166,7 +167,7 @@ export function useNativeBackend(): PlayerBackend {
     const id = queueOwner.current ?? pl.selRef.current;
     const idx = Math.max(0, playingIdxRef.current);
     const at = posRef.current;
-    await invoke("engine_start", { config: next }).catch(() => {});
+    await invoke("engine_start", { config: next }).catch((e) => uiLog("error", "engine.start_failed", { config: next, error: String(e) }));
     if (wasPlaying && id) {
       const { paths, loops } = await pl.queueSpecOf(id);
       if (paths.length) {
@@ -174,9 +175,9 @@ export function useNativeBackend(): PlayerBackend {
         queuePaths.current = paths;
         setPlayingPl(id);
         setPlayingIdx(idx);
-        await invoke("engine_send", { cmd: { type: "setQueue", paths } }).catch(() => {});
+        await invoke("engine_send", { cmd: { type: "setQueue", paths } }).catch((e) => uiLog("error", "engine.reopen_setqueue_failed", String(e)));
         await invoke("engine_send", { cmd: { type: "setQueueLoops", loops } }).catch(() => {});
-        await invoke("engine_send", { cmd: { type: "playAt", index: idx } }).catch(() => {});
+        await invoke("engine_send", { cmd: { type: "playAt", index: idx } }).catch((e) => uiLog("error", "engine.reopen_playat_failed", { index: idx, error: String(e) }));
         if (at > 0.5) {
           const t0 = Date.now();
           while (Date.now() - t0 < 5000) {
@@ -184,7 +185,7 @@ export function useNativeBackend(): PlayerBackend {
             if (st?.state === "playing") break;
             await new Promise((r) => setTimeout(r, 80));
           }
-          await invoke("engine_send", { cmd: { type: "seek", seconds: at } }).catch(() => {});
+          await invoke("engine_send", { cmd: { type: "seek", seconds: at } }).catch((e) => uiLog("error", "engine.reopen_seek_failed", { seconds: at, error: String(e) }));
         }
       }
     }

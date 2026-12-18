@@ -3,6 +3,7 @@ import { getCurrentWindow, LogicalSize, PhysicalPosition, currentMonitor } from 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
 import { inTauri, invokeTauri as invoke } from "../shared/api/tauri";
+import { uiLog } from "../uiLog";
 
 import {
   DEFAULT_WIN_H,
@@ -88,9 +89,10 @@ export function useWindowShell({
           w = sized.width;
           h = sized.height;
         }
-      } catch {
-        /* monitor unavailable: use default size */
+      } catch (e) {
+        uiLog("warn", "window.monitor_unavailable", String(e));
       }
+      uiLog("info", "window.fit", { w, h });
       const aspect = tightAspectFor(initRight);
       const minW = Math.round(aspect * (MIN_WIN_H - LAYOUT.titlebar));
       try {
@@ -98,8 +100,8 @@ export function useWindowShell({
         if (typeof win.setMinSize === "function") await win.setMinSize(new LogicalSize(minW, MIN_WIN_H));
         await win.setSize(new LogicalSize(w, h));
         await win.center();
-      } catch {
-        /* window gone */
+      } catch (e) {
+        uiLog("error", "window.fit_failed", { w, h, error: String(e) });
       } finally {
         startupDoneRef.current = true;
       }

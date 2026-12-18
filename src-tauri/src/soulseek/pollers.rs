@@ -137,6 +137,7 @@ pub(super) fn spawn_search_poller(
         .spawn(move || {
             let start = Instant::now();
             let mut errors = 0u32;
+            applog::applog!(info, APP_SLSK, 8, "search poller started", P2("search", &id));
             // Signature of the last capped set we emitted, keyed on the EMITTED
             // content (kept files + group count), NOT the true file_count: once the
             // capped prefix is full the shipped payload is identical even as slskd's
@@ -146,19 +147,25 @@ pub(super) fn spawn_search_poller(
             let mut last_sig: Option<(usize, usize)> = None;
             loop {
                 if handle.cancel.load(Ordering::SeqCst) {
+                    applog::applog!(info, APP_SLSK, 9, "search poller cancelled", P2("search", &id));
                     break;
                 }
                 match poll_and_emit_once(&app, &channel, &client, &id, &handle, cap, false, &mut last_sig) {
-                    Ok(true) => break,         // completed
+                    Ok(true) => {
+                        applog::applog!(info, APP_SLSK, 10, "search completed", P2("search", &id), P2("elapsed_ms", start.elapsed().as_millis() as u64));
+                        break;
+                    }
                     Ok(false) => errors = 0,   // still running
                     Err(()) => {
                         errors += 1;
                         if errors >= 5 {
+                            applog::applog!(error, APP_SLSK, 11, "search poller gave up after repeated errors", P2("search", &id));
                             break;
                         }
                     }
                 }
                 if start.elapsed() > SEARCH_POLL_BUDGET {
+                    applog::applog!(warn, APP_SLSK, 12, "search poll budget elapsed", P2("search", &id));
                     // Emit a final snapshot marked finished so the UI stops spinning.
                     let _ = poll_and_emit_once(&app, &channel, &client, &id, &handle, cap, true, &mut last_sig);
                     break;
@@ -205,11 +212,16 @@ fn poll_and_emit_once(
             let (update, sig) = build_update(id, &meta, &full, &filters, cap);
             if finished || *last_sig != Some(sig) {
                 *last_sig = Some(sig);
-                let _ = app.emit(channel, &update);
+                if let Err(e) = app.emit(channel, &update) {
+                    applog::applog!(error, APP_SLSK, 13, "search emit failed", P2("search", id), P2("error", e.to_string()));
+                }
             }
             Ok(finished)
         }
-        Err(_) => Err(()),
+        Err(e) => {
+            applog::applog!(warn, APP_SLSK, 14, "slskd poll failed", P2("search", id), P2("error", e.to_string()));
+            Err(())
+        }
     }
 }
 

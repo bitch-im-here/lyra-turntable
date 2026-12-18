@@ -33,7 +33,7 @@ directory there at the start of `run()`. Set `level=debug` in the file; it appli
 | `APP_LIB` | `library.rs`, `albums.rs` |
 | `APP_QA` | `quality.rs` |
 | `APP_RG` | `replaygain.rs` |
-| `APP_SLSK` | `soulseek.rs` |
+| `APP_SLSK` | `soulseek/` |
 | `APP_WIN` | window events in `lib.rs` (resize, scale factor, move, focus) |
 | `APP_UI` | `uilog.rs`: events the webview reports through `uiLog` (`src/uiLog.ts`) |
 | `CRT_ENG` | `lyra-engine`: `control`, `engine` |
@@ -60,7 +60,7 @@ A new area needs a new tag added to this table.
   (foobar2000, slskd has its own explicit cwd) inherit it and Windows locks that directory while Lyra runs.
 - The config dir is built from `%APPDATA%` (or `LYRA_CONFIG_DIR`), the same assumption as
   `settings::config_dir`; the first log line (`=== START ===`) prints it.
-- Never log a whole command or list: log counts (see `cmd_label` in `src-tauri/src/engine.rs`).
+- Never log a whole command or list: log counts (see `cmd_label` in `src-tauri/src/engine/mod.rs`).
   The `ui_log` command (what `uiLog` calls) caps the event name (100 chars) and the detail (2 KB).
 
 ## Levels

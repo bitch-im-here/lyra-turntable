@@ -5,6 +5,29 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## 1.1.1 — unreleased
 
+### UI Enhancement & Architecture Refactor (`ui-enhance`, 2026-12-18)
+- **Feature-Sliced Design (FSD) & Rust modularization:** Reorganized the frontend under
+  `src/{app,entities,features,shared}` with `AGENTS.md` boundary rules, and split monolithic
+  `engine.rs` / `soulseek.rs` into focused submodules (`src-tauri/src/engine/`, `soulseek/`,
+  `paths.rs`, `foobar.rs`, `window_aspect.rs`).
+- **Cassette Deck redesign & Light/Dark Walnut polish:** Scoped SVG `<defs>` IDs with `useId()`
+  so Cassette visuals stay consistent across all panels (including Equalizer), enlarged the shell
+  proportionally with a Burgundy & cream tape finish and redesigned tape bridge, and aligned
+  design tokens across Light and Dark Walnut themes.
+- **Per-track repeat counts (`1×–99×`):** Added inline per-track loop inputs persisted in SQLite
+  (`playlists_set_loop` + engine `SetQueueLoops`/`SetTrackLoop`), with Next/Prev stepping cleanly
+  through repeat passes before advancing.
+- **Playlist search & sort:** Added live search (insensitive to case, spaces, and diacritics across
+  title and artist) and persisted sorting by Title, Artist, or Duration (`playlists_reorder_list` +
+  `SyncQueueOrder`) without interrupting active playback.
+- **Soulseek Downloads & folder reveal:** Prevented resolved local files from staying stuck on
+  `"Importing…"` and added an **Open folder** button (`soulseek_open_folder`) to reveal
+  downloaded files in Explorer.
+- **Adaptive window sizing, rounded corners & universal collapse:** Startup window dimensions now
+  adapt dynamically to monitor work-area bounds, edges/corners resize proportionally via Win32
+  `WM_SIZING` with a TitleBar Maximize/Restore button and `20px` rounded frame corners, and the
+  `‹`/`›` collapse control works on every screen with flush dock alignment in compact solo-deck mode.
+
 ### Soulseek polish (slsk-polish, 2026-12-16)
 - **Share picker lists your library roots.** Settings → Shared folders now offers the folders Lyra's
   Library scan has used and the folders your playlists point at, **unchecked and read-only** (default

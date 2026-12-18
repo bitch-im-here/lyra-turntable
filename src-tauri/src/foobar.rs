@@ -178,7 +178,7 @@ pub fn launch_if_legacy(native: bool) {
                 keep_hidden(8000);
             }
         } else {
-            eprintln!("legacy foobar2000 backend selected but foobar2000 is not installed at {FOOBAR}; staying on the native-capable shell");
+            applog::applog!(warn, APP_MAIN, 6, "legacy foobar2000 backend selected but foobar2000 is not installed", P2("path", FOOBAR));
         }
     }
 }
@@ -249,5 +249,6 @@ pub fn take_pending() -> Vec<String> {
 
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
+    applog::applog!(info, APP_MAIN, 4, "quit requested by the window");
     app.exit(0);
 }

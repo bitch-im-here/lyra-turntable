@@ -52,7 +52,7 @@ fn install_webview_crash_recovery(app: &AppHandle) {
                     let mut k = Default::default();
                     a.ProcessFailedKind(&mut k).ok().map(|_| k)
                 });
-                eprintln!("webview ProcessFailed (kind={kind:?}) — reloading to recover");
+                applog::applog!(error, APP_MAIN, 5, "webview process failed, reloading", P2("kind", format!("{kind:?}")));
                 let _ = core_for_reload.Reload();
                 Ok(())
             }));

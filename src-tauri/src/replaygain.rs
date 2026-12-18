@@ -283,6 +283,7 @@ pub fn replaygain_scan(
     let album = album.unwrap_or(false);
     let files: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
     let total = files.len() as u64;
+    applog::applog!(info, APP_RG, 1, "ReplayGain scan requested", P2("files", total), P2("album", album));
 
     let db = match db_path(&app) {
         Ok(p) => p,
@@ -343,6 +344,7 @@ pub fn replaygain_scan(
 /// Cancel a running ReplayGain scan.
 #[tauri::command]
 pub fn replaygain_cancel(state: State<'_, ReplayGainState>) {
+    applog::applog!(info, APP_RG, 2, "ReplayGain scan cancel requested");
     state.cancel.store(true, Ordering::SeqCst);
 }
 
@@ -376,6 +378,7 @@ pub fn replaygain_write_tags(
     paths: Vec<String>,
 ) -> Result<Vec<WriteTagResult>, String> {
     let mut out = Vec::with_capacity(paths.len());
+    applog::applog!(info, APP_RG, 3, "writing ReplayGain tags to files", P2("files", paths.len()));
     for path in paths {
         let p = PathBuf::from(&path);
         if is_under_readonly_corpus(&p) {

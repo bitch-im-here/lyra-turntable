@@ -72,7 +72,7 @@ pub fn dsd_test_disarm_restore(app: AppHandle) -> Result<(), String> {
 pub fn restore_if_armed(app: &AppHandle) {
     let Ok(dir) = crate::paths::config_dir(app) else { return };
     if let Err(e) = restore(&dir, crate::volume::endpoint_volume_set) {
-        eprintln!("DoP volume restore pending: {e}");
+        applog::applog!(warn, APP_DOP, 1, "DoP volume restore pending", P2("error", &e));
     }
 }
 

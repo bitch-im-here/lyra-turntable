@@ -314,7 +314,12 @@ impl SettingsPatch {
 
 #[tauri::command]
 pub fn settings_set(app: AppHandle, settings: SettingsPatch) -> Result<AppSettings, String> {
-    update(&app, |current| settings.apply(current))
+    update(&app, |current| settings.apply(current)).inspect(|s| {
+        applog::applog!(info, APP_CFG, 1, "settings saved",
+            P2("backend", &s.backend), P2("device_id", &s.device_id), P2("mode", &s.mode), P2("dsd_mode", &s.dsd_mode));
+    }).inspect_err(|e| {
+        applog::applog!(error, APP_CFG, 2, "settings save failed", P2("error", e));
+    })
 }
 
 /// Whether the Default Playlist has user-kept content (fix-ux-002 R5). Read on startup

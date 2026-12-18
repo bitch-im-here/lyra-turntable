@@ -22,6 +22,7 @@ mod replaygain;
 mod settings;
 mod signalpath;
 mod soulseek;
+mod uilog;
 mod volume;
 mod window_aspect;
 
@@ -185,7 +186,27 @@ pub fn run() {
             soulseek::soulseek_library_roots,
             soulseek::soulseek_test_emit_search,
             window_aspect::window_set_aspect,
+            uilog::ui_log,
         ])
+        .on_window_event(|window, event| match event {
+            // The window is fixed-size, so any of these is worth a line when "resize" misbehaves.
+            tauri::WindowEvent::Resized(size) => {
+                applog::applog!(info, APP_WIN, 1, "window resized",
+                    P2("label", window.label()), P2("width", size.width), P2("height", size.height));
+            }
+            tauri::WindowEvent::ScaleFactorChanged { scale_factor, new_inner_size, .. } => {
+                applog::applog!(info, APP_WIN, 2, "window scale factor changed",
+                    P2("label", window.label()), P2("scale", scale_factor),
+                    P2("width", new_inner_size.width), P2("height", new_inner_size.height));
+            }
+            tauri::WindowEvent::Moved(pos) => {
+                applog::applog!(debug, APP_WIN, 3, "window moved", P2("x", pos.x), P2("y", pos.y));
+            }
+            tauri::WindowEvent::Focused(on) => {
+                applog::applog!(debug, APP_WIN, 4, "window focus", P2("focused", on));
+            }
+            _ => {}
+        })
         .setup(|app| {
             // Under the real-app test harness (LYRA_E2E=1) skip the HKCU "Open with"
             // registration so the suite never modifies the real machine's file

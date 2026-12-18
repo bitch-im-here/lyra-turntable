@@ -2,8 +2,7 @@
 // bug #5: a raw WASAPI endpoint id must never reach the user, and a device error
 // must be recognised so the UI can pause + show a friendly message.
 import { describe, it, expect } from "vitest";
-import { friendlyEngineError, isDeviceError, statusFor, baseName, trackFromEvent } from "../../../src/backend/NativeBackend";
-import { nfc } from "../../../src/backend/PlayerBackend";
+import { friendlyEngineError, isDeviceError, statusFor, baseName, trackFromEvent, nfc } from "../../../src/entities/playback";
 
 describe("friendlyEngineError — never leak a raw endpoint id (bug #5)", () => {
   it("scrubs the exact message Hoai saw", () => {

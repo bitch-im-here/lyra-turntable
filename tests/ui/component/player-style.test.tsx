@@ -5,11 +5,8 @@
 //  • Settings → Player (style / colour / meters) with Apply/Cancel + persistence.
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
-import type { PlayerView } from "../../../src/backend/PlayerBackend";
-import { NowPlaying } from "../../../src/NowPlaying";
-import { Turntable } from "../../../src/Turntable";
-import { CassetteDeck } from "../../../src/CassetteDeck";
-import { LedMeter } from "../../../src/LedMeter";
+import type { PlayerView } from "../../../src/entities/playback";
+import { NowPlaying, Turntable, CassetteDeck, LedMeter, VuMeter } from "../../../src/features/player-deck";
 
 afterEach(() => cleanup());
 
@@ -110,13 +107,14 @@ describe("CassetteDeck (design-006, flat art)", () => {
     expect([...reels].every((r) => r.classList.contains("paused"))).toBe(true);
   });
 
-  it("honours the colourway (orange vs black band)", () => {
+  it("honours the colourway (orange vs burgundy & cream)", () => {
     const orange = render(<CassetteDeck p={view({ track })} colour="orange" />).container.innerHTML;
     cleanup();
     const black = render(<CassetteDeck p={view({ track })} colour="black" />).container.innerHTML;
     expect(orange).toContain("#ef7d1a"); // flat orange band
     expect(black).not.toContain("#ef7d1a");
-    expect(black).toContain("#e0392a"); // red lettering
+    expect(black).toContain("#8b1e1a"); // deep burgundy band
+    expect(black).toContain("#f4ede0"); // milky cream shell
   });
 
   it("truncates a long handwritten title with an ellipsis", () => {
@@ -177,8 +175,7 @@ const h = vi.hoisted(() => {
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-import { SettingsPanel } from "../../../src/settings/SettingsPanel";
-import { DEFAULT_APPEARANCE, type Appearance } from "../../../src/appearance";
+import { SettingsPanel, DEFAULT_APPEARANCE, type Appearance } from "../../../src/features/settings";
 
 const sets = () => h.calls.filter((c) => c.cmd === "settings_set");
 const lastSet = () => { const c = sets(); return c.length ? (c[c.length - 1].args.settings as Record<string, unknown>) : undefined; };
@@ -205,7 +202,7 @@ describe("Settings → Player (ui-007)", () => {
     expect(screen.queryByRole("radio", { name: "Orange", exact: true })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Cassette", exact: true }));
     expect(await screen.findByRole("radio", { name: "Orange", exact: true })).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "Black + red", exact: true })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Burgundy & cream", exact: true })).toBeTruthy();
   });
 
   it("choosing Cassette defaults the meter to Segmented LED (brief)", async () => {
@@ -223,7 +220,7 @@ describe("Settings → Player (ui-007)", () => {
     renderPanel({ onPlayerChange });
     await screen.findByRole("region", { name: "Settings" });
     fireEvent.click(screen.getByRole("radio", { name: "Cassette", exact: true }));
-    fireEvent.click(screen.getByRole("radio", { name: "Black + red", exact: true }));
+    fireEvent.click(screen.getByRole("radio", { name: "Burgundy & cream", exact: true }));
     expect(await screen.findByText("Unsaved changes")).toBeTruthy();
     expect(sets()).toHaveLength(0); // nothing persisted yet
     expect(onPlayerChange).not.toHaveBeenCalled();
@@ -243,5 +240,35 @@ describe("Settings → Player (ui-007)", () => {
     await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
     expect((screen.getByRole("radio", { name: "Turntable", exact: true }) as HTMLInputElement).checked).toBe(true);
     expect(sets()).toHaveLength(0);
+  });
+});
+
+describe("Equalizer duplicate deck SVG isolation + redesigned tape bridge", () => {
+  afterEach(() => cleanup());
+
+  it("scopes SVG defs IDs per instance so shell + Equalizer never collide on bandClip", () => {
+    const p = view({ state: "playing", track: { title: "Devil in Disguise", artist: "Marino", album: "", key: "x" } });
+    const { container } = render(
+      <>
+        <div className="shell-mock">
+          <LedMeter active levelL={0.4} levelR={0.4} />
+          <VuMeter active levelL={0.4} levelR={0.4} />
+          <CassetteDeck p={p} colour="black" />
+        </div>
+        <div className="eq-mock">
+          <LedMeter active levelL={0.4} levelR={0.4} />
+          <VuMeter active levelL={0.4} levelR={0.4} />
+          <CassetteDeck p={p} colour="black" />
+        </div>
+      </>,
+    );
+    const defsIds = [...container.querySelectorAll("defs [id]")].map((el) => el.id);
+    expect(defsIds.length).toBeGreaterThan(10);
+    expect(new Set(defsIds).size).toBe(defsIds.length);
+    const clips = container.querySelectorAll("clipPath");
+    expect(clips).toHaveLength(2);
+    expect(clips[0].id).not.toBe(clips[1].id);
+    const bridgeStop = container.querySelector("linearGradient[id$='-tape']");
+    expect(bridgeStop).toBeTruthy();
   });
 });

@@ -1,0 +1,236 @@
+.card {
+  height: 100%; min-height: 0; display: flex; flex-direction: column;
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: 12px; padding: 14px 20px 16px; box-shadow: 0 8px 22px rgba(20,15,10,.08);
+}
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 -8px 10px 0; min-height: 34px; cursor: grab; }
+.status { font: 11px var(--font-mono); color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status.ok { color: var(--color-bitperfect); }
+.status::before { content: "\25cf"; margin-right: 5px; }
+.winbtns { display: flex; gap: 2px; flex: none; }
+.wb { width: 32px; height: 30px; border-radius: 6px; font: 16px var(--font-mono); color: var(--color-muted); }
+.wb:hover { background: var(--color-border-subtle); color: var(--color-fg); }
+.wb.on { background: var(--color-fg); color: var(--color-bg); }
+.wb.close:hover { background: var(--color-crimson); color: #fff; }
+.wb:focus-visible, .list button:focus-visible { outline: 2px solid var(--color-crimson); outline-offset: 1px; }
+
+.kicker { font: 600 11px var(--font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--color-crimson); margin: 0; }
+.title { font-size: clamp(18px, 1.4vw + 14px, 26px); line-height: 1.15; font-weight: 600; margin: 4px 0 4px; color: var(--color-fg); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.artist { margin: 0; font-size: 14.5px; font-style: italic; color: var(--color-muted); }
+.seekrow { margin-top: 12px; display: flex; align-items: center; gap: 8px; font: 12px var(--font-mono); color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.seekrow input { flex: 1; accent-color: var(--color-crimson); }
+.list-h { margin-top: 16px; margin-bottom: 6px; }
+.list { flex: 1; overflow: auto; margin: 0; padding: 8px 2px 0 0; list-style: none; border-top: 1px solid var(--color-border-subtle); display: flex; flex-direction: column; gap: 6px; }
+.list > li { position: relative; display: flex; align-items: center; border-radius: 8px; background: var(--color-surface); border: 1px solid var(--color-border); transition: background .12s, border-color .12s; }
+.list button.row { flex: 1 1 auto; min-width: 0; width: auto; display: grid; grid-template-columns: 24px minmax(0,1fr) auto auto; gap: 8px; align-items: baseline; text-align: left; padding: 9px 6px 9px 10px; border-radius: 7px 0 0 7px; }
+/* ux-005 #3: quality verdict pill at the row's right, before the duration. */
+.list .row-verdict { align-self: center; flex: none; color: #fff; font: 600 9.5px var(--font-mono);
+  letter-spacing: .02em; padding: 2px 7px; border-radius: 9px; white-space: nowrap; max-width: 92px;
+  overflow: hidden; text-overflow: ellipsis; }
+.list > li:hover { background: var(--color-surface-soft); }
+.list > li[data-current=true] { background: var(--color-surface-alt); border-color: var(--color-crimson); }
+.list > li[data-current=true] .t { color: var(--color-crimson); font-weight: 600; }
+.list .n, .list .d { font: 11px var(--font-mono); color: var(--color-muted); }
+.list .t { font-size: 14.5px; color: var(--color-fg); overflow-wrap: anywhere; font-family: var(--font-sans); }
+.list .t em { display: block; font-size: 12px; font-style: normal; font-weight: 400; color: var(--color-muted); margin-top: 2px; }
+.empty { font-size: 14px; color: var(--color-muted); }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 12s; } }
+
+/* ---- file menu, playlist manager, dialogs ---- */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.bar { position: relative; }
+.menuwrap { position: relative; flex: none; }
+.filebtn { height: 30px; padding: 0 10px; border-radius: 6px; font: 500 12.5px var(--font-mono); color: var(--color-fg); border: 1px solid var(--color-border); background: var(--color-surface); }
+.filebtn:hover, .filebtn.on { background: var(--color-fg); color: var(--color-bg); border-color: var(--color-fg); }
+.menu { position: absolute; z-index: 20; top: 34px; left: 0; width: 250px; margin: 0; padding: 6px; list-style: none; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; box-shadow: 0 12px 28px rgba(0,0,0,.3); color: var(--color-fg); }
+.menu button { width: 100%; display: flex; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: 5px; font-size: 14px; font-family: var(--font-sans); text-align: left; }
+.menu button:hover, .menu button:focus-visible { background: var(--color-fg); color: var(--color-bg); outline: none; }
+.menu kbd { font: 11px var(--font-mono); color: inherit; opacity: .65; }
+.menu .sep { height: 1px; margin: 5px 6px; background: var(--color-border-subtle); }
+/* ux-006 #1 — window-level portal popovers (src/Popover.tsx) render ABOVE everything:
+   the File menu, and any future dropdown/tooltip/toast that must escape a scaled-stage
+   or `overflow:hidden` ancestor. A very high z-index keeps them over the title bar
+   (z 30) and every panel; the component sets `position:fixed` + coords, so the reused
+   `.menu` look must NOT re-apply its own absolute offset. */
+.popover { z-index: 1000; }
+.popover > .menu { position: static; top: auto; left: auto; z-index: auto; }
+.status { flex: 1; text-align: right; padding-right: 4px; }
+.filebtn:focus-visible, .mini:focus-visible, .rm:focus-visible, select:focus-visible { outline: 2px solid var(--color-crimson); outline-offset: 1px; }
+
+.plhead { display: flex; gap: 6px; align-items: center; margin: 14px 0 8px; }
+.plhead select { flex: 1; height: 30px; padding: 0 6px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); font: 12.5px var(--font-mono); color: var(--color-fg); }
+.mini { height: 30px; padding: 0 9px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); color: var(--color-fg); font: 12px var(--font-mono); white-space: nowrap; }
+.mini:hover:not(:disabled) { background: var(--color-fg); color: var(--color-bg); }
+.mini:disabled { opacity: .4; cursor: default; }
+.mini.danger { background: var(--color-crimson); color: #fff; border-color: var(--color-crimson); }
+
+.pltools { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+.plsearch-wrap {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 4px 0 8px; border: 1px solid var(--color-border);
+  border-radius: 6px; background: var(--color-bg);
+}
+.plsearch-wrap:focus-within { outline: 2px solid var(--color-crimson); outline-offset: 1px; }
+.plsearch-ico { flex: none; color: var(--color-muted); }
+.plsearch {
+  flex: 1 1 auto; min-width: 0; height: 100%; border: 0; background: transparent;
+  color: var(--color-fg); font: 12.5px var(--font-sans); outline: none;
+}
+.plsearch::placeholder { color: var(--color-muted); opacity: .85; }
+.plsearch::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.plsearch-clear {
+  flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 4px; font: 15px/1 var(--font-mono); color: var(--color-muted);
+}
+.plsearch-clear:hover { background: var(--color-surface-alt); color: var(--color-fg); }
+.plsort { flex: 0 0 auto; }
+.plsort .dd-btn { width: auto; min-width: 102px; font-size: 12px; }
+.plsort .dd-list { left: auto; right: 0; min-width: 168px; }
+.plnomatch {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  border-top: 1px solid var(--color-border-subtle); padding: 24px 12px; text-align: center;
+  color: var(--color-muted); font: 13.5px var(--font-sans);
+}
+.plnomatch p { margin: 0; }
+
+.list .row { padding-right: 6px; }
+.list .rm { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; border-radius: 4px; color: var(--color-muted); opacity: 0; font-size: 16px; padding: 0; display: grid; place-items: center; }
+.list li:hover .rm, .list .rm:focus-visible { opacity: 1; }
+.list .rm:hover { background: var(--color-crimson); color: #fff; }
+.list .row .d { margin-right: 2px; font-variant-numeric: tabular-nums; }
+/* Per-track loop multiplier pill (1 = once, 2..99 = repeat N times before advancing) */
+.row-loop { flex: none; display: inline-flex; align-items: center; gap: 1px; height: 24px; padding: 0 6px; margin-right: 6px;
+  border-radius: 6px; border: 1px solid var(--color-border-subtle); background: var(--color-surface-alt);
+  color: var(--color-muted); font: 500 11px var(--font-mono); font-variant-numeric: tabular-nums;
+  transition: border-color .12s, color .12s, background .12s, margin-right .14s; }
+.list > li:hover .row-loop, .list > li:focus-within .row-loop { border-color: var(--color-border); color: var(--color-fg); margin-right: 28px; }
+.row-loop.on { background: rgba(156, 47, 34, 0.11); border-color: rgba(156, 47, 34, 0.45); color: var(--color-crimson); font-weight: 600; }
+.appframe.theme-dark .row-loop.on { background: rgba(212, 83, 66, 0.16); border-color: rgba(212, 83, 66, 0.5); }
+.row-loop:focus-within { outline: 2px solid var(--color-crimson); outline-offset: 1px; }
+.row-loop-ico { font-size: 11px; line-height: 1; opacity: .78; margin-right: 1px; }
+.row-loop.on .row-loop-ico { opacity: 1; }
+.row-loop-in { width: 2ch; min-width: 16px; border: 0; background: transparent; color: inherit; font: inherit; text-align: center; padding: 0; outline: none; -moz-appearance: textfield; }
+.row-loop-in::-webkit-outer-spin-button, .row-loop-in::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.row-loop-unit { opacity: .8; font-size: 10px; }
+.row-loop-pass { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: var(--color-crimson); color: #fff; font-size: 9.5px; font-weight: 600; line-height: 16px; letter-spacing: .02em; }
+.empty p { margin: 6px 0; font-size: 14px; color: var(--color-muted); }
+
+.toast { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 14px; border-radius: 6px; background: var(--color-dock-bg); color: var(--color-dock-fg); font: 12px var(--font-mono); white-space: normal; text-align: center; line-height: 1.4; }
+.card { position: relative; }
+.dropzone { position: fixed; inset: 10px; border: 3px dashed #e2b56a; border-radius: 14px; background: rgba(27,20,16,.55); color: #f3ead9; display: grid; place-items: center; font: 600 20px var(--font-display); pointer-events: none; }
+.modal { position: fixed; inset: 0; background: rgba(20,15,12,.5); display: grid; place-items: center; overscroll-behavior: contain; }
+.dialog { width: 380px; background: var(--color-surface); color: var(--color-fg); border: 1px solid var(--color-border); border-radius: 12px; padding: 18px 20px; box-shadow: 0 18px 40px rgba(0,0,0,.45); }
+.dialog h2 { margin: 0 0 12px; font-size: 20px; }
+.dialog label { display: block; font: 12px var(--font-mono); color: var(--color-muted); margin-bottom: 4px; }
+.dialog input { width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-bg); color: var(--color-fg); font-size: 15px; }
+.dialog input:focus { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.dlgbtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.dlgbtns button { height: 36px; padding: 0 16px; border-radius: 8px; font: 600 13px var(--font-sans); }
+.dlgbtns .primary { background: var(--color-primary); color: var(--color-on-primary); }
+.dlgbtns .primary:hover { background: var(--color-primary-hover); }
+.dlgbtns .ghost { border: 1px solid var(--color-border); background: var(--color-surface-alt); color: var(--color-fg); }
+
+/* ---- settings panel ---- */
+.dialog.wide { width: 460px; max-height: 92vh; overflow: auto; }
+.dialog .sfield { border: 0; margin: 0 0 12px; padding: 0; }
+.dialog .sfield legend { padding: 0; font: 12px "DM Mono", monospace; color: #6b6258; margin-bottom: 6px; }
+.dialog .sfield legend label { display: inline; font: inherit; color: inherit; margin: 0; }
+.dialog .sfield select { width: 100%; height: 36px; padding: 0 8px; border: 1px solid #c9bda7; border-radius: 4px; background: #fffaf0; font: 13px "DM Mono", monospace; color: #2a2622; }
+.dialog .sfield select:focus-visible { outline: 2px solid #9c2f22; outline-offset: 1px; }
+.dialog .radios { display: flex; flex-direction: column; gap: 6px; }
+.dialog .radios label { display: flex; align-items: center; gap: 8px; margin: 0; font: 14px "Newsreader", serif; color: #2a2622; cursor: pointer; }
+.dialog .radios input { width: auto; height: auto; accent-color: #9c2f22; }
+.dialog .hint { margin: 6px 0 0; font-size: 12.5px; font-style: italic; color: #655c51; }
+.dialog .advanced { margin-top: 10px; border-top: 1px solid #d8ccb6; padding-top: 8px; }
+.dialog .advanced > summary { font: 12px "DM Mono", monospace; color: #6b6258; cursor: pointer; list-style: revert; }
+.dialog .advanced > summary:focus-visible { outline: 2px solid #9c2f22; outline-offset: 2px; }
+.dialog .advanced > .radios { margin-top: 8px; }
+.dialog .applynote { margin-top: 12px; padding-top: 10px; border-top: 1px solid #d8ccb6; }
+
+/* list hidden: the card shrinks to the now-playing block */
+.card.compact { height: auto; align-self: center; padding-bottom: 20px; }
+/* no sideways scrolling in the list; long names wrap */
+.list { overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #c9bda7 transparent; }
+.list::-webkit-scrollbar { width: 8px; height: 0; }
+.list::-webkit-scrollbar-thumb { background: #c9bda7; border-radius: 4px; }
+.list::-webkit-scrollbar-button { display: none; height: 0; }
+
+/* ---- sidebar drawer ----
+   Fluid, resizable window (the window can now be resized and maximized). The deck
+   column flexes; the card has a sensible min/max so text never clips. At the default
+   1040×724 this renders the same three-column layout as before (deck · drawer · card).
+   Closed, the card column collapses to 0 and the window is shrunk by the card width. */
+/* `grid-template-rows: minmax(0,1fr)` makes the single row fill the shell's (definite,
+   flex) height, so the playlist card has a DEFINITE height and its `.list` scrolls
+   INTERNALLY instead of growing the row past the frame and shoving the deck column's
+   Now-playing card off the bottom on short windows (Round 4, realistic-playlist fixture).
+
+   The DECK column HUGS its content (capped ~580 px — the deck/VU/Now-playing max width);
+   the PLAYLIST card takes the remaining width (1fr) so it FILLS the extra space on a wide
+   window instead of leaving a big empty band between the (capped) deck and the card
+   (controller review-6). The card keeps a real MINIMUM (320 px) so it never collapses to a
+   sliver with one-character-per-line text; below the narrow logical width the layout switches
+   to a single column (`.appframe.narrow`, R13) so it is never squeezed (review-7). The deck's
+   Now-playing card fills the deck column so the deck content reaches the column edge (no wide
+   gap before the card — review-6 noWideColumnGap; the deck column stays `minmax(0,580)` so the
+   turntable keeps its full height and the left column never has a big empty band — review-3).
+   Tight inter-column gap at any size. */
+/* ux-005 #1 — the main shell is a FIXED grid on the stage: the dominant deck (left), a
+   24px gap column that holds the drawer handle, then the playlist card (fixed width). No
+   reflow at any size/zoom — the whole stage scales. Widths match App.tsx `LAYOUT`
+   (deckW 560, gap 24, panelW 428). */
+/* ux-006 review-1 / ux-007 — FIXED-size composition. The stage is ONE uniform width for every
+   menu style (App.tsx stageSize), so the panel column is a `1fr` track that fills whatever the
+   deck (560) + gap (24) + the menu-band padding leave: it lands on 428 when the M3 rail reserves
+   its band (padding-left below) and ~484 when there is no rail (M1/M2), so the deck is identical
+   across styles and the panel quietly absorbs the rail's width ("let the right panel column take
+   the few spare px"). It does NOT grow with the window — the window is a fixed size. */
+.shell { flex: 1 1 auto; min-height: 0; overflow: visible;
+  grid-template-columns: 560px 24px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  gap: 0; padding: 10px 16px 16px; align-items: stretch; }
+/* Drawer collapsed: the STAGE itself narrows (App.tsx stageSize drops the panel column), so the
+   deck + handle group is shown CENTRED as a focus-on-the-turntable view — drop the card column
+   to 0, keep the handle flush on the deck's right edge. */
+.shell.closed { grid-template-columns: minmax(0, 1fr) 24px 0; }
+.shell > .card { align-self: stretch; }
+.shell > .drawer { align-self: center; }
+
+/* (ux-006 review-1) The window is a fixed size — no resize grips. */
+.card { transition: transform .22s cubic-bezier(.65,0,.35,1), opacity .22s, visibility 0s; }
+.shell.closed .card { transform: translateX(-40px); opacity: 0; visibility: hidden;
+  transition: transform .2s cubic-bezier(.65,0,.35,1), opacity .2s, visibility 0s .2s; }
+/* Drawer handle: a pull-tab ATTACHED to the now-playing card's left edge, not a
+   button floating in the middle of the deck↔card gap (R1 #4). Rounded on the left,
+   flush against the card; "‹" tucks the card away, "›" pulls it back out. */
+.drawer {
+  align-self: center; justify-self: end; height: 92px; width: 24px; margin-right: -1px; padding-right: 3px;
+  background: var(--color-dock-bg); color: var(--color-dock-fg); border-radius: 10px 0 0 10px;
+  box-shadow: -3px 4px 10px rgba(0,0,0,.28); font: 600 18px var(--font-mono); line-height: 1;
+  display: grid; place-items: center;
+}
+.drawer:hover { background: var(--color-crimson); color: #fff; }
+.drawer:focus-visible { outline: 2px solid #e2b56a; outline-offset: 2px; }
+body.moving, body.moving * { cursor: move !important; }
+@media (prefers-reduced-motion: reduce) { .card, .shell.closed .card, .row-loop { transition: none; } }
+
+/* ---- playlist selection + drag-to-reorder ---- */
+.list [data-sel=true] button.row { background: var(--color-surface-alt); }
+.list [data-sel=true][data-current=true] button.row { background: rgba(156,47,34,.14); }
+.list.dragging, .list.dragging * { cursor: grabbing !important; }
+.list [data-drag=true] { opacity: .45; }
+.list [data-over=above] { box-shadow: inset 0 2px 0 var(--color-crimson); }
+.list [data-over=below] { box-shadow: inset 0 -2px 0 var(--color-crimson); }
+
+/* Playlist panel, empty: drop zone + actions */
+.empty-rich { display: flex; flex-direction: column; gap: 14px; padding: 8px 2px; }
+.empty-drop { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 26px 14px; color: var(--color-processed);
+  border: 2px dashed var(--color-border); border-radius: 12px; background: var(--color-bg); }
+.empty-drop p { margin: 0; font: 13.5px var(--font-display); color: var(--color-muted); }
+.empty-actions { display: flex; flex-direction: column; gap: 8px; }
+.empty-btn { height: 38px; border-radius: 8px; font: 600 13px var(--font-sans); background: var(--color-primary); color: var(--color-on-primary); border: 0; cursor: pointer; }
+.empty-btn:hover { background: var(--color-primary-hover); }
+.empty-btn.ghost { background: var(--color-surface); color: var(--color-primary); border: 1px solid var(--color-primary); }
+.empty-btn.ghost:hover { background: var(--color-surface-alt); }
+.empty-hint { margin: 2px 0 0; font: 12px var(--font-mono); font-style: normal; color: var(--color-muted); text-align: center; }
+

@@ -14,7 +14,7 @@ mkdirSync(SHOTS, { recursive: true });
 async function openEq(page: Page) {
   await page.goto(URL, { waitUntil: "domcontentloaded" });
   await expect(page.locator(".list > li")).toHaveCount(3, { timeout: 20_000 });
-  await page.getByRole("button", { name: /open the equalizer/i }).click();
+  await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();
   await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
 }
 

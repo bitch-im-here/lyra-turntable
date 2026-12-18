@@ -31,7 +31,7 @@ async function setPlayer(page: Page, opts: { style: "turntable" | "cassette"; co
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
   await page.getByRole("radio", { name: opts.style === "cassette" ? "Cassette" : "Turntable", exact: true }).check();
   if (opts.style === "cassette" && opts.colour) {
-    await page.getByRole("radio", { name: opts.colour === "orange" ? "Orange" : "Black + red", exact: true }).check();
+    await page.getByRole("radio", { name: opts.colour === "orange" ? "Orange" : "Burgundy & cream", exact: true }).check();
   }
   if (opts.meters) {
     await page.getByRole("radio", { name: opts.meters === "led" ? "Segmented LED" : "Needle VU", exact: true }).check();

@@ -10,13 +10,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, within, act } from "@testing-library/react";
 
-type Dto = { title: string; artist: string; album: string; length: number; key: string };
+type Dto = { title: string; artist: string; album: string; length: number; key: string; loopCount?: number };
 
 const h = vi.hoisted(() => {
   const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
   const listeners: Record<string, Array<(e: { event: string; payload: unknown }) => void>> = {};
   let settings = { backend: "native", deviceId: "dev1", mode: "exclusive", dsdMode: "auto" };
-  const mk = (t: string): Dto => ({ title: t, artist: "", album: "", length: 123, key: t });
+  const mk = (t: string): Dto => ({ title: t, artist: "", album: "", length: 123, key: t, loopCount: 1 });
   let playlists = [
     { id: "mix", title: "Mixtape", isCurrent: true, itemCount: 3 },
     { id: "def", title: "Default Playlist", isCurrent: false, itemCount: 0 },
@@ -74,6 +74,20 @@ const h = vi.hoisted(() => {
         a.splice(to, 0, moved);
         return null;
       }
+      case "playlists_reorder_list": {
+        const a = items[args.id as string];
+        const order = args.order as number[];
+        if (a && order?.length === a.length) {
+          items[args.id as string] = order.map((idx) => a[idx]);
+        }
+        return null;
+      }
+      case "playlists_set_loop": {
+        const a = items[args.id as string];
+        const idx = args.index as number;
+        if (a && a[idx]) a[idx] = { ...a[idx], loopCount: Math.max(1, Math.min(99, Math.round((args.loopCount as number) || 1))) };
+        return null;
+      }
       case "playlists_remove": {
         const idx = new Set(args.indices as number[]);
         items[args.id as string] = items[args.id as string].filter((_, i) => !idx.has(i));
@@ -109,6 +123,7 @@ const h = vi.hoisted(() => {
   const registerFolder = (dir: string, files: string[]) => { folders[dir] = files; };
   const setPick = (v: string[] | string | null) => { nextPick = v; };
   const setVerdicts = (v: { path: string; verdict: string; reason: string }[]) => { verdicts = v; };
+  const setItems = (id: string, list: Dto[]) => { items[id] = list; };
   const openDialog = vi.fn(async () => nextPick);
   const reset = () => {
     calls.length = 0;
@@ -129,7 +144,7 @@ const h = vi.hoisted(() => {
     // seed the native-backend choice so readBackendSync picks native
     try { localStorage.setItem("tt.settings", JSON.stringify(settings)); } catch { /* ignore */ }
   };
-  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, setVerdicts, openDialog, readTouched };
+  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, setVerdicts, setItems, openDialog, readTouched };
 });
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
@@ -162,7 +177,7 @@ vi.mock("@tauri-apps/api/webview", () => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: h.openDialog, save: h.openDialog }));
 vi.mock("@tauri-apps/plugin-http", () => ({ fetch: vi.fn(async () => { throw new Error("no beefweb"); }) }));
 
-import App from "../../../src/App";
+import App from "../../../src/app/App";
 
 const calledWith = (cmd: string) => h.calls.filter((c) => c.cmd === cmd);
 const engineSends = () => calledWith("engine_send").map((c) => (c.args as { cmd?: { type?: string } }).cmd?.type);
@@ -551,5 +566,114 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     // Give the add+poll a chance; the count must stay 5 (deduped), never grow.
     await new Promise((r) => setTimeout(r, 50));
     expect(document.querySelectorAll(".list > li").length).toBe(5);
+  });
+
+  it("sets per-track loop count, persists playlists_set_loop, and sends queue loops + live setTrackLoop", async () => {
+    await renderApp();
+    const bravoLoop = screen.getByLabelText("Loop count for Bravo Song") as HTMLInputElement;
+    expect(bravoLoop.value).toBe("1");
+
+    // Enter loop count 4 and commit with Enter
+    fireEvent.change(bravoLoop, { target: { value: "4" } });
+    fireEvent.keyDown(bravoLoop, { key: "Enter" });
+    fireEvent.blur(bravoLoop);
+
+    await waitFor(() =>
+      expect(h.calls.some((c) => c.cmd === "playlists_set_loop" && c.args.index === 1 && c.args.loopCount === 4)).toBe(true),
+    );
+    expect(bravoLoop.value).toBe("4");
+
+    // Playing Bravo Song ships the queue loop counts [1, 4, 1] to the engine
+    const bravoRow = document.querySelectorAll(".list > li button.row")[1];
+    fireEvent.doubleClick(bravoRow);
+    await waitFor(() =>
+      expect(
+        h.calls.some(
+          (c) =>
+            c.cmd === "engine_send" &&
+            (c.args.cmd as { type?: string; loops?: number[] })?.type === "setQueueLoops" &&
+            JSON.stringify((c.args.cmd as { loops?: number[] }).loops) === "[1,4,1]",
+        ),
+      ).toBe(true),
+    );
+
+    // Updating the active track's loop count live pushes setTrackLoop
+    fireEvent.change(bravoLoop, { target: { value: "2" } });
+    fireEvent.blur(bravoLoop);
+    await waitFor(() =>
+      expect(
+        h.calls.some(
+          (c) =>
+            c.cmd === "engine_send" &&
+            (c.args.cmd as { type?: string; index?: number; loops?: number })?.type === "setTrackLoop" &&
+            (c.args.cmd as { index?: number }).index === 1 &&
+            (c.args.cmd as { loops?: number }).loops === 2,
+        ),
+      ).toBe(true),
+    );
+
+    // Emit playing + active loopPass 1/2: pill displays 1/2 without a redundant "×", and Up next shows pass 2/2
+    await act(async () => {
+      h.emitEngine({ kind: "track", path: "Bravo Song", title: "Bravo Song", artist: "", album: "", durationSeconds: 123 });
+      h.emitEngine({ kind: "state", state: "playing" });
+      h.emitEngine({ kind: "loopPass", index: 1, pass: 1, total: 2 });
+    });
+    const bravoLi = document.querySelectorAll(".list > li")[1];
+    expect(within(bravoLi as HTMLElement).getByLabelText("Loop pass 1/2").textContent).toBe("1/2");
+    expect(bravoLi.querySelector(".row-loop-unit")).toBeNull();
+    expect(document.querySelector(".np-next")?.textContent).toContain("Up next · Bravo Song (2/2)");
+  });
+
+  it("searches playlist tracks by title/artist ignoring case, spaces, and diacritics, and sorts A-Z / Artist cleanly", async () => {
+    h.setItems("mix", [
+      { title: "First Love", artist: "Joe Hisaishi", album: "Ost Vol.2", length: 257, key: "First Love", loopCount: 1 },
+      { title: "Summer", artist: "Wiener Symphoniker", album: "Mládí", length: 236, key: "Summer", loopCount: 3 },
+      { title: "夜曲", artist: "周杰伦", album: "11月的肖邦", length: 228, key: "夜曲", loopCount: 1 },
+    ]);
+    render(<App />);
+    await screen.findByText("First Love");
+
+    const searchInput = screen.getByLabelText("Search tracks") as HTMLInputElement;
+
+    // 1. Space- & case-insensitive title match ("firstlove" -> "First Love")
+    fireEvent.change(searchInput, { target: { value: "  FIRSTLOVE  " } });
+    expect(document.querySelectorAll(".list > li")).toHaveLength(1);
+    expect(screen.getByText("First Love")).toBeTruthy();
+
+    // 2. Diacritic-insensitive artist/album match ("mladi" -> "Mládí" / Wiener Symphoniker)
+    fireEvent.change(searchInput, { target: { value: "mladi" } });
+    expect(document.querySelectorAll(".list > li")).toHaveLength(1);
+    expect(screen.getByText("Summer")).toBeTruthy();
+    // Double-clicking the filtered row still plays REAL index 1 ("Summer"), not 0!
+    fireEvent.doubleClick(document.querySelector(".list > li button.row")!);
+    await waitFor(() =>
+      expect(
+        h.calls.some(
+          (c) =>
+            c.cmd === "engine_send" &&
+            (c.args.cmd as { type?: string; index?: number })?.type === "playAt" &&
+            (c.args.cmd as { index?: number }).index === 1,
+        ),
+      ).toBe(true),
+    );
+
+    // 3. CJK artist search + Clear search restores all 3 rows
+    fireEvent.change(searchInput, { target: { value: "周杰伦" } });
+    expect(document.querySelectorAll(".list > li")).toHaveLength(1);
+    expect(screen.getByText("夜曲")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(document.querySelectorAll(".list > li")).toHaveLength(3);
+
+    // 4. Sort Title · Z-A reorders and persists via playlists_reorder_list
+    fireEvent.click(screen.getByRole("button", { name: /^Sort playlist/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Title · Z–A" }));
+    await waitFor(() =>
+      expect(h.calls.some((c) => c.cmd === "playlists_reorder_list")).toBe(true),
+    );
+    await waitFor(() => {
+      const titles = [...document.querySelectorAll(".list > li .t")].map((el) => el.childNodes[0]?.textContent);
+      expect(titles[0]).toBe("夜曲");
+      expect(titles[2]).toBe("First Love");
+    });
   });
 });

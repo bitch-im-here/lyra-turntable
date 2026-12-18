@@ -9,8 +9,8 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 
-type Dto = { title: string; artist: string; album: string; length: number; key: string };
-const mk = (t: string): Dto => ({ title: t, artist: "", album: "", length: 123, key: t });
+type Dto = { title: string; artist: string; album: string; length: number; key: string; loopCount?: number };
+const mk = (t: string): Dto => ({ title: t, artist: "", album: "", length: 123, key: t, loopCount: 1 });
 
 // A specific DoP-capable device is pre-selected so the per-device DSD section is
 // exercised deterministically (the async device-dropdown pick is covered by the
@@ -147,6 +147,20 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
       const a = items[args.id as string];
       const [moved] = a.splice(args.from as number, 1);
       a.splice(args.to as number, 0, moved);
+      return null;
+    }
+    case "playlists_reorder_list": {
+      const a = items[args.id as string];
+      const order = args.order as number[];
+      if (a && order?.length === a.length) {
+        items[args.id as string] = order.map((idx) => a[idx]);
+      }
+      return null;
+    }
+    case "playlists_set_loop": {
+      const a = items[args.id as string];
+      const idx = args.index as number;
+      if (a && a[idx]) a[idx] = { ...a[idx], loopCount: Math.max(1, Math.min(99, Math.round((args.loopCount as number) || 1))) };
       return null;
     }
     case "playlists_remove": {

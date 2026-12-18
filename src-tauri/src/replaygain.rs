@@ -76,7 +76,7 @@ pub struct ReplayGainState {
 }
 
 fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(settings::config_dir(app)?.join("replaygain.sqlite"))
+    Ok(crate::paths::config_dir(app)?.join("replaygain.sqlite"))
 }
 
 fn with_store<T>(

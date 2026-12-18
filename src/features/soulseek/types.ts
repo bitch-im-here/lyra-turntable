@@ -1,3 +1,5 @@
+import { fileName } from "../../shared/lib/format";
+
 // Soulseek plugin (slsk-ui) — shared types + the IO seam.
 //
 // The Soulseek screen talks to the Rust backend (`src-tauri/src/soulseek.rs`)
@@ -118,6 +120,12 @@ export type SlskIo = {
   download: (user: string, files: DownloadFileReq[]) => Promise<string[]>;
   cancel: (id: string) => Promise<void>;
   clearFinished: () => Promise<number>;
+  /** Current transfers snapshot (hydrates Downloads without waiting for the next poll). */
+  transfers?: () => Promise<TransferSnapshot>;
+  /** Resolved local paths for completed downloads (survives panel close/reopen/restart). */
+  imports?: () => Promise<ImportItem[]>;
+  /** Reveal a completed file in Explorer / open the downloads directory. */
+  openFolder?: (path: string) => Promise<void>;
   /** Subscribe to an event channel; resolves to an unsubscribe fn. */
   listen: <T>(channel: string, cb: (payload: T) => void) => Promise<() => void>;
   /** Native folder picker (shares / downloads dir). Null if cancelled. */
@@ -188,7 +196,7 @@ export function humanLength(seconds?: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+export type EnableError = { kind: NonNullable<EnableProgress["kind"]>; message: string };
+
 /** Short basename for a remote (backslash) path. */
-export function baseName(p: string): string {
-  return p.split(/[\\/]/).pop() || p;
-}
+export const baseName = fileName;

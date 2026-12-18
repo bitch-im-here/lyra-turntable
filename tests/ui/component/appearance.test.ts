@@ -3,7 +3,7 @@
 // (m1 header bar / m3 side rail) must load with NO error and leave the appearance with just
 // the chart styles — the app renders M2 regardless.
 import { describe, it, expect, beforeEach } from "vitest";
-import { loadAppearance, saveAppearance, DEFAULT_APPEARANCE } from "../../../src/appearance";
+import { loadAppearance, saveAppearance, DEFAULT_APPEARANCE } from "../../../src/features/settings";
 
 describe("appearance — bottom dock only (ux-008)", () => {
   beforeEach(() => { try { localStorage.clear(); } catch { /* ignore */ } });

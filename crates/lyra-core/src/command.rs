@@ -33,6 +33,25 @@ pub enum EngineCommand {
     SetQueue(Vec<TrackRef>),
     /// Edit the live queue without restarting a track that is still present.
     UpdateQueue(Vec<TrackRef>),
+    /// Replace the play queue order and loop counts in-place without stopping
+    /// active playback, updating the current queue index to `current_index`.
+    SyncQueueOrder {
+        /// Ordered track references.
+        queue: Vec<TrackRef>,
+        /// Parallel loop counts (`1..=99`).
+        loops: Vec<u32>,
+        /// New 0-based playlist index of the currently loaded track, if any.
+        current_index: Option<usize>,
+    },
+    /// Set per-item loop counts (`>= 1`) parallel to the active queue.
+    SetQueueLoops(Vec<u32>),
+    /// Update the loop count (`>= 1`) for one playlist item index live.
+    SetTrackLoop {
+        /// Zero-based playlist/queue item index.
+        index: usize,
+        /// Total play count before advancing (`>= 1`).
+        loops: u32,
+    },
     /// Replace the equalizer configuration. Applied live: the worker swaps its
     /// filter bank and (if a track is loaded) re-emits [`crate::EngineEvent::Format`]
     /// so the badge reflects the new bit-perfect / processed state at once.

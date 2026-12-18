@@ -366,9 +366,8 @@ impl Session {
                 self.underruns_suppressed = suppressed;
                 println!("Underrun: counted {counted} (raw {raw}, suppressed {suppressed})");
             }
-            EngineEvent::Meter { .. } => {
-                // VU metering (feat-ui-002): read-only level for the UI needles;
-                // lyra-play has no meter display, so ignore it here.
+            EngineEvent::Meter { .. } | EngineEvent::LoopPass { .. } => {
+                // VU metering (feat-ui-002) and loop-pass counters are UI-only telemetry.
             }
             EngineEvent::Error(e) => {
                 self.errors += 1;

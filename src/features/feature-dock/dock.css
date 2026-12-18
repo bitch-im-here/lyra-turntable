@@ -1,0 +1,62 @@
+/* =========================================================================
+   menu-001 — feature menu (M1/M2/M3), fixed title bar (R19), feature panels,
+   Settings panel (Apply/R14) and the quality charts. All scoped to new class
+   names so the shared shell/EQ CSS (owned by fix-ux-001) is untouched.
+   ========================================================================= */
+
+/* ---- R19: the M1 feature menu + window controls share fix-ux-001's in-flow title
+   bar (.appframe / .titlebar are defined there); add only what the menu needs ---- */
+.titlebar { overflow: hidden; }               /* clip the M1 menu rather than overflow the bar */
+.titlebar .menuwrap { flex: none; }
+.titlebar .winbtns { flex: none; }
+/* The M2 bottom dock sits in its own band inside the stage (the stage is heightened for it in
+   App.tsx stageSize), so the shell content is inset to clear it. dockH 58 + 16 gap. */
+.shell.menu-m2 { padding-bottom: 74px; }
+/* The EQ view is a full-frame overlay inside the stage; inset it by the same band so no EQ
+   content is ever under the dock (A2). */
+.stage.menu-m2 .eq-overlay, .appframe.menu-m2 .eq-overlay { bottom: 74px; }
+
+/* ---- feature menu (shared) ---- */
+.featmenu-btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px;
+  border-radius: 6px; color: #5a5147; font: 12px "DM Mono", monospace; white-space: nowrap; background: none; border: 0; cursor: pointer; }
+.featmenu-btn:hover { background: rgba(0,0,0,.06); }
+.featmenu-btn.active { background: #2a2622; color: #f3ead9; }
+.featmenu-btn:focus-visible { outline: 2px solid #9c2f22; outline-offset: 1px; }
+.featmenu-ico { position: relative; display: inline-flex; flex: none; }
+.featmenu-icon { display: block; }
+.featmenu-dot { position: absolute; top: -2px; right: -3px; width: 7px; height: 7px; border-radius: 50%;
+  background: #e2952a; box-shadow: 0 0 0 1.5px #ded2b8; }
+.featmenu-btn.active .featmenu-dot { box-shadow: 0 0 0 1.5px #2a2622; }
+
+/* M2 — bottom dock (matching Page 1 DockItem component set). */
+.featmenu-m2 { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 50;
+  display: flex; justify-content: center; pointer-events: none; }
+.stage:has(.shell.closed) .featmenu-m2 { left: 16px; right: 16px; }
+.stage:has(.shell.closed) .featmenu-m2 .featmenu-inner { width: 100%; justify-content: space-between; }
+.featmenu-m2 .featmenu-inner { pointer-events: auto; display: flex; gap: 4px; max-width: 100%; overflow: auto;
+  padding: 5px 8px; border-radius: 12px; background: var(--color-dock-bg);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 8px 20px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.06); }
+.featmenu-m2 .featmenu-btn { position: relative; flex-direction: column; gap: 3px; height: auto; padding: 9px 12px 5px; border-radius: 8px; color: var(--color-dock-fg); font: 500 10.5px var(--font-sans); }
+.featmenu-m2 .featmenu-btn:hover { background: rgba(255,255,255,.09); color: #fff; }
+.featmenu-m2 .featmenu-btn.active { background: var(--color-dock-active); color: var(--color-on-status); font-weight: 600; }
+.featmenu-m2 .featmenu-btn.active::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--color-on-status); position: absolute; top: 3px; left: 50%; transform: translateX(-50%); }
+.featmenu-m2 .featmenu-dot { box-shadow: 0 0 0 1.5px var(--color-dock-bg); background: var(--color-processed); }
+
+/* ---- right-column feature panels ---- */
+.rightpanel { grid-column: 3; min-width: 0; min-height: 0; height: 100%; display: flex; align-self: stretch;
+  transition: transform .22s cubic-bezier(.65,0,.35,1), opacity .22s, visibility 0s; }
+.shell.feature { grid-template-columns: 560px 24px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+.shell.feature.closed { grid-template-columns: minmax(0, 1fr) 24px 0; }
+.shell.closed .rightpanel { transform: translateX(-40px); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: transform .2s cubic-bezier(.65,0,.35,1), opacity .2s, visibility 0s .2s; }
+.shell.feature > .deck { min-height: 0; }
+@media (prefers-reduced-motion: reduce) { .rightpanel, .shell.closed .rightpanel { transition: none; } }
+
+.featpanel { display: flex; flex-direction: column; width: 100%; min-width: 0; height: 100%; max-height: 100%;
+  background: var(--color-surface); color: var(--color-fg); border: 1px solid var(--color-border); border-radius: 12px; box-shadow: 0 8px 24px rgba(20,15,10,.08);
+  padding: 16px 20px; overflow: auto; gap: 12px; }
+.featpanel-head { flex: none; }
+.featpanel-title { font-size: clamp(18px, 1.1vw + 14px, 24px); line-height: 1.14; font-weight: 600; margin: 2px 0 0; color: var(--color-fg);
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+

@@ -113,7 +113,7 @@ vi.mock("@tauri-apps/plugin-http", () => ({
 }));
 
 // Import App only after the mocks + setup (window.__TAURI_INTERNALS__) are in place.
-import App from "../../../src/App";
+import App from "../../../src/app/App";
 
 const calledWith = (cmd: string) => h.invokeCalls.filter((c) => c.cmd === cmd);
 const lastCmdArg = (cmd: string) => {

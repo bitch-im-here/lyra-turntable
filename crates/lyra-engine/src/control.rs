@@ -33,7 +33,11 @@ pub(crate) fn run(
     let mut control = Control {
         queue: Vec::new(),
         playlist_rows: Vec::new(),
+        loops: Vec::new(),
+        sources: Vec::new(),
+        raw_loops: Vec::new(),
         index: 0,
+        pass: 1,
         state: PlayState::Stopped,
         pending_play: false,
         worker_tx,
@@ -63,7 +67,15 @@ pub(crate) fn run(
 struct Control {
     queue: Vec<lyra_core::TrackRef>,
     playlist_rows: Vec<usize>,
+    /// Per-expanded-entry loop count (`>= 1`).
+    loops: Vec<u32>,
+    /// Maps each expanded entry index back to its original `SetQueue` index (for cue sheets).
+    sources: Vec<usize>,
+    /// Last configured per-raw-item loop counts from `SetQueueLoops` / `SetTrackLoop`.
+    raw_loops: Vec<u32>,
     index: usize,
+    /// Current 1-based playback pass on `self.index`.
+    pass: u32,
     state: PlayState,
     /// `true` while an open is in flight that should transition to `Playing`.
     pending_play: bool,
@@ -72,14 +84,45 @@ struct Control {
 }
 
 impl Control {
+    fn current_loops(&self) -> u32 {
+        self.loops.get(self.index).copied().unwrap_or(1).max(1)
+    }
+
+    fn current_source_index(&self) -> usize {
+        self.sources.get(self.index).copied().unwrap_or(self.index)
+    }
+
+    fn emit_loop_pass(&self, force: bool) {
+        if !self.queue.is_empty() && self.index < self.queue.len() {
+            let total = self.current_loops();
+            if force || total > 1 || self.pass > 1 {
+                self.emit(EngineEvent::LoopPass {
+                    index: self.current_source_index(),
+                    pass: self.pass,
+                    total,
+                });
+            }
+        }
+    }
+
+    fn sync_expanded_loops(&mut self) {
+        self.loops = self
+            .sources
+            .iter()
+            .map(|&src| self.raw_loops.get(src).copied().unwrap_or(1).clamp(1, 99))
+            .collect();
+    }
+
     fn command(&mut self, cmd: EngineCommand) {
         match cmd {
             EngineCommand::UpdateQueue(queue) => {
-                let (updated, rows) = expand_queue(queue);
+                let (updated, sources, rows) = expand_queue_with_sources(queue);
                 let current = self.queue.get(self.index);
                 let index = current.and_then(|track| updated.iter().position(|item| item == track));
                 self.queue = updated;
+                self.sources = sources;
                 self.playlist_rows = rows;
+                self.sync_expanded_loops();
                 self.index = index.unwrap_or(0);
                 if index.is_none() {
                     self.command(EngineCommand::Stop);
@@ -88,12 +131,67 @@ impl Control {
                 }
             }
             EngineCommand::SetQueue(queue) => {
-                (self.queue, self.playlist_rows) = expand_queue(queue);
+                let (expanded, sources, rows) = expand_queue_with_sources(queue);
+                self.queue = expanded;
+                self.sources = sources;
+                self.playlist_rows = rows;
+                self.raw_loops.clear();
+                self.loops = vec![1; self.queue.len()];
                 self.index = 0;
+                self.pass = 1;
                 if self.state != PlayState::Stopped {
                     self.worker_tx.send(WorkerCmd::Stop).ok();
                     self.pending_play = false;
                     self.set_state(PlayState::Stopped);
+                }
+            }
+            EngineCommand::SyncQueueOrder { queue, loops, current_index } => {
+                let old_sub_offset = if !self.sources.is_empty() && self.index < self.sources.len() {
+                    let cur_src = self.sources[self.index];
+                    let first = self.sources.iter().position(|&s| s == cur_src).unwrap_or(self.index);
+                    self.index.saturating_sub(first)
+                } else {
+                    0
+                };
+                let (expanded, sources, rows) = expand_queue_with_sources(queue);
+                self.queue = expanded;
+                self.sources = sources;
+                self.playlist_rows = rows;
+                self.raw_loops = loops.into_iter().map(|n| n.clamp(1, 99)).collect();
+                self.sync_expanded_loops();
+                if let Some(raw_idx) = current_index {
+                    if let Some(first_exp) = self.sources.iter().position(|&s| s == raw_idx) {
+                        let candidate = first_exp + old_sub_offset;
+                        self.index = if self.sources.get(candidate).copied() == Some(raw_idx) {
+                            candidate
+                        } else {
+                            first_exp
+                        };
+                    }
+                }
+                if self.state != PlayState::Stopped {
+                    self.arm_preload();
+                    self.emit_loop_pass(false);
+                }
+            }
+            EngineCommand::SetQueueLoops(loops) => {
+                self.raw_loops = loops.into_iter().map(|n| n.clamp(1, 99)).collect();
+                self.sync_expanded_loops();
+                if self.state != PlayState::Stopped {
+                    self.arm_preload();
+                    self.emit_loop_pass(false);
+                }
+            }
+            EngineCommand::SetTrackLoop { index, loops } => {
+                let clamped = loops.clamp(1, 99);
+                if self.raw_loops.len() <= index {
+                    self.raw_loops.resize(index + 1, 1);
+                }
+                self.raw_loops[index] = clamped;
+                self.sync_expanded_loops();
+                if self.state != PlayState::Stopped && self.current_source_index() == index {
+                    self.arm_preload();
+                    self.emit_loop_pass(true);
                 }
             }
             EngineCommand::Play => match self.state {
@@ -161,11 +259,17 @@ impl Control {
                     self.pending_play = false;
                     self.set_state(PlayState::Playing);
                 }
+                self.emit_loop_pass(false);
             }
             WorkerEvt::Advanced { info, source, device, bit_perfect, spec_changed } => {
-                // The worker crossed the gapless join to the pre-loaded next entry.
-                if self.index + 1 < self.queue.len() {
+                // The worker crossed the gapless join to the pre-loaded next entry:
+                // either another pass of the current track (loop) or the next track.
+                let was_looping = self.current_loops() > 1 || self.pass > 1;
+                if self.pass < self.current_loops() {
+                    self.pass += 1;
+                } else if self.index + 1 < self.queue.len() {
                     self.index += 1;
+                    self.pass = 1;
                 }
                 self.emit(EngineEvent::Track(info));
                 // A same-spec join keeps the device open, so Format is re-emitted
@@ -173,6 +277,7 @@ impl Control {
                 if spec_changed {
                     self.emit(EngineEvent::Format { source, device, bit_perfect });
                 }
+                self.emit_loop_pass(was_looping);
                 // Playback continues; arm the following entry for the next join.
                 self.arm_preload();
             }
@@ -207,10 +312,9 @@ impl Control {
             }
             WorkerEvt::ReloadRequested => {
                 // An EQ toggle changed DSD routing (DoP↔PCM), fixed at open. Reload the
-                // current track so it re-routes. Only while playing — a paused/stopped
-                // transport applies the new routing on its next start.
+                // current track so it re-routes while keeping the current loop pass.
                 if self.state == PlayState::Playing {
-                    self.start_index(self.index);
+                    self.reload_current();
                 }
             }
             WorkerEvt::Meter { peak, rms } => self.emit(EngineEvent::Meter { peak, rms }),
@@ -218,7 +322,7 @@ impl Control {
         }
     }
 
-    /// Load `index` and arrange to enter `Playing` once it opens.
+    /// Load `index` on pass 1 and arrange to enter `Playing` once it opens.
     fn start_index(&mut self, index: usize) {
         if index >= self.queue.len() {
             self.worker_tx.send(WorkerCmd::Stop).ok();
@@ -227,7 +331,16 @@ impl Control {
             return;
         }
         self.index = index;
-        let track = self.queue[index].clone();
+        self.pass = 1;
+        self.reload_current();
+    }
+
+    /// Load `self.index` keeping `self.pass` intact.
+    fn reload_current(&mut self) {
+        if self.index >= self.queue.len() {
+            return;
+        }
+        let track = self.queue[self.index].clone();
         self.worker_tx.send(WorkerCmd::Load(track)).ok();
         self.worker_tx.send(WorkerCmd::Resume).ok();
         // Arm the gapless pre-roll with the following entry now, before the worker
@@ -236,36 +349,63 @@ impl Control {
         self.pending_play = true;
     }
 
-    /// Arm the worker's gapless pre-roll with the entry after the current index,
-    /// or `None` when the current track is the last in the queue.
+    /// Arm the worker's gapless pre-roll with the next loop pass of the current track,
+    /// or the next entry in the queue, or `None` when the queue ends.
     fn arm_preload(&mut self) {
-        let next = self.queue.get(self.index + 1).cloned();
+        let next = if self.pass < self.current_loops() {
+            self.queue.get(self.index).cloned()
+        } else {
+            self.queue.get(self.index + 1).cloned()
+        };
         self.worker_tx.send(WorkerCmd::PreloadNext(next)).ok();
     }
 
-    /// Next/Prev movement within the queue.
+    /// Next/Prev movement, stepping through each loop pass (`1/N → … → N/N`)
+    /// before moving to the next or previous track in the queue.
     fn skip(&mut self, dir: isize) {
         if self.queue.is_empty() {
             return;
         }
-        if dir < 0 && self.index == 0 {
-            // Prev at the start restarts the first track.
-            self.start_index(0);
+        if dir > 0 {
+            if self.pass < self.current_loops() {
+                self.pass += 1;
+                self.reload_current();
+                return;
+            }
+            let next = self.index + 1;
+            if next >= self.queue.len() {
+                self.worker_tx.send(WorkerCmd::Stop).ok();
+                self.pending_play = false;
+                self.set_state(PlayState::Stopped);
+                return;
+            }
+            self.start_index(next);
             return;
         }
-        let next = self.index as isize + dir;
-        if next < 0 || next as usize >= self.queue.len() {
-            self.worker_tx.send(WorkerCmd::Stop).ok();
-            self.pending_play = false;
-            self.set_state(PlayState::Stopped);
-            return;
+        if dir < 0 {
+            if self.pass > 1 {
+                self.pass = (self.pass - 1).min(self.current_loops()).max(1);
+                self.reload_current();
+                return;
+            }
+            if self.index == 0 {
+                // Prev at the very first pass restarts the first track.
+                self.start_index(0);
+                return;
+            }
+            let prev = self.index - 1;
+            self.index = prev;
+            self.pass = self.loops.get(prev).copied().unwrap_or(1).max(1);
+            self.reload_current();
         }
-        self.start_index(next as usize);
     }
 
-    /// A track reached its end: advance, or stop at the end of the queue.
+    /// A track reached its end: replay if loops remain, else advance or stop.
     fn on_track_ended(&mut self) {
-        if self.index + 1 < self.queue.len() {
+        if self.pass < self.current_loops() {
+            self.pass += 1;
+            self.reload_current();
+        } else if self.index + 1 < self.queue.len() {
             self.start_index(self.index + 1);
         } else {
             self.worker_tx.send(WorkerCmd::Stop).ok();
@@ -306,10 +446,11 @@ impl Control {
 /// single virtual track it names; a non-cue entry is kept unchanged. A sheet that
 /// cannot be parsed is left as-is (the worker then surfaces the open error). The
 /// cue file is a small text read, not a decode, so it does not block on audio I/O.
-fn expand_queue(refs: Vec<TrackRef>) -> (Vec<TrackRef>, Vec<usize>) {
+fn expand_queue_with_sources(refs: Vec<TrackRef>) -> (Vec<TrackRef>, Vec<usize>, Vec<usize>) {
     let mut out = Vec::with_capacity(refs.len());
+    let mut sources = Vec::with_capacity(refs.len());
     let mut rows = Vec::with_capacity(refs.len());
-    for r in refs {
+    for (src_idx, r) in refs.into_iter().enumerate() {
         rows.push(out.len());
         if r.subtrack.is_none() && is_cue_path(&r.path) {
             match lyra_library::parse_cue(Path::new(&r.path)) {
@@ -317,19 +458,25 @@ fn expand_queue(refs: Vec<TrackRef>) -> (Vec<TrackRef>, Vec<usize>) {
                     let count = sheet.tracks().count();
                     if count == 0 {
                         out.push(r);
+                        sources.push(src_idx);
                     } else {
                         for i in 0..count {
                             out.push(TrackRef { path: r.path.clone(), subtrack: Some(i as u32) });
+                            sources.push(src_idx);
                         }
                     }
                 }
-                Err(_) => out.push(r),
+                Err(_) => {
+                    out.push(r);
+                    sources.push(src_idx);
+                }
             }
         } else {
             out.push(r);
+            sources.push(src_idx);
         }
     }
-    (out, rows)
+    (out, sources, rows)
 }
 
 /// `.cue` (case-insensitive) path test.
@@ -357,7 +504,11 @@ mod device_loss_tests {
         let control = Control {
             queue: Vec::new(),
             playlist_rows: Vec::new(),
+            loops: Vec::new(),
+            sources: Vec::new(),
+            raw_loops: Vec::new(),
             index: 0,
+            pass: 1,
             state: PlayState::Stopped,
             pending_play: false,
             worker_tx,
@@ -413,5 +564,123 @@ mod device_loss_tests {
         );
         assert_eq!(c.state, PlayState::Paused);
         assert!(!c.pending_play);
+    }
+
+    #[test]
+    fn track_loops_repeat_exact_count_before_advancing() {
+        use lyra_core::{PcmSpec, SampleFormat, StreamSpec, TrackInfo};
+        let (worker_tx, worker_rx) = unbounded::<WorkerCmd>();
+        let (event_tx, event_rx) = unbounded::<EngineEvent>();
+        let mut c = Control {
+            queue: Vec::new(),
+            playlist_rows: Vec::new(),
+            loops: Vec::new(),
+            sources: Vec::new(),
+            raw_loops: Vec::new(),
+            index: 0,
+            pass: 1,
+            state: PlayState::Stopped,
+            pending_play: false,
+            worker_tx,
+            event_tx,
+        };
+        let a = TrackRef::file("a.flac");
+        let b = TrackRef::file("b.flac");
+        c.command(EngineCommand::SetQueue(vec![a.clone(), b.clone()]));
+        c.command(EngineCommand::SetQueueLoops(vec![3, 1]));
+        c.command(EngineCommand::PlayAt(0));
+        let _drain: Vec<_> = worker_rx.try_iter().collect();
+
+        let dummy_info = |track: TrackRef| TrackInfo {
+            track,
+            title: None,
+            artist: None,
+            album: None,
+            duration_frames: None,
+            spec: StreamSpec::Pcm(PcmSpec { rate: 44_100, channels: 2, format: SampleFormat::S16, bits_valid: 16 }),
+        };
+        let pcm = StreamSpec::Pcm(PcmSpec { rate: 44_100, channels: 2, format: SampleFormat::S16, bits_valid: 16 });
+
+        // Pass 1 -> 2 (self-loop, preloads `a` again)
+        c.worker_event(WorkerEvt::Advanced { info: dummy_info(a.clone()), source: pcm.clone(), device: pcm.clone(), bit_perfect: true, spec_changed: false });
+        assert_eq!(c.index, 0);
+        assert_eq!(c.pass, 2);
+
+        // Pass 2 -> 3 (last pass on `a`, preloads `b` now)
+        c.worker_event(WorkerEvt::Advanced { info: dummy_info(a.clone()), source: pcm.clone(), device: pcm.clone(), bit_perfect: true, spec_changed: false });
+        assert_eq!(c.index, 0);
+        assert_eq!(c.pass, 3);
+        let cmds: Vec<_> = worker_rx.try_iter().collect();
+        assert!(matches!(cmds.last(), Some(WorkerCmd::PreloadNext(Some(t))) if t == &b));
+
+        // Pass 3 -> advances to `b` on pass 1
+        c.worker_event(WorkerEvt::Advanced { info: dummy_info(b.clone()), source: pcm.clone(), device: pcm, bit_perfect: true, spec_changed: false });
+        assert_eq!(c.index, 1);
+        assert_eq!(c.pass, 1);
+
+        let evs: Vec<_> = event_rx.try_iter().collect();
+        assert!(evs.iter().any(|e| matches!(e, EngineEvent::LoopPass { index: 0, pass: 3, total: 3 })));
+        assert!(evs.iter().any(|e| matches!(e, EngineEvent::LoopPass { index: 1, pass: 1, total: 1 })));
+    }
+
+    #[test]
+    fn next_and_prev_step_through_every_loop_pass() {
+        let (mut c, _events) = mk();
+        let a = TrackRef::file("a.flac");
+        let b = TrackRef::file("b.flac");
+        c.command(EngineCommand::SetQueue(vec![a, b]));
+        c.command(EngineCommand::SetQueueLoops(vec![2, 3]));
+        c.command(EngineCommand::PlayAt(0));
+        assert_eq!((c.index, c.pass), (0, 1));
+
+        // Next steps pass 1/2 -> 2/2 on track A, then to 1/3 on track B, then 2/3, 3/3, then Stopped.
+        c.command(EngineCommand::Next);
+        assert_eq!((c.index, c.pass), (0, 2));
+        c.command(EngineCommand::Next);
+        assert_eq!((c.index, c.pass), (1, 1));
+        c.command(EngineCommand::Next);
+        assert_eq!((c.index, c.pass), (1, 2));
+        c.command(EngineCommand::Next);
+        assert_eq!((c.index, c.pass), (1, 3));
+
+        // Prev steps backward through every pass: (1, 3) -> (1, 2) -> (1, 1) -> (0, 2) -> (0, 1) -> (0, 1)
+        c.command(EngineCommand::Prev);
+        assert_eq!((c.index, c.pass), (1, 2));
+        c.command(EngineCommand::Prev);
+        assert_eq!((c.index, c.pass), (1, 1));
+        c.command(EngineCommand::Prev);
+        assert_eq!((c.index, c.pass), (0, 2));
+        c.command(EngineCommand::Prev);
+        assert_eq!((c.index, c.pass), (0, 1));
+        c.command(EngineCommand::Prev);
+        assert_eq!((c.index, c.pass), (0, 1));
+    }
+
+    #[test]
+    fn sync_queue_order_keeps_playback_running_and_remaps_index() {
+        let (mut c, events) = mk();
+        let a = TrackRef::file("a.flac");
+        let b = TrackRef::file("b.flac");
+        let d = TrackRef::file("d.flac");
+        c.command(EngineCommand::SetQueue(vec![a.clone(), b.clone(), d.clone()]));
+        c.command(EngineCommand::SetQueueLoops(vec![1, 3, 1]));
+        c.command(EngineCommand::PlayAt(1)); // Playing b (loop 3)
+        c.state = PlayState::Playing;
+        c.pending_play = false;
+        let _drain: Vec<_> = events.try_iter().collect();
+
+        // Reorder to [d, a, b] -> b moves from index 1 to index 2 without stopping audio
+        c.command(EngineCommand::SyncQueueOrder {
+            queue: vec![d, a, b],
+            loops: vec![1, 1, 3],
+            current_index: Some(2),
+        });
+        assert_eq!(c.index, 2);
+        assert_eq!(c.pass, 1);
+        assert_eq!(c.loops, [1, 1, 3]);
+        assert_ne!(c.state, PlayState::Stopped);
+        let evs: Vec<_> = events.try_iter().collect();
+        assert!(!evs.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
+        assert!(evs.iter().any(|e| matches!(e, EngineEvent::LoopPass { index: 2, pass: 1, total: 3 })));
     }
 }

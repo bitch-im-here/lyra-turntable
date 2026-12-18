@@ -658,3 +658,53 @@ describe("no global-Settings entry", () => {
     expect(screen.queryByText(/WASAPI/i)).toBeNull();
   });
 });
+
+// ---- hydration + Open folder location --------------------------------------
+describe("Soulseek import hydration and Open folder location", () => {
+  afterEach(() => cleanup());
+
+  it("hydrates existing transfers and imports on mount without getting stuck on Importing…", async () => {
+    const h = mkIo(ON);
+    const openFolder = vi.fn(async () => undefined);
+    const resolvedPath = "C:\\Lyra\\soulseek\\downloads\\Blue in Green.dsf";
+    h.io.openFolder = openFolder;
+    h.io.transfers = vi.fn(async () => ({
+      transfers: [
+        {
+          id: "t3",
+          username: "hires_archive",
+          filename: "C:\\x\\Blue in Green.dsf",
+          size: 120_000_000,
+          bytesTransferred: 120_000_000,
+          bytesRemaining: 0,
+          percentComplete: 100,
+          averageSpeed: 0,
+          state: "Completed, Succeeded",
+          direction: "Download",
+        },
+      ],
+    }));
+    h.io.imports = vi.fn(async () => [
+      { path: resolvedPath, username: "hires_archive", filename: "C:\\x\\Blue in Green.dsf" },
+    ]);
+
+    render(<SoulseekPanel io={h.io} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Downloads/ }));
+    expect(await screen.findByRole("button", { name: /Play/ })).toBeTruthy();
+    expect(screen.queryByText(/Importing/)).toBeNull();
+
+    // Completed row Open folder opens the resolved file path
+    const openBtns = screen.getAllByRole("button", { name: "Open folder" });
+    fireEvent.click(openBtns[0]);
+    await waitFor(() => expect(openFolder).toHaveBeenCalledWith(resolvedPath));
+
+    // Footer Open folder opens the configured downloadsDir
+    fireEvent.click(openBtns[1]);
+    await waitFor(() => expect(openFolder).toHaveBeenCalledWith(ON.downloadsDir));
+
+    // Settings tab also offers Open folder for the Downloads folder
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open folder" }));
+    await waitFor(() => expect(openFolder).toHaveBeenCalledWith(ON.downloadsDir));
+  });
+});

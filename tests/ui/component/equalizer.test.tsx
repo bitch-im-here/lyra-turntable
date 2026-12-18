@@ -6,8 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useState } from "react";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
-import { Equalizer } from "../../../src/Equalizer";
-import { flatConfig, type EqConfig } from "../../../src/eq-dsp";
+import { Equalizer, flatConfig, type EqConfig } from "../../../src/features/equalizer";
 
 // A controlled harness: holds the config and re-renders on change, so assertions see
 // the latest state (the real App persists it via eq_set).

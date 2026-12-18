@@ -110,9 +110,10 @@ for (const screen of SCREENS) {
   });
 }
 
-// review-2 #3 — the deck STAYS at the same position when you switch screens (main, drawer
-// collapsed, and EVERY panel) and no panel covers it; the handle stays attached where shown.
-test("deck stays put across screens (main/collapsed + every panel) — bottom dock", async ({ page }) => {
+// review-2 #3 — the deck STAYS at the same position when switching across expanded panels
+// (main + every right-hand panel); when collapsed into solo-deck mode, the upper deck column
+// widens flush to match the bottom dock's left/right edges cleanly.
+test("deck stays put across expanded screens and aligns flush with dock when collapsed", async ({ page }) => {
   await page.setViewportSize({ width: 948, height: 760 });
   await load(page);
   const frames: { where: string; frame: Frame | null }[] = [];
@@ -121,7 +122,27 @@ test("deck stays put across screens (main/collapsed + every panel) — bottom do
     await page.waitForTimeout(80);
     frames.push({ where: `m2/${screen}`, frame: await frameSnapshot(page) });
   }
-  expectDeckStableAcrossScreens(frames, 2);
+  const expandedFrames = frames.filter((f) => !f.where.endsWith("/collapsed"));
+  expectDeckStableAcrossScreens(expandedFrames, 2);
+
+  await openScreen(page, "collapsed");
+  await page.waitForTimeout(80);
+  const boxes = await page.evaluate(() => {
+    const rect = (sel: string) => {
+      const r = document.querySelector(sel)?.getBoundingClientRect();
+      return r ? { x: r.x, right: r.right, width: r.width } : null;
+    };
+    return {
+      dock: rect(".featmenu-m2"),
+      deckCol: rect(".shell.closed > .deck"),
+      drawer: rect(".shell.closed > .drawer"),
+    };
+  });
+  expect(boxes.dock).not.toBeNull();
+  expect(boxes.deckCol).not.toBeNull();
+  expect(boxes.drawer).not.toBeNull();
+  expect(Math.abs(boxes.deckCol!.x - boxes.dock!.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(boxes.drawer!.right - boxes.dock!.right)).toBeLessThanOrEqual(2);
 });
 
 // ux-008 (Hoai 2026-12-16) — EVERY right-hand panel (Settings/EQ/Crossfeed/ReplayGain/Signal

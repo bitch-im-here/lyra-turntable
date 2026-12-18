@@ -1,0 +1,57 @@
+/* R12: one opaque, rounded app frame around the WHOLE app (title bar + content), with a
+   visible border/shadow on all four edges, so the app never looks "cut off" or like
+   floating parts on the desktop. The transparent window shows the rounded corners.
+   R21 (scale-to-fit): the frame ALWAYS fills the window (width/height 100%). Above the
+   design size (1280×720), App.tsx scales the whole UI up via the root `zoom` (= user zoom
+   × an auto-fit factor), so a big/maximized window shows the app filling it — bigger deck,
+   text and hit targets — instead of a small panel floating in empty desktop. Because the
+   fit factor is the min of the width/height ratios, the responsive layout runs at a logical
+   size ≥ the design size and the uniform zoom fills the window with no letterbox.
+   position:relative anchors the EQ overlay (R19) which fills the frame below the title bar.
+   `max-height: var(--frameh)` clamps the frame to the window's LOGICAL height (App.tsx sets
+   `--frameh` = window height / applied scale). Plain `height: 100%` resolves a few px too tall
+   under CSS `zoom` (Chromium quirk), which pushed the frame's bottom past the window on a zoomed
+   single-column window (review-7); the clamp keeps it exactly inside. */
+/* `overflow: clip` (NOT hidden): the app frame must never become a scroll container. With
+   `overflow:hidden` the frame is still PROGRAMMATICALLY scrollable, so the browser's focus
+   auto-scroll — when an input deep in a feature panel is focused at a narrow width / high
+   zoom — scrolled the whole frame and pushed the fixed title bar + window controls off the
+   top (fix-ux-003 R19, monkey seed 1). `clip` forbids all scrolling; the only scroll regions
+   are the inner `.shell` / `.featpanel`. */
+/* ux-005 #1 + review-1 #4 — proportional scaling with a WINDOW-LEVEL title bar.
+   `.appframe` is the whole app: an opaque cream panel with a visible rounded border, laid
+   out as a column — the full-width title bar on top, then `.stage-wrap` below. The scaled
+   proportional canvas (`.stage`) is CENTRED in `.stage-wrap`; the extra space around it is
+   an even margin in the app's own background (no transparent area, no click-through). */
+.appframe { position: relative; width: 100%; height: 100%; overflow: clip;
+  display: flex; flex-direction: column;
+  background: var(--color-bg); color: var(--color-fg);
+  border: 1px solid var(--color-border); border-radius: 20px;
+  box-shadow: 0 16px 48px rgba(20,15,10,.5), inset 0 1px 0 rgba(255,255,255,.35); }
+.appframe.theme-dark { box-shadow: 0 16px 48px rgba(0,0,0,.72), inset 0 1px 0 rgba(255,255,255,.06); }
+.appframe.maximized { border-radius: 0; border-width: 0; box-shadow: none; }
+.appframe.maximized .titlebar { border-radius: 0; }
+/* The area below the window title bar; centres the scaled stage with even letterbox margins. */
+.stage-wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: clip; }
+.stage { position: relative; flex: none; display: flex; flex-direction: column; overflow: hidden; background: transparent; }
+/* R19: ONE fixed title bar at the top */
+.titlebar { flex: none; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px 0 14px;
+  background: var(--color-surface-alt); border-bottom: 1px solid var(--color-border); border-radius: 19px 19px 0 0; cursor: grab; position: relative; z-index: 30; }
+.titlebar-brand { display: inline-flex; align-items: center; gap: 10px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.titlebar-wordmark { font: 600 15px/1.2 var(--font-display); color: var(--color-fg); white-space: nowrap; }
+.titlebar .status { flex: 1; min-width: 0; }
+.titlebar .winbtns { margin-left: auto; }
+@media (max-width: 560px) {
+  .titlebar { gap: 6px; padding: 0 8px 0 10px; }
+  .titlebar .status { display: none; }
+  .titlebar-brand { gap: 6px; flex: 1 1 auto; }
+  .titlebar .sbadge { max-width: 138px; }
+  .titlebar .wb { width: 26px; }
+}
+body { font-family: var(--font-display); color: var(--color-fg); -webkit-user-select: none; user-select: none; }
+button { font: inherit; border: 0; background: none; cursor: pointer; color: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+/* floating toast */
+.toast-float { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 70; }
+.dlg-body { margin: 0; font: 13px var(--font-display); color: var(--color-muted); }
+

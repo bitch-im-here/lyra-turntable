@@ -152,11 +152,34 @@ impl Playlists {
                      position    INTEGER NOT NULL,
                      path        TEXT    NOT NULL,
                      subtrack    INTEGER,
+                     loop_count  INTEGER NOT NULL DEFAULT 1,
                      PRIMARY KEY (playlist_id, position),
                      FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
                  );",
             )
-            .map_err(|e| db_err("create schema", &e))
+            .map_err(|e| db_err("create schema", &e))?;
+        self.ensure_loop_count_column()
+    }
+
+    fn ensure_loop_count_column(&self) -> Result<()> {
+        let mut stmt = self
+            .conn
+            .prepare("PRAGMA table_info(playlist_items)")
+            .map_err(|e| db_err("inspect schema", &e))?;
+        let has_col = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| db_err("inspect schema", &e))?
+            .filter_map(std::result::Result::ok)
+            .any(|name| name == "loop_count");
+        if !has_col {
+            self.conn
+                .execute(
+                    "ALTER TABLE playlist_items ADD COLUMN loop_count INTEGER NOT NULL DEFAULT 1",
+                    [],
+                )
+                .map_err(|e| db_err("migrate loop_count", &e))?;
+        }
+        Ok(())
     }
 
     /// List all playlists in position order.
@@ -333,22 +356,49 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn items(&self, id: i64) -> Result<Vec<TrackRef>> {
+        Ok(self.items_with_loops(id)?.into_iter().map(|(t, _)| t).collect())
+    }
+
+    /// The items of a playlist with their configured loop counts (`1..=99`), in playback order.
+    ///
+    /// # Errors
+    /// Returns [`LyraError::Io`] on a database error.
+    pub fn items_with_loops(&self, id: i64) -> Result<Vec<(TrackRef, u32)>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT path, subtrack FROM playlist_items WHERE playlist_id = ?1 ORDER BY position")
+            .prepare("SELECT path, subtrack, loop_count FROM playlist_items WHERE playlist_id = ?1 ORDER BY position")
             .map_err(|e| db_err("read items", &e))?;
         let rows = stmt
             .query_map(params![id], |row| {
                 let path: String = row.get(0)?;
                 let subtrack: Option<i64> = row.get(1)?;
-                Ok(TrackRef {
-                    path,
-                    subtrack: subtrack.map(|s| s as u32),
-                })
+                let loops: i64 = row.get::<_, i64>(2).unwrap_or(1);
+                Ok((
+                    TrackRef {
+                        path,
+                        subtrack: subtrack.map(|s| s as u32),
+                    },
+                    (loops.clamp(1, 99)) as u32,
+                ))
             })
             .map_err(|e| db_err("read items", &e))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| db_err("read items", &e))
+    }
+
+    /// Update the loop count (`1..=99`) of one item at 0-based `index`.
+    ///
+    /// # Errors
+    /// Returns [`LyraError::Io`] on a database error.
+    pub fn set_item_loop(&mut self, id: i64, index: usize, loop_count: u32) -> Result<()> {
+        let clamped = i64::from(loop_count.clamp(1, 99));
+        self.conn
+            .execute(
+                "UPDATE playlist_items SET loop_count = ?3 WHERE playlist_id = ?1 AND position = ?2",
+                params![id, index as i64, clamped],
+            )
+            .map_err(|e| db_err("set item loop", &e))?;
+        Ok(())
     }
 
     /// Number of items in a playlist.
@@ -402,15 +452,15 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn remove_items(&mut self, id: i64, indices: &[usize]) -> Result<()> {
-        let mut items = self.items(id)?;
+        let mut items = self.items_with_loops(id)?;
         let drop: std::collections::HashSet<usize> = indices.iter().copied().collect();
-        let kept: Vec<TrackRef> = items
+        let kept: Vec<(TrackRef, u32)> = items
             .drain(..)
             .enumerate()
             .filter(|(i, _)| !drop.contains(i))
             .map(|(_, t)| t)
             .collect();
-        self.rewrite_items(id, &kept)
+        self.rewrite_items_with_loops(id, &kept)
     }
 
     /// Remove all items from a playlist (keeps the playlist itself).
@@ -430,7 +480,7 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn reorder(&mut self, id: i64, from: usize, to: usize) -> Result<()> {
-        let mut items = self.items(id)?;
+        let mut items = self.items_with_loops(id)?;
         if items.is_empty() {
             return Ok(());
         }
@@ -441,15 +491,60 @@ impl Playlists {
         }
         let item = items.remove(from);
         items.insert(to, item);
-        self.rewrite_items(id, &items)
+        self.rewrite_items_with_loops(id, &items)
     }
 
-    /// Replace a playlist's items wholesale with `items`, renumbered 0-based.
-    fn rewrite_items(&mut self, id: i64, items: &[TrackRef]) -> Result<()> {
+    /// Reorder all items in a playlist by a permutation of 0-based indices (`order`),
+    /// preserving each item's `loop_count`. Any out-of-range or duplicate indices in
+    /// `order` are ignored, and omitted valid items are appended in original order.
+    ///
+    /// # Errors
+    /// Returns [`LyraError::Io`] on a database error.
+    pub fn reorder_order(&mut self, id: i64, order: &[usize]) -> Result<()> {
+        let items = self.items_with_loops(id)?;
+        if items.len() <= 1 {
+            return Ok(());
+        }
+        let mut seen = vec![false; items.len()];
+        let mut reordered = Vec::with_capacity(items.len());
+        for &idx in order {
+            if let Some(slot) = seen.get_mut(idx) {
+                if !*slot {
+                    *slot = true;
+                    reordered.push(items[idx].clone());
+                }
+            }
+        }
+        for (idx, was_seen) in seen.into_iter().enumerate() {
+            if !was_seen {
+                reordered.push(items[idx].clone());
+            }
+        }
+        self.rewrite_items_with_loops(id, &reordered)
+    }
+
+    /// Replace a playlist's items wholesale with `items` + loop counts, renumbered 0-based.
+    fn rewrite_items_with_loops(&mut self, id: i64, items: &[(TrackRef, u32)]) -> Result<()> {
         let tx = self.conn.transaction().map_err(|e| db_err("rewrite items", &e))?;
         tx.execute("DELETE FROM playlist_items WHERE playlist_id = ?1", params![id])
             .map_err(|e| db_err("rewrite items", &e))?;
-        Self::insert_items(&tx, id, 0, items)?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO playlist_items (playlist_id, position, path, subtrack, loop_count) VALUES (?1, ?2, ?3, ?4, ?5)",
+                )
+                .map_err(|e| db_err("rewrite items", &e))?;
+            for (pos, (item, loops)) in items.iter().enumerate() {
+                stmt.execute(params![
+                    id,
+                    pos as i64,
+                    item.path,
+                    item.subtrack.map(i64::from),
+                    i64::from((*loops).clamp(1, 99)),
+                ])
+                .map_err(|e| db_err("rewrite items", &e))?;
+            }
+        }
         tx.commit().map_err(|e| db_err("rewrite items", &e))
     }
 
@@ -1162,6 +1257,55 @@ mod tests {
             "the added tracks survive a reopen (no data loss on restart)"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn item_loops_persist_and_follow_reorder_and_remove() {
+        let mut pl = mem();
+        let id = pl.create("Loop Test", false).unwrap();
+        pl.add_items(id, &refs(&["a.flac", "b.flac", "c.flac"])).unwrap();
+        pl.set_item_loop(id, 2, 4).unwrap();
+        pl.set_item_loop(id, 0, 200).unwrap(); // clamped to 99
+        pl.set_item_loop(id, 1, 0).unwrap(); // clamped to 1
+
+        let got: Vec<u32> = pl.items_with_loops(id).unwrap().into_iter().map(|(_, l)| l).collect();
+        assert_eq!(got, [99, 1, 4]);
+
+        pl.reorder(id, 2, 0).unwrap(); // c (4) moves to 0
+        pl.remove_items(id, &[2]).unwrap(); // b (1) dropped
+        let after: Vec<(String, u32)> = pl
+            .items_with_loops(id)
+            .unwrap()
+            .into_iter()
+            .map(|(t, l)| (t.path, l))
+            .collect();
+        assert_eq!(after, [("c.flac".to_string(), 4), ("a.flac".to_string(), 99)]);
+    }
+
+    #[test]
+    fn reorder_order_preserves_loops_and_ignores_invalid_indices() {
+        let mut pl = mem();
+        let id = pl.create("Sort Test", false).unwrap();
+        pl.add_items(id, &refs(&["a.flac", "b.flac", "c.flac"])).unwrap();
+        pl.set_item_loop(id, 0, 2).unwrap();
+        pl.set_item_loop(id, 2, 5).unwrap();
+
+        // Reverse order with an out-of-range index and duplicate ignored cleanly.
+        pl.reorder_order(id, &[2, 99, 2, 0]).unwrap();
+        let got: Vec<(String, u32)> = pl
+            .items_with_loops(id)
+            .unwrap()
+            .into_iter()
+            .map(|(t, l)| (t.path, l))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("c.flac".to_string(), 5),
+                ("a.flac".to_string(), 2),
+                ("b.flac".to_string(), 1),
+            ]
+        );
     }
 
     fn paths(pl: &Playlists, id: i64) -> Vec<String> {

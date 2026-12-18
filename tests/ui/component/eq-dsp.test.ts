@@ -12,8 +12,9 @@ import {
   flatConfig,
   GRAPHIC_FREQS,
   type EqConfig,
-} from "../../../src/eq-dsp";
-import { parseParametricEq, BUILTIN_PRESETS } from "../../../src/eq-presets";
+  parseParametricEq,
+  BUILTIN_PRESETS,
+} from "../../../src/features/equalizer";
 
 const FS = 48000;
 

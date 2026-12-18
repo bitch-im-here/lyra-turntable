@@ -29,7 +29,7 @@ for (const [name, w, h] of [["default", 948, 760], ["small", 820, 658]] as const
 test("EQ graphic @ fixed", async ({ page }) => {
   await page.setViewportSize({ width: 948, height: 760 });
   await load(page);
-  await page.getByRole("button", { name: /open the equalizer/i }).click();
+  await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();
   await page.getByLabel(/enable eq/i).check({ force: true });
   await page.getByRole("button", { name: /preset/i }).click();
   await page.getByRole("option", { name: "Bass boost" }).click().catch(() => {});

@@ -243,6 +243,13 @@ impl Decoder for FlacWavDecoder {
             };
 
             let frames = decoded.frames();
+            if decoded.spec().channels.count() < channels {
+                return Err(LyraError::Decode(format!(
+                    "channel count mismatch at frame {}: expected {channels}, got {}",
+                    self.position,
+                    decoded.spec().channels.count()
+                )));
+            }
             let skip = (self.pending_skip as usize).min(frames);
             self.pending_skip -= skip as u64;
             if skip == frames {

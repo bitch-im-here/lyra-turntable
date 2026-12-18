@@ -13,25 +13,20 @@
 // DOM stays small and scrolling/typing stay responsive.
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { S } from "../../strings";
-import {
-  BADGE_COLOR,
-  badgeKind,
-  baseName,
-  humanLength,
-  humanSize,
-  humanSpeed,
-  type ResultFile,
-  type ResultGroup,
-  type SearchUpdate,
-  type SlskIo,
-  type SoulseekStatus,
+import { S } from "../../shared/i18n";
+import type {
+  ResultFile,
+  SearchUpdate,
+  SlskIo,
+  SoulseekStatus,
 } from "./types";
 import { anyFilterActive, capGroups, filterGroups, NO_FILTERS, uiToBackendFilters, type UiFilters } from "./filter";
+import { rateLabel, SlskResults } from "./SlskResultsList";
+
+export { SlskResults };
 
 const BIT_DEPTHS = [0, 16, 24];
 const SAMPLE_RATES = [0, 44100, 48000, 96000, 192000];
-const rateLabel = (hz: number) => (hz % 1000 === 0 ? `${hz / 1000}` : (hz / 1000).toFixed(1)) + " kHz";
 
 // Initial number of list rows to render, and how many more each "Show more" adds.
 // Keeps the DOM well under 200 rows even for a 15 633-file result (fix-slsk R64).
@@ -335,102 +330,6 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
   );
 }
 
-// The results list is a memoised unit: it re-renders only when the (capped,
-// filtered) groups actually change — never when the user types in the search box
-// (fix-slsk R62/R64). Exported so a render-count test can assert the memoisation.
-export const SlskResults = memo(function SlskResults({
-  groups,
-  truncated,
-  onDownload,
-  onShowMore,
-}: {
-  groups: ResultGroup[];
-  truncated: boolean;
-  onDownload: (user: string, files: ResultFile[]) => void;
-  onShowMore: () => void;
-}) {
-  // NOTE: do NOT add the global `list` class here. `.list button { width:100%;
-  // display:grid; … }` (specificity 0,1,1) outranks `.slsk-file-dl` / `.slsk-folder-dl`
-  // (0,1,0) and stretched the per-file download button to the full row width, hiding
-  // the filename and wrapping the meta one word per line (R67). The list styles itself.
-  return (
-    <ol className="slsk-results">
-      {groups.map((g) => (
-        <GroupRow key={g.username} group={g} onDownload={onDownload} />
-      ))}
-      {truncated && (
-        <li className="slsk-more">
-          <button type="button" className="slsk-link" onClick={onShowMore}>
-            {S.slskShowMore}
-          </button>
-        </li>
-      )}
-    </ol>
-  );
-});
-
-const GroupRow = memo(function GroupRow({ group, onDownload }: { group: ResultGroup; onDownload: (user: string, files: ResultFile[]) => void }) {
-  const free = group.hasFreeUploadSlot;
-  return (
-    <li className="slsk-group">
-      <div className="slsk-user">
-        <span className={"slsk-user-dot" + (free ? " free" : " busy")} aria-hidden="true" />
-        <b className="slsk-user-name">{group.username}</b>
-        <span className="slsk-user-state">{free ? S.slskFreeSlot : S.slskQueued}</span>
-        <span className="slsk-user-meta">
-          {S.slskQueue} {group.queueLength} · {humanSpeed(group.uploadSpeed)}
-        </span>
-      </div>
-      {group.folders.map((folder) => (
-        <div className="slsk-folder-group" key={folder.folder}>
-          <div className="slsk-folder">
-            <span className="slsk-folder-ico" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
-            </span>
-            <span className="slsk-folder-path" title={folder.folder}>{shortFolder(folder.folder)}</span>
-            <button
-              type="button"
-              className="slsk-folder-dl"
-              onClick={() => onDownload(group.username, folder.files)}
-            >
-              ↓ {S.slskDownloadFolder} · {folder.files.length}
-            </button>
-          </div>
-          {folder.files.map((f) => (
-            <FileRow key={f.filename} file={f} onDownload={() => onDownload(group.username, [f])} />
-          ))}
-        </div>
-      ))}
-    </li>
-  );
-});
-
-function FileRow({ file, onDownload }: { file: ResultFile; onDownload: () => void }) {
-  const kind = badgeKind(file.format);
-  const meta = [
-    file.bitDepth ? `${file.bitDepth}-bit` : null,
-    file.sampleRate ? rateLabel(file.sampleRate) : file.bitRate ? `${file.bitRate} kbps` : null,
-    humanSize(file.size),
-    humanLength(file.length),
-  ].filter(Boolean);
-  return (
-    <div className="slsk-file">
-      <div className="slsk-file-main">
-        <span className="slsk-file-name" title={file.name || baseName(file.filename)}>{file.name || baseName(file.filename)}</span>
-        <span className="slsk-file-meta">
-          <span className="slsk-badge" style={{ background: BADGE_COLOR[kind] }}>
-            {(file.format || "?").toUpperCase()}
-          </span>
-          {meta.join(" · ")}
-        </span>
-      </div>
-      <button type="button" className="slsk-file-dl" aria-label={`${S.slskDownloadFile} ${file.name || baseName(file.filename)}`} onClick={onDownload}>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12M7 11l5 5 5-5M5 20h14" /></svg>
-      </button>
-    </div>
-  );
-}
-
 function StateCard({
   icon,
   title,
@@ -459,10 +358,4 @@ function StateCard({
       <p className="slsk-state-body">{body}{children ? <> {children}</> : null}</p>
     </div>
   );
-}
-
-function shortFolder(p: string): string {
-  const parts = p.split(/[\\/]/).filter(Boolean);
-  if (parts.length <= 2) return p;
-  return "…\\" + parts.slice(-2).join("\\");
 }

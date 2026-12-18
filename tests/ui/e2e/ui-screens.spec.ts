@@ -57,7 +57,7 @@ test.describe("feat-ui-002 screens", () => {
   test("EQ graphic — two-column with deck", async ({ page }) => {
     await load(page);
     await playWithLevel(page);
-    await page.getByRole("button", { name: /open the equalizer/i }).click();
+    await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();
     await expect(page.getByRole("dialog", { name: /equalizer/i })).toBeVisible();
     await page.getByLabel(/enable eq/i).check({ force: true });
     await page.getByRole("button", { name: /preset/i }).click();
@@ -87,7 +87,7 @@ test.describe("feat-ui-002 screens", () => {
   test("EQ parametric — two-column with deck", async ({ page }) => {
     await load(page);
     await playWithLevel(page);
-    await page.getByRole("button", { name: /open the equalizer/i }).click();
+    await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();
     await page.getByLabel(/enable eq/i).check({ force: true });
     await page.getByRole("tab", { name: "Parametric" }).dispatchEvent("click");
     await expect(page.getByRole("heading", { name: "Parametric EQ" })).toBeVisible();
@@ -128,7 +128,7 @@ test.describe("feat-ui-002 screens", () => {
   test("EQ badge — deck EQ key reads ON", async ({ page }) => {
     await load(page);
     await playWithLevel(page);
-    await page.getByRole("button", { name: /open the equalizer/i }).click();
+    await page.getByRole("button", { name: /open the equalizer|Equalizer/i }).first().click();
     await page.getByLabel(/enable eq/i).check({ force: true });
     // The real engine re-emits the processed format on EQ enable; the mock does
     // not, so emit it here to make the badge honestly amber (not stale green).

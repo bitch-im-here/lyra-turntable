@@ -8,7 +8,7 @@
 // "Restarting…". Changing the account restarts slskd on its own (backend).
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { S } from "../../strings";
+import { S } from "../../shared/i18n";
 import type { EnableConfig, SlskIo, SoulseekStatus } from "./types";
 import { isLoggedIn } from "./types";
 
@@ -27,6 +27,7 @@ export function SlskSettings({
   onDisable,
   onApplied,
   onDirty,
+  onOpenFolder,
   onToast,
 }: {
   io: SlskIo;
@@ -36,6 +37,7 @@ export function SlskSettings({
   onDisable: () => void;
   onApplied: () => void;
   onDirty?: (dirty: boolean) => void;
+  onOpenFolder?: (path: string) => void;
   onToast?: (msg: string) => void;
 }) {
   const baseline = useMemo<Draft>(
@@ -176,6 +178,16 @@ export function SlskSettings({
               onChange={(e) => edit({ downloadsDir: e.target.value })}
             />
             <button type="button" className="slsk-ghost" onClick={() => void browseDownloads()}>{S.slskBrowseBtn}</button>
+            {onOpenFolder && (
+              <button
+                type="button"
+                className="slsk-ghost"
+                disabled={!(draft.downloadsDir || status?.downloadsDir)}
+                onClick={() => onOpenFolder(draft.downloadsDir || status?.downloadsDir || "")}
+              >
+                {S.slskOpenFolder}
+              </button>
+            )}
           </div>
         </fieldset>
 

@@ -182,6 +182,25 @@ describe("SlskResults memoisation (R62)", () => {
   });
 });
 
+describe("Soulseek filter push (fix-slsk-filter-loop)", () => {
+  // The parent passes a NEW onToast function on every render (App's `say` is not memoised
+  // and App re-renders on every engine position tick). That alone must not re-push the
+  // filters to the backend: each push re-filters and re-emits the whole result set.
+  it("does not re-push filters when only the onToast identity changes", async () => {
+    const { io, emit } = mkIo();
+    const { rerender } = render(<SlskSearch io={io} status={RUNNING} onToast={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "taylor" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(io.search).toHaveBeenCalled());
+    emit("soulseek://search/s1", bigUpdate());
+    await screen.findByText(/search complete/);
+    for (let i = 0; i < 5; i++) rerender(<SlskSearch io={io} status={RUNNING} onToast={() => {}} />);
+    expect(io.setSearchFilters).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button", { name: "FLAC" })[0]);
+    await waitFor(() => expect(io.setSearchFilters).toHaveBeenCalledTimes(1));
+  });
+});
+
 describe("Soulseek search performance", () => {
   it("renders FEWER than 200 rows for a 15 750-file result (R64)", async () => {
     const { io, emit } = mkIo();

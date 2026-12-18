@@ -15,3 +15,13 @@ fn realtime_files_have_no_applog() {
         assert!(!text.contains("applog!"), "{path} is on the real-time path and must not log");
     }
 }
+
+// The webview calls win.center() at startup; without this permission the call is rejected
+// ("window.center not allowed") and, before applog, nobody saw it.
+#[test]
+fn window_calls_used_by_the_webview_are_permitted() {
+    let caps = std::fs::read_to_string("capabilities/default.json").unwrap();
+    for p in ["core:window:allow-set-size", "core:window:allow-center"] {
+        assert!(caps.contains(p), "capabilities/default.json lacks {p}");
+    }
+}

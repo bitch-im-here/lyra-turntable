@@ -36,8 +36,8 @@ directory there at the start of `run()`. Set `level=debug` in the file; it appli
 | `APP_SLSK` | `soulseek.rs` |
 | `APP_WIN` | window events in `lib.rs` (resize, scale factor, move, focus) |
 | `APP_UI` | `uilog.rs`: events the webview reports through `uiLog` (`src/uiLog.ts`) |
-| `CRT_ENG` | `lyra-engine`: `worker`, `control`, `handle` |
-| `CRT_ENG_SRC` | `lyra-engine`: `source`, `routing`, `sink`, `dsp` |
+| `CRT_ENG` | `lyra-engine`: `control`, `engine` |
+| `CRT_ENG_SRC` | `lyra-engine`: `worker`, `source`, `routing`, `sink`, `dsp` |
 | `CRT_OUT` | `lyra-output`: `handle`, `negotiate`, `types` |
 | `CRT_OUT_WAS` | `lyra-output`: `wasapi_backend`, `mmcss` |
 | `CRT_OUT_ASIO` | `lyra-output`: `asio_backend` |
@@ -46,12 +46,22 @@ directory there at the start of `run()`. Set `level=debug` in the file; it appli
 | `CRT_LIB_TAG` | `lyra-library`: `tags`, `artwork`, `cue` |
 | `CRT_LIB_PL` | `lyra-library`: `playlists` |
 | `CRT_LIB_CACHE` | `lyra-library`: `cache` |
-| `CRT_LIB_ALB` | `lyra-library`: `albums`, `replaygain` |
+| `CRT_LIB_ALB` | `lyra-library`: `albums`, `replaygain` (no log lines yet) |
 | `CRT_ANA` | `lyra-analysis` |
 | `CRT_SLSK` | `lyra-soulseek` |
-| `CRT_EQ` | `lyra-eq` (config load errors only) |
+| `CRT_EQ` | `lyra-eq` (reserved, no log lines yet) |
 
 A new area needs a new tag added to this table.
+
+## Things to know
+
+- Logs contain music file paths and playlist titles. Read a log before sharing it.
+- `logging::init` sets the process working directory to the config dir, so child processes
+  (foobar2000, slskd has its own explicit cwd) inherit it and Windows locks that directory while Lyra runs.
+- The config dir is built from `%APPDATA%` (or `LYRA_CONFIG_DIR`), the same assumption as
+  `settings::config_dir`; the first log line (`=== START ===`) prints it.
+- Never log a whole command or list: log counts (see `cmd_label` in `src-tauri/src/engine.rs`).
+  The `ui_log` command (what `uiLog` calls) caps the event name (100 chars) and the detail (2 KB).
 
 ## Levels
 

@@ -271,6 +271,7 @@ then, those formats only play through the legacy foobar2000 backend.
 | Sound is "wider", louder or coloured | Windows *Audio enhancements* or *Spatial sound* (e.g. Dolby Atmos) is on. Turn both **Off** for the output device |
 | Lyra is missing from *Open with* | Launch Lyra once (it registers on first run). Lyra never makes itself the default app |
 | The old icon still shows | Windows icon cache. Sign out and back in |
+| Something fails and there is no message | Lyra writes a log: `%APPDATA%\com.hoai.turntable\logs\app.<date>.log`. Set `level=debug` in `applog.conf` next to it for more detail (applies in about a second). Each line has a `tag` and `id` that lead to the code that wrote it ([docs/APPLOG.md](docs/APPLOG.md)) |
 
 ---
 

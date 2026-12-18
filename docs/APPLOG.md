@@ -34,6 +34,8 @@ directory there at the start of `run()`. Set `level=debug` in the file; it appli
 | `APP_QA` | `quality.rs` |
 | `APP_RG` | `replaygain.rs` |
 | `APP_SLSK` | `soulseek.rs` |
+| `APP_WIN` | window events in `lib.rs` (resize, scale factor, move, focus) |
+| `APP_UI` | `uilog.rs`: events the webview reports through `uiLog` (`src/uiLog.ts`) |
 | `CRT_ENG` | `lyra-engine`: `worker`, `control`, `handle` |
 | `CRT_ENG_SRC` | `lyra-engine`: `source`, `routing`, `sink`, `dsp` |
 | `CRT_OUT` | `lyra-output`: `handle`, `negotiate`, `types` |
@@ -61,6 +63,7 @@ A new area needs a new tag added to this table.
 - Never log in the real-time path (feeder thread, ring buffer, EQ sample processing) or per frame
   or per sample. Use `LYRA_DIAG` there.
 - Never log secrets (Soulseek credentials, tokens).
+- In `src/`, never swallow an error with an empty `catch`; report it with `uiLog(level, event, detail)`.
 - Do not use `eprintln!` for diagnostics in app or library code. The tools (`lyra-play`,
   `lyra-probe`, `lyra-fuzz`) keep `println!` as their output.
 - The workspace test that calls `applog::assert_unique_ids` must pass after every new log line.

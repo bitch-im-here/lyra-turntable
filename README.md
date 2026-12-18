@@ -29,14 +29,18 @@ The optional Soulseek plugin needs your own Soulseek account and downloads slskd
 | Audio quality: is this file really lossless? | Library scan: verdict for every album |
 |:---:|:---:|
 | <img src="docs/images/quality.png" alt="Quality panel: declared vs detected, bandwidth, bit depth, spectrum, honest verdict" width="440"> | <img src="docs/images/library.png" alt="Library quality: verified-lossless donut and albums worst first" width="440"> |
+| **Dark Walnut theme** (Turntable + VU meters) | **Cassette: Burgundy & cream** + Segmented LED |
+| <img src="docs/images/dark-walnut.png" alt="Dark Walnut theme with Turntable deck and VU meters" width="440"> | <img src="docs/images/cassette.png" alt="Cassette deck player style, Burgundy and cream C-90 shell with segmented LED meters" width="440"> |
+| **Cassette: Dark Walnut** + Burgundy & cream + LED | **Cassette: Retro Orange** + Analog VU meters |
+| <img src="docs/images/cassette-dark.png" alt="Dark Walnut theme with Burgundy and cream Cassette deck and segmented LED meters" width="440"> | <img src="docs/images/cassette-orange.png" alt="Cassette deck Retro Orange colorway with analog stereo VU meters" width="440"> |
 | **Equalizer** (graphic + parametric, 64-bit float) | **Settings** with Apply / Reset and "Playing on: …" |
 | <img src="docs/images/equalizer.png" alt="Equalizer panel" width="440"> | <img src="docs/images/settings.png" alt="Settings panel" width="440"> |
 | **Crossfeed** (Bauer / Chu Moy presets, per output) | **ReplayGain** (digital gain; badge amber when on) |
 | <img src="docs/images/crossfeed.png" alt="Crossfeed panel: head diagram, presets, cross-channel response, per-output on/off" width="440"> | <img src="docs/images/replaygain.png" alt="ReplayGain panel: Off/Track/Album/Auto, preamp, prevent clipping, scan, per-track leveling" width="440"> |
-| **Signal path** (every step from file to the DAC) | **Player style: Cassette deck** with LED meters |
-| <img src="docs/images/signalpath.png" alt="Signal path panel: Source, Decoder, DSP stages, Output, Device with green/amber/grey dots" width="440"> | <img src="docs/images/cassette.png" alt="Cassette deck player style, Burgundy and cream C-90 shell with segmented LED meters" width="440"> |
-| **Soulseek** (search the network, FLAC / DSD filters) | **Compact solo-deck mode** (collapsible on any screen) |
-| <img src="docs/images/soulseek.png" alt="Soulseek screen: search results grouped by user and folder with FLAC, DSF badges and download buttons" width="440"> | <img src="docs/images/compact.png" alt="Collapsed solo-deck mode with flush dock alignment and rounded window frame" width="320"> |
+| **Signal path** (every step from file to the DAC) | **Soulseek** (search the network, FLAC / DSD filters) |
+| <img src="docs/images/signalpath.png" alt="Signal path panel: Source, Decoder, DSP stages, Output, Device with green/amber/grey dots" width="440"> | <img src="docs/images/soulseek.png" alt="Soulseek screen: search results grouped by user and folder with FLAC, DSF badges and download buttons" width="440"> |
+| **Compact solo-deck: Turntable** (collapsible on any screen) | **Compact solo-deck: Cassette** (collapsible on any screen) |
+| <img src="docs/images/compact.png" alt="Collapsed Turntable solo-deck mode with flush dock alignment and rounded window frame" width="320"> | <img src="docs/images/cassette-compact.png" alt="Collapsed Cassette solo-deck mode with flush dock alignment and rounded window frame" width="320"> |
 
 <sub>Screenshots are taken automatically from the Vite E2E harness (`docs/images/`) and test suites (`docs/benchmarks/img/`).</sub>
 

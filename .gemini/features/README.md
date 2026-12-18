@@ -2,6 +2,16 @@
 
 Guide for contributors and AI agents onboarding onto **Lyra Turntable**. Start with [GEMINI.md](../../GEMINI.md) and [AGENTS.md](../../AGENTS.md), then inspect the relevant flow document below before modifying or extending a feature.
 
+## Visual Showcase (`ui-enhance`)
+
+| Warm Cream (Light) | Dark Walnut |
+|:---:|:---:|
+| ![Warm Cream Turntable](../../docs/images/hero.png) | ![Dark Walnut Turntable](../../docs/images/dark-walnut.png) |
+| **Cassette · Burgundy & Cream (Light)** | **Cassette · Dark Walnut** |
+| ![Cassette Burgundy Light](../../docs/images/cassette.png) | ![Cassette Dark Walnut](../../docs/images/cassette-dark.png) |
+| **Cassette · Retro Orange + VU** | **Compact Solo-Deck Cassette** |
+| ![Cassette Retro Orange](../../docs/images/cassette-orange.png) | ![Cassette Compact](../../docs/images/cassette-compact.png) |
+
 ## Feature & Flow Catalog
 
 | Flow / Domain | Scope Covered | Doc |

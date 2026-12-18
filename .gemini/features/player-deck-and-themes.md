@@ -21,3 +21,9 @@
 ## Color Themes & Navigation Dock
 - **Themes (`ThemeMode`):** `Warm Cream (Light)` (`:root` CSS tokens in `tokens.css`) and `Dark Walnut` (`[data-core-colours="Dark"]` on `.appframe` via `data-core-colours` attribute), persisted immediately via `appearance.ts`.
 - **Feature Dock (`FeatureMenu`):** Bottom toolbar (`.featmenu-m2`) hosting 9 views (`Equalizer`, `Crossfeed`, `ReplayGain`, `Signal path`, `Quality`, `Library`, `Playlists`, `Soulseek`, `Settings`) with live amber `"on"` indicator dots when EQ, Crossfeed, or ReplayGain are active.
+
+## Gallery References
+- Light Turntable: `../../docs/images/hero.png` (`compact.png` when collapsed)
+- Dark Walnut Turntable: `../../docs/images/dark-walnut.png`
+- Cassette Burgundy & cream: `../../docs/images/cassette.png` (Light), `../../docs/images/cassette-dark.png` (Dark Walnut), `../../docs/images/cassette-compact.png` (Collapsed)
+- Cassette Retro Orange + VU: `../../docs/images/cassette-orange.png`

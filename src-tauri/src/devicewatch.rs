@@ -219,7 +219,14 @@ mod win {
                         .try_state::<EngineState>()
                         .map(|st| st.is_running())
                         .unwrap_or(false);
-                    if let Some(notice) = decide(&s.device_id, &s.device_name, running, &ev) {
+                    applog::applog!(info, APP_DEV, 1, "device event",
+                        P2("event", format!("{ev:?}")), P2("saved_device_id", &s.device_id), P2("engine_running", running));
+                    let decided = decide(&s.device_id, &s.device_name, running, &ev);
+                    match &decided {
+                        Some(n) => applog::applog!(info, APP_DEV, 2, "device event acted on", P2("kind", n.kind)),
+                        None => applog::applog!(debug, APP_DEV, 3, "device event ignored"),
+                    }
+                    if let Some(notice) = decided {
                         // "returned" (a chosen endpoint is back) and "defaultchanged"
                         // (the followed default moved) both re-open the stream on the
                         // right endpoint; "lost" PAUSES keeping position (ux-005 #4 case 1,
@@ -243,7 +250,7 @@ mod win {
                 // SAFETY: standard MTA init on this dedicated thread.
                 let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 if hr.is_err() && hr != RPC_E_CHANGED_MODE {
-                    eprintln!("devicewatch: CoInitializeEx failed: {hr:?}");
+                    applog::applog!(error, APP_DEV, 4, "devicewatch CoInitializeEx failed", P2("hr", format!("{hr:?}")));
                     return;
                 }
                 // SAFETY: COM is initialised on this thread; objects live until the thread ends.
@@ -260,7 +267,7 @@ mod win {
                             std::thread::sleep(std::time::Duration::from_secs(3600));
                         }
                     }
-                    Err(e) => eprintln!("devicewatch: register failed: {e}"),
+                    Err(e) => applog::applog!(error, APP_DEV, 5, "devicewatch register failed", P2("error", e.to_string())),
                 }
             })
             .ok();

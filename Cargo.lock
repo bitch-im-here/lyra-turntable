@@ -2676,6 +2676,7 @@ dependencies = [
 name = "lyra-engine"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "crossbeam-channel",
  "lyra-core",
  "lyra-crossfeed",
@@ -2724,6 +2725,7 @@ dependencies = [
 name = "lyra-output"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "asio-sys",
  "lyra-core",
  "rtrb",

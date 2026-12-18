@@ -273,10 +273,13 @@ pub fn open(
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
             let _ = feeder.join();
+            applog::applog!(error, CRT_OUT_WAS, 1, "output open failed",
+                P2("device", format!("{dev:?}")), P2("mode", format!("{mode:?}")), P2("source", format!("{source:?}")), P2("error", e.to_string()));
             return Err(e);
         }
         Err(_) => {
             let _ = feeder.join();
+            applog::applog!(error, CRT_OUT_WAS, 2, "feeder thread exited before init", P2("device", format!("{dev:?}")));
             return Err(LyraError::Device("feeder thread exited before init".into()));
         }
     };
@@ -382,6 +385,8 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
     // the engine can report the truth about where audio is playing (ux-004 A1).
     let open_device_id = device.get_id().map_err(werr)?;
     let open_device_name = device.get_friendlyname().unwrap_or_else(|_| "Unknown device".into());
+    applog::applog!(info, CRT_OUT_WAS, 3, "endpoint resolved",
+        P2("id", &open_device_id), P2("name", &open_device_name), P2("mode", format!("{:?}", cfg.mode)));
     let mut client = device.get_iaudioclient().map_err(werr)?;
 
     // Decide format + container and whether the path is bit-perfect.
@@ -428,7 +433,13 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
 
     client
         .initialize_client(&wave_fmt, period, &Direction::Render, &share, convert)
-        .map_err(werr)?;
+        .map_err(|e| {
+            applog::applog!(error, CRT_OUT_WAS, 4, "initialize_client failed",
+                P2("device", &open_device_name), P2("share", format!("{share:?}")), P2("error", e.to_string()));
+            werr(e)
+        })?;
+    applog::applog!(info, CRT_OUT_WAS, 5, "stream initialized",
+        P2("device", &open_device_name), P2("share", format!("{share:?}")), P2("bit_perfect", bit_perfect));
 
     // Event-driven by default; fall back to timer/push mode only if asked.
     let event = match client.set_get_eventhandle() {

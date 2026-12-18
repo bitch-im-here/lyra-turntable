@@ -69,7 +69,7 @@ pub fn run() {
     // Absolutize before logging::init() moves the working directory (Open with can pass relative paths).
     let args = logging::absolutize_args(std::env::args().skip(1), &std::env::current_dir().unwrap_or_default());
     logging::init();
-    applog::applog!(info, APP_MAIN, 1, "app started",
+    applog::applog!(info, APP_MAIN, 1, "=== START ===",
         P2("version", env!("CARGO_PKG_VERSION")),
         P2("config_dir", std::env::current_dir().unwrap_or_default().display().to_string()),
         P2("args", args.len()));
@@ -230,6 +230,7 @@ pub fn run() {
             // Stop the Soulseek sidecar + its poll threads (kill only what we started).
             soulseek::shutdown_on_exit(&app.state::<soulseek::SoulseekState>());
             foobar::shutdown_on_exit();
+            applog::applog!(info, APP_MAIN, 3, "=== END ===");
         }
     });
 }

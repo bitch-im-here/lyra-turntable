@@ -104,6 +104,7 @@ pub fn read_tags(path: &Path) -> Result<TrackMeta> {
             if is_dsd_path(path) {
                 return read_dsd_meta(path);
             }
+            applog::applog!(warn, CRT_LIB_TAG, 1, "cannot read tags", P2("path", path.display().to_string()), P2("error", e.to_string()));
             return Err(map_lofty_err(path, &e));
         }
     };

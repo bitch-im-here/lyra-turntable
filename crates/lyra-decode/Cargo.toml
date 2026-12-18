@@ -12,6 +12,7 @@ description = "S02 — Lyra decode: native-PCM FLAC/WAV decoding (symphonia), cr
 libflac-check = []
 
 [dependencies]
+applog = { workspace = true }
 lyra-core = { path = "../lyra-core" }
 # flac/wav/pcm are the parity-tested 1.0 formats. mp3/aac/alac/isomp4/ogg/vorbis/aiff were
 # enabled early (1.0.1) so common files play; their P1b parity tests are still pending.

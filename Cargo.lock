@@ -2636,6 +2636,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 name = "lyra-analysis"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "lyra-core",
  "lyra-decode",
  "rusqlite",
@@ -2661,6 +2662,7 @@ dependencies = [
 name = "lyra-decode"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "lyra-core",
  "symphonia",
 ]
@@ -2669,6 +2671,7 @@ dependencies = [
 name = "lyra-dsd"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "lyra-core",
 ]
 
@@ -2709,6 +2712,7 @@ dependencies = [
 name = "lyra-library"
 version = "0.1.0"
 dependencies = [
+ "applog",
  "lofty",
  "lyra-analysis",
  "lyra-core",

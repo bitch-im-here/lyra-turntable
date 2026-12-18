@@ -282,10 +282,8 @@ impl TagCache {
             match self.get_or_read(&path) {
                 Ok(_) => out.push(path),
                 Err(e) => {
-                    eprintln!(
-                        "lyra-library: skipping {} during scan: {e}",
-                        path.display()
-                    );
+                    applog::applog!(warn, CRT_LIB_CACHE, 1, "skipping file during scan",
+                        P2("path", path.display().to_string()), P2("error", e.to_string()));
                 }
             }
         }

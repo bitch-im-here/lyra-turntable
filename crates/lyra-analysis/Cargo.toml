@@ -7,6 +7,7 @@ repository.workspace = true
 description = "S09 — Lyra audio-quality analyzer: STFT spectrogram, cutoff/upsampling, effective bit depth, lossy fingerprints, DR, EBU R128 loudness, true peak, verdict (ADR-019)."
 
 [dependencies]
+applog = { workspace = true }
 lyra-core = { path = "../lyra-core" }
 lyra-decode = { path = "../lyra-decode" }
 serde = { version = "1", features = ["derive"] }

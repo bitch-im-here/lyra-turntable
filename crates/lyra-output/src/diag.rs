@@ -347,7 +347,7 @@ fn spawn_writer(path: &str) {
             let file = match File::create(&path) {
                 Ok(f) => f,
                 Err(e) => {
-                    eprintln!("lyra-diag: cannot create {path}: {e}");
+                    applog::applog!(warn, CRT_OUT, 1, "LYRA_DIAG file cannot be created", P2("path", &path), P2("error", e.to_string()));
                     return;
                 }
             };

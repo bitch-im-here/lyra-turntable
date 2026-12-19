@@ -83,6 +83,9 @@ pub struct AppSettings {
     /// Cassette colourway when `player_style == "cassette"`: `"orange"` (default, a
     /// flat orange band) or `"black"` (black band + red lettering).
     pub cassette_colour: String,
+    /// Turntable finish when `player_style == "turntable"`: `"walnut"` (default,
+    /// dark walnut plinth + brass rim) or `"obsidian"` (graphite plinth + silver platter).
+    pub turntable_colour: String,
     /// Deck meter style: `"vu"` (needle VU, default) or `"led"` (segmented LED bars).
     /// Driven by the same level data as the VU; read-only, so still bit-perfect.
     pub meter_style: String,
@@ -135,6 +138,7 @@ impl Default for AppSettings {
             vu_meters: true,
             player_style: "turntable".into(),
             cassette_colour: "orange".into(),
+            turntable_colour: "walnut".into(),
             meter_style: "vu".into(),
             replaygain: crate::replaygain::RgSettings::default(),
             crossfeed_devices: BTreeMap::new(),
@@ -274,6 +278,7 @@ pub struct SettingsPatch {
     vu_meters: Option<bool>,
     player_style: Option<String>,
     cassette_colour: Option<String>,
+    turntable_colour: Option<String>,
     meter_style: Option<String>,
 }
 
@@ -305,6 +310,9 @@ impl SettingsPatch {
         }
         if let Some(value) = self.cassette_colour {
             current.cassette_colour = value;
+        }
+        if let Some(value) = self.turntable_colour {
+            current.turntable_colour = value;
         }
         if let Some(value) = self.meter_style {
             current.meter_style = value;
@@ -539,26 +547,31 @@ mod tests {
         let d = AppSettings::default();
         assert_eq!(d.player_style, "turntable");
         assert_eq!(d.cassette_colour, "orange");
+        assert_eq!(d.turntable_colour, "walnut");
         assert_eq!(d.meter_style, "vu");
         // A cassette + black + LED choice survives a JSON round trip (camelCase).
         let s = AppSettings {
             player_style: "cassette".into(),
             cassette_colour: "black".into(),
+            turntable_colour: "obsidian".into(),
             meter_style: "led".into(),
             ..AppSettings::default()
         };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"playerStyle\":\"cassette\""), "camelCase: {json}");
         assert!(json.contains("\"cassetteColour\":\"black\""));
+        assert!(json.contains("\"turntableColour\":\"obsidian\""));
         assert!(json.contains("\"meterStyle\":\"led\""));
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.player_style, "cassette");
         assert_eq!(back.cassette_colour, "black");
+        assert_eq!(back.turntable_colour, "obsidian");
         assert_eq!(back.meter_style, "led");
         // An older settings file without these fields loads as the turntable default.
         let old = r#"{"backend":"native","deviceId":"","mode":"exclusive","dsdMode":"auto"}"#;
         let o: AppSettings = serde_json::from_str(old).unwrap();
         assert_eq!(o.player_style, "turntable");
+        assert_eq!(o.turntable_colour, "walnut");
         assert_eq!(o.meter_style, "vu");
     }
 

@@ -57,7 +57,7 @@ const F_MARKS: [string, number][] = [
 ];
 
 // One static meter face (everything except the moving needle), drawn once.
-function MeterFace({ x, y, w, h, chan, faceGradId = "vuface" }: { x: number; y: number; w: number; h: number; chan: string; faceGradId?: string }) {
+function MeterFace({ x, y, w, h, chan, faceGradId = "vuface", lampGradId, active = false }: { x: number; y: number; w: number; h: number; chan: string; faceGradId?: string; lampGradId?: string; active?: boolean }) {
   const cx = x + 114, cy = y + 104, r = 74;
   const gw = w - 12;
   const arc = (f0: number, f1: number) => {
@@ -75,6 +75,7 @@ function MeterFace({ x, y, w, h, chan, faceGradId = "vuface" }: { x: number; y: 
   return (
     <g>
       <rect x={x} y={y} width={w} height={h} rx="6" fill={`url(#${faceGradId})`} stroke="#8a6a3c" strokeWidth="2" />
+      {active && lampGradId && <rect x={x + 2} y={y + 2} width={w - 4} height={h - 4} rx="5" fill={`url(#${lampGradId})`} pointerEvents="none" />}
       <path d={`M${x + 6} ${y + 6} h${gw} v22 q${-gw / 2} 14 ${-gw} 0 z`} fill="#fff" fillOpacity=".14" />
       <path d={arc(0, 0.8)} fill="none" stroke="#2a2622" strokeWidth="1.4" />
       <path d={arc(0.8, 1)} fill="none" stroke="#9c2f22" strokeWidth="5" />
@@ -140,6 +141,7 @@ export function VuMeter({ levelL = 0, levelR = 0, active = false }: { levelL?: n
   const uid = useId().replace(/:/g, "");
   const panelGradId = `${uid}-vupanel`;
   const faceGradId = `${uid}-vuface`;
+  const lampGradId = `${uid}-vulamp`;
   const tl = active ? levelToFraction(levelL) : 0;
   const tr = active ? levelToFraction(levelR) : 0;
   const [sl, sr] = useBallistics(tl, tr);
@@ -162,13 +164,17 @@ export function VuMeter({ levelL = 0, levelR = 0, active = false }: { levelL?: n
           <stop offset=".7" stopColor="#f1e1b8" />
           <stop offset="1" stopColor="#e2cc96" />
         </radialGradient>
+        <radialGradient id={lampGradId} cx=".5" cy=".15" r=".85">
+          <stop offset="0" stopColor="#ffd479" stopOpacity=".24" />
+          <stop offset="1" stopColor="#ffd479" stopOpacity="0" />
+        </radialGradient>
       </defs>
       <rect x="2" y="2" width="516" height="126" rx="14" fill={`url(#${panelGradId})`} stroke="#1d140e" />
       {[[14, 14], [506, 14], [14, 116], [506, 116]].map(([sx, sy]) => (
         <circle key={`${sx}-${sy}`} cx={sx} cy={sy} r="3" fill="#c9a86a" />
       ))}
-      <MeterFace x={20} y={16} w={228} h={98} chan="L" faceGradId={faceGradId} />
-      <MeterFace x={272} y={16} w={228} h={98} chan="R" faceGradId={faceGradId} />
+      <MeterFace x={20} y={16} w={228} h={98} chan="L" faceGradId={faceGradId} lampGradId={lampGradId} active={active} />
+      <MeterFace x={272} y={16} w={228} h={98} chan="R" faceGradId={faceGradId} lampGradId={lampGradId} active={active} />
       <Needle x={20} y={16} frac={sl} />
       <Needle x={272} y={16} frac={sr} />
       <text x="260" y="125" textAnchor="middle" fontFamily="'DM Mono',monospace" fontSize="6.5" letterSpacing="3" fill="#c9a86a">LYRA · STEREO VU</text>

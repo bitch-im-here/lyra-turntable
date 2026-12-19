@@ -148,6 +148,14 @@ describe("LedMeter (design-006)", () => {
     mm.mockRestore();
   });
 
+  it("lights lower segments on quiet passages (-26 dBFS) matching its -40 dB scale", () => {
+    const mm = vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: true, media: q, onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() })) as unknown as typeof window.matchMedia);
+    const { container } = render(<LedMeter levelL={0.05} levelR={0.05} active />);
+    const litGreen = [...container.querySelectorAll("rect")].filter((r) => (r.getAttribute("fill") ?? "").toLowerCase() === "#3fae53").length;
+    expect(litGreen).toBeGreaterThan(0);
+    mm.mockRestore();
+  });
+
   it("rests at zero when inactive", () => {
     const mm = vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: true, media: q, onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() })) as unknown as typeof window.matchMedia);
     const { container } = render(<LedMeter levelL={0.9} levelR={0.9} active={false} />);
@@ -161,7 +169,7 @@ describe("LedMeter (design-006)", () => {
 const h = vi.hoisted(() => {
   type S = Record<string, unknown>;
   const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
-  let settings: S = { backend: "native", deviceId: "", deviceName: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true, playerStyle: "turntable", cassetteColour: "orange", meterStyle: "vu" };
+  let settings: S = { backend: "native", deviceId: "", deviceName: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true, playerStyle: "turntable", cassetteColour: "orange", turntableColour: "walnut", meterStyle: "vu" };
   const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
     calls.push({ cmd, args });
     if (cmd === "settings_get") return settings;
@@ -169,7 +177,7 @@ const h = vi.hoisted(() => {
     if (cmd === "devices") return [];
     return null;
   });
-  const reset = () => { calls.length = 0; settings = { backend: "native", deviceId: "", deviceName: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true, playerStyle: "turntable", cassetteColour: "orange", meterStyle: "vu" }; try { localStorage.clear(); } catch { /* ignore */ } };
+  const reset = () => { calls.length = 0; settings = { backend: "native", deviceId: "", deviceName: "", mode: "exclusive", dsdMode: "auto", dsdDevices: {}, vuMeters: true, playerStyle: "turntable", cassetteColour: "orange", turntableColour: "walnut", meterStyle: "vu" }; try { localStorage.clear(); } catch { /* ignore */ } };
   return { calls, invoke, reset };
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
@@ -191,18 +199,31 @@ describe("Settings → Player (ui-007)", () => {
   beforeEach(() => h.reset());
   afterEach(() => cleanup());
 
-  it("shows the three controls; Colour appears only for Cassette", async () => {
+  it("shows finish options per style: Turntable finishes vs Cassette colours", async () => {
     renderPanel();
     await screen.findByRole("region", { name: "Settings" });
     expect(screen.getByRole("radio", { name: "Turntable", exact: true })).toBeTruthy();
     expect(screen.getByRole("radio", { name: "Cassette", exact: true })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Walnut & Brass", exact: true })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Obsidian & Silver", exact: true })).toBeTruthy();
     expect(screen.getByRole("radio", { name: "Needle VU", exact: true })).toBeTruthy();
     expect(screen.getByRole("radio", { name: "Segmented LED", exact: true })).toBeTruthy();
-    // Colour hidden while Turntable is selected
+    // Cassette colours hidden while Turntable is selected
     expect(screen.queryByRole("radio", { name: "Orange", exact: true })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Cassette", exact: true }));
     expect(await screen.findByRole("radio", { name: "Orange", exact: true })).toBeTruthy();
     expect(screen.getByRole("radio", { name: "Burgundy & cream", exact: true })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Walnut & Brass", exact: true })).toBeNull();
+  });
+
+  it("persists Turntable Obsidian & Silver finish on Apply", async () => {
+    const onPlayerChange = vi.fn();
+    renderPanel({ onPlayerChange });
+    await screen.findByRole("region", { name: "Settings" });
+    fireEvent.click(screen.getByRole("radio", { name: "Obsidian & Silver", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(lastSet()?.turntableColour).toBe("obsidian"));
+    expect(onPlayerChange).toHaveBeenCalledWith({ style: "turntable", colour: "orange", turntableColour: "obsidian", meters: "vu" });
   });
 
   it("choosing Cassette defaults the meter to Segmented LED (brief)", async () => {
@@ -228,7 +249,7 @@ describe("Settings → Player (ui-007)", () => {
     await waitFor(() => expect(lastSet()?.playerStyle).toBe("cassette"));
     expect(lastSet()?.cassetteColour).toBe("black");
     expect(lastSet()?.meterStyle).toBe("led"); // defaulted on the style switch
-    expect(onPlayerChange).toHaveBeenCalledWith({ style: "cassette", colour: "black", meters: "led" });
+    expect(onPlayerChange).toHaveBeenCalledWith({ style: "cassette", colour: "black", turntableColour: "walnut", meters: "led" });
   });
 
   it("Reset reverts a pending player change", async () => {
@@ -270,5 +291,18 @@ describe("Equalizer duplicate deck SVG isolation + redesigned tape bridge", () =
     expect(clips[0].id).not.toBe(clips[1].id);
     const bridgeStop = container.querySelector("linearGradient[id$='-tape']");
     expect(bridgeStop).toBeTruthy();
+  });
+
+  it("scopes Turntable SVG defs IDs per instance across shell + Equalizer", () => {
+    const p = view({ state: "playing", track: { title: "i/o", artist: "Peter Gabriel", album: "", key: "x" } });
+    const { container } = render(
+      <>
+        <Turntable p={p} colour="walnut" />
+        <Turntable p={p} colour="obsidian" />
+      </>,
+    );
+    const defsIds = [...container.querySelectorAll("defs [id]")].map((el) => el.id);
+    expect(defsIds.length).toBeGreaterThanOrEqual(20);
+    expect(new Set(defsIds).size).toBe(defsIds.length);
   });
 });

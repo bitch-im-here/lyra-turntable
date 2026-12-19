@@ -1,5 +1,5 @@
 import { readSettingsMirror, type DeviceDto } from "../../shared/api/tauri";
-import type { CassetteColour, MeterStyle, PlayerStyle } from "../player-deck";
+import type { CassetteColour, MeterStyle, PlayerStyle, TurntableColour } from "../player-deck";
 import type { DsdPref } from "./DsdDelivery";
 
 export type Backend = "foobar" | "native";
@@ -16,6 +16,7 @@ export type AppSettings = {
   vuMeters: boolean;
   playerStyle: PlayerStyle;
   cassetteColour: CassetteColour;
+  turntableColour: TurntableColour;
   meterStyle: MeterStyle;
 };
 
@@ -29,6 +30,7 @@ export const DEFAULTS: AppSettings = {
   vuMeters: true,
   playerStyle: "turntable",
   cassetteColour: "orange",
+  turntableColour: "walnut",
   meterStyle: "vu",
 };
 

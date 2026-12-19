@@ -1,8 +1,8 @@
 // foobar2000 via Beefweb. Inside Tauri the HTTP plugin makes the requests from Rust, so CORS never applies.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { inTauri } from "../../shared/api/tauri";
-import { BASE, isDefault, nfc, type PlayerBackend, type Playlist, type Track } from "./types";
+import { inTauri, invokeTauri as invoke } from "../../shared/api/tauri";
+import { BASE, isDefault, nfc, type MeterLevel, type PlayerBackend, type Playlist, type Track } from "./types";
 
 const doFetch: typeof fetch = inTauri ? (tauriFetch as unknown as typeof fetch) : fetch;
 
@@ -17,7 +17,7 @@ const dbToLin = (db: number) => Math.max(0, Math.min(1, Math.pow(10, db / 40)));
 const linToDb = (v: number, min: number) => (v <= 0.001 ? min : Math.max(min, 40 * Math.log10(v)));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function useFoobarBackend(base = BASE): PlayerBackend {
+export function useFoobarBackend(base = BASE, meterEnabled = true): PlayerBackend {
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState("Waiting for foobar2000…");
   const [state, setState] = useState<PlayerBackend["state"]>("stopped");
@@ -31,6 +31,7 @@ export function useFoobarBackend(base = BASE): PlayerBackend {
   const [list, setList] = useState<Track[]>([]);
   const [active, setActive] = useState<{ pl: string | null; index: number }>({ pl: null, index: -1 });
   const [art, setArt] = useState<string | null>(null);
+  const [level, setLevel] = useState<MeterLevel | null>(null);
   const lastKey = useRef("");
   const selRef = useRef<string | null>(null);
   selRef.current = selected;
@@ -129,6 +130,32 @@ export function useFoobarBackend(base = BASE): PlayerBackend {
     };
   }, [api, base, loadArt, refresh]);
 
+  useEffect(() => {
+    if (!inTauri || !meterEnabled || !connected || state !== "playing") {
+      setLevel(null);
+      return;
+    }
+    let alive = true;
+    let timer = 0;
+    const poll = async () => {
+      try {
+        const peaks = await invoke<number[]>("endpoint_meter_get", {});
+        if (!alive) return;
+        const peakL = Number.isFinite(peaks?.[0]) ? Math.max(0, Math.min(1, peaks[0])) : 0;
+        const peakR = Number.isFinite(peaks?.[1]) ? Math.max(0, Math.min(1, peaks[1])) : peakL;
+        setLevel({ peakL, peakR, rmsL: peakL, rmsR: peakR });
+      } catch {
+        // Ignore transient endpoint meter failures and retry on the next tick.
+      }
+      if (alive) timer = window.setTimeout(poll, 50);
+    };
+    void poll();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [connected, meterEnabled, state]);
+
   return {
     connected,
     status,
@@ -210,6 +237,7 @@ export function useFoobarBackend(base = BASE): PlayerBackend {
     },
     playIn: (id, i) => void post(`/player/play/${encodeURIComponent(id)}/${i}`),
     playingPlaylist: active.pl,
+    level,
   };
 }
 

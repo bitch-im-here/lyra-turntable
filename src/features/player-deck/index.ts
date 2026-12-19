@@ -11,6 +11,7 @@ export {
   normalizePlayer,
   readPlayerSync,
   type CassetteColour,
+  type TurntableColour,
   type MeterStyle,
   type PlayerPrefs,
   type PlayerStyle,

@@ -105,6 +105,7 @@ pub fn run() {
             // native engine control + events
             volume::endpoint_volume_get,
             volume::endpoint_volume_set,
+            volume::endpoint_meter_get,
             engine::engine_start,
             engine::engine_send,
             engine::engine_shutdown,

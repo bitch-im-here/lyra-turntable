@@ -21,9 +21,9 @@ const readBackendSync = (): Backend =>
   readSettingsMirror<{ backend?: Backend }>({ backend: "native" }).backend === "foobar" ? "foobar" : "native";
 
 export default function App() {
-  const foobarP = useFoobar();
-  const nativeP = useNativeBackend();
   const [backend, setBackend] = useState<Backend>(readBackendSync);
+  const foobarP = useFoobar(undefined, backend === "foobar");
+  const nativeP = useNativeBackend();
   const p = backend === "native" ? nativeP : foobarP;
   const backendRef = useRef(backend);
   backendRef.current = backend;
@@ -87,7 +87,7 @@ export default function App() {
 
   useEffect(() => {
     if (!inTauri) return;
-    void invoke<{ backend?: string; vuMeters?: boolean; playerStyle?: string; cassetteColour?: string; meterStyle?: string }>("settings_get")
+    void invoke<{ backend?: string; vuMeters?: boolean; playerStyle?: string; cassetteColour?: string; turntableColour?: string; meterStyle?: string }>("settings_get")
       .then((s) => {
         setBackend(s?.backend === "foobar" ? "foobar" : "native");
         if (s && typeof s.vuMeters === "boolean") setVuMeters(s.vuMeters);

@@ -21,6 +21,7 @@ export function VolumeKnob({
   cy,
   volumeLocked,
   knobGradientId = "knobg",
+  tickColor = "#8e8577",
 }: {
   p: PlayerView;
   svgRef: RefObject<SVGSVGElement | null>;
@@ -28,6 +29,7 @@ export function VolumeKnob({
   cy: number;
   volumeLocked?: boolean;
   knobGradientId?: string;
+  tickColor?: string;
 }) {
   const locked = volumeLocked === true;
   const vol = locked ? 1 : p.volume;
@@ -131,14 +133,14 @@ export function VolumeKnob({
       <circle cx={cx} cy={cy} r="46" fill="transparent" />
       {Array.from({ length: 11 }, (_, i) => {
         const a = ((-135 + i * 27 - 90) * Math.PI) / 180;
-        return <line key={i} x1={cx + Math.cos(a) * 34} y1={cy + Math.sin(a) * 34} x2={cx + Math.cos(a) * 39} y2={cy + Math.sin(a) * 39} stroke="#6b655b" strokeWidth={i % 5 === 0 ? 1.6 : 0.9} pointerEvents="none" />;
+        return <line key={i} x1={cx + Math.cos(a) * 34} y1={cy + Math.sin(a) * 34} x2={cx + Math.cos(a) * 39} y2={cy + Math.sin(a) * 39} stroke={tickColor} strokeWidth={i % 5 === 0 ? 1.6 : 0.9} pointerEvents="none" />;
       })}
       <circle cx={cx} cy={cy + 3} r="28" fill="#000" fillOpacity=".25" pointerEvents="none" />
       <circle cx={cx} cy={cy} r="28" fill={`url(#${knobGradientId})`} stroke={dragVol != null ? "#9c2f22" : "#7d786f"} strokeWidth={dragVol != null ? 1.6 : 1} pointerEvents="none" />
       <g transform={`rotate(${vAng} ${cx} ${cy})`} pointerEvents="none">
         <line x1={cx} y1={cy} x2={cx} y2={cy - 22} stroke="#9c2f22" strokeWidth="3" strokeLinecap="round" />
       </g>
-      <text x={cx} y={cy + 46} textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="7.5" fill="#6b655b" letterSpacing="1.2" pointerEvents="none" aria-hidden>VOLUME</text>
+      <text x={cx} y={cy + 46} textAnchor="middle" fontFamily="'DM Mono', monospace" fontSize="7.5" fill={tickColor} letterSpacing="1.2" pointerEvents="none" aria-hidden>VOLUME</text>
       {/* Value tooltip while dragging (and the live % readout). */}
       {!locked && dragVol != null && (
         <g pointerEvents="none">

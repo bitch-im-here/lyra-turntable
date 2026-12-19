@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { inTauri, invokeTauri, writeSettingsMirror, type DeviceDto } from "../../shared/api/tauri";
 import { S } from "../../shared/i18n";
 import { Button, Dropdown } from "../../shared/ui";
-import type { CassetteColour, MeterStyle, PlayerPrefs, PlayerStyle } from "../player-deck";
+import type { CassetteColour, MeterStyle, PlayerPrefs, PlayerStyle, TurntableColour } from "../player-deck";
 import { DsdDelivery, type DsdPref, defaultPref } from "./DsdDelivery";
 import type { Appearance, TrackChart, LibChart, ThemeMode } from "./appearance";
 import {
@@ -127,6 +127,7 @@ export function SettingsPanel({
       vuMeters: draft.vuMeters !== saved.vuMeters ? draft.vuMeters : undefined,
       playerStyle: draft.playerStyle !== saved.playerStyle ? draft.playerStyle : undefined,
       cassetteColour: draft.cassetteColour !== saved.cassetteColour ? draft.cassetteColour : undefined,
+      turntableColour: draft.turntableColour !== saved.turntableColour ? draft.turntableColour : undefined,
       meterStyle: draft.meterStyle !== saved.meterStyle ? draft.meterStyle : undefined,
       dsdDevices: Object.fromEntries(Object.entries(draft.dsdDevices)
         .filter(([id, pref]) => pref !== saved.dsdDevices[id])),
@@ -143,7 +144,7 @@ export function SettingsPanel({
     writeSettingsMirror(applied);
     if (settings.backend !== undefined) onBackendChange?.(applied.backend);
     if (settings.vuMeters !== undefined) onVuChange?.(applied.vuMeters);
-    onPlayerChange?.({ style: applied.playerStyle, colour: applied.cassetteColour, meters: applied.meterStyle });
+    onPlayerChange?.({ style: applied.playerStyle, colour: applied.cassetteColour, turntableColour: applied.turntableColour, meters: applied.meterStyle });
     if (outputChanged) onOutputApply?.({ backend: applied.backend, deviceId: applied.deviceId, deviceName: applied.deviceName, mode: applied.mode, dsdMode: applied.dsdMode });
     onToast?.(S.settingsApplied);
   };
@@ -221,6 +222,18 @@ export function SettingsPanel({
               { value: "cassette", label: S.playerCassette },
             ]}
           />
+          {draft.playerStyle === "turntable" && (
+            <Segmented<TurntableColour>
+              label={S.turntableColourLabel}
+              name="turntable-colour"
+              value={draft.turntableColour}
+              onChange={(v) => edit({ turntableColour: v })}
+              options={[
+                { value: "walnut", label: S.turntableWalnut },
+                { value: "obsidian", label: S.turntableObsidian },
+              ]}
+            />
+          )}
           {draft.playerStyle === "cassette" && (
             <Segmented<CassetteColour>
               label={S.playerColourLabel}

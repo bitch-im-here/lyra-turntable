@@ -60,7 +60,7 @@ export function DeckColumn({
       {player.style === "cassette" ? (
         <CassetteDeck p={p} colour={player.colour} volumeLocked={volumeLocked} />
       ) : (
-        <Turntable p={p} volumeLocked={volumeLocked} />
+        <Turntable p={p} colour={player.turntableColour} volumeLocked={volumeLocked} />
       )}
       <NowPlaying
         title={p.track?.title || (p.connected ? "Nothing playing" : "Starting…")}

@@ -7,16 +7,16 @@
 
 ## Visual Skins & Meters
 - **Player Styles (`PlayerStyle`):**
-  - `turntable` (`Turntable.tsx`): brushed chassis, spinning vinyl record (`33`/`45` switch, live album art center label, animated tonearm angle tracking playback progress), groove-click seek, inline `Badge` pill, and `VolumeKnob`.
+  - `turntable` (`Turntable.tsx`): enlarged `616×460` plinth (`R_PLATTER=206`, `R_VINYL=194`, `R_LABEL=66`), dual finishes (`walnut` **Walnut & Brass** default matching the VU plinth, or `obsidian` **Obsidian & Silver**), spinning vinyl record (`33`/`45` switch, live album art center label, animated tonearm angle), groove-click seek, inline `Badge` pill, and `VolumeKnob`.
   - `cassette` (`CassetteDeck.tsx`): recessed hardware bay occupying ~80% of fascia width with dual colorway palettes:
     - `black` key → **Burgundy & cream** (`#f4ede0` milky cream shell, `#8b1e1a` deep burgundy center band, cream lettering, metallic tape bridge, dark fascia frame).
     - `orange` key → **Orange** retro accent on satin slate shell.
 - **Meter Styles (`MeterStyle`):**
-  - `vu` (`VuMeter.tsx`): damped analog stereo needle dials driven by live `meter` events (read-only sample inspection).
-  - `led` (`LedMeter.tsx`): 16-segment green/amber/red stereo LED bar meters + peak hold indicator.
+  - `vu` (`VuMeter.tsx`): damped analog stereo needle dials with warm active tungsten wash driven by live `meter` events (Native engine) or Windows `IAudioMeterInformation` (`endpoint_meter_get` in `volume.rs` for `FoobarBackend`).
+  - `led` (`LedMeter.tsx`): 24-segment green/amber/red stereo LED bar meters + white peak hold cap, calibrated to its `-40..+3 dB` scale (`ledLevelToFraction`).
 - **Multi-Mount SVG Isolation Rule:**
   - `DeckColumn` renders inside both `.shell` and the `Equalizer` overlay (`Equalizer.tsx`).
-  - `CassetteDeck`, `VuMeter`, `LedMeter`, and `VolumeKnob` all use React `useId()` prefixes for every SVG `<linearGradient>`, `<radialGradient>`, and `<clipPath>` so switching onto Equalizer never drops cassette band or metallic gradients.
+  - `Turntable`, `CassetteDeck`, `VuMeter`, `LedMeter`, and `VolumeKnob` all use React `useId()` prefixes for every SVG `<linearGradient>`, `<radialGradient>`, `<filter>`, and `<clipPath>` so switching onto Equalizer never collides on defs IDs.
 
 ## Color Themes & Navigation Dock
 - **Themes (`ThemeMode`):** `Warm Cream (Light)` (`:root` CSS tokens in `tokens.css`) and `Dark Walnut` (`[data-core-colours="Dark"]` on `.appframe` via `data-core-colours` attribute), persisted immediately via `appearance.ts`.

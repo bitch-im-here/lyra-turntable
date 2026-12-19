@@ -5,7 +5,7 @@
 ## 1. Module Map
 
 ### Frontend (`src/` — Feature-Sliced Design)
-- `src/app/` — App shell & composition (`App.tsx`, `AppModals.tsx`, `TitleBar.tsx`, `useWindowShell.ts`) + global CSS entry (`styles/{index,tokens,base}.css`).
+- `src/app/` — App shell & composition (`App.tsx`, `AppModals.tsx`, `TitleBar.tsx`, `useWindowShell.ts`) + global CSS entry (`styles/{index,tokens,base}.css`). `src/uiLog.ts` bridges webview errors/events to `ui_log`.
 - `src/entities/playback/` — Playback backends & domain state (`NativeBackend.ts`, `FoobarBackend.ts`, `nativeMappers.ts`, `useNativePlaylists.ts`, `types.ts`, `index.ts`).
 - `src/features/` — Co-located UI features + domain CSS, each exposing a public `index.ts`:
   - `player-deck/` — Left hardware deck (`Turntable`, `CassetteDeck`, `VuMeter`, `LedMeter`, `VolumeKnob`, `Badge`, `NowPlaying`, `DeckColumn`, `playerPrefs`).
@@ -21,6 +21,7 @@
 ### Backend (`src-tauri/src/` — Tauri IPC Seam) & Core Crates (`crates/`)
 - `src-tauri/src/lib.rs` — App builder, `generate_handler!`, lifecycle setup/exit, WebView2 crash recovery.
 - `src-tauri/src/paths.rs` & `foobar.rs` — Shared `LYRA_CONFIG_DIR` config path resolver; legacy foobar2000 process/tray/HKCU helper.
+- `src-tauri/src/logging.rs` & `uilog.rs` — `applog` initialization (`%APPDATA%/com.hoai.turntable/logs/app.log` or `LYRA_CONFIG_DIR`, `applog.conf`) and `ui_log` IPC bridge (`docs/APPLOG.md`).
 - `src-tauri/src/engine/` — Native engine Tauri seam (`mod.rs` commands/lifecycle, `events.rs` `EnginePayload`/`UiCommand`, `devices.rs` endpoint probing).
 - `src-tauri/src/soulseek/` — `slskd` sidecar supervisor seam (`mod.rs` commands/state, `models.rs` filters/path rules, `pollers.rs` search/transfer threads).
 - `src-tauri/src/{eq,crossfeed,replaygain,signalpath,quality,library,settings,devicewatch,volume,dsd_test,dop_restore}.rs` — Feature-specific IPC commands. *(Note: `crates/lyra-plugin` and `src-tauri/src/albums.rs` are currently unreferenced.)*
@@ -44,4 +45,4 @@
   - `npm run test:e2e` *(Windows: run outside restricted localhost sandbox; `--config=tests/ui/e2e/playwright.config.ts`)*
 - **Rust checks** *(Windows VS BuildTools env required for `link.exe`)*:
   - `cmd /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" && cargo check --workspace'`
-  - `cargo test -p turntable` *(note: 4 integration tests in `lyra-decode`/`lyra-dsd`/`lyra-library`/`lyra-probe` require access to external corpus `C:\SoulSeek_Music\complete`)*
+  - `cargo test -p turntable` *(includes `applog_ids` uniqueness check; note: 4 integration tests in `lyra-decode`/`lyra-dsd`/`lyra-library`/`lyra-probe` require access to external corpus `C:\SoulSeek_Music\complete`)*

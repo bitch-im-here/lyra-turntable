@@ -8,7 +8,7 @@
 
 ## Sizing & Aspect Lock
 1. **Monitor-Adaptive Startup (`computeDynamicWindowSize` in `windowSizing.ts`):**
-   - On startup, `useWindowShell` reads Tauri `currentMonitor()?.workArea` and computes logical startup dimensions leaving balanced vertical headroom (`workH - 400`, reserving ~200px top and bottom on typical desktop screens) within `MIN_WIN_W` (`547`) / `MIN_WIN_H` (`460`) bounds, preserving exact composition aspect ratio.
+   - On startup, `useWindowShell` reads Tauri `currentMonitor()?.workArea`, computes logical startup dimensions leaving balanced vertical headroom (`workH - 400`, reserving ~200px top and bottom on typical desktop screens) within `MIN_WIN_W` (`547`) / `MIN_WIN_H` (`460`) bounds, and centers the window (`core:window:allow-center` in `src-tauri/capabilities/default.json`), logging `window.fit` / monitor fallbacks via `uiLog` (`APP_WIN` / `APP_UI`).
    - `stageSize({ right })` returns the unscaled logical stage (`w: 1140` open / `687` collapsed, `h: 918`) and `App.tsx` applies uniform CSS `zoom` (`applied`) so every widget, text element, SVG, and padding scales proportionally with the window.
 2. **Proportional Drag Resize (`window_aspect.rs`):**
    - `window_set_aspect(ratio)` installs a Win32 window subclass hooking `WM_SIZING` to enforce the stage aspect ratio dynamically on corner/edge drags (anchored to the opposite edge/corner).

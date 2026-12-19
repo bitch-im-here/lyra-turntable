@@ -22,6 +22,7 @@ Guide for contributors and AI agents onboarding onto **Lyra Turntable**. Start w
 | **Window Sizing & Collapse** | Work-area dynamic sizing, Win32 `WM_SIZING` aspect lock, Maximize/Restore, universal collapse & flush compact alignment | [window-sizing-and-collapse.md](./window-sizing-and-collapse.md) |
 | **DSP & Audio Quality** | 64-bit EQ (Graphic/Parametric/AutoEQ), Crossfeed, ReplayGain (+12 dB cap), Signal Path trace, Quality analysis | [dsp-and-quality.md](./dsp-and-quality.md) |
 | **Soulseek & Settings** | `slskd` sidecar supervisor, search/downloads/Open folder flow, atomic `SettingsPatch`, per-device DSD `Test DoP` | [soulseek-and-settings.md](./soulseek-and-settings.md) |
+| **Diagnostics & `applog`** | Rotating `logs/app.log`, `APP_*`/`CRT_*` numeric IDs, `uiLog` webview error bridge (`src/uiLog.ts` → `uilog.rs`) | [docs/APPLOG.md](../../docs/APPLOG.md) |
 
 ## Quick Extension Map
 

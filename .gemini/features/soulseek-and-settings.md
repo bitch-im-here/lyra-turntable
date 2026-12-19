@@ -7,7 +7,7 @@
 
 ## Soulseek Sidecar Flow
 1. **Off by default:** `Soulseek` does not launch `slskd` until the user saves credentials (stored in Windows Credential Manager) and enables the plugin (`soulseek_enable`, downloading/SHA-256 verifying `slskd` on first use).
-2. **Search & Quality Filters:** Live search results emit on `soulseek://search/<id>`, pre-filtered server-side before emit cap and coalesced client-side (`<= 4/s`) across user → folder → file rows (`SlskResultsList`).
+2. **Search & Quality Filters:** Live search results emit on `soulseek://search/<id>`, pre-filtered server-side before emit cap and coalesced client-side (`<= 4/s`) across user → folder → file rows (`SlskResultsList`). `SlskSearch.tsx` reads `onToast` via `onToastRef` so parent playback re-renders never re-push backend filter updates.
 3. **Downloads, Resolved Imports & Open Folder:**
    - Default downloads dir is `…\Music\Lyra Soulseek`.
    - When a transfer finishes (`soulseek_transfers` / `soulseek_imports`), `SlskDownloads` resolves known local file paths via `imports[transfer.id]` or fallback path matching so finished downloads immediately show **Play** and **Show in Library** instead of getting stuck on `"Importing…"`.

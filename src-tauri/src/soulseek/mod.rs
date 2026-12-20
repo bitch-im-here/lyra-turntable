@@ -1053,15 +1053,37 @@ mod fake_slskd_tests {
     use std::net::TcpListener;
     use std::time::Duration;
 
+    /// Wait up to 10 s for the next connection; `None` if none came (the code under
+    /// test sent fewer requests than scripted), so the test fails instead of hanging.
+    fn accept_within(listener: &TcpListener) -> Option<std::net::TcpStream> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).ok()?;
+                    return Some(stream);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
     /// Serve `script` (status, JSON body) one connection each, in order; the join
     /// handle returns the `METHOD /path` line of every request received.
     fn serve(script: Vec<(u16, String)>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         let join = std::thread::spawn(move || {
             let mut seen = Vec::new();
             for (status, body) in script {
-                let Ok((mut stream, _)) = listener.accept() else {
+                let Some(mut stream) = accept_within(&listener) else {
                     break;
                 };
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));

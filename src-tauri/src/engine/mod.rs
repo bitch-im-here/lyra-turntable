@@ -665,7 +665,7 @@ mod start_tests {
     }
 
     /// Drain `rx` until its sender is dropped; `true` if that happened in time.
-    fn disconnects(rx: &Receiver<EnginePayload>) -> bool {
+    fn disconnects<T>(rx: &Receiver<T>) -> bool {
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
             match rx.recv_timeout(Duration::from_millis(50)) {
@@ -684,9 +684,13 @@ mod start_tests {
         let state = EngineState::default();
 
         let (tx, rx) = channel();
-        start_with(&state, offline(&dir.join("tap1.bin")), move |p, _, _| {
-            let _ = tx.send(p);
-        })
+        start_with(
+            &state,
+            offline(&dir.join("tap1.bin")),
+            move |p, path_changed, _| {
+                let _ = tx.send((p, path_changed));
+            },
+        )
         .expect("an offline engine opens no device");
         assert!(state.is_running());
         {
@@ -715,15 +719,20 @@ mod start_tests {
         assert_eq!(send_with(&state, set, || Ok(false)), Ok(false));
         assert_eq!(send_with(&state, UiCommand::Play, || Ok(false)), Ok(false));
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut track_seen = false;
-        while Instant::now() < deadline && !track_seen {
-            if let Ok(EnginePayload::Track { path, .. }) =
-                rx.recv_timeout(Duration::from_millis(50))
-            {
-                track_seen = path == wav_s;
+        let (mut track_seen, mut format_flagged) = (false, false);
+        while Instant::now() < deadline && !(track_seen && format_flagged) {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok((EnginePayload::Track { path, .. }, _)) => track_seen |= path == wav_s,
+                // A format change is a signal-path change: the callback is told so.
+                Ok((EnginePayload::Format { .. }, changed)) => format_flagged |= changed,
+                _ => {}
             }
         }
         assert!(track_seen, "the Track event must be forwarded");
+        assert!(
+            format_flagged,
+            "a Format event must flag a signal-path change"
+        );
 
         // A ReplayGain decision is recorded for the signal path and refreshed.
         let mut refreshed = None;

@@ -432,4 +432,79 @@ mod cmd_label_tests {
         assert_eq!(cmd_label(&UiCommand::UpdateQueue { paths }), "UpdateQueue(1000 paths)");
         assert_eq!(cmd_label(&UiCommand::PlayAt { index: 3 }), "PlayAt { index: 3 }");
     }
+
+    #[test]
+    fn helpers_and_stopped_state_behave_safely_without_hardware() {
+        use super::{
+            apply_crossfeed, apply_eq, crossfeed_preset_label, current_signal_path,
+            output_mode_label, stop, EngineState,
+        };
+        use lyra_core::{CrossfeedConfig, CrossfeedPreset, EqConfig, OutputMode};
+
+        let state = EngineState::default();
+        assert!(!state.is_running());
+        assert!(current_signal_path(&state).is_none());
+        // Live DSP updates and stop are safe no-ops when stopped.
+        apply_eq(&state, true, EqConfig::default());
+        apply_crossfeed(&state, CrossfeedConfig::default());
+        stop(&state);
+
+        assert_eq!(output_mode_label(OutputMode::WasapiExclusive), "WASAPI exclusive");
+        assert_eq!(output_mode_label(OutputMode::WasapiShared), "WASAPI shared");
+        assert_eq!(output_mode_label(OutputMode::Asio { native_dsd: false }), "ASIO");
+
+        assert_eq!(crossfeed_preset_label(&CrossfeedConfig::default()), None);
+        for (preset, expected) in [
+            (CrossfeedPreset::Natural, "Natural"),
+            (CrossfeedPreset::Classic, "Classic"),
+            (CrossfeedPreset::Strong, "Strong"),
+            (CrossfeedPreset::Custom, "Custom"),
+        ] {
+            let cfg = CrossfeedConfig { enabled: true, preset, ..Default::default() };
+            assert_eq!(crossfeed_preset_label(&cfg).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn engine_status_and_live_dsp_updates_work_with_offline_engine() {
+        use super::{
+            apply_crossfeed, apply_eq, current_signal_path, send_to_engine, stop,
+            EngineRuntime, EngineState, Shared,
+        };
+        use lyra_core::{CrossfeedConfig, CrossfeedPreset, EngineCommand, EqConfig};
+        use std::sync::{atomic::Ordering, Arc};
+
+        let dir = std::env::temp_dir().join(format!("lyra-tauri-eng-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out_wav = dir.join("out.wav");
+        let cfg = lyra_engine::EngineConfig { offline: Some(out_wav), ..Default::default() };
+        let (handle, rx) = lyra_engine::Engine::new(cfg).unwrap();
+        let shared = Arc::new(Shared::default());
+        *shared.open_device_id.lock().unwrap() = "offline".into();
+        *shared.device_name.lock().unwrap() = "Offline Test".into();
+        let event_thread = std::thread::spawn(move || {
+            for _ in rx.iter() {}
+        });
+        let state = EngineState::default();
+        *state.0.lock().unwrap() = Some(EngineRuntime {
+            handle: Some(handle),
+            event_thread: Some(event_thread),
+            shared: Arc::clone(&shared),
+        });
+        assert!(state.is_running());
+        assert!(current_signal_path(&state).is_none());
+
+        apply_eq(&state, true, EqConfig { enabled: true, ..Default::default() });
+        assert!(shared.eq_enabled.load(Ordering::Relaxed));
+        apply_crossfeed(
+            &state,
+            CrossfeedConfig { enabled: true, preset: CrossfeedPreset::Classic, ..Default::default() },
+        );
+        assert_eq!(shared.crossfeed_label.lock().unwrap().as_deref(), Some("Classic"));
+        send_to_engine(&state, EngineCommand::Stop);
+
+        stop(&state);
+        assert!(!state.is_running());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

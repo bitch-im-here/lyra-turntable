@@ -106,4 +106,12 @@ mod tests {
         let c = s.to_core();
         assert_eq!(c.effective_params(), (600.0, -5.0));
     }
+
+    #[test]
+    fn maps_classic_and_unknown_to_natural() {
+        let classic = CrossfeedSettings { enabled: true, preset: "classic".into(), ..Default::default() };
+        assert_eq!(classic.to_core().preset, CrossfeedPreset::Classic);
+        let fallback = CrossfeedSettings { enabled: true, preset: "other".into(), ..Default::default() };
+        assert_eq!(fallback.to_core().preset, CrossfeedPreset::Natural);
+    }
 }

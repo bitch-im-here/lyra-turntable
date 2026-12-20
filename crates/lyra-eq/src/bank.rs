@@ -268,4 +268,15 @@ mod tests {
         let cfg = graphic(g);
         assert!((config_magnitude_db(&cfg, 1000.0, FS) - 6.0).abs() < 0.1);
     }
+
+    #[test]
+    fn bank_accessors_and_reset() {
+        let cfg = EqConfig { enabled: true, preamp_db: -1.5, ..EqConfig::default() };
+        let mut bank = EqBank::new(&cfg, 96_000.0, 2);
+        assert_eq!(bank.manual_preamp_db(), -1.5);
+        assert_eq!(bank.sample_rate(), 96_000.0);
+        assert_eq!(bank.channels(), 2);
+        bank.reset();
+        assert!(bank.process_sample(0, 0.5).abs() < 0.5);
+    }
 }

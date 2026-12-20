@@ -184,6 +184,91 @@ from it (see CLAUDE.md, "Log every error").
   right folder, then checked that the test file was restored.
 - **Lessons:** check `vitest --help` before planning a CLI flag; keep destructive steps behind `&&` so a failed
   backup stops the change.
+## 2026-12-20 - Two clean builds of the same commit gave a different lyra.exe and installer (silver-001)
+- **Symptom:** OpenSSF `build_repeatable` check: three clean release builds of `f51a02e` gave three different
+  `lyra.exe` hashes and three different installer hashes.
+- **Root cause:** found by byte diff plus `llvm-readobj`, then by running makensis by hand with one input changed
+  at a time. (1) The MSVC linker writes the build time into the PE header and three debug-directory entries, and
+  a random PDB GUID: 20 bytes in all. The code itself was identical. (2) NSIS's `File` command stores each packed
+  file's last-write time: `lyra.exe` (always new, because Tauri rewrites it just before bundling) and MUI's default
+  wizard bitmap from the NSIS toolchain (on CI, the time Tauri unpacked NSIS).
+- **Fix:** `/Brepro` for the `lyra` binary in `src-tauri/build.rs` (`87c25ea`); `SetDateSave off` in a Tauri
+  installer-hooks file, which Tauri includes before every page and section (`9c44089`). Two clean builds in
+  different folders now give identical `lyra.exe` and `setup.exe`.
+- **Alternatives considered:** pinning file times (`touch` to `SOURCE_DATE_EPOCH`) before bundling. That needs a
+  split `tauri build --no-bundle` + `tauri bundle`, and touching files inside Tauri's NSIS cache. A custom NSIS
+  template was rejected: it is a copy of Tauri's 1,000-line template to maintain.
+- **Strengths:** two small, documented switches; no code or behaviour change; proven by hashes, not assumed.
+- **Weaknesses / trade-offs:** the installed `lyra.exe` now shows the install time as "Date modified" (Lyra never
+  reads it). This is shown for one machine and toolchain only.
+- **Lessons:** when a by-hand rebuild "doesn't match", check what the real tool does to its inputs. Tauri patches
+  `lyra.exe` (`__TAURI_BUNDLE_TYPE_VAR_UNK` -> `_NSS`) before NSIS and restores it after, so `target\release\lyra.exe`
+  is not byte-for-byte the file inside the installer. I first compared against the wrong file.
+- **Evidence:** `docs/benchmarks/2026-12-20-repeatable-build.md`; `target/cc-runs/silver-001/repro/*/info.txt`.
+
+## 2026-12-20 - Release binaries contained the build user's Cargo folder path 1,492 times (silver-001)
+- **Symptom:** `lyra.exe` contained `C:\Users\LENOVO\.cargo\registry\src\…` in 1,490 dependency panic messages and
+  `.cargo\git\checkouts\…` twice. A build by another user or on CI embeds a different path, so the bytes differ.
+- **Root cause:** rustc records the absolute source path of dependency code for panic locations. Workspace crates
+  use relative paths (0 hits), but registry and git dependencies live under `CARGO_HOME`.
+- **Fix:** the CI release build (and `tools/repro/build-clean.sh`) sets
+  `RUSTFLAGS=--remap-path-prefix=<CARGO_HOME>=/cargo`. Two builds with crates downloaded to two different Cargo
+  homes are now identical, and the binary contains 0 `C:\Users` paths.
+- **Alternatives considered:** `profile.release.trim-paths` (still unstable in cargo 1.100); a `.cargo/config.toml`
+  flag (cannot expand `CARGO_HOME`, which differs per user).
+- **Strengths:** removes runner and user paths from released binaries, and it is a prerequisite for anyone to
+  rebuild a release byte for byte.
+- **Weaknesses / trade-offs:** a panic inside a dependency now shows `/cargo\registry\…` instead of the real
+  path. It only covers the CI release build; a local `tauri build` without the flag still embeds the local path.
+  The CI step itself was not run in this session (no push).
+- **Lessons:** search a binary for the home folder (`C:\Users\`) as part of every release check.
+- **Evidence:** `target/cc-runs/silver-001/repro/remap-home1`, `remap-home2`;
+  `docs/benchmarks/2026-12-20-repeatable-build.md`.
+
+## 2026-12-20 - The parity render script listed manifests through `cmd /c` (CodeQL alert, silver-001)
+- **Symptom:** CodeQL alert `js/shell-command-injection-from-environment` (medium) at
+  `tests/parity/p2_render.mjs:60`.
+- **Root cause:** to find the newest `golden-*.json`, the script ran `cmd /c dir /b <repo>\tests\parity\manifests\golden-*.json`.
+  `cmd /c` parses its arguments as a command line, and the repository path comes from the script's own location,
+  so a checkout folder containing `&` or `%VAR%` would be run as a command. Low real risk (a developer-only script),
+  but the pattern is wrong. The same script also used `cmd /c echo %NUMBER_OF_PROCESSORS%` for the CPU count.
+- **Fix:** new `tests/parity/manifest-lookup.mjs` lists the folder with `fs.readdirSync` and a regex (no child
+  process, no shell); the CPU count uses `os.availableParallelism()`. Tests in `tests/parity/manifest-lookup.test.mjs`
+  (newest name wins, other files ignored, a folder named `a b & c %PATH% $(x)` works, an empty folder gives a clear
+  error instead of `path.join(dir, undefined)`).
+- **Alternatives considered:** keep `cmd` with an argument array (still a shell, still parsed); `execFileSync` with
+  `shell: false` on `dir` (`dir` is a `cmd` built-in, so it needs the shell anyway).
+- **Strengths:** removes the shell entirely; the lookup is now tested; works the same on any OS.
+- **Weaknesses / trade-offs:** the full render harness still needs a device and the music corpus, so only the lookup
+  and `node --check` were run, not a full render.
+- **Lessons:** never use `cmd /c` or a shell to list files in Node; `fs` does it without parsing.
+- **Evidence:** `target/cc-runs/silver-001/logs/p2-manifest-red.log`, `p2-manifest-green.log`.
+
+## 2026-12-20 - Two coverage numbers for the same run: llvm-cov counts lines per function, lcov per file (silver-001)
+- **Symptom:** for the baseline run, `cargo llvm-cov` reported 17,916 lines while the lcov export of the same run
+  had 17,275 (`DA:` lines); 80 of 112 files differed.
+- **Root cause:** a wrong assumption that both use one line definition. Reading LLVM's `CoverageReport.cpp` showed
+  the summary sums line counts **per function group** (closures and generic instantiations count their lines
+  separately), while lcov and `llvm-cov show` use the per-file line view. `tools/coverage/summarize.mjs` re-implements
+  the per-file view from the JSON segments (`LineCoverageStats`) and matched the lcov export on all 112 files.
+- **Fix:** the summary shows both, labelled: **tool** = the number `cargo llvm-cov` prints, **prod** = the per-file
+  view with `#[cfg(test)]` items removed. A self-check fails the script if the per-line view and `lcov.info` disagree.
+- **Alternatives considered:** report only the tool number (it counts inline test modules, which are nearly 100%
+  covered, so it flatters production code); rebuild the per-function view (needs LLVM's segment builder).
+- **Strengths:** the production-only number cannot be inflated by adding inline tests; the self-check proves the
+  line view equals LLVM's own.
+- **Weaknesses / trade-offs:** two numbers to explain; the `#[cfg(test)]` finder counts braces in a simplified
+  Rust lexer (strings, chars and comments handled; raw strings spanning lines are not).
+- **Lessons:** check what a coverage number counts before quoting it.
+- **Evidence:** `target/cc-runs/silver-001/coverage/baseline/{coverage.json,lcov.info,table.md}`.
+
+## 2026-12-20 - shellcheck reported 37 errors in the release scripts that do not exist in git (silver-001)
+- **Symptom:** `shellcheck .github/scripts/*.sh` failed with SC1017 "literal carriage return" on every line.
+- **Root cause:** the Windows checkout (`core.autocrlf=true`) writes CRLF to the working tree; git stores LF
+  (`git ls-files --eol`: `i/lf w/crlf`), and CI runs the LF version.
+- **Fix:** lint LF copies (`tr -d '\r'`): 0 findings. No file change.
+- **Lessons:** on this laptop, lint shell scripts from their LF form.
+- **Evidence:** `target/cc-runs/silver-001/logs/shellcheck-scripts.log`.
 
 ## 2026-12-20 - Two vulnerable Rust crates, and the slskd unpacker did not refuse symbolic links (openssf-001)
 - **Symptom:** `cargo audit` reported 9 vulnerabilities: `zip` 2.6.1 (RUSTSEC-2026-0367, -0368, -0369, -0429,

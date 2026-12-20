@@ -54,10 +54,17 @@ fn with_cache<T>(
     state: &QualityState,
     f: impl FnOnce(&mut AnalysisCache) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_cache_at(&db_path(app)?, state, f)
+}
+
+fn with_cache_at<T>(
+    db: &Path,
+    state: &QualityState,
+    f: impl FnOnce(&mut AnalysisCache) -> Result<T, String>,
+) -> Result<T, String> {
     let mut guard = state.cache.lock().unwrap();
     if guard.is_none() {
-        let path = db_path(app)?;
-        *guard = Some(AnalysisCache::open(&path).map_err(|e| e.to_string())?);
+        *guard = Some(AnalysisCache::open(db).map_err(|e| e.to_string())?);
     }
     f(guard.as_mut().expect("cache just opened"))
 }
@@ -132,60 +139,9 @@ pub fn quality_scan_library(
     std::thread::Builder::new()
         .name("lyra-quality-scan".into())
         .spawn(move || {
-            let cancelled = || cancel.load(Ordering::Relaxed);
-            let finish = |done, total, path, verdict| {
-                let cancelled = cancelled();
-                applog::applog!(info, APP_QA, 2, "library scan finished", P2("done", done), P2("total", total), P2("cancelled", cancelled));
-                scanning.store(false, Ordering::SeqCst);
-                let _ = app2.emit(SCAN_CHANNEL, ScanProgress { done, total, path, verdict, finished: true, cancelled });
-            };
-            let mut files = Vec::new();
-            for root in &roots {
-                if cancelled() {
-                    break;
-                }
-                collect_audio_files(Path::new(root), AUDIO_EXTENSIONS, &mut files, &cancelled);
-            }
-            let total = files.len() as u64;
-            if cancelled() {
-                finish(0, total, String::new(), String::new());
-                return;
-            }
-
-            // These roots are only suggestions in the Soulseek share picker.
-            crate::settings::add_library_roots(&app2, &roots);
-            let _ = app2.emit(SCAN_CHANNEL, ScanProgress {
-                done: 0, total, path: String::new(), verdict: String::new(), finished: false, cancelled: false,
-            });
-            // The scan thread owns its own cache handle (SQLite connections are not
-            // Send-shared); the on-disk DB is the single source of truth.
-            let mut cache = match AnalysisCache::open(&db) {
-                Ok(c) => c,
-                Err(e) => {
-                    applog::applog!(error, APP_QA, 3, "analysis cache could not be opened", P2("error", e.to_string()));
-                    finish(0, total, e.to_string(), "error".into());
-                    return;
-                }
-            };
-            let mut done = 0;
-            for f in files {
-                if cancelled() {
-                    break;
-                }
-                let verdict = match cache.get_or_analyze(&f, AnalyzeOptions::fast(), Some(&cancel)) {
-                    Ok(a) => a.verdict,
-                    Err(_) => "error".to_string(),
-                };
-                if cancelled() {
-                    break;
-                }
-                done += 1;
-                let _ = app2.emit(
-                    SCAN_CHANNEL,
-                    ScanProgress { done, total, path: f.to_string_lossy().into_owned(), verdict, finished: false, cancelled: false },
-                );
-            }
-            finish(done, total, String::new(), String::new());
+            run_scan_worker(db, roots, cancel, scanning, |ev| {
+                let _ = app2.emit(SCAN_CHANNEL, ev);
+            }, |r| crate::settings::add_library_roots(&app2, r));
         })
         .map_err(|e| {
             state.scanning.store(false, Ordering::SeqCst);
@@ -193,6 +149,67 @@ pub fn quality_scan_library(
         })?;
 
     Ok(())
+}
+
+fn run_scan_worker(
+    db: PathBuf,
+    roots: Vec<String>,
+    cancel: Arc<AtomicBool>,
+    scanning: Arc<AtomicBool>,
+    emit: impl Fn(ScanProgress),
+    record_roots: impl FnOnce(&[String]),
+) {
+    let cancelled = || cancel.load(Ordering::Relaxed);
+    let finish = |done, total, path, verdict| {
+        let cancelled = cancelled();
+        applog::applog!(info, APP_QA, 2, "library scan finished", P2("done", done), P2("total", total), P2("cancelled", cancelled));
+        scanning.store(false, Ordering::SeqCst);
+        emit(ScanProgress { done, total, path, verdict, finished: true, cancelled });
+    };
+    let mut files = Vec::new();
+    for root in &roots {
+        if cancelled() {
+            break;
+        }
+        collect_audio_files(Path::new(root), AUDIO_EXTENSIONS, &mut files, &cancelled);
+    }
+    let total = files.len() as u64;
+    if cancelled() {
+        finish(0, total, String::new(), String::new());
+        return;
+    }
+
+    // These roots are only suggestions in the Soulseek share picker.
+    record_roots(&roots);
+    emit(ScanProgress {
+        done: 0, total, path: String::new(), verdict: String::new(), finished: false, cancelled: false,
+    });
+    // The scan thread owns its own cache handle (SQLite connections are not
+    // Send-shared); the on-disk DB is the single source of truth.
+    let mut cache = match AnalysisCache::open(&db) {
+        Ok(c) => c,
+        Err(e) => {
+            applog::applog!(error, APP_QA, 3, "analysis cache could not be opened", P2("error", e.to_string()));
+            finish(0, total, e.to_string(), "error".into());
+            return;
+        }
+    };
+    let mut done = 0;
+    for f in files {
+        if cancelled() {
+            break;
+        }
+        let verdict = match cache.get_or_analyze(&f, AnalyzeOptions::fast(), Some(&cancel)) {
+            Ok(a) => a.verdict,
+            Err(_) => "error".to_string(),
+        };
+        if cancelled() {
+            break;
+        }
+        done += 1;
+        emit(ScanProgress { done, total, path: f.to_string_lossy().into_owned(), verdict, finished: false, cancelled: false });
+    }
+    finish(done, total, String::new(), String::new());
 }
 
 /// Request cancellation of the running scan (and any in-flight full-track analysis
@@ -227,8 +244,104 @@ pub struct CachedRow {
 /// re-reads an audio file. An empty cache returns an empty list (the first-run state).
 #[tauri::command]
 pub fn quality_cached_results(app: AppHandle, state: State<'_, QualityState>) -> Result<Vec<CachedRow>, String> {
-    with_cache(&app, &state, |cache| {
+    cached_results_at(&db_path(&app)?, &state)
+}
+
+fn cached_results_at(db: &Path, state: &QualityState) -> Result<Vec<CachedRow>, String> {
+    with_cache_at(db, state, |cache| {
         let rows = cache.list_verdicts_with_reason().map_err(|e| e.to_string())?;
         Ok(rows.into_iter().map(|(path, verdict, reason)| CachedRow { path, verdict, reason }).collect())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_wav(frames: u32) -> Vec<u8> {
+        let data_len = frames * 4;
+        let mut b = Vec::with_capacity(44 + data_len as usize);
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_len).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&44_100u32.to_le_bytes());
+        b.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
+        b.extend_from_slice(&4u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data_len.to_le_bytes());
+        for i in 0..frames * 2 {
+            let s = (((i as f32) * 0.05).sin() * 10_000.0) as i16;
+            b.extend_from_slice(&s.to_le_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn scan_worker_analyzes_caches_and_handles_cancel_and_bad_db() {
+        let dir = std::env::temp_dir().join(format!("lyra-tauri-qa-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let music = dir.join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        let wav = music.join("tone.wav");
+        std::fs::write(&wav, make_wav(4410)).unwrap();
+        let bad = music.join("corrupt.flac");
+        std::fs::write(&bad, b"not-a-flac").unwrap();
+        let db = dir.join("analysis.sqlite");
+
+        let state = QualityState::default();
+        assert!(cached_results_at(&db, &state).unwrap().is_empty());
+
+        let events = Mutex::new(Vec::<ScanProgress>::new());
+        let recorded = Mutex::new(Vec::<String>::new());
+        state.scanning.store(true, Ordering::SeqCst);
+        run_scan_worker(
+            db.clone(),
+            vec![music.to_string_lossy().into_owned()],
+            Arc::clone(&state.cancel),
+            Arc::clone(&state.scanning),
+            |ev| events.lock().unwrap().push(ev),
+            |r| *recorded.lock().unwrap() = r.to_vec(),
+        );
+        assert!(!state.scanning.load(Ordering::SeqCst));
+        assert_eq!(recorded.into_inner().unwrap().len(), 1);
+        let evs = events.into_inner().unwrap();
+        assert!(evs.last().unwrap().finished);
+        assert!(!evs.last().unwrap().cancelled);
+        assert!(evs.iter().any(|e| e.verdict == "unknown"), "got {evs:?}");
+
+        let cached = cached_results_at(&db, &state).unwrap();
+        assert_eq!(cached.len(), 2);
+
+        // Cancelled scan finishes immediately without recording roots.
+        let cancel_events = Mutex::new(Vec::<ScanProgress>::new());
+        state.cancel.store(true, Ordering::SeqCst);
+        run_scan_worker(
+            db,
+            vec![music.to_string_lossy().into_owned()],
+            Arc::clone(&state.cancel),
+            Arc::clone(&state.scanning),
+            |ev| cancel_events.lock().unwrap().push(ev),
+            |_| panic!("cancelled scan must not record roots"),
+        );
+        assert!(cancel_events.into_inner().unwrap().last().unwrap().cancelled);
+
+        // Unopenable DB path reports an error tick cleanly.
+        let bad_db = dir.join("no_such_dir").join("analysis.sqlite");
+        let err_events = Mutex::new(Vec::<ScanProgress>::new());
+        state.cancel.store(false, Ordering::SeqCst);
+        run_scan_worker(
+            bad_db,
+            vec![music.to_string_lossy().into_owned()],
+            Arc::clone(&state.cancel),
+            Arc::clone(&state.scanning),
+            |ev| err_events.lock().unwrap().push(ev),
+            |_| {},
+        );
+        assert_eq!(err_events.into_inner().unwrap().last().unwrap().verdict, "error");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

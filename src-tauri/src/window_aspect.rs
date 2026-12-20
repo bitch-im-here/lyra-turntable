@@ -177,4 +177,26 @@ mod tests {
         let h = rc[3] - rc[1];
         assert!(w > 0 && h > 0);
     }
+
+    #[test]
+    fn window_set_aspect_validates_bounds_and_adjust_handles_invalid_inputs() {
+        window_set_aspect(1.5);
+        assert_eq!(RATIO_X10000.load(Ordering::Relaxed), 15_000);
+        window_set_aspect(f64::NAN);
+        window_set_aspect(0.1);
+        window_set_aspect(10.0);
+        assert_eq!(RATIO_X10000.load(Ordering::Relaxed), 15_000);
+
+        let mut rc = [0, 0, 100, 100]; // tiny rect clamps to min height/width
+        adjust_sizing_rect(8, &mut rc, -1.0, 0.0);
+        assert!(rc[3] - rc[1] >= MIN_H_LOGICAL as i32);
+        assert!(rc[2] - rc[0] > 0);
+
+        let mut left = [100, 100, 900, 700];
+        adjust_sizing_rect(1, &mut left, DEFAULT_ASPECT, 1.0);
+        assert_eq!(left[2], 900);
+        let mut top = [100, 100, 900, 700];
+        adjust_sizing_rect(3, &mut top, DEFAULT_ASPECT, 1.0);
+        assert_eq!(top[3], 700);
+    }
 }

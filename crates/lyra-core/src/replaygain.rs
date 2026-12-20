@@ -461,4 +461,18 @@ mod tests {
         assert!(!r.capped);
         assert_ne!(r.basis, GainBasis::Silent);
     }
+
+    #[test]
+    fn mode_string_round_trip_and_unknown_fallback() {
+        for (mode, label) in [
+            (ReplayGainMode::Off, "off"),
+            (ReplayGainMode::Track, "track"),
+            (ReplayGainMode::Album, "album"),
+            (ReplayGainMode::Auto, "auto"),
+        ] {
+            assert_eq!(mode.as_str(), label);
+            assert_eq!(ReplayGainMode::from_str_or_off(label), mode);
+        }
+        assert_eq!(ReplayGainMode::from_str_or_off("bogus"), ReplayGainMode::Off);
+    }
 }

@@ -350,4 +350,20 @@ mod tests {
         let n = decide(SAVED, "", true, &DeviceEvent::Gone(SAVED.into())).unwrap();
         assert!(n.message.starts_with("The selected audio device"));
     }
+
+    #[test]
+    fn seam_delivers_valid_events_and_rejects_unknown_actions() {
+        let seam = DeviceWatchSeam::default();
+        assert!(!seam.inject("active", "dev-1"));
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        seam.set(tx);
+        assert!(seam.inject("active", "dev-1"));
+        assert!(seam.inject("gone", "dev-1"));
+        assert!(seam.inject("default", ""));
+        assert!(!seam.inject("unknown", "dev-1"));
+        assert_eq!(rx.recv().unwrap(), DeviceEvent::Active("dev-1".into()));
+        assert_eq!(rx.recv().unwrap(), DeviceEvent::Gone("dev-1".into()));
+        assert_eq!(rx.recv().unwrap(), DeviceEvent::DefaultChanged);
+    }
 }

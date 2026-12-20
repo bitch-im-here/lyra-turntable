@@ -496,4 +496,26 @@ mod tests {
         assert_eq!(buf[3], 0xFA);
         assert!(s2);
     }
+
+    #[test]
+    fn flush_grace_remaining_tracks_countdown_and_reset() {
+        let mut grace = FlushGrace::new(16, 3);
+        assert_eq!(grace.remaining(), 0);
+        assert!(!grace.count_underrun(true, 0, true));
+        assert_eq!(grace.remaining(), 3);
+        assert!(!grace.count_underrun(false, 8, true));
+        assert_eq!(grace.remaining(), 2);
+        assert!(grace.count_underrun(false, 16, true));
+        assert_eq!(grace.remaining(), 0);
+    }
+
+    #[test]
+    fn dop_idle_partial_tail_keeps_marker_for_next_frame() {
+        let mut buf = [0xFFu8; 10]; // 1 full stereo frame (8 B) + 2 B tail
+        let next = dop_idle(&mut buf, 2, true);
+        assert_eq!(buf[0..8], [0x00, 0x69, 0x69, 0x05, 0x00, 0x69, 0x69, 0x05]);
+        assert_eq!(buf[8..10], [0x00, 0x69]);
+        // Only one whole frame completed, so marker flipped once (to 0xFA).
+        assert!(!next);
+    }
 }

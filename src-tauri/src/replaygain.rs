@@ -79,15 +79,14 @@ fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::paths::config_dir(app)?.join("replaygain.sqlite"))
 }
 
-fn with_store<T>(
-    app: &AppHandle,
+fn with_store_at<T>(
+    db: &Path,
     state: &ReplayGainState,
     f: impl FnOnce(&mut ReplayGainStore) -> Result<T, String>,
 ) -> Result<T, String> {
     let mut guard = state.store.lock().unwrap();
     if guard.is_none() {
-        let path = db_path(app)?;
-        *guard = Some(ReplayGainStore::open(&path).map_err(|e| e.to_string())?);
+        *guard = Some(ReplayGainStore::open(db).map_err(|e| e.to_string())?);
     }
     f(guard.as_mut().expect("store just opened"))
 }
@@ -193,12 +192,23 @@ fn resolve_core(
     device_volume_available: Option<bool>,
 ) -> Result<(lyra_core::TrackGain, lyra_core::ResolvedGain), String> {
     let cfg = settings::load(app).replaygain.to_core();
+    resolve_core_at(&db_path(app)?, &cfg, state, path, is_album_in_order, device_volume_available)
+}
+
+fn resolve_core_at(
+    db: &Path,
+    cfg: &ReplayGainConfig,
+    state: &ReplayGainState,
+    path: &str,
+    is_album_in_order: Option<bool>,
+    device_volume_available: Option<bool>,
+) -> Result<(lyra_core::TrackGain, lyra_core::ResolvedGain), String> {
     let p = PathBuf::from(path);
-    let values = with_store(app, state, |store| store.get(&p).map_err(|e| e.to_string()))?
+    let values = with_store_at(db, state, |store| store.get(&p).map_err(|e| e.to_string()))?
         .or_else(|| read_tags(&p).ok().map(|m| read_tag_values(&m)))
         .unwrap_or_default();
     let resolved = resolve_replaygain(
-        &cfg,
+        cfg,
         &values,
         is_album_in_order.unwrap_or(false),
         device_volume_available.unwrap_or(true),
@@ -300,45 +310,60 @@ pub fn replaygain_scan(
     std::thread::Builder::new()
         .name("lyra-replaygain-scan".into())
         .spawn(move || {
-            let mut store = match ReplayGainStore::open(&db) {
-                Ok(s) => s,
-                Err(e) => {
-                    let _ = app2.emit(SCAN_CHANNEL, RgScanProgress { done: 0, total, path: e.to_string(), track_gain_db: None, finished: true, cancelled: false });
-                    scanning.store(false, Ordering::SeqCst);
-                    return;
-                }
-            };
-            let mut cancelled = false;
-            if album {
-                // One album: measure all together for the shared album gain. (No
-                // mid-album progress ticks; it is one logical unit.)
-                if cancel.load(Ordering::Relaxed) {
-                    cancelled = true;
-                } else if let Ok(rows) = scan_album(&mut store, &files) {
-                    for (p, v) in rows {
-                        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                        let _ = app2.emit(SCAN_CHANNEL, RgScanProgress { done: n, total, path: p.to_string_lossy().into_owned(), track_gain_db: v.track_gain_db, finished: false, cancelled: false });
-                    }
-                }
-            } else {
-                for f in &files {
-                    if cancel.load(Ordering::Relaxed) {
-                        cancelled = true;
-                        break;
-                    }
-                    let gain = scan_track(&mut store, f).ok().and_then(|v| v.track_gain_db);
-                    let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                    let _ = app2.emit(SCAN_CHANNEL, RgScanProgress { done: n, total, path: f.to_string_lossy().into_owned(), track_gain_db: gain, finished: false, cancelled: false });
-                }
-            }
-            let _ = app2.emit(SCAN_CHANNEL, RgScanProgress { done: done.load(Ordering::Relaxed), total, path: String::new(), track_gain_db: None, finished: true, cancelled });
-            scanning.store(false, Ordering::SeqCst);
+            run_scan_worker(db, files, album, cancel, scanning, done, |ev| {
+                let _ = app2.emit(SCAN_CHANNEL, ev);
+            });
         })
         .map_err(|e| {
             state.scanning.store(false, Ordering::SeqCst);
             e.to_string()
         })?;
     Ok(total)
+}
+
+fn run_scan_worker(
+    db: PathBuf,
+    files: Vec<PathBuf>,
+    album: bool,
+    cancel: Arc<AtomicBool>,
+    scanning: Arc<AtomicBool>,
+    done: Arc<AtomicU64>,
+    emit: impl Fn(RgScanProgress),
+) {
+    let total = files.len() as u64;
+    let mut store = match ReplayGainStore::open(&db) {
+        Ok(s) => s,
+        Err(e) => {
+            emit(RgScanProgress { done: 0, total, path: e.to_string(), track_gain_db: None, finished: true, cancelled: false });
+            scanning.store(false, Ordering::SeqCst);
+            return;
+        }
+    };
+    let mut cancelled = false;
+    if album {
+        // One album: measure all together for the shared album gain. (No
+        // mid-album progress ticks; it is one logical unit.)
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+        } else if let Ok(rows) = scan_album(&mut store, &files) {
+            for (p, v) in rows {
+                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                emit(RgScanProgress { done: n, total, path: p.to_string_lossy().into_owned(), track_gain_db: v.track_gain_db, finished: false, cancelled: false });
+            }
+        }
+    } else {
+        for f in &files {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break;
+            }
+            let gain = scan_track(&mut store, f).ok().and_then(|v| v.track_gain_db);
+            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+            emit(RgScanProgress { done: n, total, path: f.to_string_lossy().into_owned(), track_gain_db: gain, finished: false, cancelled: false });
+        }
+    }
+    emit(RgScanProgress { done: done.load(Ordering::Relaxed), total, path: String::new(), track_gain_db: None, finished: true, cancelled });
+    scanning.store(false, Ordering::SeqCst);
 }
 
 /// Cancel a running ReplayGain scan.
@@ -377,6 +402,14 @@ pub fn replaygain_write_tags(
     state: State<'_, ReplayGainState>,
     paths: Vec<String>,
 ) -> Result<Vec<WriteTagResult>, String> {
+    write_tags_at(&db_path(&app)?, &state, paths)
+}
+
+fn write_tags_at(
+    db: &Path,
+    state: &ReplayGainState,
+    paths: Vec<String>,
+) -> Result<Vec<WriteTagResult>, String> {
     let mut out = Vec::with_capacity(paths.len());
     applog::applog!(info, APP_RG, 3, "writing ReplayGain tags to files", P2("files", paths.len()));
     for path in paths {
@@ -385,7 +418,7 @@ pub fn replaygain_write_tags(
             out.push(WriteTagResult { path, written: false, error: Some("refused: read-only music corpus".into()) });
             continue;
         }
-        let values = match with_store(&app, &state, |store| store.get(&p).map_err(|e| e.to_string())) {
+        let values = match with_store_at(db, state, |store| store.get(&p).map_err(|e| e.to_string())) {
             Ok(Some(v)) => v,
             Ok(None) => {
                 out.push(WriteTagResult { path, written: false, error: Some("not scanned: no stored ReplayGain values".into()) });
@@ -401,7 +434,6 @@ pub fn replaygain_write_tags(
             Err(e) => out.push(WriteTagResult { path, written: false, error: Some(e.to_string()) }),
         }
     }
-    let _ = state; // store already used above
     Ok(out)
 }
 
@@ -434,5 +466,133 @@ mod tests {
         assert!(is_under_readonly_corpus(Path::new(r"C:\SoulSeek_Music\complete\x\a.flac")));
         assert!(is_under_readonly_corpus(Path::new(r"c:/soulseek_music/complete/x/a.flac")));
         assert!(!is_under_readonly_corpus(Path::new(r"C:\Users\me\Music\a.flac")));
+    }
+
+    fn make_wav(frames: u32, amp: i16) -> Vec<u8> {
+        let data_len = frames * 2;
+        let mut b = Vec::with_capacity(44 + data_len as usize);
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_len).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&44_100u32.to_le_bytes());
+        b.extend_from_slice(&(44_100u32 * 2).to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data_len.to_le_bytes());
+        for i in 0..frames {
+            let s = (((i as f32) * 0.08).sin() * f32::from(amp)) as i16;
+            b.extend_from_slice(&s.to_le_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn scan_resolve_dto_and_write_tags_guardrails() {
+        let dir = std::env::temp_dir().join(format!("lyra-tauri-rg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("replaygain.sqlite");
+        let w1 = dir.join("t1.wav");
+        let w2 = dir.join("t2.wav");
+        std::fs::write(&w1, make_wav(22_050, 12_000)).unwrap();
+        std::fs::write(&w2, make_wav(22_050, 8_000)).unwrap();
+
+        let state = ReplayGainState::default();
+        // Track scan.
+        let events = Mutex::new(Vec::<RgScanProgress>::new());
+        state.scanning.store(true, Ordering::SeqCst);
+        run_scan_worker(
+            db.clone(),
+            vec![w1.clone()],
+            false,
+            Arc::clone(&state.cancel),
+            Arc::clone(&state.scanning),
+            Arc::new(AtomicU64::new(0)),
+            |ev| events.lock().unwrap().push(ev),
+        );
+        assert!(!state.scanning.load(Ordering::SeqCst));
+        assert!(events.into_inner().unwrap().last().unwrap().finished);
+
+        // Album scan.
+        let album_events = Mutex::new(Vec::<RgScanProgress>::new());
+        run_scan_worker(
+            db.clone(),
+            vec![w1.clone(), w2.clone()],
+            true,
+            Arc::clone(&state.cancel),
+            Arc::clone(&state.scanning),
+            Arc::new(AtomicU64::new(0)),
+            |ev| album_events.lock().unwrap().push(ev),
+        );
+        assert_eq!(album_events.into_inner().unwrap().last().unwrap().done, 2);
+
+        // Resolve stored track in both deviceVolume and digital paths.
+        let cfg = RgSettings { mode: "track".into(), ..Default::default() }.to_core();
+        let (vals, res) = resolve_core_at(&db, &cfg, &state, &w1.to_string_lossy(), Some(false), Some(true)).unwrap();
+        let dto = to_dto(&vals, &res);
+        assert!(dto.measured);
+        assert_eq!(dto.basis, "track");
+        let (_, res_dig) = resolve_core_at(&db, &cfg, &state, &w1.to_string_lossy(), Some(false), Some(false)).unwrap();
+        let dto_dig = to_dto(&vals, &res_dig);
+        assert!(dto_dig.source == "digital" || dto_dig.source == "none");
+
+        // Album + off + untagged DTO mapping.
+        let cfg_album = RgSettings { mode: "album".into(), ..Default::default() }.to_core();
+        let (_, res_alb) = resolve_core_at(&db, &cfg_album, &state, &w1.to_string_lossy(), Some(true), Some(true)).unwrap();
+        assert_eq!(to_dto(&vals, &res_alb).basis, "album");
+        let cfg_off = RgSettings::default().to_core();
+        let (_, res_off) = resolve_core_at(&db, &cfg_off, &state, &w1.to_string_lossy(), None, None).unwrap();
+        assert_eq!(to_dto(&vals, &res_off).source, "none");
+
+        // write_tags refuses read-only corpus, skips unscanned, and writes temp copy.
+        let unscanned = dir.join("unscanned.wav");
+        std::fs::write(&unscanned, make_wav(4410, 1000)).unwrap();
+        let results = write_tags_at(
+            &db,
+            &state,
+            vec![
+                r"C:\SoulSeek_Music\complete\album\song.flac".into(),
+                unscanned.to_string_lossy().into_owned(),
+                w1.to_string_lossy().into_owned(),
+            ],
+        )
+        .unwrap();
+        assert!(!results[0].written);
+        assert!(results[0].error.as_deref().unwrap().contains("read-only"));
+        assert!(!results[1].written);
+        assert!(results[1].error.as_deref().unwrap().contains("not scanned"));
+
+        // Cancelled track scan + unopenable DB path.
+        state.cancel.store(true, Ordering::SeqCst);
+        let cev = Mutex::new(Vec::<RgScanProgress>::new());
+        run_scan_worker(
+            db,
+            vec![w1.clone()],
+            false,
+            Arc::clone(&state.cancel),
+            Arc::clone(&state.scanning),
+            Arc::new(AtomicU64::new(0)),
+            |ev| cev.lock().unwrap().push(ev),
+        );
+        assert!(cev.into_inner().unwrap().last().unwrap().cancelled);
+
+        state.cancel.store(false, Ordering::SeqCst);
+        let eev = Mutex::new(Vec::<RgScanProgress>::new());
+        run_scan_worker(
+            dir.join("missing_dir").join("rg.sqlite"),
+            vec![w1],
+            false,
+            Arc::clone(&state.cancel),
+            Arc::clone(&state.scanning),
+            Arc::new(AtomicU64::new(0)),
+            |ev| eev.lock().unwrap().push(ev),
+        );
+        assert!(eev.into_inner().unwrap().last().unwrap().finished);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

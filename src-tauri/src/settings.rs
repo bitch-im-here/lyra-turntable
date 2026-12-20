@@ -359,9 +359,15 @@ pub fn set_soulseek_enabled(app: &AppHandle, enabled: bool) -> Result<(), String
 /// directories are recorded. Best-effort: a persist failure is swallowed so a scan
 /// is never blocked by a settings write.
 pub fn add_library_roots(app: &AppHandle, roots: &[String]) {
+    if let Ok(path) = settings_path(app) {
+        add_library_roots_to(&path, roots);
+    }
+}
+
+fn add_library_roots_to(path: &Path, roots: &[String]) {
     let directories: Vec<_> = roots.iter().map(|r| r.trim()).filter(|r| Path::new(r).is_dir()).collect();
     if !directories.is_empty() {
-        let _ = update(app, |s| {
+        let _ = update_file(path, |s| {
             for r in directories {
                 if !s.library_roots.iter().any(|x| x.eq_ignore_ascii_case(r)) {
                     s.library_roots.push(r.to_string());
@@ -584,5 +590,48 @@ mod tests {
         assert!(json.contains("\"foobarMigrated\":true"));
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert!(back.foobar_migrated);
+    }
+
+    #[test]
+    fn settings_patch_applies_every_field_and_roots_dedup() {
+        let mut s = AppSettings::default();
+        let patch: SettingsPatch = serde_json::from_str(
+            r#"{
+                "backend":"foobar",
+                "deviceId":"ep-1",
+                "deviceName":"My DAC",
+                "mode":"shared",
+                "dsdMode":"dop",
+                "dsdDevices":{"ep-1":{"delivery":"dop","dopTested":true,"signature":"sig"}},
+                "vuMeters":false,
+                "playerStyle":"cassette",
+                "cassetteColour":"black",
+                "turntableColour":"obsidian",
+                "meterStyle":"led"
+            }"#,
+        )
+        .unwrap();
+        patch.apply(&mut s);
+        assert_eq!(s.backend, "foobar");
+        assert_eq!(s.device_id, "ep-1");
+        assert_eq!(s.device_name, "My DAC");
+        assert_eq!(s.mode, "shared");
+        assert_eq!(s.dsd_mode, "dop");
+        assert!(!s.vu_meters);
+        assert_eq!(s.player_style, "cassette");
+        assert_eq!(s.cassette_colour, "black");
+        assert_eq!(s.turntable_colour, "obsidian");
+        assert_eq!(s.meter_style, "led");
+        assert_eq!(s.to_engine_config().mode, OutputMode::WasapiShared);
+
+        let dir = std::env::temp_dir().join(format!("lyra-settings-roots-{}", std::process::id()));
+        let music = dir.join("Music");
+        std::fs::create_dir_all(&music).unwrap();
+        let path = dir.join("settings.json");
+        let ms = music.to_string_lossy().into_owned();
+        add_library_roots_to(&path, &[ms.clone(), ms.to_uppercase(), dir.join("missing").to_string_lossy().into_owned()]);
+        let saved = read_settings(&path).unwrap().unwrap();
+        assert_eq!(saved.library_roots.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

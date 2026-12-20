@@ -161,4 +161,10 @@ mod tests {
         }
         assert!(CrossfeedPreset::Custom.params().is_none());
     }
+
+    #[test]
+    fn preset_params_convenience_matches_enum() {
+        assert_eq!(CrossfeedConfig::preset_params(CrossfeedPreset::Natural), Some((700.0, -4.0)));
+        assert_eq!(CrossfeedConfig::preset_params(CrossfeedPreset::Custom), None);
+    }
 }

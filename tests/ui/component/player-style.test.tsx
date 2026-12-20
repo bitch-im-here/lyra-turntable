@@ -125,6 +125,14 @@ describe("CassetteDeck (design-006, flat art)", () => {
 });
 
 describe("LedMeter (design-006)", () => {
+  // jsdom has no matchMedia, so LedMeter's `typeof matchMedia === "function"` guard sees
+  // "no reduced motion" and animates. Install a matchMedia that reports reduced motion so
+  // the render is static. Vitest 2 let vi.spyOn create the missing function; Vitest 5 only
+  // spies on existing functions, so stub the global and remove it after each test.
+  const stubReducedMotion = () =>
+    vi.stubGlobal("matchMedia", vi.fn((q: string) => ({ matches: true, media: q, onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() })));
+  afterEach(() => vi.unstubAllGlobals());
+
   it("renders an accessible stereo LED panel with L/R rows", () => {
     const { container } = render(<LedMeter levelL={0.6} levelR={0.3} active />);
     expect(screen.getByRole("img", { name: "Stereo LED meters" })).toBeTruthy();
@@ -136,32 +144,28 @@ describe("LedMeter (design-006)", () => {
   });
 
   it("lights more segments for a higher level (reduced-motion static render)", () => {
-    // jsdom matchMedia defaults to no-match; force reduced motion so the render is static.
-    const mm = vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: true, media: q, onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() })) as unknown as typeof window.matchMedia);
-    const lit = (c: HTMLElement) => [...c.querySelectorAll("rect")].filter((r) => (r.getAttribute("fill") ?? "").toLowerCase() === "#3fae53").length;
+    stubReducedMotion();
+    const lit =(c: HTMLElement) => [...c.querySelectorAll("rect")].filter((r) => (r.getAttribute("fill") ?? "").toLowerCase() === "#3fae53").length;
     const low = render(<LedMeter levelL={0.1} levelR={0.1} active />);
     const nLow = lit(low.container);
     cleanup();
     const high = render(<LedMeter levelL={0.95} levelR={0.95} active />);
     const nHigh = lit(high.container);
     expect(nHigh).toBeGreaterThan(nLow);
-    mm.mockRestore();
   });
 
   it("lights lower segments on quiet passages (-26 dBFS) matching its -40 dB scale", () => {
-    const mm = vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: true, media: q, onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() })) as unknown as typeof window.matchMedia);
+    stubReducedMotion();
     const { container } = render(<LedMeter levelL={0.05} levelR={0.05} active />);
     const litGreen = [...container.querySelectorAll("rect")].filter((r) => (r.getAttribute("fill") ?? "").toLowerCase() === "#3fae53").length;
     expect(litGreen).toBeGreaterThan(0);
-    mm.mockRestore();
   });
 
   it("rests at zero when inactive", () => {
-    const mm = vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: true, media: q, onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() })) as unknown as typeof window.matchMedia);
+    stubReducedMotion();
     const { container } = render(<LedMeter levelL={0.9} levelR={0.9} active={false} />);
     const litGreen = [...container.querySelectorAll("rect")].filter((r) => (r.getAttribute("fill") ?? "").toLowerCase() === "#3fae53").length;
     expect(litGreen).toBe(0);
-    mm.mockRestore();
   });
 });
 

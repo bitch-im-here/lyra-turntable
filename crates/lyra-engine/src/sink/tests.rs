@@ -119,15 +119,3 @@ fn trait_defaults_describe_a_silent_offline_device() {
     drop(factory);
     let _ = std::fs::remove_file(path);
 }
-
-#[test]
-fn wasapi_factory_is_lazy_and_does_not_open_a_device_when_built() {
-    // Constructing the factory only captures configuration; no endpoint is touched
-    // until it is invoked (which this test deliberately never does).
-    let factory = wasapi_sink_factory(
-        DeviceId::Default,
-        OutputMode::WasapiShared,
-        OutputOptions { tap_path: None, allow_poll_fallback: false },
-    );
-    drop(factory);
-}

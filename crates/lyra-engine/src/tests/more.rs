@@ -554,29 +554,7 @@ fn tmp(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("lyra-engine-e2e-{}-{name}", std::process::id()))
 }
 
-/// 16-bit stereo 44.1 kHz WAV, frame `f` = `f as i16` in both channels.
-fn ramp_wav_bytes(frames: u32) -> Vec<u8> {
-    let data_len = frames * 4;
-    let mut v = Vec::new();
-    v.extend_from_slice(b"RIFF");
-    v.extend_from_slice(&(36 + data_len).to_le_bytes());
-    v.extend_from_slice(b"WAVEfmt ");
-    v.extend_from_slice(&16u32.to_le_bytes());
-    v.extend_from_slice(&1u16.to_le_bytes());
-    v.extend_from_slice(&2u16.to_le_bytes());
-    v.extend_from_slice(&44_100u32.to_le_bytes());
-    v.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
-    v.extend_from_slice(&4u16.to_le_bytes());
-    v.extend_from_slice(&16u16.to_le_bytes());
-    v.extend_from_slice(b"data");
-    v.extend_from_slice(&data_len.to_le_bytes());
-    for f in 0..frames {
-        let s = (f as i16).to_le_bytes();
-        v.extend_from_slice(&s);
-        v.extend_from_slice(&s);
-    }
-    v
-}
+use crate::source::tests::{dsf_bytes, ramp_wav};
 
 fn real_engine(offline: &Path, dop: bool, dsp: bool) -> (EngineHandle, Receiver<EngineEvent>) {
     let source = crate::source::tests::injected_source(dop, dsp);
@@ -587,7 +565,7 @@ fn real_engine(offline: &Path, dop: bool, dsp: bool) -> (EngineHandle, Receiver<
 fn real_pcm_file_reaches_the_offline_sink_byte_for_byte() {
     let wav = tmp("pcm.wav");
     let out = tmp("pcm.bin");
-    std::fs::write(&wav, ramp_wav_bytes(3000)).unwrap();
+    std::fs::write(&wav, ramp_wav(3000)).unwrap();
     let (engine, rx) = real_engine(&out, false, false);
     engine.send(EngineCommand::SetQueue(vec![TrackRef::file(wav.to_string_lossy())]));
     engine.send(EngineCommand::Play);
@@ -596,7 +574,7 @@ fn real_pcm_file_reaches_the_offline_sink_byte_for_byte() {
 
     assert!(events.iter().any(|e| matches!(e, EngineEvent::Format { bit_perfect: true, .. })), "{events:?}");
     assert!(events.iter().any(|e| matches!(e, EngineEvent::Position { frame: 3000 })), "{events:?}");
-    let expect: Vec<u8> = ramp_wav_bytes(3000)[44..].to_vec();
+    let expect: Vec<u8> = ramp_wav(3000)[44..].to_vec();
     assert!(std::fs::read(&out).unwrap() == expect, "offline capture equals the decoded samples");
     let _ = std::fs::remove_file(wav);
     let _ = std::fs::remove_file(out);
@@ -607,7 +585,7 @@ fn adjacent_cue_tracks_of_one_image_play_gaplessly_through_the_real_source() {
     let wav = tmp("cue.wav");
     let cue = tmp("cue.cue");
     let out = tmp("cue.bin");
-    std::fs::write(&wav, ramp_wav_bytes(44_100 * 2)).unwrap();
+    std::fs::write(&wav, ramp_wav(44_100 * 2)).unwrap();
     let cue_text = format!(
         "FILE \"{}\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 01 00:01:00\n",
         wav.file_name().unwrap().to_string_lossy()
@@ -628,7 +606,7 @@ fn adjacent_cue_tracks_of_one_image_play_gaplessly_through_the_real_source() {
         })
         .collect();
     assert_eq!(subs, vec![Some(0), Some(1)], "{events:?}");
-    let expect: Vec<u8> = ramp_wav_bytes(44_100 * 2)[44..].to_vec();
+    let expect: Vec<u8> = ramp_wav(44_100 * 2)[44..].to_vec();
     let got = std::fs::read(&out).unwrap();
     assert_eq!(got.len(), expect.len());
     assert!(got == expect, "the join between the virtual tracks is sample-exact");
@@ -637,35 +615,9 @@ fn adjacent_cue_tracks_of_one_image_play_gaplessly_through_the_real_source() {
     let _ = std::fs::remove_file(out);
 }
 
-/// Stereo DSD64 DSF (one 8 KiB block per channel) with a deterministic pattern.
+/// Write a stereo DSD64 DSF (one 8 KiB block per channel) to `path`.
 fn write_dsf(path: &Path) {
-    const BLOCK: usize = 8192;
-    let l: Vec<u8> = (0..BLOCK as u32).map(|i| (i * 7 + 1) as u8).collect();
-    let r: Vec<u8> = (0..BLOCK as u32).map(|i| (i * 13 + 5) as u8).collect();
-    let mut data = Vec::new();
-    data.extend_from_slice(&l);
-    data.extend_from_slice(&r);
-    let data_chunk_size = data.len() as u64 + 12;
-    let mut fmt = Vec::new();
-    for v in [1u32, 0, 2, 2, 2_822_400, 1] {
-        fmt.extend_from_slice(&v.to_le_bytes());
-    }
-    fmt.extend_from_slice(&((BLOCK as u64) * 8).to_le_bytes());
-    fmt.extend_from_slice(&(BLOCK as u32).to_le_bytes());
-    fmt.extend_from_slice(&0u32.to_le_bytes());
-    let total = 28u64 + 12 + fmt.len() as u64 + data_chunk_size;
-    let mut f = Vec::new();
-    f.extend_from_slice(b"DSD ");
-    f.extend_from_slice(&28u64.to_le_bytes());
-    f.extend_from_slice(&total.to_le_bytes());
-    f.extend_from_slice(&0u64.to_le_bytes());
-    f.extend_from_slice(b"fmt ");
-    f.extend_from_slice(&(12u64 + fmt.len() as u64).to_le_bytes());
-    f.extend_from_slice(&fmt);
-    f.extend_from_slice(b"data");
-    f.extend_from_slice(&data_chunk_size.to_le_bytes());
-    f.extend_from_slice(&data);
-    std::fs::write(path, f).unwrap();
+    std::fs::write(path, dsf_bytes(8192)).unwrap();
 }
 
 /// Decode the whole file with the DSD reader, as the golden source bytes.

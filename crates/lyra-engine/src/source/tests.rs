@@ -41,7 +41,7 @@ impl Drop for Scratch {
 const RATE: u32 = 44_100;
 
 /// 16-bit stereo WAV where frame `f` holds `f as i16` in both channels.
-fn ramp_wav(frames: u32) -> Vec<u8> {
+pub(crate) fn ramp_wav(frames: u32) -> Vec<u8> {
     let data_len = frames * 4;
     let mut v = Vec::new();
     v.extend_from_slice(b"RIFF");
@@ -64,14 +64,14 @@ fn ramp_wav(frames: u32) -> Vec<u8> {
     v
 }
 
-/// Tiny stereo DSD64 DSF, one 4096-byte block per channel, from channel bytes.
-fn build_dsf(l: &[u8], r: &[u8]) -> Vec<u8> {
-    const BLOCK: usize = 4096;
-    assert_eq!(l.len(), BLOCK);
-    assert_eq!(r.len(), BLOCK);
+/// Stereo DSD64 DSF with one `block`-byte block per channel and a deterministic
+/// per-channel byte pattern (shared with the engine-level tests).
+pub(crate) fn dsf_bytes(block: usize) -> Vec<u8> {
+    let l: Vec<u8> = (0..block as u32).map(|i| (i * 7 + 1) as u8).collect();
+    let r: Vec<u8> = (0..block as u32).map(|i| (i * 13 + 5) as u8).collect();
     let mut data = Vec::new();
-    data.extend_from_slice(l);
-    data.extend_from_slice(r);
+    data.extend_from_slice(&l);
+    data.extend_from_slice(&r);
     let data_chunk_size = data.len() as u64 + 12;
     let mut fmt = Vec::new();
     fmt.extend_from_slice(&1u32.to_le_bytes());
@@ -80,8 +80,8 @@ fn build_dsf(l: &[u8], r: &[u8]) -> Vec<u8> {
     fmt.extend_from_slice(&2u32.to_le_bytes());
     fmt.extend_from_slice(&2_822_400u32.to_le_bytes());
     fmt.extend_from_slice(&1u32.to_le_bytes());
-    fmt.extend_from_slice(&((BLOCK as u64) * 8).to_le_bytes());
-    fmt.extend_from_slice(&(BLOCK as u32).to_le_bytes());
+    fmt.extend_from_slice(&((block as u64) * 8).to_le_bytes());
+    fmt.extend_from_slice(&(block as u32).to_le_bytes());
     fmt.extend_from_slice(&0u32.to_le_bytes());
     let total = 28u64 + 12 + fmt.len() as u64 + data_chunk_size;
     let mut f = Vec::new();
@@ -96,12 +96,6 @@ fn build_dsf(l: &[u8], r: &[u8]) -> Vec<u8> {
     f.extend_from_slice(&data_chunk_size.to_le_bytes());
     f.extend_from_slice(&data);
     f
-}
-
-fn dsf_bytes() -> Vec<u8> {
-    let l: Vec<u8> = (0..4096u32).map(|i| (i * 7 + 1) as u8).collect();
-    let r: Vec<u8> = (0..4096u32).map(|i| (i * 13 + 5) as u8).collect();
-    build_dsf(&l, &r)
 }
 
 fn dff_chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
@@ -421,7 +415,7 @@ fn resolve_cue_with_unreadable_image_reports_unknown_sample_rate() {
 #[test]
 fn resolve_cue_over_dsd_image_is_unsupported() {
     let dir = Scratch::new("cuedsd");
-    dir.write("image.dsf", &dsf_bytes());
+    dir.write("image.dsf", &dsf_bytes(4096));
     let cue = dir.write("album.cue", CUE.replace("image.wav", "image.dsf").as_bytes());
     let mut s = source(caps(false), OutputMode::WasapiExclusive);
     match s.resolve(&cue_ref(&cue, 0)) {
@@ -474,7 +468,7 @@ fn dsd_ref(dir: &Scratch, file: &str, bytes: &[u8]) -> TrackRef {
 #[test]
 fn dsd_without_dop_decimates_to_176k_pcm_and_is_processed() {
     let dir = Scratch::new("dsdpcm");
-    let track = dsd_ref(&dir, "a.dsf", &dsf_bytes());
+    let track = dsd_ref(&dir, "a.dsf", &dsf_bytes(4096));
     let mut s = source(caps(false), OutputMode::WasapiExclusive);
     let r = s.resolve(&track).unwrap();
     assert!(r.processed);
@@ -494,7 +488,7 @@ fn dsd_without_dop_decimates_to_176k_pcm_and_is_processed() {
 #[test]
 fn dsd_on_dop_capable_device_is_packed_bit_exact() {
     let dir = Scratch::new("dsddop");
-    let track = dsd_ref(&dir, "a.dsf", &dsf_bytes());
+    let track = dsd_ref(&dir, "a.dsf", &dsf_bytes(4096));
     let mut s = source(caps(true), OutputMode::WasapiExclusive);
     let r = s.resolve(&track).unwrap();
     assert!(!r.processed, "DoP carries the DSD unaltered");
@@ -541,7 +535,7 @@ fn active_dsp_forces_dsd_to_pcm_even_on_a_dop_device() {
 #[test]
 fn native_dsd_is_reported_as_unsupported_in_resolve_and_open() {
     let dir = Scratch::new("dsdnative");
-    let track = dsd_ref(&dir, "a.dsf", &dsf_bytes());
+    let track = dsd_ref(&dir, "a.dsf", &dsf_bytes(4096));
     let mut c = caps(false);
     c.asio = true;
     c.native_dsd = true;
@@ -561,7 +555,7 @@ fn corrupt_dsd_file_fails_to_resolve_and_open() {
     let mut s = source(caps(false), OutputMode::WasapiExclusive);
     assert!(s.resolve(&bad).is_err());
 
-    let good = dsd_ref(&dir, "good.dsf", &dsf_bytes());
+    let good = dsd_ref(&dir, "good.dsf", &dsf_bytes(4096));
     let r = s.resolve(&good).unwrap();
     let missing = TrackRef::file(dir.path("gone.dsf").to_string_lossy());
     let mut gone = r.clone();

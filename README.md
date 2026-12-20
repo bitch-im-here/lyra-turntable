@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="https://www.bestpractices.dev/projects/18421"><img src="https://www.bestpractices.dev/projects/18421/badge" alt="OpenSSF Best Practices"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/bitch-im-here/lyra-turntable/releases/latest"><b>⬇ Download for Windows (latest release)</b></a>
 </p>
 

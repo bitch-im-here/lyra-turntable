@@ -2467,3 +2467,5 @@ fn looped_queue_next_plays_all_passes_of_next_track() {
     assert_eq!(t2_passes, vec![(1, 2), (2, 2)], "expected both passes of t2, tracks={t2_tracks:?}, events={events:?}");
     engine.shutdown();
 }
+
+mod more;

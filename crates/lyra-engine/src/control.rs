@@ -603,19 +603,19 @@ mod device_loss_tests {
         let pcm = StreamSpec::Pcm(PcmSpec { rate: 44_100, channels: 2, format: SampleFormat::S16, bits_valid: 16 });
 
         // Pass 1 -> 2 (self-loop, preloads `a` again)
-        c.worker_event(WorkerEvt::Advanced { info: dummy_info(a.clone()), source: pcm.clone(), device: pcm.clone(), bit_perfect: true, spec_changed: false });
+        c.worker_event(WorkerEvt::Advanced { info: dummy_info(a.clone()), source: pcm, device: pcm, bit_perfect: true, spec_changed: false });
         assert_eq!(c.index, 0);
         assert_eq!(c.pass, 2);
 
         // Pass 2 -> 3 (last pass on `a`, preloads `b` now)
-        c.worker_event(WorkerEvt::Advanced { info: dummy_info(a.clone()), source: pcm.clone(), device: pcm.clone(), bit_perfect: true, spec_changed: false });
+        c.worker_event(WorkerEvt::Advanced { info: dummy_info(a.clone()), source: pcm, device: pcm, bit_perfect: true, spec_changed: false });
         assert_eq!(c.index, 0);
         assert_eq!(c.pass, 3);
         let cmds: Vec<_> = worker_rx.try_iter().collect();
         assert!(matches!(cmds.last(), Some(WorkerCmd::PreloadNext(Some(t))) if t == &b));
 
         // Pass 3 -> advances to `b` on pass 1
-        c.worker_event(WorkerEvt::Advanced { info: dummy_info(b.clone()), source: pcm.clone(), device: pcm, bit_perfect: true, spec_changed: false });
+        c.worker_event(WorkerEvt::Advanced { info: dummy_info(b.clone()), source: pcm, device: pcm, bit_perfect: true, spec_changed: false });
         assert_eq!(c.index, 1);
         assert_eq!(c.pass, 1);
 

@@ -478,3 +478,6 @@ fn track_info(
 fn tag(tags: &TagMap, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|k| tags.get(k).map(ToOwned::to_owned))
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

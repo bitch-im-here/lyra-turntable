@@ -295,3 +295,6 @@ mod real {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;

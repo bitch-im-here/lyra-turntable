@@ -83,17 +83,18 @@ export function usePlaylistManager({
     })();
   }, [backend, p.connected, pRef]);
 
+  // Native adds report the row to open by its stable id; foobar2000 by position.
   const addToBackend = useCallback(async (id: string, paths: string[], open: boolean) => {
     const pl = pRef.current;
     if (backendRef.current === "native") {
-      const result = await invoke<{ firstIndex: number | null; added: number }>("playlists_add", { id, paths });
+      const result = await invoke<{ firstRowId: number | null; added: number }>("playlists_add", { id, paths });
       await pl.refresh();
-      return result;
+      return { firstIndex: null, firstRowId: result?.firstRowId ?? null, added: result?.added ?? 0 };
     }
     const before = open ? (await pl.ensureDefault())?.count ?? 0 : pl.list.length;
     await fbAdd(paths);
     const added = await pl.waitForItems(before + 1);
-    return { firstIndex: added ? before : null, added: added ? paths.length : 0 };
+    return { firstIndex: added ? before : null, firstRowId: null, added: added ? paths.length : 0 };
   }, [backendRef, pRef]);
 
   const openPaths = useCallback(async (paths: string[]) => {
@@ -102,8 +103,9 @@ export function usePlaylistManager({
     if (!id) return say(S.backendNotReady);
     try {
       await pRef.current.selectPlaylist(id);
-      const { firstIndex } = await addToBackend(id, paths, true);
-      if (firstIndex != null) pRef.current.playIn(id, firstIndex);
+      const { firstIndex, firstRowId } = await addToBackend(id, paths, true);
+      if (firstRowId != null && pRef.current.playRowIn) pRef.current.playRowIn(id, firstRowId);
+      else if (firstIndex != null) pRef.current.playIn(id, firstIndex);
     } catch (err) {
       say(String(err));
     }

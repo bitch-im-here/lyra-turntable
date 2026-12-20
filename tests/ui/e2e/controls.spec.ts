@@ -141,9 +141,13 @@ test.describe("Lyra Turntable UI — browser e2e (mocked IPC)", () => {
     await page.mouse.move(b0.x + b0.width / 2, b0.y + 4, { steps: 12 });
     await shot(page, "06-dragging");
     await page.mouse.up();
-    await expect.poll(async () =>
-      (await ipc(page)).find((c) => c.cmd === "playlists_reorder")?.args,
-    ).toMatchObject({ from: 2, to: 0 });
+    // Rows are named by their stable id: "Charlie Tune" lands in front of "Alpha Track".
+    await expect.poll(async () => {
+      const args = (await ipc(page)).find((c) => c.cmd === "playlists_reorder")?.args;
+      return !!args && typeof args.rowId === "number" && typeof args.beforeRowId === "number";
+    }).toBe(true);
+    await expect(page.locator(".list > li .t").first()).toContainText("Charlie Tune");
+    await expect(page.locator(".list > li .t").nth(1)).toContainText("Alpha Track");
   });
 
   test("transport play button drives the engine", async ({ page }) => {
@@ -169,7 +173,7 @@ test.describe("Lyra Turntable UI — browser e2e (mocked IPC)", () => {
     await input.fill("3");
     await input.press("Enter");
     await expect.poll(async () =>
-      (await ipc(page)).some((c) => c.cmd === "playlists_set_loop" && c.args.index === 1 && c.args.loopCount === 3),
+      (await ipc(page)).some((c) => c.cmd === "playlists_set_loop" && typeof c.args.rowId === "number" && c.args.loopCount === 3),
     ).toBe(true);
     await expect(page.locator(".list > li").nth(1).locator(".row-loop.on")).toBeVisible();
     await page.locator(".list > li").nth(1).locator("button.row").dblclick();

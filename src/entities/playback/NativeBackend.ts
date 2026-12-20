@@ -10,18 +10,16 @@ import {
   statusFor,
   trackFromEvent,
   type EngineEvent,
+  type QueueSpec,
   type UiCommand,
 } from "./nativeMappers";
 import { useNativePlaylists } from "./useNativePlaylists";
 
-function indexAfterMove(oldIndex: number, from: number, to: number): number {
-  if (oldIndex < 0 || from === to) return oldIndex;
-  if (oldIndex === from) return to;
-  if (from < to && oldIndex > from && oldIndex <= to) return oldIndex - 1;
-  if (from > to && oldIndex >= to && oldIndex < from) return oldIndex + 1;
-  return oldIndex;
-}
+const sameList = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+// The playing track is tracked by its playlist row id, never by a position: the shown
+// list (every row), the store and the engine queue (available rows only) can number
+// rows differently. Positions are derived for the UI (`current`) and the engine queue.
 export function useNativeBackend(): PlayerBackend {
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState<string>(NATIVE_STATUS_WAITING);
@@ -46,12 +44,17 @@ export function useNativeBackend(): PlayerBackend {
   }, [connected]);
 
   const queueOwner = useRef<string | null>(null);
+  // The engine queue as last sent: paths, and the playlist row behind each entry.
   const queuePaths = useRef<string[]>([]);
+  const queueRows = useRef<number[]>([]);
   const [playingPl, setPlayingPl] = useState<string | null>(null);
-  const [playingIdx, setPlayingIdx] = useState(-1);
-  const [loopPass, setLoopPass] = useState<{ index: number; pass: number; total: number } | null>(null);
-  const playingIdxRef = useRef(-1);
-  playingIdxRef.current = playingIdx;
+  const [playingRowId, setPlayingRowId] = useState<number | null>(null);
+  const [loopPass, setLoopPass] = useState<{ rowId: number; pass: number; total: number } | null>(null);
+  const playingRow = useRef<number | null>(null);
+  const markPlaying = useCallback((rowId: number | null) => {
+    playingRow.current = rowId;
+    setPlayingRowId(rowId);
+  }, []);
   const stateRef = useRef<PlayerBackend["state"]>("stopped");
   stateRef.current = state;
   const autoPausedByLoss = useRef(false);
@@ -66,15 +69,19 @@ export function useNativeBackend(): PlayerBackend {
     void invoke("engine_send", { cmd }).catch((e) => uiLog("error", "engine.send_failed", { cmd: cmd.type, error: String(e) }));
   }, []);
 
-  const syncQueue = useCallback((id: string, paths: string[]) => {
+  const adoptQueue = useCallback((spec: QueueSpec) => {
+    queuePaths.current = spec.paths;
+    queueRows.current = spec.rowIds;
+  }, []);
+
+  const syncQueue = useCallback((id: string, spec: QueueSpec) => {
     if (queueOwner.current !== id) return;
-    const old = queuePaths.current;
-    if (paths.length === old.length && paths.every((path, i) => path === old[i])) return;
-    const index = paths.indexOf(old[playingIdxRef.current]);
-    queuePaths.current = paths;
-    playingIdxRef.current = index;
-    setPlayingIdx(index);
-    if (index < 0) {
+    if (sameList(spec.paths, queuePaths.current) && sameList(spec.rowIds, queueRows.current)) return;
+    const pathsChanged = !sameList(spec.paths, queuePaths.current);
+    adoptQueue(spec);
+    const playing = playingRow.current;
+    if (playing == null || !spec.rowIds.includes(playing)) {
+      markPlaying(null);
       autoPausedByLoss.current = false;
       manuallyPaused.current = false;
       reopenWhenPlaying.current = false;
@@ -87,8 +94,8 @@ export function useNativeBackend(): PlayerBackend {
       setLevel(null);
       setLoopPass(null);
     }
-    send({ type: "updateQueue", paths });
-  }, [send]);
+    if (pathsChanged) send({ type: "updateQueue", paths: spec.paths });
+  }, [adoptQueue, markPlaying, send]);
 
   const pl = useNativePlaylists(queueOwner, queuePaths, syncQueue);
 
@@ -105,25 +112,40 @@ export function useNativeBackend(): PlayerBackend {
     }
   }, []);
 
+  // Play the row `rowId` of playlist `id`. The queue and the index come from one
+  // fresh store read, so the engine starts exactly that row. A row that is listed
+  // but unavailable is skipped: the next available row after it plays. A row that
+  // no longer exists plays nothing; the list is reloaded instead.
   const play = useCallback(
-    async (id: string, i: number) => {
-      const { paths, loops } = await pl.queueSpecOf(id);
-      if (!paths.length) return;
+    async (id: string, rowId: number) => {
+      const spec = await pl.queueSpecOf(id);
+      let target = rowId;
+      let i = spec.rowIds.indexOf(target);
+      if (i < 0) {
+        const shown = await pl.loadList(id);
+        const at = shown.findIndex((t) => t.rowId === rowId);
+        const next = at < 0 ? undefined : shown.slice(at + 1).find((t) => t.rowId != null && spec.rowIds.includes(t.rowId));
+        if (next?.rowId == null) {
+          uiLog("info", "playlist.play_skipped", { rowId, reason: at < 0 ? "row gone" : "no available row after it" });
+          return;
+        }
+        target = next.rowId;
+        i = spec.rowIds.indexOf(target);
+      }
       manuallyPaused.current = false;
       reopenWhenPlaying.current = false;
       autoPausedByLoss.current = false;
       queueOwner.current = id;
-      queuePaths.current = paths;
-      send({ type: "setQueue", paths });
-      send({ type: "setQueueLoops", loops });
+      adoptQueue(spec);
+      send({ type: "setQueue", paths: spec.paths });
+      send({ type: "setQueueLoops", loops: spec.loops });
       setPlayingPl(id);
-      playingIdxRef.current = i;
-      setPlayingIdx(i);
-      const total = loops[i] ?? 1;
-      setLoopPass(total > 1 ? { index: i, pass: 1, total } : null);
+      markPlaying(target);
+      const total = spec.loops[i] ?? 1;
+      setLoopPass(total > 1 ? { rowId: target, pass: 1, total } : null);
       send({ type: "playAt", index: i });
     },
-    [pl.queueSpecOf, send],
+    [adoptQueue, markPlaying, pl.loadList, pl.queueSpecOf, send],
   );
 
   const transport = useCallback(
@@ -137,11 +159,12 @@ export function useNativeBackend(): PlayerBackend {
       }
       const id = queueOwner.current ?? pl.selRef.current;
       if (!id) return;
-      const n = (await pl.queueSpecOf(id)).paths.length;
+      const rows = (await pl.queueSpecOf(id)).rowIds;
+      const n = rows.length;
       if (!n) return;
-      const cur = Math.max(0, playingIdxRef.current);
+      const cur = Math.max(0, playingRow.current == null ? -1 : rows.indexOf(playingRow.current));
       const i = type === "next" ? Math.min(n - 1, cur + 1) : type === "prev" ? Math.max(0, cur - 1) : cur;
-      await play(id, i);
+      await play(id, rows[i]);
     },
     [pl.queueSpecOf, pl.selRef, play],
   );
@@ -165,18 +188,19 @@ export function useNativeBackend(): PlayerBackend {
     }
     const wasPlaying = stateRef.current === "playing" || resume;
     const id = queueOwner.current ?? pl.selRef.current;
-    const idx = Math.max(0, playingIdxRef.current);
+    const rowId = playingRow.current;
     const at = posRef.current;
     await invoke("engine_start", { config: next }).catch((e) => uiLog("error", "engine.start_failed", { config: next, error: String(e) }));
     if (wasPlaying && id) {
-      const { paths, loops } = await pl.queueSpecOf(id);
-      if (paths.length) {
+      const spec = await pl.queueSpecOf(id);
+      if (spec.paths.length) {
+        const idx = Math.max(0, rowId == null ? -1 : spec.rowIds.indexOf(rowId));
         queueOwner.current = id;
-        queuePaths.current = paths;
+        adoptQueue(spec);
         setPlayingPl(id);
-        setPlayingIdx(idx);
-        await invoke("engine_send", { cmd: { type: "setQueue", paths } }).catch((e) => uiLog("error", "engine.reopen_setqueue_failed", String(e)));
-        await invoke("engine_send", { cmd: { type: "setQueueLoops", loops } }).catch(() => {});
+        markPlaying(spec.rowIds[idx]);
+        await invoke("engine_send", { cmd: { type: "setQueue", paths: spec.paths } }).catch((e) => uiLog("error", "engine.reopen_setqueue_failed", String(e)));
+        await invoke("engine_send", { cmd: { type: "setQueueLoops", loops: spec.loops } }).catch(() => {});
         await invoke("engine_send", { cmd: { type: "playAt", index: idx } }).catch((e) => uiLog("error", "engine.reopen_playat_failed", { index: idx, error: String(e) }));
         if (at > 0.5) {
           const t0 = Date.now();
@@ -189,7 +213,7 @@ export function useNativeBackend(): PlayerBackend {
         }
       }
     }
-  }, [pl.queueSpecOf, pl.selRef]);
+  }, [adoptQueue, markPlaying, pl.queueSpecOf, pl.selRef]);
 
   useEffect(() => {
     if (!inTauri) {
@@ -216,11 +240,10 @@ export function useNativeBackend(): PlayerBackend {
             trackPath.current = ev.path;
             void loadArt(ev.path);
           }
-          const idx = queuePaths.current.indexOf(ev.path);
-          if (idx >= 0) {
-            playingIdxRef.current = idx;
-            setPlayingIdx(idx);
-            setLoopPass((cur) => (cur && cur.index === idx ? cur : null));
+          const rowId = queueRows.current[queuePaths.current.indexOf(ev.path)];
+          if (rowId != null) {
+            markPlaying(rowId);
+            setLoopPass((cur) => (cur && cur.rowId === rowId ? cur : null));
           }
           break;
         }
@@ -261,9 +284,12 @@ export function useNativeBackend(): PlayerBackend {
         case "deviceOpened":
           setOpenDevice({ id: ev.deviceId, name: ev.deviceName });
           break;
-        case "loopPass":
-          setLoopPass(ev.total > 1 ? { index: ev.index, pass: ev.pass, total: ev.total } : null);
+        case "loopPass": {
+          // The engine numbers loop passes by its queue entry; map it to the row.
+          const rowId = queueRows.current[ev.index];
+          setLoopPass(ev.total > 1 && rowId != null ? { rowId, pass: ev.pass, total: ev.total } : null);
           break;
+        }
         case "error": {
           const msg = friendlyEngineError(ev.message);
           setStatus(msg);
@@ -289,7 +315,23 @@ export function useNativeBackend(): PlayerBackend {
       alive = false;
       if (unlisten) unlisten();
     };
-  }, [loadArt, pl.refresh, reopenOutput]);
+  }, [loadArt, markPlaying, pl.refresh, reopenOutput]);
+
+  // After a reorder or sort of the playing playlist, resend the engine queue in the
+  // new order and point it at the row that is playing.
+  const resyncOrder = useCallback(async (id: string | null) => {
+    if (!id || id !== queueOwner.current) return;
+    const spec = await pl.queueSpecOf(id);
+    adoptQueue(spec);
+    const playing = playingRow.current;
+    const idx = playing == null ? -1 : spec.rowIds.indexOf(playing);
+    if (idx >= 0) send({ type: "syncQueueOrder", paths: spec.paths, loops: spec.loops, currentIndex: idx });
+    else send({ type: "setQueueLoops", loops: spec.loops });
+  }, [adoptQueue, pl.queueSpecOf, send]);
+
+  const showingPlaying = !!playingPl && playingPl === pl.selected;
+  const indexOfRow = (rowId: number | null | undefined) => (rowId == null ? -1 : pl.list.findIndex((t) => t.rowId === rowId));
+  const loopPassIndex = showingPlaying && loopPass ? indexOfRow(loopPass.rowId) : -1;
 
   return {
     connected,
@@ -304,7 +346,7 @@ export function useNativeBackend(): PlayerBackend {
     playlists: pl.playlists,
     selected: pl.selected,
     list: pl.list,
-    current: playingPl && playingPl === pl.selected ? playingIdx : -1,
+    current: showingPlaying ? indexOfRow(playingRowId) : -1,
     playPause: () => {
       const pause = stateRef.current === "playing";
       manuallyPaused.current = pause;
@@ -327,7 +369,8 @@ export function useNativeBackend(): PlayerBackend {
       if (inTauri) void invoke("endpoint_volume_set", { deviceId: volDevice(), level: v }).catch(() => {});
     },
     playAt: (i) => {
-      if (pl.selected) void play(pl.selected, i);
+      const rowId = pl.listRef.current[i]?.rowId;
+      if (pl.selected && rowId != null) void play(pl.selected, rowId);
     },
     selectPlaylist: pl.selectPlaylist,
     newPlaylist: pl.newPlaylist,
@@ -335,56 +378,35 @@ export function useNativeBackend(): PlayerBackend {
     deletePlaylist: pl.deletePlaylist,
     moveItem: async (from: number, to: number) => {
       const id = pl.selRef.current;
-      const oldIdx = playingIdxRef.current;
-      const isPlayingTarget = !!id && id === queueOwner.current && oldIdx >= 0;
-      const newIdx = isPlayingTarget ? indexAfterMove(oldIdx, from, to) : oldIdx;
       await pl.moveItem(from, to);
-      if (id && id === queueOwner.current) {
-        const { paths, loops } = await pl.queueSpecOf(id);
-        queuePaths.current = paths;
-        if (isPlayingTarget) {
-          setPlayingIdx(newIdx);
-          setLoopPass((lp) => (lp ? { ...lp, index: newIdx } : null));
-          send({ type: "syncQueueOrder", paths, loops, currentIndex: newIdx });
-        } else {
-          send({ type: "setQueueLoops", loops });
-        }
-      }
+      await resyncOrder(id);
     },
     sortItems: async (order: number[]) => {
       const id = pl.selRef.current;
-      const oldIdx = playingIdxRef.current;
-      const isPlayingTarget = !!id && id === queueOwner.current && oldIdx >= 0;
-      const mapped = isPlayingTarget ? order.indexOf(oldIdx) : -1;
-      const newIdx = mapped >= 0 ? mapped : oldIdx;
       await pl.reorderList(order);
-      if (id && id === queueOwner.current) {
-        const { paths, loops } = await pl.queueSpecOf(id);
-        queuePaths.current = paths;
-        if (isPlayingTarget) {
-          setPlayingIdx(newIdx);
-          setLoopPass((lp) => (lp ? { ...lp, index: newIdx } : null));
-          send({ type: "syncQueueOrder", paths, loops, currentIndex: newIdx });
-        } else {
-          send({ type: "setQueueLoops", loops });
-        }
-      }
+      await resyncOrder(id);
     },
     setTrackLoop: async (index: number, loopCount: number) => {
       const clamped = Math.max(1, Math.min(99, Math.round(loopCount) || 1));
-      await pl.setItemLoop(index, clamped);
-      if (pl.selRef.current && pl.selRef.current === queueOwner.current) {
-        send({ type: "setTrackLoop", index, loops: clamped });
-      }
+      const rowId = await pl.setItemLoop(index, clamped);
+      if (rowId == null || pl.selRef.current !== queueOwner.current) return;
+      const queued = queueRows.current.indexOf(rowId);
+      if (queued >= 0) send({ type: "setTrackLoop", index: queued, loops: clamped });
     },
-    loopPass: playingPl && playingPl === pl.selected ? loopPass : null,
+    loopPass: loopPass && loopPassIndex >= 0 ? { index: loopPassIndex, pass: loopPass.pass, total: loopPass.total } : null,
     clearPlaylist: pl.clearPlaylist,
     refresh: pl.refresh,
     reopenOutput,
     waitForItems: pl.waitForItems,
     ensureDefault: pl.ensureDefault,
     clearById: pl.clearById,
-    playIn: (id, i) => void play(id, i),
+    playIn: (id, i) => {
+      void pl.loadList(id).then((shown) => {
+        const rowId = shown[i]?.rowId;
+        if (rowId != null) void play(id, rowId);
+      });
+    },
+    playRowIn: (id, rowId) => void play(id, rowId),
     playingPlaylist: playingPl,
     lastError,
     lastNotice,

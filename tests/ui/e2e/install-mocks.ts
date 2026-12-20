@@ -9,8 +9,11 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 
-type Dto = { title: string; artist: string; album: string; length: number; key: string; loopCount?: number };
-const mk = (t: string): Dto => ({ title: t, artist: "", album: "", length: 123, key: t, loopCount: 1 });
+// Rows carry a stable id like the Rust store (never reused). Unavailable rows (drive
+// gone, network location) are listed without a path and left out of the play queue.
+type Dto = { title: string; artist: string; album: string; length: number; key: string; loopCount?: number; rowId?: number; available?: boolean };
+let nextRow = 1;
+const mk = (t: string): Dto => ({ title: t, artist: "", album: "", length: 123, key: t, loopCount: 1, rowId: nextRow++ });
 
 // A specific DoP-capable device is pre-selected so the per-device DSD section is
 // exercised deterministically (the async device-dropdown pick is covered by the
@@ -47,6 +50,7 @@ const items: Record<string, Dto[]> = {
   ],
   def: [],
 };
+for (const list of Object.values(items)) for (const t of list) t.rowId ??= nextRow++;
 const devices = [
   {
     id: "dev-xmos",
@@ -135,8 +139,11 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
     case "take_pending": return [];
     case "artwork_read": return null;
     case "playlists_list": return playlists.map((p) => ({ ...p, itemCount: items[p.id]?.length ?? 0 }));
-    case "playlists_paths": return (items[args.id as string] ?? []).map((t) => t.key);
-    case "playlists_items": return items[args.id as string] ?? [];
+    case "playlists_queue": {
+      const queue = (items[args.id as string] ?? []).filter((t) => t.available !== false);
+      return { rowIds: queue.map((t) => t.rowId), paths: queue.map((t) => t.key), loops: queue.map((t) => t.loopCount ?? 1) };
+    }
+    case "playlists_items": return (items[args.id as string] ?? []).map((t) => (t.available === false ? { ...t, key: "" } : t));
     case "playlists_create": {
       const id = "pl" + (playlists.length + 1);
       playlists = [...playlists, { id, title: args.title as string, isCurrent: false, itemCount: 0 }];
@@ -144,29 +151,35 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
       return id;
     }
     case "playlists_reorder": {
-      const a = items[args.id as string];
-      const [moved] = a.splice(args.from as number, 1);
-      a.splice(args.to as number, 0, moved);
-      return null;
+      const a = items[args.id as string] ?? [];
+      const from = a.findIndex((t) => t.rowId === args.rowId);
+      if (from < 0 || args.beforeRowId === args.rowId) return false;
+      const [moved] = a.splice(from, 1);
+      const to = args.beforeRowId == null ? a.length : a.findIndex((t) => t.rowId === args.beforeRowId);
+      if (to < 0) { a.splice(from, 0, moved); return false; }
+      a.splice(to, 0, moved);
+      return true;
     }
     case "playlists_reorder_list": {
-      const a = items[args.id as string];
-      const order = args.order as number[];
-      if (a && order?.length === a.length) {
-        items[args.id as string] = order.map((idx) => a[idx]);
-      }
-      return null;
+      const a = items[args.id as string] ?? [];
+      const ids = args.rowIds as number[];
+      const byId = new Map(a.map((t) => [t.rowId, t]));
+      if (ids.length !== a.length || new Set(ids).size !== ids.length || ids.some((r) => !byId.has(r))) return false;
+      items[args.id as string] = ids.map((r) => byId.get(r)!);
+      return true;
     }
     case "playlists_set_loop": {
-      const a = items[args.id as string];
-      const idx = args.index as number;
-      if (a && a[idx]) a[idx] = { ...a[idx], loopCount: Math.max(1, Math.min(99, Math.round((args.loopCount as number) || 1))) };
-      return null;
+      const a = items[args.id as string] ?? [];
+      const i = a.findIndex((t) => t.rowId === args.rowId);
+      if (i < 0) return false;
+      a[i] = { ...a[i], loopCount: Math.max(1, Math.min(99, Math.round((args.loopCount as number) || 1))) };
+      return true;
     }
     case "playlists_remove": {
-      const idx = new Set(args.indices as number[]);
-      items[args.id as string] = items[args.id as string].filter((_, i) => !idx.has(i));
-      return null;
+      const ids = new Set(args.rowIds as number[]);
+      const before = items[args.id as string] ?? [];
+      items[args.id as string] = before.filter((t) => !ids.has(t.rowId!));
+      return before.length - items[args.id as string].length;
     }
     case "playlists_add": {
       // Mirror the Rust pipeline: expand folders into their audio files (fix-ux-003 B4),
@@ -180,7 +193,7 @@ mockIPC((cmd, args: Record<string, unknown> = {}) => {
       for (const p of paths) {
         if (!seen.has(p)) { seen.add(p); list.push(mk(p)); }
       }
-      return { firstIndex: paths.length ? list.findIndex((t) => t.key === paths[0]) : null, added: list.length - before };
+      return { firstRowId: paths.length ? list.find((t) => t.key === paths[0])?.rowId ?? null : null, added: list.length - before };
     }
     case "playlists_clear": items[args.id as string] = []; return null;
     case "endpoint_volume_get": return endpointVolume;

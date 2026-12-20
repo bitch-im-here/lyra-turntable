@@ -2,7 +2,9 @@
 // FoobarBackend (foobar2000 + Beefweb) and NativeBackend (native lyra-engine).
 // The UI must only ever speak this surface.
 
-export type Track = { title: string; artist: string; album: string; length: number; key: string; path?: string; loopCount?: number };
+// rowId: the native store's stable row id (row actions name the row by it, never by
+// its position). available: false = listed but skipped (drive gone, network location).
+export type Track = { title: string; artist: string; album: string; length: number; key: string; path?: string; loopCount?: number; rowId?: number; available?: boolean };
 export type Playlist = { id: string; title: string; isCurrent: boolean; itemCount: number };
 
 export type MeterLevel = { peakL: number; peakR: number; rmsL: number; rmsR: number };
@@ -44,6 +46,7 @@ export type PlayerBackend = {
   ensureDefault: () => Promise<{ id: string; count: number } | null>;
   clearById: (id: string) => Promise<void>;
   playIn: (id: string, i: number) => void;
+  playRowIn?: (id: string, rowId: number) => void;
   playingPlaylist: string | null;
   format?: string | null;
   bitPerfect?: boolean;

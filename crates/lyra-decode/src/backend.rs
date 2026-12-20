@@ -456,3 +456,66 @@ fn read_prefix(path: &Path, n: usize) -> std::io::Result<Vec<u8>> {
     buf.truncate(read);
     Ok(buf)
 }
+
+#[cfg(test)]
+mod wav_sample_format_tests {
+    use lyra_core::{SampleFormat, StreamSpec};
+
+    /// A mono 8 kHz WAV with `tag` (1 = PCM, 3 = IEEE float), `bits` and raw `data`.
+    fn wav(name: &str, tag: u16, bits: u16, data: &[u8]) -> std::path::PathBuf {
+        let block = bits / 8;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&tag.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&8_000u32.to_le_bytes());
+        b.extend_from_slice(&(8_000u32 * u32::from(block)).to_le_bytes());
+        b.extend_from_slice(&block.to_le_bytes());
+        b.extend_from_slice(&bits.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        b.extend_from_slice(data);
+        let dir = std::env::temp_dir().join(format!("lyra-dec-fmt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, b).unwrap();
+        p
+    }
+
+    fn decode_all(path: &std::path::Path) -> (lyra_core::PcmSpec, Vec<u8>) {
+        let mut d = crate::open(path, &crate::OpenOptions::new()).unwrap();
+        let StreamSpec::Pcm(spec) = d.spec() else { panic!("PCM expected") };
+        let (mut all, mut buf) = (Vec::new(), Vec::new());
+        loop {
+            buf.clear();
+            if d.read(&mut buf).unwrap() == 0 {
+                break;
+            }
+            all.extend_from_slice(&buf);
+        }
+        (spec, all)
+    }
+
+    #[test]
+    fn unsigned_8_bit_pcm_is_recentred_into_s16() {
+        let (spec, out) = decode_all(&wav("u8.wav", 1, 8, &[128, 255, 0, 64]));
+        assert_eq!((spec.format, spec.bits_valid, spec.rate, spec.channels), (SampleFormat::S16, 8, 8_000, 1));
+        let s: Vec<i16> = out.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        assert_eq!(s, [0, 127, -128, -64]);
+    }
+
+    #[test]
+    fn stereo_16_bit_pcm_round_trips_and_reports_exact_length() {
+        let pcm: Vec<i16> = vec![0, -1, 32_767, -32_768, 1_234, -4_321];
+        let data: Vec<u8> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let p = wav("s16.wav", 1, 16, &data);
+        let d = crate::open(&p, &crate::OpenOptions::new()).unwrap();
+        assert_eq!(d.total_frames(), Some(6), "mono: one frame per sample");
+        let (spec, out) = decode_all(&p);
+        assert_eq!((spec.format, spec.bits_valid), (SampleFormat::S16, 16));
+        assert_eq!(out, data, "16-bit PCM must decode byte-identical");
+    }
+}

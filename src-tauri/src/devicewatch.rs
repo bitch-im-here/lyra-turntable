@@ -234,6 +234,53 @@ mod win {
         }
     }
 
+    /// Worker step for one event: log it, consult the policy and build the webview
+    /// payload (`None` when the event is ignored). Takes the saved device and the
+    /// engine's running flag as plain values so it runs without an `AppHandle`.
+    fn payload_for(
+        ev: &DeviceEvent,
+        saved_id: &str,
+        saved_name: &str,
+        running: bool,
+    ) -> Option<EnginePayload> {
+        applog::applog!(
+            info,
+            APP_DEV,
+            1,
+            "device event",
+            P2("event", format!("{ev:?}")),
+            P2("saved_device_id", saved_id),
+            P2("engine_running", running)
+        );
+        let decided = decide(saved_id, saved_name, running, ev);
+        match &decided {
+            Some(n) => applog::applog!(
+                info,
+                APP_DEV,
+                2,
+                "device event acted on",
+                P2("kind", n.kind)
+            ),
+            None => applog::applog!(debug, APP_DEV, 3, "device event ignored"),
+        }
+        let notice = decided?;
+        // "returned" (a chosen endpoint is back) and "defaultchanged"
+        // (the followed default moved) both re-open the stream on the
+        // right endpoint; "lost" PAUSES keeping position (ux-005 #4 case 1,
+        // a distinct DeviceLost so the UI knows to pause, not keep playing).
+        Some(
+            if notice.kind == "returned" || notice.kind == "defaultchanged" {
+                EnginePayload::DeviceReturned {
+                    message: notice.message,
+                }
+            } else {
+                EnginePayload::DeviceLost {
+                    message: notice.message,
+                }
+            },
+        )
+    }
+
     /// Start the watcher: register the COM client on a parked MTA thread and run a
     /// worker thread that turns each change into a webview notice via the policy.
     pub fn start(app: AppHandle) {
@@ -257,41 +304,7 @@ mod win {
                         .try_state::<EngineState>()
                         .map(|st| st.is_running())
                         .unwrap_or(false);
-                    applog::applog!(
-                        info,
-                        APP_DEV,
-                        1,
-                        "device event",
-                        P2("event", format!("{ev:?}")),
-                        P2("saved_device_id", &s.device_id),
-                        P2("engine_running", running)
-                    );
-                    let decided = decide(&s.device_id, &s.device_name, running, &ev);
-                    match &decided {
-                        Some(n) => applog::applog!(
-                            info,
-                            APP_DEV,
-                            2,
-                            "device event acted on",
-                            P2("kind", n.kind)
-                        ),
-                        None => applog::applog!(debug, APP_DEV, 3, "device event ignored"),
-                    }
-                    if let Some(notice) = decided {
-                        // "returned" (a chosen endpoint is back) and "defaultchanged"
-                        // (the followed default moved) both re-open the stream on the
-                        // right endpoint; "lost" PAUSES keeping position (ux-005 #4 case 1,
-                        // a distinct DeviceLost so the UI knows to pause, not keep playing).
-                        let payload =
-                            if notice.kind == "returned" || notice.kind == "defaultchanged" {
-                                EnginePayload::DeviceReturned {
-                                    message: notice.message,
-                                }
-                            } else {
-                                EnginePayload::DeviceLost {
-                                    message: notice.message,
-                                }
-                            };
+                    if let Some(payload) = payload_for(&ev, &s.device_id, &s.device_name, running) {
                         let _ = worker_app.emit(EVENT_CHANNEL, payload);
                     }
                 }
@@ -341,6 +354,91 @@ mod win {
                 }
             })
             .ok();
+    }
+
+    #[cfg(test)]
+    mod win_tests {
+        use super::*;
+        use windows::Win32::Media::Audio::{eCapture, eMultimedia, DEVICE_STATE_UNPLUGGED};
+
+        fn wide(s: &str) -> Vec<u16> {
+            s.encode_utf16().chain(std::iter::once(0)).collect()
+        }
+
+        #[test]
+        fn com_callbacks_forward_endpoint_changes_and_skip_null_ids_and_other_roles() {
+            let (tx, rx) = channel();
+            let client = NotificationClient { tx };
+            let id = wide("{0.0.0.00000000}.{fake-dac}");
+            let pid = PCWSTR(id.as_ptr());
+
+            client.OnDeviceAdded(&pid).unwrap();
+            client
+                .OnDeviceStateChanged(&pid, DEVICE_STATE_ACTIVE)
+                .unwrap();
+            client
+                .OnDeviceStateChanged(&pid, DEVICE_STATE_UNPLUGGED)
+                .unwrap();
+            client.OnDeviceRemoved(&pid).unwrap();
+            // Only render/console default changes count (one event per real change).
+            client
+                .OnDefaultDeviceChanged(eCapture, eConsole, &pid)
+                .unwrap();
+            client
+                .OnDefaultDeviceChanged(eRender, eMultimedia, &pid)
+                .unwrap();
+            client
+                .OnDefaultDeviceChanged(eRender, eConsole, &pid)
+                .unwrap();
+            // A null id and property changes send nothing.
+            client.OnDeviceAdded(&PCWSTR::null()).unwrap();
+            client
+                .OnDeviceStateChanged(&PCWSTR::null(), DEVICE_STATE_ACTIVE)
+                .unwrap();
+            client.OnDeviceRemoved(&PCWSTR::null()).unwrap();
+            client
+                .OnPropertyValueChanged(&pid, &PROPERTYKEY::default())
+                .unwrap();
+            drop(client);
+
+            let got: Vec<DeviceEvent> = rx.iter().collect();
+            let fake = "{0.0.0.00000000}.{fake-dac}".to_string();
+            assert_eq!(
+                got,
+                vec![
+                    DeviceEvent::Active(fake.clone()),
+                    DeviceEvent::Active(fake.clone()),
+                    DeviceEvent::Gone(fake.clone()),
+                    DeviceEvent::Gone(fake),
+                    DeviceEvent::DefaultChanged,
+                ]
+            );
+        }
+
+        #[test]
+        fn worker_step_maps_notices_to_lost_or_returned_payloads() {
+            const ID: &str = "{0.0.0.00000000}.{fake-dac}";
+            let lost = payload_for(&DeviceEvent::Gone(ID.into()), ID, "Fake DAC", true);
+            match lost {
+                Some(EnginePayload::DeviceLost { message }) => {
+                    assert!(message.contains("Fake DAC"), "{message}")
+                }
+                other => panic!("expected DeviceLost, got {other:?}"),
+            }
+            let back = payload_for(&DeviceEvent::Active(ID.into()), ID, "Fake DAC", true);
+            assert!(
+                matches!(back, Some(EnginePayload::DeviceReturned { ref message }) if message.contains("back")),
+                "{back:?}"
+            );
+            let moved = payload_for(&DeviceEvent::DefaultChanged, "", "", true);
+            assert!(
+                matches!(moved, Some(EnginePayload::DeviceReturned { .. })),
+                "{moved:?}"
+            );
+            // Ignored: engine stopped, or another endpoint.
+            assert!(payload_for(&DeviceEvent::Gone(ID.into()), ID, "Fake DAC", false).is_none());
+            assert!(payload_for(&DeviceEvent::Gone("other".into()), ID, "", true).is_none());
+        }
     }
 }
 

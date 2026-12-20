@@ -1038,3 +1038,180 @@ mod tests {
         };
     }
 }
+
+/// The transfer commands against a fake slskd: a loopback-only HTTP stub that answers
+/// a fixed script and records every request line. No slskd, no credentials, no network.
+#[cfg(test)]
+mod fake_slskd_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    /// Serve `script` (status, JSON body) one connection each, in order; the join
+    /// handle returns the `METHOD /path` line of every request received.
+    fn serve(script: Vec<(u16, String)>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let join = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for (status, body) in script {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut req = Vec::new();
+                let mut buf = [0u8; 4096];
+                // Read the head, then as many body bytes as Content-Length says.
+                let head_end = loop {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break req.len();
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if let Some(i) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&req[..head_end]).to_string();
+                let want = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                    })
+                    .unwrap_or(0);
+                while req.len() < head_end + want {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                }
+                let line = head.lines().next().unwrap_or_default();
+                seen.push(line.rsplit_once(' ').map_or(line, |(a, _)| a).to_string());
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.flush();
+            }
+            seen
+        });
+        (port, join)
+    }
+
+    fn transfer(id: &str, filename: &str, size: i64, state: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "username": "peer1", "filename": filename, "size": size, "state": state
+        })
+    }
+
+    fn user(files: Vec<serde_json::Value>) -> serde_json::Value {
+        serde_json::json!({
+            "username": "peer1",
+            "directories": [{ "directory": "@@peer1\\Music", "files": files }]
+        })
+    }
+
+    #[test]
+    fn transfer_commands_talk_to_slskd_and_keep_the_import_cache_in_step() {
+        let dir = std::env::temp_dir().join(format!("lyra-slsk-fake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Music")).unwrap();
+        std::fs::write(dir.join("Music").join("01 Track.flac"), b"abcd").unwrap();
+
+        let one = "@@peer1\\Music\\01 Track.flac";
+        let two = "@@peer1\\Music\\02 Track.flac";
+        let three = "@@peer1\\Music\\03 Other.flac";
+        let files = vec![
+            transfer("t1", one, 4, "Completed, Succeeded"),
+            transfer("t2", two, 9, "InProgress"),
+            transfer("t3", three, 9, "Completed, Errored"),
+        ];
+        let list = serde_json::json!([user(files.clone())]).to_string();
+        let ok = |b: &str| (200u16, b.to_string());
+        let script = vec![
+            ok(""),                               // 1 enqueue
+            ok(&user(files.clone()).to_string()), // 1 read back
+            ok(""),                               // 2 enqueue
+            (500, "{}".into()),                   // 2 read back fails
+            (500, "{}".into()),                   // 3 enqueue rejected
+            ok(&list),                            // cancel t2: find owner
+            ok(""),                               // cancel t2: delete
+            ok(&list),                            // cancel unknown id
+            ok(&list),                            // transfers
+            ok(&list),                            // imports
+            ok(&list),                            // clear finished: count
+            ok(""),                               // clear finished: delete
+        ];
+        let (port, join) = serve(script);
+
+        let state = SoulseekState::default();
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.client = Some(SlskdClient::loopback(port, "test-key").unwrap());
+            let mut cfg = SlskdConfig::with_data_dir(&dir);
+            cfg.downloads_dir = dir.clone();
+            inner.config = Some(cfg);
+        }
+        let req = |f: &str, size| QueueDownloadRequest {
+            filename: f.into(),
+            size,
+        };
+
+        // Only the ids of the files just queued come back.
+        let ids = download_in(&state, "peer1".into(), vec![req(one, 4), req(two, 9)]).unwrap();
+        assert_eq!(ids, vec!["t1".to_string(), "t2".to_string()]);
+        // Enqueue ok but the read-back failed: no ids, no error.
+        assert!(download_in(&state, "peer1".into(), vec![req(one, 4)])
+            .unwrap()
+            .is_empty());
+        assert!(download_in(&state, "peer1".into(), vec![req(one, 4)]).is_err());
+
+        cancel_in(&state, "t2".into()).unwrap();
+        assert_eq!(
+            cancel_in(&state, "nope".into()).unwrap_err(),
+            "no active download with id nope"
+        );
+
+        let snap = transfers_in(&state).unwrap();
+        let got: Vec<&str> = snap.transfers.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(got, ["t1", "t2", "t3"]);
+
+        // The succeeded transfer resolves to the local file and is cached.
+        let imports = imports_of(&state);
+        assert_eq!(imports.len(), 1);
+        assert_eq!(
+            PathBuf::from(&imports[0].path),
+            dir.join("Music").join("01 Track.flac")
+        );
+
+        // Two completed rows (succeeded + errored) go; the cached import goes with t1.
+        assert_eq!(clear_finished_in(&state).unwrap(), 2);
+        let cache = Arc::clone(&state.inner.lock().unwrap().imports);
+        assert!(cache.lock().unwrap().is_empty());
+
+        let seen = join.join().unwrap();
+        assert_eq!(
+            seen,
+            [
+                "POST /api/v0/transfers/downloads/peer1",
+                "GET /api/v0/transfers/downloads/peer1",
+                "POST /api/v0/transfers/downloads/peer1",
+                "GET /api/v0/transfers/downloads/peer1",
+                "POST /api/v0/transfers/downloads/peer1",
+                "GET /api/v0/transfers/downloads",
+                "DELETE /api/v0/transfers/downloads/peer1/t2?remove=true",
+                "GET /api/v0/transfers/downloads",
+                "GET /api/v0/transfers/downloads",
+                "GET /api/v0/transfers/downloads",
+                "GET /api/v0/transfers/downloads",
+                "DELETE /api/v0/transfers/downloads/all/completed",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

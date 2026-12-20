@@ -102,6 +102,26 @@ fn start(
     state: &EngineState,
     config: lyra_engine::EngineConfig,
 ) -> Result<(), String> {
+    let app = app.clone();
+    start_with(
+        state,
+        config,
+        move |payload, signal_path_changed, shared| {
+            let _ = app.emit(EVENT_CHANNEL, payload);
+            if signal_path_changed {
+                emit_signal_path(&app, shared);
+            }
+        },
+    )
+}
+
+/// Body of [`start`]: the event thread hands every converted payload (and whether the
+/// signal path changed) to `on_event` instead of emitting on an `AppHandle`.
+fn start_with(
+    state: &EngineState,
+    config: lyra_engine::EngineConfig,
+    on_event: impl Fn(EnginePayload, bool, &Shared) + Send + 'static,
+) -> Result<(), String> {
     let eq_enabled = config.eq.enabled;
     let crossfeed_label = crossfeed_preset_label(&config.crossfeed);
     let mode_label = output_mode_label(config.mode).to_string();
@@ -137,7 +157,6 @@ fn start(
     shared.output_shared.store(output_shared, Ordering::Relaxed);
     *shared.device_name.lock().unwrap() = device_name.clone();
     let thread_shared = Arc::clone(&shared);
-    let app = app.clone();
     let event_thread = std::thread::Builder::new()
         .name("lyra-engine-events".into())
         .spawn(move || {
@@ -145,10 +164,7 @@ fn start(
             // shutdown, so this thread exits on its own and joins cleanly.
             for ev in rx.iter() {
                 let (payload, signal_path_changed) = to_payload(ev, &thread_shared);
-                let _ = app.emit(EVENT_CHANNEL, payload);
-                if signal_path_changed {
-                    emit_signal_path(&app, &thread_shared);
-                }
+                on_event(payload, signal_path_changed, &thread_shared);
             }
         })
         .map_err(|e| {
@@ -590,6 +606,145 @@ fn output_mode_label(mode: lyra_core::OutputMode) -> &'static str {
 pub fn shutdown_on_exit(app: &AppHandle) {
     if let Some(state) = app.try_state::<EngineState>() {
         stop(&state);
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+    use lyra_core::{CrossfeedConfig, CrossfeedPreset, OutputMode};
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+    use std::time::{Duration, Instant};
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lyra-tauri-start-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// 16-bit stereo 44.1 kHz sine, `frames` long.
+    fn make_wav(frames: u32) -> Vec<u8> {
+        let data_len = frames * 4;
+        let mut b = Vec::with_capacity(44 + data_len as usize);
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_len).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&44_100u32.to_le_bytes());
+        b.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
+        b.extend_from_slice(&4u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data_len.to_le_bytes());
+        for i in 0..frames * 2 {
+            let s = (((i as f32) * 0.05).sin() * 10_000.0) as i16;
+            b.extend_from_slice(&s.to_le_bytes());
+        }
+        b
+    }
+
+    fn offline(tap: &Path) -> lyra_engine::EngineConfig {
+        lyra_engine::EngineConfig {
+            offline: Some(tap.to_path_buf()),
+            mode: OutputMode::WasapiShared,
+            eq: EqConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            crossfeed: CrossfeedConfig {
+                enabled: true,
+                preset: CrossfeedPreset::Strong,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// Drain `rx` until its sender is dropped; `true` if that happened in time.
+    fn disconnects(rx: &Receiver<EnginePayload>) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Err(RecvTimeoutError::Disconnected) => return true,
+                _ => continue,
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn start_with_runs_an_offline_engine_forwards_events_and_restarts_cleanly() {
+        let dir = tmp("run");
+        let wav = dir.join("tone.wav");
+        std::fs::write(&wav, make_wav(4_410)).unwrap();
+        let state = EngineState::default();
+
+        let (tx, rx) = channel();
+        start_with(&state, offline(&dir.join("tap1.bin")), move |p, _, _| {
+            let _ = tx.send(p);
+        })
+        .expect("an offline engine opens no device");
+        assert!(state.is_running());
+        {
+            let guard = state.0.lock().unwrap();
+            let shared = &guard.as_ref().unwrap().shared;
+            // The signal-path labels come from the start config.
+            assert!(shared.eq_enabled.load(Ordering::Relaxed));
+            assert_eq!(
+                shared.crossfeed_label.lock().unwrap().as_deref(),
+                Some("Strong")
+            );
+            assert_eq!(*shared.output_mode_label.lock().unwrap(), "WASAPI shared");
+            assert!(shared.output_shared.load(Ordering::Relaxed));
+            assert_eq!(
+                *shared.device_name.lock().unwrap(),
+                device_label(&DeviceId::Default)
+            );
+        }
+
+        // Events from the engine reach the callback as webview payloads.
+        let wav_s = wav.to_string_lossy().to_string();
+        send_to_engine(
+            &state,
+            EngineCommand::SetQueue(vec![TrackRef::file(wav_s.clone())]),
+        );
+        send_to_engine(&state, EngineCommand::Play);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut track_seen = false;
+        while Instant::now() < deadline && !track_seen {
+            if let Ok(EnginePayload::Track { path, .. }) =
+                rx.recv_timeout(Duration::from_millis(50))
+            {
+                track_seen = path == wav_s;
+            }
+        }
+        assert!(track_seen, "the Track event must be forwarded");
+
+        // A second start tears the first engine down (its event thread ends and drops
+        // the first callback) before the new one runs.
+        let (tx2, rx2) = channel();
+        start_with(&state, offline(&dir.join("tap2.bin")), move |p, _, _| {
+            let _ = tx2.send(p);
+        })
+        .unwrap();
+        assert!(disconnects(&rx), "the first engine's event thread must end");
+        assert!(state.is_running());
+
+        // A start that fails still stopped the running engine, and leaves none.
+        let err = start_with(
+            &state,
+            offline(&dir.join("missing").join("tap.bin")),
+            |_, _, _| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("creating offline tap"), "{err}");
+        assert!(!state.is_running());
+        assert!(disconnects(&rx2));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

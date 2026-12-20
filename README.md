@@ -115,6 +115,7 @@ npm install
 npm run tauri dev     # run in development
 npx tauri build       # installer lands in src-tauri\target\release\bundle\nsis\
 ```
+The test commands are in [CONTRIBUTING.md](CONTRIBUTING.md).
 **Automatic releases.** Every merge into `main` that changes the app runs `.github/workflows/release.yml`: type check, component, smoke and Rust tests, then the installer build, then a new GitHub Release marked as latest. If a test fails, nothing is published. Docs-only merges do not make a release. The version is the last release + 1 patch; for a minor or major release, raise `version` in `src-tauri/tauri.conf.json` in the same pull request. Text under a `## <version>` heading in `CHANGELOG.md` is copied into the release notes. Pull requests run the same tests and keep the installer as a build artifact for 14 days. The real-window, audio-device and exploratory checks of the release gate cannot run on GitHub, so do them before merging.
 
 To change the icon, edit `app-icon.svg` and run `npx tauri icon app-icon.svg`.
@@ -354,6 +355,13 @@ target\release\lyra-play.exe --probe               # list every device's exclusi
 
 The test corpus is read-only; generated audio, golden decodes and reports stay under
 `target/` and are never committed.
+
+---
+
+## Contributing and security
+
+- Want to report a bug or send a pull request? Read [CONTRIBUTING.md](CONTRIBUTING.md).
+- Found a security problem? Follow [SECURITY.md](SECURITY.md) and do not open a public issue.
 
 ---
 

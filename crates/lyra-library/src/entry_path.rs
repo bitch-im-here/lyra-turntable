@@ -93,18 +93,42 @@ fn reserved_component(component: &str) -> bool {
 #[cfg(windows)]
 fn local_drive(letter: u8) -> bool {
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-    use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
 
     let root = [u16::from(letter), b':' as u16, b'\\' as u16, 0];
     // SAFETY: root is a live, NUL-terminated UTF-16 drive root for this call.
     #[allow(unsafe_code)]
     let kind = unsafe { GetDriveTypeW(root.as_ptr()) };
-    matches!(kind, DRIVE_FIXED | DRIVE_REMOVABLE)
+    local_drive_kind(kind)
+}
+
+/// Fixed and removable disks, optical drives (also mounted ISO images) and RAM
+/// disks are local. Network drives and drive letters with nothing behind them are not.
+#[cfg(windows)]
+fn local_drive_kind(kind: u32) -> bool {
+    use windows_sys::Win32::System::WindowsProgramming::{
+        DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE,
+    };
+    matches!(kind, DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_CDROM | DRIVE_RAMDISK)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn drive_kinds_that_count_as_local() {
+        use windows_sys::Win32::System::WindowsProgramming::{
+            DRIVE_CDROM, DRIVE_FIXED, DRIVE_NO_ROOT_DIR, DRIVE_RAMDISK, DRIVE_REMOTE,
+            DRIVE_REMOVABLE, DRIVE_UNKNOWN,
+        };
+        for kind in [DRIVE_FIXED, DRIVE_REMOVABLE, DRIVE_CDROM, DRIVE_RAMDISK] {
+            assert!(local_drive_kind(kind), "{kind}");
+        }
+        for kind in [DRIVE_REMOTE, DRIVE_NO_ROOT_DIR, DRIVE_UNKNOWN] {
+            assert!(!local_drive_kind(kind), "{kind}");
+        }
+    }
 
     #[cfg(windows)]
     #[test]

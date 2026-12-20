@@ -109,6 +109,11 @@ pub fn extract(zip_path: &Path, install_dir: &Path) -> Result<PathBuf> {
         if !crate::sanitize::is_within(&out_root, &dest) {
             return Err(Error::Io(format!("zip entry escapes target: {}", rel.display())));
         }
+        // Fail closed on symlinks: slskd's release has none, and an archive that
+        // carries one is hostile or corrupt. Nothing is written for this entry.
+        if entry.is_symlink() {
+            return Err(Error::Io(format!("zip entry {} is a symbolic link", rel.display())));
+        }
         if entry.is_dir() {
             std::fs::create_dir_all(&dest)?;
             continue;
@@ -416,8 +421,7 @@ mod tests {
         {
             let f = std::fs::File::create(&zip_path).unwrap();
             let mut zw = zip::ZipWriter::new(f);
-            let opts: zip::write::FileOptions<'_, ()> =
-                zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            let opts = zip_opts();
             // enclosed_name() returns None for a traversing path, so extract errors.
             zw.start_file("../escape.exe", opts).unwrap();
             zw.write_all(b"x").unwrap();
@@ -428,13 +432,84 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn symlink_test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lyra-slskd-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn zip_opts() -> zip::write::SimpleFileOptions {
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)
+    }
+
+    #[test]
+    fn extract_rejects_symlink_entry_pointing_outside() {
+        let dir = symlink_test_dir("symout");
+        let zip_path = dir.join("evil.zip");
+        {
+            let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            zw.add_symlink("evil-link", "../../outside-target", zip_opts()).unwrap();
+            zw.start_file("slskd.exe", zip_opts()).unwrap();
+            zw.write_all(b"MZ").unwrap();
+            zw.finish().unwrap();
+        }
+        let install = dir.join("install");
+        let res = extract(&zip_path, &install);
+        assert!(res.is_err(), "symlink entry must be rejected");
+        let link = install.join(format!("slskd-{SLSKD_VERSION}")).join("evil-link");
+        assert!(std::fs::symlink_metadata(&link).is_err(), "no link or file may be created");
+        assert!(!dir.join("outside-target").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_rejects_absolute_symlink_target() {
+        let dir = symlink_test_dir("symabs");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let zip_path = dir.join("evil.zip");
+        {
+            let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            zw.add_symlink("abs-link", outside.to_string_lossy().into_owned(), zip_opts())
+                .unwrap();
+            zw.finish().unwrap();
+        }
+        let install = dir.join("install");
+        let res = extract(&zip_path, &install);
+        assert!(res.is_err(), "absolute symlink entry must be rejected");
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "outside must stay empty");
+        let link = install.join(format!("slskd-{SLSKD_VERSION}")).join("abs-link");
+        assert!(std::fs::symlink_metadata(&link).is_err(), "no link or file may be created");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_symlink_then_file_through_it_writes_nothing_outside() {
+        let dir = symlink_test_dir("symthru");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let zip_path = dir.join("evil.zip");
+        {
+            let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            zw.add_symlink("sub", outside.to_string_lossy().into_owned(), zip_opts()).unwrap();
+            zw.start_file("sub/payload.exe", zip_opts()).unwrap();
+            zw.write_all(b"MZ evil").unwrap();
+            zw.finish().unwrap();
+        }
+        let res = extract(&zip_path, &dir.join("install"));
+        assert!(res.is_err(), "symlink-then-file archive must be rejected");
+        assert!(!outside.join("payload.exe").exists());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "outside must stay empty");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Write a minimal zip containing `slskd-<ver>/slskd.exe` with `exe_bytes`.
     fn make_fixture_zip(dir: &Path, exe_bytes: &[u8]) -> PathBuf {
         let path = dir.join("fixture.zip");
         let f = std::fs::File::create(&path).unwrap();
         let mut zw = zip::ZipWriter::new(f);
-        let opts: zip::write::FileOptions<'_, ()> =
-            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let opts = zip_opts();
         zw.start_file("slskd.exe", opts).unwrap();
         zw.write_all(exe_bytes).unwrap();
         zw.finish().unwrap();

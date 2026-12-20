@@ -192,4 +192,19 @@ mod tests {
         let peak = eq.process(&input, &mut out);
         assert!(peak > 0.2, "10 dB boost of a 0.1 tone should exceed ~0.3, got {peak}");
     }
+
+    #[test]
+    fn accessors_and_reset_reflect_bank_state() {
+        let src = PcmSpec { rate: 48_000, channels: 2, bits_valid: 24, format: SampleFormat::S24 };
+        let mut g = [0.0; GRAPHIC_BANDS];
+        g[5] = 6.0;
+        let cfg = EqConfig { enabled: true, preamp_db: -2.0, auto_headroom: true, graphic_gains_db: g, ..flat_on() };
+        let mut eq = EqProcessor::new(&cfg, src, SampleFormat::S32, 24);
+        assert!(eq.peak_gain_db() > 5.0);
+        assert!(eq.applied_headroom_db() < 0.0);
+        eq.reset();
+        let mut out = Vec::new();
+        assert_eq!(eq.process(&[], &mut out), 0.0);
+        assert!(out.is_empty());
+    }
 }

@@ -239,4 +239,17 @@ mod tests {
         let (l, r) = cf.process(0.5, 0.5);
         assert!((l - 0.5).abs() < 1e-12 && (r - 0.5).abs() < 1e-12);
     }
+
+    #[test]
+    fn frequency_response_helpers_match_lowpass_and_feed_gain() {
+        let cf = Crossfeed::new(700.0, -4.0, FS);
+        assert!((cf.feed_gain() - 10.0f64.powf(-4.0 / 20.0)).abs() < 1e-12);
+        // Low-frequency crossfeed approaches feed_gain; high-frequency rolls off.
+        let cross_low = cf.cross_magnitude(20.0, FS);
+        let cross_high = cf.cross_magnitude(15_000.0, FS);
+        assert!(cross_low > cross_high);
+        assert!((cross_low - cf.feed_gain()).abs() < 0.05);
+        // Direct channel is attenuated slightly at low frequency vs high frequency.
+        assert!(cf.direct_magnitude(20.0, FS) < cf.direct_magnitude(15_000.0, FS));
+    }
 }

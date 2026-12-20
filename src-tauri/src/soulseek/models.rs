@@ -403,12 +403,20 @@ pub(super) fn decide_downloads_dir(
 /// the real Music folder; `None` if neither the override nor the OS known folder is
 /// available (the caller then keeps the AppData default).
 pub(super) fn music_base(app: &AppHandle) -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("LYRA_SLSK_MUSIC_DIR") {
+    music_base_from(std::env::var_os("LYRA_SLSK_MUSIC_DIR"), || app.path().audio_dir().ok())
+}
+
+/// Body of [`music_base`] with the override value and the OS Music folder passed in.
+fn music_base_from(
+    override_dir: Option<std::ffi::OsString>,
+    audio_dir: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(d) = override_dir {
         if !d.is_empty() {
             return Some(PathBuf::from(d));
         }
     }
-    app.path().audio_dir().ok()
+    audio_dir()
 }
 
 /// True if `dir` exists and contains at least one entry (file or subfolder).
@@ -634,6 +642,18 @@ mod tests {
 
         let roots = collapse_roots(vec!["".into(), "   ".into(), "///".into(), "C:\\Music".into()]);
         assert_eq!(roots, vec!["C:\\Music"]);
+    }
+
+    #[test]
+    fn music_base_prefers_a_non_empty_override() {
+        let os = PathBuf::from(r"C:\Users\x\Music");
+        assert_eq!(
+            music_base_from(Some(r"D:\Test Music".into()), || panic!("OS folder must not be asked")),
+            Some(PathBuf::from(r"D:\Test Music"))
+        );
+        assert_eq!(music_base_from(Some(std::ffi::OsString::new()), || Some(os.clone())), Some(os.clone()));
+        assert_eq!(music_base_from(None, || Some(os.clone())), Some(os));
+        assert_eq!(music_base_from(None, || None), None);
     }
 
     #[test]

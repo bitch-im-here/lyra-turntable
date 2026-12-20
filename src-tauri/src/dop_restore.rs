@@ -56,10 +56,15 @@ fn clear_rec(dir: &Path) -> Result<(), String> {
 #[tauri::command]
 pub fn dsd_test_arm_restore(app: AppHandle, device_id: String, level: f32) -> Result<(), String> {
     let dir = crate::paths::config_dir(&app)?;
+    arm_in(&dir, device_id, level)
+}
+
+/// Body of [`dsd_test_arm_restore`]: validate, then persist the record in `dir`.
+fn arm_in(dir: &Path, device_id: String, level: f32) -> Result<(), String> {
     if device_id.is_empty() || !(0.0..=1.0).contains(&level) {
         return Err("Invalid DoP device or volume".into());
     }
-    write_rec(&dir, &PendingRestore { device_id, level })
+    write_rec(dir, &PendingRestore { device_id, level })
 }
 
 /// Disarm: the webview restored the volume itself (normal finish), so drop the record.
@@ -99,6 +104,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn arm_validates_device_and_level_and_refuses_a_second_arm() {
+        let d = tmpdir("arm");
+        for (dev, level) in [("", 0.5), ("{ep}", -0.1), ("{ep}", 1.01), ("{ep}", f32::NAN)] {
+            assert_eq!(arm_in(&d, dev.into(), level).unwrap_err(), "Invalid DoP device or volume", "{dev:?} {level}");
+        }
+        assert!(read_rec(&d).is_none(), "an invalid arm writes nothing");
+        arm_in(&d, "{ep}".into(), 0.0).unwrap();
+        assert_eq!(read_rec(&d), Some(PendingRestore { device_id: "{ep}".into(), level: 0.0 }));
+        // The armed record (the level to put back) must never be overwritten.
+        assert!(arm_in(&d, "{ep}".into(), 1.0).unwrap_err().contains("still pending"));
+        assert_eq!(read_rec(&d).unwrap().level, 0.0);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

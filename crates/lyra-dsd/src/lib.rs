@@ -161,3 +161,6 @@ fn sniff(path: &Path) -> Result<DsdContainer> {
         ))),
     }
 }
+
+#[cfg(test)]
+mod more_tests;

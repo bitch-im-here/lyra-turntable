@@ -20,6 +20,51 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-20 - The parity render script listed manifests through `cmd /c` (CodeQL alert, silver-001)
+- **Symptom:** CodeQL alert `js/shell-command-injection-from-environment` (medium) at
+  `tests/parity/p2_render.mjs:60`.
+- **Root cause:** to find the newest `golden-*.json`, the script ran `cmd /c dir /b <repo>\tests\parity\manifests\golden-*.json`.
+  `cmd /c` parses its arguments as a command line, and the repository path comes from the script's own location,
+  so a checkout folder containing `&` or `%VAR%` would be run as a command. Low real risk (a developer-only script),
+  but the pattern is wrong. The same script also used `cmd /c echo %NUMBER_OF_PROCESSORS%` for the CPU count.
+- **Fix:** new `tests/parity/manifest-lookup.mjs` lists the folder with `fs.readdirSync` and a regex (no child
+  process, no shell); the CPU count uses `os.availableParallelism()`. Tests in `tests/parity/manifest-lookup.test.mjs`
+  (newest name wins, other files ignored, a folder named `a b & c %PATH% $(x)` works, an empty folder gives a clear
+  error instead of `path.join(dir, undefined)`).
+- **Alternatives considered:** keep `cmd` with an argument array (still a shell, still parsed); `execFileSync` with
+  `shell: false` on `dir` (`dir` is a `cmd` built-in, so it needs the shell anyway).
+- **Strengths:** removes the shell entirely; the lookup is now tested; works the same on any OS.
+- **Weaknesses / trade-offs:** the full render harness still needs a device and the music corpus, so only the lookup
+  and `node --check` were run, not a full render.
+- **Lessons:** never use `cmd /c` or a shell to list files in Node; `fs` does it without parsing.
+- **Evidence:** `target/cc-runs/silver-001/logs/p2-manifest-red.log`, `p2-manifest-green.log`.
+
+## 2026-12-20 - Two coverage numbers for the same run: llvm-cov counts lines per function, lcov per file (silver-001)
+- **Symptom:** for the baseline run, `cargo llvm-cov` reported 17,916 lines while the lcov export of the same run
+  had 17,275 (`DA:` lines); 80 of 112 files differed.
+- **Root cause:** a wrong assumption that both use one line definition. Reading LLVM's `CoverageReport.cpp` showed
+  the summary sums line counts **per function group** (closures and generic instantiations count their lines
+  separately), while lcov and `llvm-cov show` use the per-file line view. `tools/coverage/summarize.mjs` re-implements
+  the per-file view from the JSON segments (`LineCoverageStats`) and matched the lcov export on all 112 files.
+- **Fix:** the summary shows both, labelled: **tool** = the number `cargo llvm-cov` prints, **prod** = the per-file
+  view with `#[cfg(test)]` items removed. A self-check fails the script if the per-line view and `lcov.info` disagree.
+- **Alternatives considered:** report only the tool number (it counts inline test modules, which are nearly 100%
+  covered, so it flatters production code); rebuild the per-function view (needs LLVM's segment builder).
+- **Strengths:** the production-only number cannot be inflated by adding inline tests; the self-check proves the
+  line view equals LLVM's own.
+- **Weaknesses / trade-offs:** two numbers to explain; the `#[cfg(test)]` finder counts braces in a simplified
+  Rust lexer (strings, chars and comments handled; raw strings spanning lines are not).
+- **Lessons:** check what a coverage number counts before quoting it.
+- **Evidence:** `target/cc-runs/silver-001/coverage/baseline/{coverage.json,lcov.info,table.md}`.
+
+## 2026-12-20 - shellcheck reported 37 errors in the release scripts that do not exist in git (silver-001)
+- **Symptom:** `shellcheck .github/scripts/*.sh` failed with SC1017 "literal carriage return" on every line.
+- **Root cause:** the Windows checkout (`core.autocrlf=true`) writes CRLF to the working tree; git stores LF
+  (`git ls-files --eol`: `i/lf w/crlf`), and CI runs the LF version.
+- **Fix:** lint LF copies (`tr -d '\r'`): 0 findings. No file change.
+- **Lessons:** on this laptop, lint shell scripts from their LF form.
+- **Evidence:** `target/cc-runs/silver-001/logs/shellcheck-scripts.log`.
+
 ## 2026-12-20 - Two vulnerable Rust crates, and the slskd unpacker did not refuse symbolic links (openssf-001)
 - **Symptom:** `cargo audit` reported 9 vulnerabilities: `zip` 2.6.1 (RUSTSEC-2026-0367, -0368, -0369, -0429,
   -0545, -0548) and `serde_json` 1.0.154 (RUSTSEC-2026-0649, -0650, -0659).

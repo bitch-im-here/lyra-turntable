@@ -3,6 +3,24 @@
 All notable changes to Lyra Turntable are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.1.8
+
+### Fixed
+- On Windows, Lyra stops the previous Soulseek helper before applying sharing
+  changes and closes the helper when Lyra exits. If you used Soulseek before
+  updating, restart Windows once. Select the folders you want to share for
+  this session and choose **Apply**. Keep using your existing Soulseek account.
+  Lyra supplies fresh local sign-in details each time the helper starts.
+- Native playlists and cue sheets use local files on fixed or removable drives.
+  Lyra skips network locations, mapped network drives and streams. Older lists
+  may look shorter or empty. For music on a NAS, copy the tracks locally and
+  update the paths before importing.
+- Quality scans continue past tracks that cannot be measured and check for
+  incomplete audio. Run any interrupted scan again to check the remaining tracks.
+- Use the system file picker to open or save M3U and M3U8 playlists and to
+  import AutoEQ presets. Choose a UTF-8 TXT preset up to 64 KiB. Lyra also
+  limits which resources the player window can load.
+
 ## 1.1.7
 
 No change to the app. This release changes test tools only: no app source or Rust code changed, and the web UI

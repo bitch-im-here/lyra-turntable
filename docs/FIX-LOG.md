@@ -20,6 +20,76 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-20 - Check the length of quality measurements
+- **Symptom** — A scan reported a full measurement for an incomplete track.
+- **Root cause** — A generated WAV test showed that the analyzer treated every end of stream as a completed full scan.
+- **Fix** — Check the decoded frame count against the declared length and the requested scan window before caching a result.
+- **Alternatives considered** — Changing the playback decoder's end-of-stream handling would also affect listening.
+- **Strengths** — Intentional short scans still work and a corrected track can be scanned again.
+- **Weaknesses** — The check needs a known length. It skips lossy codecs whose durations may be estimates.
+- **Lessons** — Test how a scan ends as well as whether it starts.
+- **Evidence** — See `analysis_rejects_incomplete_wav_without_caching_it` and `fast_row_does_not_satisfy_full_request` in `lyra-analysis`.
+
+## 2026-12-20 - Refresh local Soulseek helper credentials on launch
+- **Symptom** — A launch test found that Lyra did not supply a complete set of local sign-in settings.
+- **Root cause** — The supervisor configured API access and the optional Soulseek account separately from the helper's web session.
+- **Fix** — The supervisor now generates fresh web credentials with the OS random source, passes them in the child environment and scrubs them from captured logs.
+- **Alternatives considered** — Saving a second login in Credential Manager would add persistent state that Lyra never needs to retrieve.
+- **Strengths** — Each restart gets independent values. The user's Soulseek account and Lyra's API key stay unchanged.
+- **Weaknesses** — The child needs the values in memory. A launch test alone cannot check how the pinned helper interprets them.
+- **Lessons** — Test the generated environment alongside the configuration file, including launches without a saved account.
+- **Evidence** — `web_credentials_are_private_and_fresh_per_launch` in `crates/lyra-soulseek/src/supervisor.rs`.
+
+## 2026-12-20 - Check file selections in the native dialogs
+- **Symptom** — Playlist and AutoEQ operations could accept a file outside the displayed filter.
+- **Root cause** — Component tests showed that selection and file handling happened in separate steps.
+- **Fix** — Rust opens the dialog and checks the selected extension. AutoEQ also checks UTF-8 and size.
+- **Alternatives considered** — Checking extensions alone would still separate selection from the operation.
+- **Strengths** — Cancelling leaves the playlist alone. The player confirms a save only after it finishes.
+- **Weaknesses / trade-offs** — AutoEQ presets must fit in 64 KiB. Native dialogs need a desktop for manual checks.
+- **Lessons** — Test cancellation, the selected format and what the app sends to each command.
+- **Evidence** — See `selection_matches_the_dialog_format`, `autoeq_import_checks_text_format_and_size` and `app-playlist.test.tsx`.
+
+## 2026-12-20 - Define resource loading rules for the player window
+- **Symptom** — The window configuration lacked an explicit list of supported resource sources.
+- **Root cause** — A configuration test found no content policy.
+- **Fix** — Allow bundled scripts, fonts and styles, cover images and Tauri communication.
+- **Alternatives considered** — The desktop player already uses the native HTTP plugin for the legacy backend.
+- **Strengths** — The policy describes the resources the player uses today.
+- **Weaknesses / trade-offs** — New resource types need review. A configuration test cannot check rendering.
+- **Lessons** — Check the embedded app when changing resource rules.
+- **Evidence** — See `webview_policy_limits_scripts_and_connections` in `src-tauri/tests/webview.rs`.
+
+## 2026-12-20 - Keep quality scans moving between tracks
+- **Symptom** — A library scan could stop at a track that could not be measured.
+- **Root cause** — Tests with generated audio showed that the analyzer assumed every decoded track was measurable.
+- **Fix** — Check the source and decoded samples before measuring them. Return a track error so the scan can continue.
+- **Alternatives considered** — Substituting silence could give a misleading verdict.
+- **Strengths** — The cache remains usable for the next track. Playback keeps its existing conversion rules.
+- **Weaknesses / trade-offs** — Quality measurements support sample rates from 8 to 768 kHz. Other rates return a track error.
+- **Lessons** — After testing a failed measurement, check the next successful measurement with the same cache.
+- **Evidence** — See `analysis_checks_source_rate` and `analysis_continues_with_next_track` in `lyra-analysis`.
+
+## 2026-12-20 - Check local paths consistently in playlists and cue sheets
+- **Symptom** — Mixed playlists could include entries the native player should skip.
+- **Root cause** — Parser tests showed that each format handled file locations differently. Saved rows also bypassed import rules.
+- **Fix** — Apply the same local file rules when reading cue sections, importing or adding tracks, and loading saved playlists.
+- **Alternatives considered** — Checking imports alone would have left existing playlists unchanged.
+- **Strengths** — Local tracks keep their order and loop counts. Editing visible tracks preserves hidden rows.
+- **Weaknesses / trade-offs** — NAS users need local copies. Counting visible rows now requires checking each path.
+- **Lessons** — Test mixed lists through reload and edits as well as initial import.
+- **Evidence** — See the `entry_paths` tests in `lyra-library` and `expansion_keeps_only_local_file_paths` in `turntable`.
+
+## 2026-12-20 - Apply Soulseek settings in order
+- **Symptom** — A test showed that applying folder changes could leave the previous selection active.
+- **Root cause** — Apply started a new session before completing the previous session's shutdown.
+- **Fix** — Serialize lifecycle changes, wait for shutdown before starting again, and let Windows manage the sidecar's lifetime with Lyra.
+- **Alternatives considered** — Cleanup on normal exit alone would miss interruptions during startup.
+- **Strengths** — A failed stop prevents a second start. Windows also handles unexpected exits, so closing Lyra does not wait for a startup in progress.
+- **Weaknesses / trade-offs** — If startup fails after a successful stop, the user needs to enable Soulseek again.
+- **Lessons** — Wait for a test child to signal readiness before checking shutdown. Otherwise a test can pass without exercising a running child.
+- **Evidence** — See `crates/lyra-soulseek/tests/lifetime.rs`, and `apply_stops_previous_runtime_before_starting_again` and `exit_does_not_wait_for_a_startup_in_progress` in the Tauri tests.
+
 ## 2026-12-20 - After the Vitest 5 upgrade, test logs in agent runs lost per-file counts and warnings (vitest-001)
 - **Symptom:** the code review of vitest-001 noticed that `after/test-ui.log` had 13 lines while `before/test-ui.log`
   had 77: no per-file test counts and no console warnings, so the before and after logs could not be compared file by

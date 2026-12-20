@@ -112,8 +112,16 @@ pub fn replaygain_get(app: AppHandle) -> RgSettings {
 /// stores the choice; a `mode = off` resolve yields unity and the app clears any gain.
 #[tauri::command]
 pub fn replaygain_set(app: AppHandle, settings_in: RgSettings) -> Result<(), String> {
+    set_with(settings_in, |edit| settings::update(&app, edit))
+}
+
+/// Body of [`replaygain_set`] with the settings update passed in.
+fn set_with(
+    settings_in: RgSettings,
+    update: impl FnOnce(&dyn Fn(&mut settings::AppSettings)) -> Result<settings::AppSettings, String>,
+) -> Result<(), String> {
     settings_in.validate()?;
-    settings::update(&app, |s| s.replaygain = settings_in).map(|_| ())
+    update(&|s| s.replaygain = settings_in.clone()).map(|_| ())
 }
 
 /// The resolved gain for one track, for the webview to apply.
@@ -752,6 +760,23 @@ mod tests {
         let e1 = res[1].error.as_deref().unwrap();
         assert!(!e1.contains("not scanned") && !e1.contains("refused"), "store-open error expected: {e1}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_validates_before_persisting_and_stores_the_choice() {
+        let bad = RgSettings { mode: "loud".into(), ..Default::default() };
+        assert!(set_with(bad, |_| panic!("an invalid choice must not be saved")).is_err());
+        let album = RgSettings { mode: "album".into(), preamp_with_rg_db: 3.0, ..Default::default() };
+        let mut stored = None;
+        set_with(album, |edit| {
+            let mut s = settings::AppSettings::default();
+            edit(&mut s);
+            stored = Some((s.replaygain.mode.clone(), s.replaygain.preamp_with_rg_db));
+            Ok(s)
+        })
+        .unwrap();
+        assert_eq!(stored, Some(("album".to_string(), 3.0)));
+        assert_eq!(set_with(RgSettings::default(), |_| Err("disk full".into())).unwrap_err(), "disk full");
     }
 
     #[test]

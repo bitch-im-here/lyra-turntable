@@ -171,11 +171,18 @@ fn stop(state: &EngineState) {
 /// Start the engine if it is not running. Returns `true` when it was started now
 /// (its queue is then empty).
 fn ensure_started(app: &AppHandle, state: &EngineState) -> Result<bool, String> {
+    ensure_with(state, || {
+        let s = settings::load(app);
+        start_resolved(app, state, s.to_engine_config(), &s.device_name)
+    })
+}
+
+/// Body of [`ensure_started`]: run `start` only when no engine is running.
+fn ensure_with(state: &EngineState, start: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
     if state.0.lock().unwrap().is_some() {
         return Ok(false);
     }
-    let s = settings::load(app);
-    start_resolved(app, state, s.to_engine_config(), &s.device_name)?;
+    start()?;
     Ok(true)
 }
 
@@ -639,6 +646,16 @@ mod send_tests {
         assert_eq!(send_with(&state, UiCommand::UpdateQueue { paths: vec!["x.flac".into()] }, || unreachable!()), Ok(false));
         // A fresh start with a non-transport command still forwards it and says "fresh".
         assert_eq!(send_with(&state, UiCommand::Stop, || Ok(true)), Ok(true));
+    }
+
+    #[test]
+    fn ensure_with_starts_only_an_idle_engine() {
+        let mut starts = 0;
+        assert_eq!(ensure_with(&EngineState::default(), || { starts += 1; Ok(()) }), Ok(true));
+        assert_eq!(starts, 1);
+        assert_eq!(ensure_with(&EngineState::default(), || Err("no device".into())), Err("no device".into()));
+        let state = running(&Arc::new(Shared::default()));
+        assert_eq!(ensure_with(&state, || panic!("already running: must not start again")), Ok(false));
     }
 
     #[test]

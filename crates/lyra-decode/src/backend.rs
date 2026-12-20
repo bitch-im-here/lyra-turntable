@@ -37,6 +37,7 @@ pub struct FlacWavDecoder {
     position: u64,
     /// Frames to discard from decoded output after a seek (for sample accuracy).
     pending_skip: u64,
+    pub(crate) require_finite: bool,
     /// Set once the stream has ended; further reads return `0`.
     ended: bool,
 }
@@ -139,6 +140,7 @@ impl FlacWavDecoder {
             channels,
             position: 0,
             pending_skip: 0,
+            require_finite: false,
             ended: false,
         })
     }
@@ -257,6 +259,21 @@ impl Decoder for FlacWavDecoder {
                 continue;
             }
 
+            // Check before packing, since some float streams have an integer output target.
+            if self.require_finite {
+                let valid = match &decoded {
+                    AudioBufferRef::F32(buf) => {
+                        (0..channels).all(|c| buf.chan(c)[skip..].iter().all(|x| x.is_finite()))
+                    }
+                    AudioBufferRef::F64(buf) => {
+                        (0..channels).all(|c| buf.chan(c)[skip..].iter().all(|&x| (x as f32).is_finite()))
+                    }
+                    _ => true,
+                };
+                if !valid {
+                    return Err(LyraError::Decode("invalid floating-point sample".into()));
+                }
+            }
             let produced = write_block(out, &decoded, channels, skip, target, bits_valid);
             self.position += produced as u64;
             return Ok(produced);

@@ -26,14 +26,13 @@ impl Source {
     /// Open `path` for analysis. Returns [`LyraError::UnsupportedFormat`] for a DSD
     /// container (handled as `Unknown` upstream) or any non-PCM source.
     pub fn open(path: &Path) -> Result<Self> {
-        let info = lyra_decode::probe(path)?;
+        let (dec, info) = lyra_decode::open_for_analysis(path)?;
         let spec = match info.spec {
             StreamSpec::Pcm(p) => p,
             StreamSpec::Dsd(_) => {
                 return Err(LyraError::UnsupportedFormat("DSD (1-bit) analysis not supported".into()))
             }
         };
-        let dec = lyra_decode::open(path, &lyra_decode::OpenOptions::default())?;
         Ok(Self { dec, spec, total_frames: info.total_frames, codec: info.codec })
     }
 

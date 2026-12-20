@@ -296,3 +296,15 @@ mod tests {
         assert_eq!(classify(&f).verdict, Verdict::Upsampled);
     }
 }
+
+#[cfg(test)]
+mod label_tests {
+    use super::Verdict;
+
+    #[test]
+    fn labels_are_the_stable_ui_keys() {
+        let all = [Verdict::Genuine, Verdict::Upsampled, Verdict::BitPadded, Verdict::LossyTranscode, Verdict::Unknown];
+        let labels: Vec<&str> = all.iter().map(|v| v.label()).collect();
+        assert_eq!(labels, ["genuine", "upsampled", "bitPadded", "lossyTranscode", "unknown"]);
+    }
+}

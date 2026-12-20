@@ -82,6 +82,16 @@ mod tests {
     }
 
     #[test]
+    fn read_f64_normalises_s24_s32_and_passes_f32_through() {
+        assert_eq!(read_f64(SampleFormat::S24, &[0x00, 0x00, 0x80]), -1.0);
+        assert_eq!(read_f64(SampleFormat::S24, &[0x00, 0x00, 0x40]), 0.5);
+        assert_eq!(read_f64(SampleFormat::S24, &[0xFF, 0xFF, 0xFF]), -1.0 / 8_388_608.0);
+        assert_eq!(read_f64(SampleFormat::S32, &i32::MIN.to_le_bytes()), -1.0);
+        assert_eq!(read_f64(SampleFormat::S32, &(1i32 << 29).to_le_bytes()), 0.25);
+        assert_eq!(read_f64(SampleFormat::F32, &(-0.375f32).to_le_bytes()), -0.375);
+    }
+
+    #[test]
     fn float_has_no_integer_code() {
         assert_eq!(read_int_rj(SampleFormat::F32, 32, &0.5f32.to_le_bytes()), None);
     }

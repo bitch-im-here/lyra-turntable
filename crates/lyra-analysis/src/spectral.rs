@@ -575,3 +575,23 @@ mod tests {
         assert!(!r.lossy.detected, "a 6k edge is below the lossy codec band — not a lossy fingerprint");
     }
 }
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::{fingerprint, median};
+
+    #[test]
+    fn codec_band_cutoffs_map_to_bitrate_labels() {
+        let kind = |c: f64| fingerprint(c, 30.0, 22_050.0, -40.0).kind;
+        assert_eq!(kind(16_000.0).as_deref(), Some("mp3 (low/mid bitrate)"));
+        assert_eq!(kind(18_000.0).as_deref(), Some("aac/mp3 (~192 kbps)"));
+        assert_eq!(kind(19_000.0).as_deref(), Some("aac/mp3 (~256 kbps)"));
+        assert_eq!(kind(20_500.0).as_deref(), Some("mp3 (~320 kbps)"));
+        // A gentle slope, or an edge at Nyquist, is not a lossy cliff.
+        let gentle = fingerprint(19_000.0, 1.0, 22_050.0, -40.0);
+        assert!(!gentle.detected && gentle.kind.is_none() && gentle.score == 0.0);
+        assert!(!fingerprint(22_000.0, 30.0, 22_050.0, -40.0).detected);
+        assert_eq!(median(&[]), -120.0);
+        assert_eq!(median(&[3.0, 1.0, 2.0]), 2.0);
+    }
+}

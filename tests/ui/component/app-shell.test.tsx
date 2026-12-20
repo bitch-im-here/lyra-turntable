@@ -22,8 +22,9 @@ const h = vi.hoisted(() => {
     { id: "def", title: "Default Playlist", isCurrent: false, itemCount: 0 },
   ];
   let playlists = freshPlaylists();
-  let items: Array<{ title: string; artist: string; album: string; length: number; key: string; loopCount: number }> = [];
-  const mk = (t: string) => ({ title: t, artist: "", album: "", length: 100, key: t, loopCount: 1 });
+  let items: Array<{ title: string; artist: string; album: string; length: number; key: string; loopCount: number; rowId: number; available: boolean }> = [];
+  let nextRowId = 1;
+  const mk = (t: string) => ({ title: t, artist: "", album: "", length: 100, key: t, loopCount: 1, rowId: nextRowId++, available: true });
 
   const defaultInvoke = async (cmd: string, args: Record<string, unknown> = {}) => {
     calls.push({ cmd, args });
@@ -43,7 +44,7 @@ const h = vi.hoisted(() => {
       case "replaygain_resolve": return { gainDb: 0, peak: null, source: "none", basis: "none", clippingPrevented: false, capped: false, silent: false, linear: 1 };
       case "eq_read_text": if (eqText instanceof Error) throw eqText; return eqText;
       case "playlists_list": return playlists.map((p) => ({ ...p, itemCount: p.id === "mix" ? items.length : 0 }));
-      case "playlists_paths": return items.map((t) => t.key);
+      case "playlists_queue": return { rowIds: items.map((t) => t.rowId), paths: items.map((t) => t.key), loops: items.map((t) => t.loopCount) };
       case "playlists_items": return items;
       case "playlists_create": {
         const id = "pl" + (playlists.length + 1);
@@ -52,8 +53,9 @@ const h = vi.hoisted(() => {
       }
       case "playlists_add": {
         const added = (args.paths as string[]).filter((p) => !items.some((t) => t.key === p));
-        items = [...items, ...added.map(mk)];
-        return { firstIndex: added.length ? items.length - added.length : null, added: added.length };
+        const created = added.map(mk);
+        items = [...items, ...created];
+        return { firstRowId: created.length ? created[0].rowId : null, added: added.length };
       }
       case "endpoint_volume_get": return 0.5;
       case "quality_cached_results": return [];
@@ -91,6 +93,7 @@ const h = vi.hoisted(() => {
     settings = baseSettings();
     eqCfg = null; cfCfg = null; rgCfg = null; eqText = ""; pickValue = null;
     playlists = freshPlaylists();
+    nextRowId = 1;
     items = [mk("Alpha Track"), mk("Bravo Song")];
     for (const f of Object.values(win)) f.mockClear();
     win.isMaximized.mockImplementation(async () => false);
@@ -483,7 +486,8 @@ describe("startup restore from saved settings", () => {
       h.calls.push({ cmd, args });
       if (cmd === "settings_get" || cmd === "eq_get" || cmd === "replaygain_get") throw new Error("corrupt");
       if (cmd === "playlists_list") return [{ id: "mix", title: "Mixtape", isCurrent: true, itemCount: 0 }];
-      if (cmd === "playlists_items" || cmd === "playlists_paths") return [];
+      if (cmd === "playlists_items") return [];
+      if (cmd === "playlists_queue") return { rowIds: [], paths: [], loops: [] };
       if (cmd === "take_pending") return [];
       return null;
     });

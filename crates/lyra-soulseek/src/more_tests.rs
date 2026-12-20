@@ -257,22 +257,55 @@ fn supervisor_lifecycle_restart_accessors_and_wait_ready() {
     sup.stop().unwrap();
     assert_eq!(sup.pid(), None);
 
-    // wait_ready against a loopback fake server succeeds on first poll.
-    let (port, server) = spawn_http_server(vec![(200, "application/json", b"{}".to_vec())]);
-    let mut ready_cfg = SlskdConfig::with_data_dir(&dir.join("ready"));
-    ready_cfg.web_port = port;
-    let ready_sup = Supervisor::new(ready_cfg, PathBuf::from("slskd.exe"), api_key.clone(), None, spawner.clone());
-    ready_sup.wait_ready(Duration::from_secs(2)).unwrap();
-    server.join().unwrap();
+    // wait_ready against a loopback fake server spawned at the claimed web_port succeeds on first poll.
+    struct ReadySpawner {
+        handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+    }
+    impl Spawner for ReadySpawner {
+        fn spawn(&self, spec: &SpawnSpec) -> crate::Result<Box<dyn ChildHandle>> {
+            let yaml_path = PathBuf::from(&spec.args[1]);
+            let yaml = std::fs::read_to_string(&yaml_path).unwrap();
+            let port: u16 = yaml
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("port:"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+            let handle = std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf);
+                    let body = b"{}";
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(body);
+                    let _ = stream.flush();
+                }
+            });
+            *self.handle.lock().unwrap() = Some(handle);
+            Ok(Box::new(FakeChild { alive: Arc::new(AtomicBool::new(true)), pid: 3000 }))
+        }
+    }
+    let ready_spawner = Arc::new(ReadySpawner { handle: Mutex::new(None) });
+    let ready_cfg = SlskdConfig::with_data_dir(&dir.join("ready"));
+    let mut ready_sup = Supervisor::new(ready_cfg, PathBuf::from("slskd.exe"), api_key.clone(), None, ready_spawner.clone());
+    ready_sup.start().unwrap();
+    ready_sup.wait_ready(Duration::from_secs(2), &|| false).unwrap();
+    ready_sup.stop().unwrap();
+    ready_spawner.handle.lock().unwrap().take().unwrap().join().unwrap();
 
-    // wait_ready with zero timeout fails immediately with Transport.
-    let dead_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let dead_port = dead_listener.local_addr().unwrap().port();
-    drop(dead_listener);
-    let mut dead_cfg = SlskdConfig::with_data_dir(&dir.join("dead"));
-    dead_cfg.web_port = dead_port;
-    let dead_sup = Supervisor::new(dead_cfg, PathBuf::from("slskd.exe"), api_key, None, spawner);
-    assert!(matches!(dead_sup.wait_ready(Duration::ZERO), Err(Error::Transport(_))));
+    // wait_ready with zero timeout against a running child whose API is unreachable fails with Transport.
+    let dead_cfg = SlskdConfig::with_data_dir(&dir.join("dead"));
+    let mut dead_sup = Supervisor::new(dead_cfg, PathBuf::from("slskd.exe"), api_key, None, spawner);
+    dead_sup.start().unwrap();
+    assert!(matches!(dead_sup.wait_ready(Duration::ZERO, &|| false), Err(Error::Transport(_))));
+    dead_sup.stop().unwrap();
 
     let _ = std::fs::remove_dir_all(&dir);
 }

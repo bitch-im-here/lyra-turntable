@@ -52,6 +52,7 @@ function makePlayer(over: Partial<PlayerBackend> = {}): PlayerBackend {
     ensureDefault: vi.fn(async () => ({ id: "def", count: 0 })),
     clearById: vi.fn(async () => {}),
     playIn: vi.fn(),
+    playRowIn: vi.fn(),
     playingPlaylist: null,
     ...over,
   };
@@ -110,7 +111,7 @@ beforeEach(() => {
       if (touchedAnswer instanceof Error) throw touchedAnswer;
       return touchedAnswer;
     }
-    if (cmd === "playlists_add") return { firstIndex: 0, added: 1 };
+    if (cmd === "playlists_add") return { firstRowId: 10, added: 1 };
     return undefined;
   });
 });
@@ -209,7 +210,7 @@ describe("usePlaylistManager — open / add actions (native backend)", () => {
     h.pick.mockResolvedValue(["C:/m/a.flac", "C:/m/b.flac"]);
     h.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "default_touched_get") return true;
-      if (cmd === "playlists_add") return { firstIndex: 5, added: 2 };
+      if (cmd === "playlists_add") return { firstRowId: 50, added: 2 };
       return undefined;
     });
     const m = mount();
@@ -218,7 +219,7 @@ describe("usePlaylistManager — open / add actions (native backend)", () => {
     expect(h.pick).toHaveBeenCalledWith(expect.objectContaining({ multiple: true, title: "Open music files" }));
     expect(m.p.selectPlaylist).toHaveBeenCalledWith("def");
     expect(invokes("playlists_add")).toEqual([["playlists_add", { id: "def", paths: ["C:/m/a.flac", "C:/m/b.flac"] }]]);
-    expect(m.p.playIn).toHaveBeenCalledWith("def", 5);
+    expect(m.p.playRowIn).toHaveBeenCalledWith("def", 50);
   });
 
   it("open: a single picked path (string) is wrapped into a list", async () => {
@@ -240,12 +241,13 @@ describe("usePlaylistManager — open / add actions (native backend)", () => {
     expect(m.say).not.toHaveBeenCalled();
   });
 
-  it("open: does not start playback when nothing new was added (firstIndex null)", async () => {
+  it("open: does not start playback when nothing new was added (firstRowId null)", async () => {
     h.pick.mockResolvedValue(["x.flac"]);
-    h.invoke.mockImplementation(async (cmd: string) => (cmd === "playlists_add" ? { firstIndex: null, added: 0 } : cmd === "default_touched_get" ? true : undefined));
+    h.invoke.mockImplementation(async (cmd: string) => (cmd === "playlists_add" ? { firstRowId: null, added: 0 } : cmd === "default_touched_get" ? true : undefined));
     const m = mount();
     await booted(m.p);
     await act(async () => { await m.hook.result.current.actions.open(); });
+    expect(m.p.playRowIn).not.toHaveBeenCalled();
     expect(m.p.playIn).not.toHaveBeenCalled();
   });
 
@@ -273,7 +275,7 @@ describe("usePlaylistManager — open / add actions (native backend)", () => {
 
   it("addFiles: adds to the selected playlist and toasts the count and playlist title", async () => {
     h.pick.mockResolvedValue(["a.flac", "b.flac"]);
-    h.invoke.mockImplementation(async (cmd: string) => (cmd === "playlists_add" ? { firstIndex: 3, added: 2 } : cmd === "default_touched_get" ? true : undefined));
+    h.invoke.mockImplementation(async (cmd: string) => (cmd === "playlists_add" ? { firstRowId: 30, added: 2 } : cmd === "default_touched_get" ? true : undefined));
     const m = mount();
     await booted(m.p);
     await act(async () => { await m.hook.result.current.actions.addFiles(); });
@@ -305,7 +307,7 @@ describe("usePlaylistManager — open / add actions (native backend)", () => {
 
   it("addFolder: asks for a directory and toasts the result", async () => {
     h.pick.mockResolvedValue(["C:/Music/Album"]);
-    h.invoke.mockImplementation(async (cmd: string) => (cmd === "playlists_add" ? { firstIndex: 0, added: 12 } : cmd === "default_touched_get" ? true : undefined));
+    h.invoke.mockImplementation(async (cmd: string) => (cmd === "playlists_add" ? { firstRowId: 10, added: 12 } : cmd === "default_touched_get" ? true : undefined));
     const m = mount();
     await booted(m.p);
     await act(async () => { await m.hook.result.current.actions.addFolder(); });

@@ -18,9 +18,10 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: h.listen }));
 import { useNativeBackend } from "../../../src/entities/playback/NativeBackend";
 
 type Cmd = { type: string; [k: string]: unknown };
+type Row = { rowId: number; path: string; loopCount: number; available: boolean };
 type Store = {
-  lists: Record<string, string[]>;
-  loops: Record<string, number[]>;
+  lists: Record<string, Row[]>;
+  nextRowId: number;
   fresh: boolean;
   sendRejects: boolean;
   running: boolean;
@@ -29,9 +30,15 @@ type Store = {
 };
 let store: Store;
 
+const mkRows = (startId: number, paths: string[]): Row[] =>
+  paths.map((path, i) => ({ rowId: startId + i, path, loopCount: 1, available: true }));
+
 const resetStore = (): Store => ({
-  lists: { a: ["a1.flac", "a2.flac", "a3.flac"], b: ["b1.flac", "b2.flac"] },
-  loops: {},
+  lists: {
+    a: mkRows(101, ["a1.flac", "a2.flac", "a3.flac"]),
+    b: mkRows(201, ["b1.flac", "b2.flac"]),
+  },
+  nextRowId: 300,
   fresh: true,
   sendRejects: false,
   running: true,
@@ -39,8 +46,10 @@ const resetStore = (): Store => ({
   startRejects: false,
 });
 
+const pathsOf = (id: string) => store.lists[id].map((r) => r.path);
+const rowIdOf = (id: string, index: number) => store.lists[id][index].rowId;
 const dto = (id: string) =>
-  store.lists[id].map((p, i) => ({ title: p, artist: "", album: "", length: 60, key: p, loopCount: store.loops[id]?.[i] ?? 1 }));
+  store.lists[id].map((r) => ({ title: r.path, artist: "", album: "", length: 60, key: r.path, loopCount: r.loopCount, rowId: r.rowId, available: r.available }));
 
 async function fakeInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
   switch (cmd) {
@@ -58,39 +67,49 @@ async function fakeInvoke(cmd: string, args: Record<string, unknown> = {}): Prom
       return 0.8;
     case "endpoint_volume_set":
     case "ui_log":
-    case "playlists_set_loop":
-      if (cmd === "playlists_set_loop") {
-        const id = args.id as string;
-        const loops = (store.loops[id] ??= store.lists[id].map(() => 1));
-        loops[args.index as number] = args.loopCount as number;
-      }
       return null;
+    case "playlists_set_loop": {
+      const id = args.id as string;
+      const row = store.lists[id]?.find((r) => r.rowId === (args.rowId as number));
+      if (!row) return false;
+      row.loopCount = args.loopCount as number;
+      return true;
+    }
     case "artwork_read":
       return args.path === "a2.flac" ? "data:image/png;base64,AAAA" : null;
     case "playlists_list":
       return Object.keys(store.lists).map((id) => ({ id, title: id === "a" ? "Alpha" : "Beta", isCurrent: false, itemCount: store.lists[id].length }));
     case "playlists_items":
       return dto(args.id as string);
-    case "playlists_paths":
-      return [...store.lists[args.id as string]];
-    case "playlists_loops":
-      return store.loops[args.id as string] ?? null;
+    case "playlists_queue": {
+      const rows = (store.lists[args.id as string] ?? []).filter((r) => r.available);
+      return {
+        rowIds: rows.map((r) => r.rowId),
+        paths: rows.map((r) => r.path),
+        loops: rows.map((r) => r.loopCount),
+      };
+    }
     case "playlists_remove": {
-      const drop = new Set(args.indices as number[]);
+      const drop = new Set(args.rowIds as number[]);
       const id = args.id as string;
-      store.lists[id] = store.lists[id].filter((_, i) => !drop.has(i));
+      store.lists[id] = store.lists[id].filter((r) => !drop.has(r.rowId));
       return null;
     }
     case "playlists_reorder": {
-      const arr = [...store.lists[args.id as string]];
-      const [it] = arr.splice(args.from as number, 1);
-      arr.splice(args.to as number, 0, it);
-      store.lists[args.id as string] = arr;
+      const id = args.id as string;
+      const arr = [...store.lists[id]];
+      const from = arr.findIndex((r) => r.rowId === (args.rowId as number));
+      if (from < 0) return null;
+      const [it] = arr.splice(from, 1);
+      const before = args.beforeRowId as number | null;
+      const to = before == null ? arr.length : arr.findIndex((r) => r.rowId === before);
+      arr.splice(to < 0 ? arr.length : to, 0, it);
+      store.lists[id] = arr;
       return null;
     }
     case "playlists_reorder_list": {
-      const old = store.lists[args.id as string];
-      store.lists[args.id as string] = (args.order as number[]).map((i) => old[i]);
+      const byId = new Map(store.lists[args.id as string].map((r) => [r.rowId, r]));
+      store.lists[args.id as string] = (args.rowIds as number[]).map((rid) => byId.get(rid)!).filter(Boolean);
       return null;
     }
     default:
@@ -157,7 +176,7 @@ describe("transport: play / next / prev / pause", () => {
     const { result } = await mount();
     expect(result.current.connected).toBe(true);
     expect(result.current.selected).toBe("a");
-    expect(result.current.list.map((t) => t.path)).toEqual(store.lists.a);
+    expect(result.current.list.map((t) => t.path)).toEqual(pathsOf("a"));
   });
 
   it("playAt sends setQueue, setQueueLoops and playAt for the selected playlist", async () => {
@@ -165,7 +184,7 @@ describe("transport: play / next / prev / pause", () => {
     const m = mark();
     await call(result, (a) => a.playAt(1));
     expect(cmds(m)).toEqual([
-      { type: "setQueue", paths: store.lists.a },
+      { type: "setQueue", paths: pathsOf("a") },
       { type: "setQueueLoops", loops: [1, 1, 1] },
       { type: "playAt", index: 1 },
     ]);
@@ -265,7 +284,7 @@ describe("transport: play / next / prev / pause", () => {
   });
 
   it("starting a looped track shows the pass counter for the playing playlist", async () => {
-    store.loops.a = [1, 3, 1];
+    store.lists.a[1].loopCount = 3;
     const { result } = await mount();
     await call(result, (a) => a.playAt(1));
     expect(result.current.loopPass).toEqual({ index: 1, pass: 1, total: 3 });
@@ -303,7 +322,7 @@ describe("engine events", () => {
   });
 
   it("state stopped clears the level meter and the loop pass", async () => {
-    store.loops.a = [2, 1, 1];
+    store.lists.a[0].loopCount = 2;
     const { result } = await mount();
     await call(result, (a) => a.playAt(0));
     await emit({ kind: "meter", peakL: 0.5, peakR: 0.25, rmsL: 0.1, rmsR: 0.05 });
@@ -512,7 +531,7 @@ describe("playlist edits while a track plays", () => {
     const m = mark();
     await call(result, (a) => a.moveItem!(0, 1));
     expect(cmds(m)).toEqual([]);
-    expect(store.lists.b).toEqual(["b2.flac", "b1.flac"]);
+    expect(pathsOf("b")).toEqual(["b2.flac", "b1.flac"]);
   });
 
   it("moveItem with from === to is a no-op", async () => {
@@ -534,7 +553,7 @@ describe("playlist edits while a track plays", () => {
   });
 
   it("sortItems keeps the loop pass on the row that follows the track", async () => {
-    store.loops.a = [3, 1, 1];
+    store.lists.a[0].loopCount = 3;
     const { result } = await playing(0);
     expect(result.current.loopPass).toEqual({ index: 0, pass: 1, total: 3 });
     await call(result, (a) => a.sortItems!([2, 1, 0]));
@@ -596,9 +615,10 @@ describe("track loop and volume", () => {
   ])("setTrackLoop($given) is clamped to $expected and sent for the playing playlist", async ({ given, expected }) => {
     const { result } = await mount();
     await call(result, (a) => a.playAt(0));
+    const targetRowId = rowIdOf("a", 1);
     const m = mark();
     await call(result, (a) => a.setTrackLoop!(1, given));
-    expect(named(m, "playlists_set_loop")).toEqual([{ id: "a", index: 1, loopCount: expected }]);
+    expect(named(m, "playlists_set_loop")).toEqual([{ id: "a", rowId: targetRowId, loopCount: expected }]);
     expect(cmds(m)).toEqual([{ type: "setTrackLoop", index: 1, loops: expected }]);
     expect(result.current.list[1].loopCount).toBe(expected);
   });
@@ -607,9 +627,10 @@ describe("track loop and volume", () => {
     const { result } = await mount();
     await call(result, (a) => a.playAt(0));
     await call(result, (a) => a.selectPlaylist("b"));
+    const targetRowId = rowIdOf("b", 0);
     const m = mark();
     await call(result, (a) => a.setTrackLoop!(0, 4));
-    expect(named(m, "playlists_set_loop")).toEqual([{ id: "b", index: 0, loopCount: 4 }]);
+    expect(named(m, "playlists_set_loop")).toEqual([{ id: "b", rowId: targetRowId, loopCount: 4 }]);
     expect(cmds(m)).toEqual([]);
   });
 

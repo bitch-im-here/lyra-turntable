@@ -89,13 +89,24 @@ Soulseek, unchanged.
 ## 1.1.1 — 2026-12-18
 
 ### Fixed (Ponytail audit, 2026-12-16 – 12-17)
-- DoP testing and playlist persistence are protected against bad state; output settings are kept
-  across a restart; queue edits and native M3U operations stay in sync with the engine.
+- **Playlists:** a failed import no longer leaves a half-filled playlist (it is rolled back); the
+  startup repair of extra "Default Playlist" copies no longer deletes a copy that holds tracks (only
+  empty copies are removed); adding tracks skips ones already in the playlist, and the add now reports
+  how many were added and where the track is.
+- **Settings:** the Settings panel now saves only the fields it changed, and every settings save
+  (EQ, crossfeed, ReplayGain, DSD per-device choices and the rest) is serialized, so one panel no
+  longer overwrites changes saved by another. The file is written atomically, and an unreadable
+  settings file no longer lets startup clear the Default Playlist. Old "ASIO" settings open as WASAPI
+  exclusive.
+- **DoP volume restore:** if restoring the DAC volume after a DoP test fails (for example the DAC is
+  unplugged), the record is kept and retried at the next start or exit instead of being dropped, and a
+  new test can no longer overwrite it.
+- **Playlist loading:** tags are read through the tag cache, and playback paths can be fetched
+  without opening the audio files.
 - ASIO is hidden because it is not supported; a scan that fails is now reported as inconclusive
   instead of as a verdict.
-- Smaller fixes in the equalizer, crossfeed, ReplayGain, settings, library and quality-scan code,
-  and four follow-up fixes found after rebasing; a shared audio-file helper now replaces two copies.
-- Soulseek import works with the rebased playlist helper.
+- A shared audio-file helper replaces two copies of the same code, and four follow-up fixes found
+  after rebasing a branch were applied; Soulseek import works with the rebased playlist helper.
 
 ### Changed (build)
 - Every merge into `main` that changes the app now builds and publishes the Windows installer as a

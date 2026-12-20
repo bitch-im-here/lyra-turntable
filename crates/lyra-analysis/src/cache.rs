@@ -471,4 +471,49 @@ mod tests {
         assert!(a.verdict == Verdict::Genuine.label() || a.verdict == Verdict::Unknown.label());
         std::fs::remove_dir_all(&d).ok();
     }
+
+    fn io_err<T>(r: Result<T>) -> String {
+        match r {
+            Err(LyraError::Io(m)) => m,
+            Err(e) => panic!("expected an Io error, got {e:?}"),
+            Ok(_) => panic!("expected an error"),
+        }
+    }
+
+    #[test]
+    fn corrupt_rows_are_misses_and_database_failures_name_the_operation() {
+        let d = tmp("dberr");
+        let p = d.join("a.wav");
+        std::fs::write(&p, wav(4096)).unwrap();
+
+        let junk = d.join("junk.sqlite");
+        std::fs::write(&junk, vec![b'x'; 4096]).unwrap();
+        let m = io_err(AnalysisCache::open(&junk));
+        assert!(m.contains("analysis cache (create schema)"), "{m}");
+
+        let mut c = AnalysisCache::open(Path::new(":memory:")).unwrap();
+        let m = io_err(c.get(&d.join("missing.wav"), false));
+        assert!(m.starts_with("stat "), "{m}");
+
+        let a = c.get_or_analyze(&p, AnalyzeOptions::fast(), None).unwrap();
+        assert!(c.get(&p, false).unwrap().is_some());
+        // A row whose JSON no longer parses is a miss (re-analyze), not an error.
+        c.conn
+            .execute_batch("UPDATE analysis_cache SET json = '{not json'")
+            .unwrap();
+        assert!(c.get(&p, false).unwrap().is_none());
+
+        c.conn.execute_batch("DROP TABLE analysis_cache").unwrap();
+        for (m, ctx) in [
+            (io_err(c.get(&p, false)), "lookup"),
+            (io_err(c.put(&a)), "store"),
+            (io_err(c.len()), "count"),
+            (io_err(c.is_empty()), "count"),
+            (io_err(c.list_verdicts()), "list prepare"),
+            (io_err(c.list_verdicts_with_reason()), "list+reason prepare"),
+        ] {
+            assert!(m.contains(&format!("analysis cache ({ctx})")), "{ctx}: {m}");
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
 }

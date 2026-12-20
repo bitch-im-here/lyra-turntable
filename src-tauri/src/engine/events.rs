@@ -424,8 +424,16 @@ pub(super) fn to_payload(ev: EngineEvent, shared: &Shared) -> (EnginePayload, bo
 /// Build the signal path from the last format snapshot + the live DSP state, cache
 /// it in `shared` and emit it on the signal-path channel. No-op before any format.
 pub(super) fn emit_signal_path(app: &AppHandle, shared: &Shared) {
+    if let Some(dto) = refresh_signal_path(shared) {
+        let _ = app.emit(crate::signalpath::EVENT_CHANNEL, dto);
+    }
+}
+
+/// Body of [`emit_signal_path`]: build the path, cache it in `shared` and return it
+/// for the emit. `None` before any format.
+fn refresh_signal_path(shared: &Shared) -> Option<crate::signalpath::SignalPathDto> {
     let snap = shared.last_format.lock().unwrap().clone();
-    let Some(snap) = snap else { return };
+    let snap = snap?;
     let crossfeed = shared.crossfeed_label.lock().unwrap().clone();
     let rg_source = shared.rg_source.lock().unwrap().clone();
     let rg_source = if rg_source.is_empty() { "none".to_string() } else { rg_source };
@@ -448,7 +456,7 @@ pub(super) fn emit_signal_path(app: &AppHandle, shared: &Shared) {
     };
     let dto = crate::signalpath::build(&ctx);
     *shared.signal_path.lock().unwrap() = Some(dto.clone());
-    let _ = app.emit(crate::signalpath::EVENT_CHANNEL, dto);
+    Some(dto)
 }
 
 /// Translate low-level errors into user-facing text that never leaks a raw WASAPI
@@ -688,5 +696,46 @@ mod payload_field_names {
         assert!(friendly_error("is a directory (os error 21)").contains("folder"));
         assert!(friendly_error("cannot find the path specified").contains("missing"));
         assert!(friendly_error("boom (os error 99)").contains("can’t be played"));
+    }
+
+    #[test]
+    fn signal_path_is_built_from_shared_state_and_cached() {
+        use super::{refresh_signal_path, FormatSnapshot, Shared};
+        use std::sync::atomic::Ordering;
+        let shared = Shared::default();
+        assert!(refresh_signal_path(&shared).is_none(), "no format yet: nothing to build");
+        assert!(shared.signal_path.lock().unwrap().is_none());
+
+        *shared.last_format.lock().unwrap() = Some(FormatSnapshot {
+            source_desc: "FLAC 16/44.1".into(),
+            device_desc: "S16 44.1 kHz".into(),
+            codec_ext: Some("flac".into()),
+            source_is_dsd: false,
+            bit_perfect: true,
+        });
+        *shared.device_name.lock().unwrap() = "Desk DAC".into();
+        *shared.output_mode_label.lock().unwrap() = "WASAPI exclusive".into();
+        let clean = refresh_signal_path(&shared).unwrap();
+        assert!(clean.bit_perfect);
+        assert!(clean.stages.iter().any(|s| s.detail.as_deref() == Some("Desk DAC")));
+        assert_eq!(shared.signal_path.lock().unwrap().as_ref().map(|p| p.bit_perfect), Some(true));
+
+        let detail = |p: &crate::signalpath::SignalPathDto, name: &str| {
+            p.stages.iter().find(|s| s.name == name).and_then(|s| s.detail.clone())
+        };
+        assert_eq!(detail(&clean, "EQ").as_deref(), Some("off"));
+        assert_eq!(detail(&clean, "Output").as_deref(), Some("WASAPI exclusive · no dither"));
+
+        // Live DSP state is read from `shared` on every refresh.
+        shared.eq_enabled.store(true, Ordering::Relaxed);
+        let eq = refresh_signal_path(&shared).unwrap();
+        assert_eq!(detail(&eq, "EQ").as_deref(), Some("active"));
+        // Shared mode: the Windows mixer owns the samples, never bit-perfect.
+        shared.output_shared.store(true, Ordering::Relaxed);
+        *shared.output_mode_label.lock().unwrap() = "WASAPI shared".into();
+        let mixed = refresh_signal_path(&shared).unwrap();
+        assert!(!mixed.bit_perfect);
+        assert_eq!(detail(&mixed, "Output").as_deref(), Some("WASAPI shared · Windows mixer"));
+        assert_eq!(shared.signal_path.lock().unwrap().as_ref().map(|p| p.bit_perfect), Some(false));
     }
 }

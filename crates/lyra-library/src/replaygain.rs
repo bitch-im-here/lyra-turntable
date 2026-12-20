@@ -607,20 +607,23 @@ mod tests {
         write_tags(&wav, &track).unwrap();
         let read = read_tag_values(&crate::read_tags(&wav).unwrap());
         assert!((read.track_gain_db.unwrap() + 6.5).abs() < 1e-6, "{read:?}");
+        assert!((read.track_peak.unwrap() - 0.75).abs() < 1e-6, "{read:?}");
         assert!(
             (read.album_gain_db.unwrap() + 4.25).abs() < 1e-6,
             "{read:?}"
         );
 
-        // A read-only file is not changed and the failure names the file.
+        // A read-only file is not changed and the failure names the file. The file is
+        // made writable again before any check, so a failing check still cleans up.
         let before = std::fs::read(&wav).unwrap();
         let mut perm = std::fs::metadata(&wav).unwrap().permissions();
         perm.set_readonly(true);
         std::fs::set_permissions(&wav, perm.clone()).unwrap();
-        let m = io_err(write_tags(&wav, &album));
+        let result = write_tags(&wav, &album);
         #[allow(clippy::permissions_set_readonly_false)]
         perm.set_readonly(false);
         std::fs::set_permissions(&wav, perm).unwrap();
+        let m = io_err(result);
         assert!(m.contains("writing ReplayGain tags to"), "{m}");
         assert_eq!(std::fs::read(&wav).unwrap(), before);
         std::fs::remove_dir_all(&dir).ok();

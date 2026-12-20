@@ -2076,9 +2076,18 @@ mod db_error_tests {
     #[test]
     fn moves_onto_themselves_or_into_place_change_nothing() {
         let (mut s, id, ids) = store_with_rows();
+        // Any rewrite would now fail (it deletes the rows first), so these calls
+        // succeed only because they do not rewrite.
+        s.conn
+            .execute_batch(
+                "CREATE TRIGGER no_del BEFORE DELETE ON playlist_items BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
         assert!(!s.move_row(id, ids[1], Some(ids[1])).unwrap());
         // Moving the first row in front of the second keeps the order: no rewrite.
         assert!(s.move_row(id, ids[0], Some(ids[1])).unwrap());
+        // A real move does rewrite, and is refused here: proof the trigger bites.
+        assert!(s.move_row(id, ids[0], None).is_err());
         let now: Vec<i64> = s.rows(id).unwrap().iter().map(|r| r.item_id).collect();
         assert_eq!(now, ids);
     }

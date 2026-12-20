@@ -1,0 +1,328 @@
+//! Additional coverage tests for lyra-soulseek kept in a separate file so
+//! `config.rs`, `redact.rs`, and `supervisor.rs` remain untouched.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::client::SlskdClient;
+use crate::config::SlskdConfig;
+use crate::credentials::{CredentialStore, MemoryCredentialStore, SoulseekSecrets, TARGET_API_KEY};
+use crate::error::Error;
+use crate::import::resolve_completed_path;
+use crate::install::{extract, http_download, http_download_with_progress};
+use crate::models::{QueueDownloadRequest, SearchRequest};
+use crate::supervisor::{ChildHandle, OsSpawner, SpawnSpec, Spawner, Supervise, Supervisor};
+
+fn tmp_dir(tag: &str) -> PathBuf {
+    let mut b = [0u8; 4];
+    let _ = getrandom::getrandom(&mut b);
+    let d = std::env::temp_dir().join(format!(
+        "lyra-slsk-more-{tag}-{}-{}",
+        std::process::id(),
+        u32::from_le_bytes(b)
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Spawn a minimal one-shot/multi-request loopback HTTP server.
+fn spawn_http_server(
+    responses: Vec<(u16, &'static str, Vec<u8>)>,
+) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for (status, ctype, body) in responses {
+            let Ok((mut stream, _)) = listener.accept() else { break };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            seen.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+            let reason = match status {
+                200 => "OK",
+                401 => "Unauthorized",
+                404 => "Not Found",
+                _ => "Error",
+            };
+            let header = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(&body);
+            let _ = stream.flush();
+        }
+        seen
+    });
+    (port, handle)
+}
+
+struct FakeChild {
+    alive: Arc<AtomicBool>,
+    pid: u32,
+}
+impl ChildHandle for FakeChild {
+    fn is_alive(&mut self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+    fn kill(&mut self) -> crate::Result<()> {
+        self.alive.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+}
+
+struct FakeSpawner {
+    spawns: AtomicU32,
+    last_alive: Mutex<Option<Arc<AtomicBool>>>,
+}
+impl FakeSpawner {
+    fn new() -> Arc<Self> {
+        Arc::new(Self { spawns: AtomicU32::new(0), last_alive: Mutex::new(None) })
+    }
+}
+impl Spawner for FakeSpawner {
+    fn spawn(&self, _spec: &SpawnSpec) -> crate::Result<Box<dyn ChildHandle>> {
+        let n = self.spawns.fetch_add(1, Ordering::SeqCst);
+        let alive = Arc::new(AtomicBool::new(true));
+        *self.last_alive.lock().unwrap() = Some(Arc::clone(&alive));
+        Ok(Box::new(FakeChild { alive, pid: 2000 + n }))
+    }
+}
+
+#[test]
+fn error_display_and_from_conversions_cover_all_variants() {
+    let cases = [
+        (Error::Http { status: 500, message: "boom".into() }, "slskd HTTP 500: boom"),
+        (Error::Unauthorized, "401/403"),
+        (Error::Transport("refused".into()), "not reachable: refused"),
+        (Error::Decode("bad json".into()), "could not parse"),
+        (
+            Error::HashMismatch { expected: "aaa".into(), actual: "bbb".into() },
+            "expected aaa, got bbb",
+        ),
+        (Error::PortInUse(5030), "5030 is already in use"),
+        (Error::NotRunning, "not running"),
+        (Error::Credential("code 5".into()), "code 5"),
+        (Error::UnsafePath("../x".into()), "../x"),
+        (Error::Io("disk full".into()), "disk full"),
+        (Error::Invalid("missing exe".into()), "missing exe"),
+    ];
+    for (err, needle) in cases {
+        assert!(err.to_string().contains(needle), "missing {needle:?} in {err}");
+    }
+    let io_err: Error = std::io::Error::other("nope").into();
+    assert!(matches!(io_err, Error::Io(m) if m.contains("nope")));
+    let json_err: Error = serde_json::from_str::<serde_json::Value>("{").unwrap_err().into();
+    assert!(matches!(json_err, Error::Decode(_)));
+}
+
+#[test]
+fn api_key_or_create_regenerates_when_stored_value_is_empty() {
+    let store = MemoryCredentialStore::default();
+    store.set(TARGET_API_KEY, "").unwrap();
+    let key = store.api_key_or_create().unwrap();
+    assert_eq!(key.len(), 48);
+    assert_eq!(store.get(TARGET_API_KEY).unwrap().as_deref(), Some(key.as_str()));
+}
+
+#[test]
+fn client_handles_loopback_endpoints_auth_errors_and_redacts_key() {
+    let key = "super-secret-api-key-9876";
+    let (port, server) = spawn_http_server(vec![
+        (200, "application/json", br#"{"version":"0.26.2"}"#.to_vec()),
+        (200, "application/json", b"false".to_vec()),
+        (200, "application/json", br#"{"server":{}}"#.to_vec()),
+        (200, "application/json", b"".to_vec()),
+        (
+            200,
+            "application/json",
+            br#"{"id":"d1","username":"bob","filename":"a.flac","size":123,"bytesTransferred":0,"state":"Queued"}"#.to_vec(),
+        ),
+        (200, "application/json", b"".to_vec()),
+        (401, "text/plain", b"denied".to_vec()),
+        (500, "text/plain", format!("echoed {key}").into_bytes()),
+    ]);
+    let client = SlskdClient::loopback(port, key).unwrap();
+    assert_eq!(client.version().unwrap()["version"], "0.26.2");
+    assert!(!client.session_enabled().unwrap());
+    assert!(client.is_ready());
+    assert!(client.stop_search("s1").is_ok());
+    let dl = client.download("bob", "d1").unwrap();
+    assert_eq!(dl.id, "d1");
+    assert!(client
+        .enqueue_downloads("bob", &[QueueDownloadRequest { filename: "a.flac".into(), size: 123 }])
+        .is_ok());
+    assert!(matches!(client.application(), Err(Error::Unauthorized)));
+    match client.application() {
+        Err(Error::Http { status: 500, message }) => {
+            assert!(!message.contains(key), "API key leaked: {message}");
+            assert!(message.contains("[REDACTED]"));
+        }
+        other => panic!("expected redacted 500 error, got {other:?}"),
+    }
+    let reqs = server.join().unwrap();
+    assert_eq!(reqs.len(), 8);
+    assert!(reqs[0].contains("GET /api/v0/application/version"));
+    assert!(reqs[0].contains(&format!("x-api-key: {key}")) || reqs[0].contains(&format!("X-API-Key: {key}")));
+
+    // Short keys are not scrubbed, and a closed port surfaces a Transport error.
+    let dead_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let dead_port = dead_listener.local_addr().unwrap().port();
+    drop(dead_listener);
+    let dead = SlskdClient::loopback(dead_port, "ab").unwrap();
+    assert!(!dead.is_ready());
+    assert!(matches!(
+        dead.create_search(&SearchRequest { search_text: "test".into(), ..Default::default() }),
+        Err(Error::Transport(_))
+    ));
+}
+
+#[test]
+fn http_download_streams_from_loopback_and_reports_progress_and_http_error() {
+    let dir = tmp_dir("http-dl");
+    let payload = b"hello local loopback payload!".to_vec();
+    let (port, server) = spawn_http_server(vec![
+        (200, "application/octet-stream", payload.clone()),
+        (404, "text/plain", b"missing".to_vec()),
+    ]);
+    let dest = dir.join("ok.bin");
+    let progress = Mutex::new(Vec::<(u64, Option<u64>)>::new());
+    http_download_with_progress(
+        &format!("http://127.0.0.1:{port}/asset.zip"),
+        &dest,
+        &|done, total| progress.lock().unwrap().push((done, total)),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), payload);
+    let ticks = progress.into_inner().unwrap();
+    assert_eq!(ticks.first().copied(), Some((0, Some(payload.len() as u64))));
+    assert_eq!(ticks.last().copied(), Some((payload.len() as u64, Some(payload.len() as u64))));
+
+    let err = http_download(&format!("http://127.0.0.1:{port}/missing.zip"), &dir.join("no.bin"))
+        .unwrap_err();
+    assert!(matches!(err, Error::Http { status: 404, .. }));
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn extract_creates_directories_and_rejects_archive_without_exe() {
+    let dir = tmp_dir("extract-dirs");
+    let zip_path = dir.join("dirs.zip");
+    {
+        let f = std::fs::File::create(&zip_path).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.add_directory("sub/", opts).unwrap();
+        zw.start_file("sub/readme.txt", opts).unwrap();
+        zw.write_all(b"hi").unwrap();
+        zw.finish().unwrap();
+    }
+    let err = extract(&zip_path, &dir.join("install")).unwrap_err();
+    assert!(matches!(err, Error::Invalid(_)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn supervisor_lifecycle_restart_accessors_and_wait_ready() {
+    let dir = tmp_dir("sup");
+    let cfg = SlskdConfig::with_data_dir(&dir);
+    let spawner = FakeSpawner::new();
+    let api_key = "test-api-key-012345".to_string();
+    let mut sup = Supervisor::new(cfg, PathBuf::from("slskd.exe"), api_key.clone(), None, spawner.clone());
+
+    assert_eq!(sup.api_key(), api_key);
+    assert!(sup.log_path().ends_with("slskd.log"));
+    assert_eq!(sup.pid(), None);
+
+    sup.start().unwrap();
+    assert_eq!(sup.pid(), Some(2000));
+    // Starting again while running is a no-op.
+    sup.start().unwrap();
+    assert_eq!(spawner.spawns.load(Ordering::SeqCst), 1);
+    assert_eq!(sup.supervise_once().unwrap(), Supervise::Running);
+
+    sup.restart().unwrap();
+    assert_eq!(sup.pid(), Some(2001));
+    assert_eq!(spawner.spawns.load(Ordering::SeqCst), 2);
+    sup.stop().unwrap();
+    assert_eq!(sup.pid(), None);
+
+    // wait_ready against a loopback fake server succeeds on first poll.
+    let (port, server) = spawn_http_server(vec![(200, "application/json", b"{}".to_vec())]);
+    let mut ready_cfg = SlskdConfig::with_data_dir(&dir.join("ready"));
+    ready_cfg.web_port = port;
+    let ready_sup = Supervisor::new(ready_cfg, PathBuf::from("slskd.exe"), api_key.clone(), None, spawner.clone());
+    ready_sup.wait_ready(Duration::from_secs(2)).unwrap();
+    server.join().unwrap();
+
+    // wait_ready with zero timeout fails immediately with Transport.
+    let dead_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let dead_port = dead_listener.local_addr().unwrap().port();
+    drop(dead_listener);
+    let mut dead_cfg = SlskdConfig::with_data_dir(&dir.join("dead"));
+    dead_cfg.web_port = dead_port;
+    let dead_sup = Supervisor::new(dead_cfg, PathBuf::from("slskd.exe"), api_key, None, spawner);
+    assert!(matches!(dead_sup.wait_ready(Duration::ZERO), Err(Error::Transport(_))));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(windows)]
+#[test]
+fn os_spawner_redacts_secrets_and_kills_child() {
+    let dir = tmp_dir("os-spawn");
+    let log_path = dir.join("logs").join("child.log");
+    let secret = "ULTRA_SECRET_TOKEN_XYZ";
+    let spec = SpawnSpec {
+        program: PathBuf::from("cmd.exe"),
+        args: vec!["/C".into(), format!("echo line-{secret}-end & ping -n 10 127.0.0.1 >nul")],
+        envs: vec![("LYRA_TEST_SECRET".into(), secret.into())],
+        cwd: dir.clone(),
+        log_path: log_path.clone(),
+        secrets: vec![secret.into()],
+    };
+    let mut child = OsSpawner.spawn(&spec).unwrap();
+    assert!(child.pid() > 0);
+    assert!(child.is_alive());
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut logged = String::new();
+    while Instant::now() < deadline {
+        if let Ok(s) = std::fs::read_to_string(&log_path) {
+            if s.contains("line-") {
+                logged = s;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.kill().unwrap();
+    assert!(!child.is_alive());
+    assert!(logged.contains("line-"), "expected stdout in log, got:\n{logged}");
+    assert!(!logged.contains(secret), "secret leaked into log:\n{logged}");
+    assert!(logged.contains("[REDACTED]"), "expected redaction marker in log:\n{logged}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resolve_completed_path_skips_non_matching_and_too_deep_dirs() {
+    let dir = tmp_dir("import-depth");
+    let mut cur = dir.clone();
+    for i in 0..18 {
+        cur = cur.join(format!("d{i}"));
+    }
+    std::fs::create_dir_all(&cur).unwrap();
+    std::fs::write(cur.join("deep.flac"), b"123").unwrap();
+    assert_eq!(resolve_completed_path(&dir, "x\\deep.flac", 3), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

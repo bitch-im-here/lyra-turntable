@@ -1580,6 +1580,41 @@ C:\Music\eight.flac"#;
         pl.rows(id).unwrap().into_iter().map(|r| r.item_id).collect()
     }
 
+    #[test]
+    fn foobar_dispatch_imports_both_formats_and_unreadable_files_are_io_errors() {
+        let dir = tmp_dir("fb_dispatch");
+        let mut pl = mem();
+
+        let lite = dir.join("Road Trip.FPLITE");
+        std::fs::write(&lite, "file://C:\\Music\\a.flac\nfile://C:\\Music\\b.flac\n").unwrap();
+        let id = pl.import_foobar_playlist(&lite).unwrap();
+        assert_eq!(paths(&pl, id), ["C:\\Music\\a.flac", "C:\\Music\\b.flac"]);
+
+        let mut blob = vec![0x01, 0x00];
+        blob.extend_from_slice(b"file://C:\\Music\\c.flac");
+        blob.push(0x00);
+        let fpl = dir.join("old.fpl");
+        std::fs::write(&fpl, &blob).unwrap();
+        let id = pl.import_foobar_playlist(&fpl).unwrap();
+        assert_eq!(paths(&pl, id), ["C:\\Music\\c.flac"]);
+        let titles: Vec<String> = pl.list().unwrap().into_iter().map(|p| p.title).collect();
+        assert!(titles.contains(&"old".to_string()), "{titles:?}");
+
+        let io = |r: Result<i64>, what: &str| match r {
+            Err(LyraError::Io(m)) => assert!(m.contains(what), "{m}"),
+            other => panic!("expected an Io error for {what}, got {other:?}"),
+        };
+        io(pl.import_m3u(&dir.join("missing.m3u")), "reading m3u");
+        io(pl.import_foobar_playlist(&dir.join("missing.fplite")), "reading fplite");
+        io(pl.import_foobar_playlist(&dir.join("missing.fpl")), "reading fpl");
+        // Writing over a directory fails with an Io error, not a panic.
+        let err = pl.export_m3u(id, &dir).unwrap_err();
+        assert!(matches!(&err, LyraError::Io(m) if m.contains("writing m3u")), "{err:?}");
+        // A profile without playlists-v2.0\index.txt is an Io error.
+        assert!(matches!(pl.migrate_foobar_playlists(&dir.join("no-profile")), Err(LyraError::Io(_))));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Opt-in: migrate the real foobar2000-v2 profile (read-only).
     ///
     /// Ignored by default because the profile may be absent or locked in CI. Run

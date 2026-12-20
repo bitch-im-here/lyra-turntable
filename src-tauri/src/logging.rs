@@ -55,10 +55,7 @@ pub fn init() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    // The tests below read and write process environment variables.
-    static ENV: Mutex<()> = Mutex::new(());
+    use crate::paths::ENV_LOCK as ENV;
 
     fn temp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("lyra-applog-{name}-{}", std::process::id()));

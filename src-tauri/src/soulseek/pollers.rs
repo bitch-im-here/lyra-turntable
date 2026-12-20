@@ -29,43 +29,65 @@ pub(super) fn spawn_fake_emitter(
 ) {
     let channel = format!("soulseek://search/{id}");
     let cap = emit_file_cap();
-    let ticks = ticks.max(1);
     std::thread::Builder::new()
         .name("lyra-slsk-memtest".into())
         .spawn(move || {
-            let all = gen_fake_groups(files);
-            let total_files = files as i32;
-            // Mirror the real poller's coalesce so the benchmark reflects shipped behaviour.
-            let mut last_sig: Option<(usize, usize)> = None;
-            for t in 1..=ticks {
-                let frac = t as f64 / ticks as f64;
-                let n = (((all.len() as f64) * frac).ceil() as usize).clamp(1, all.len());
-                let slice: Vec<ResultGroup> = all[..n].to_vec();
-                let finished = t == ticks;
-                let fc = if finished { total_files } else { ((total_files as f64) * frac) as i32 };
-                let meta = SearchMeta {
-                    state: if finished { "Completed" } else { "InProgress" }.into(),
-                    is_complete: finished,
-                    response_count: n as i32,
-                    file_count: fc,
-                    finished,
-                };
-                // Publish the latest full result + meta so a filter toggle re-emits
-                // from it (mem-002), then apply the current filters before the cap.
-                *handle.latest.lock().unwrap() = Some(slice.clone());
-                *handle.meta.lock().unwrap() = meta.clone();
-                let filters = handle.filters.lock().unwrap().clone();
-                let (update, sig) = build_update(&id, &meta, &slice, &filters, cap);
-                if !finished && last_sig == Some(sig) {
-                    std::thread::sleep(Duration::from_millis(800));
-                    continue;
-                }
-                last_sig = Some(sig);
-                let _ = app.emit(&channel, &update);
-                std::thread::sleep(Duration::from_millis(800));
-            }
+            run_fake_emitter(
+                &handle,
+                &id,
+                files,
+                ticks,
+                cap,
+                |update| {
+                    let _ = app.emit(&channel, update);
+                },
+                || std::thread::sleep(Duration::from_millis(800)),
+            );
         })
         .ok();
+}
+
+fn run_fake_emitter(
+    handle: &SearchHandle,
+    id: &str,
+    files: usize,
+    ticks: usize,
+    cap: usize,
+    mut emit: impl FnMut(&super::models::SearchUpdate),
+    mut sleep: impl FnMut(),
+) {
+    let ticks = ticks.max(1);
+    let all = gen_fake_groups(files);
+    let total_files = files as i32;
+    // Mirror the real poller's coalesce so the benchmark reflects shipped behaviour.
+    let mut last_sig: Option<(usize, usize)> = None;
+    for t in 1..=ticks {
+        let frac = t as f64 / ticks as f64;
+        let n = (((all.len() as f64) * frac).ceil() as usize).clamp(1, all.len());
+        let slice: Vec<ResultGroup> = all[..n].to_vec();
+        let finished = t == ticks;
+        let fc = if finished { total_files } else { ((total_files as f64) * frac) as i32 };
+        let meta = SearchMeta {
+            state: if finished { "Completed" } else { "InProgress" }.into(),
+            is_complete: finished,
+            response_count: n as i32,
+            file_count: fc,
+            finished,
+        };
+        // Publish the latest full result + meta so a filter toggle re-emits
+        // from it (mem-002), then apply the current filters before the cap.
+        *handle.latest.lock().unwrap() = Some(slice.clone());
+        *handle.meta.lock().unwrap() = meta.clone();
+        let filters = handle.filters.lock().unwrap().clone();
+        let (update, sig) = build_update(id, &meta, &slice, &filters, cap);
+        if !finished && last_sig == Some(sig) {
+            sleep();
+            continue;
+        }
+        last_sig = Some(sig);
+        emit(&update);
+        sleep();
+    }
 }
 
 /// Build a realistic grouped result of ~`target` files (users → folders → files with
@@ -135,45 +157,65 @@ pub(super) fn spawn_search_poller(
     std::thread::Builder::new()
         .name("lyra-slsk-search".into())
         .spawn(move || {
-            let start = Instant::now();
-            let mut errors = 0u32;
-            applog::applog!(info, APP_SLSK, 8, "search poller started", P2("search", &id));
-            // Signature of the last capped set we emitted, keyed on the EMITTED
-            // content (kept files + group count), NOT the true file_count: once the
-            // capped prefix is full the shipped payload is identical even as slskd's
-            // total keeps climbing, so this lets the poller stop re-shipping the same
-            // multi-thousand-file payload every second (mem-001 coalesce). The counter
-            // freezes at the capped count until the terminal emit carries the true total.
-            let mut last_sig: Option<(usize, usize)> = None;
-            loop {
-                if handle.cancel.load(Ordering::SeqCst) {
-                    applog::applog!(info, APP_SLSK, 9, "search poller cancelled", P2("search", &id));
-                    break;
-                }
-                match poll_and_emit_once(&app, &channel, &client, &id, &handle, cap, false, &mut last_sig) {
-                    Ok(true) => {
-                        applog::applog!(info, APP_SLSK, 10, "search completed", P2("search", &id), P2("elapsed_ms", start.elapsed().as_millis() as u64));
-                        break;
-                    }
-                    Ok(false) => errors = 0,   // still running
-                    Err(()) => {
-                        errors += 1;
-                        if errors >= 5 {
-                            applog::applog!(error, APP_SLSK, 11, "search poller gave up after repeated errors", P2("search", &id));
-                            break;
-                        }
-                    }
-                }
-                if start.elapsed() > SEARCH_POLL_BUDGET {
-                    applog::applog!(warn, APP_SLSK, 12, "search poll budget elapsed", P2("search", &id));
-                    // Emit a final snapshot marked finished so the UI stops spinning.
-                    let _ = poll_and_emit_once(&app, &channel, &client, &id, &handle, cap, true, &mut last_sig);
-                    break;
-                }
-                std::thread::sleep(POLL_INTERVAL);
-            }
+            run_search_poller(
+                &id,
+                &handle,
+                cap,
+                SEARCH_POLL_BUDGET,
+                || client.get_search(&id, true).map_err(|e| e.to_string()),
+                |update| app.emit(&channel, update).map_err(|e| e.to_string()),
+                || std::thread::sleep(POLL_INTERVAL),
+            );
         })
         .ok();
+}
+
+fn run_search_poller(
+    id: &str,
+    handle: &SearchHandle,
+    cap: usize,
+    budget: Duration,
+    mut fetch: impl FnMut() -> Result<lyra_soulseek::models::Search, String>,
+    mut emit: impl FnMut(&super::models::SearchUpdate) -> Result<(), String>,
+    mut sleep: impl FnMut(),
+) {
+    let start = Instant::now();
+    let mut errors = 0u32;
+    applog::applog!(info, APP_SLSK, 8, "search poller started", P2("search", id));
+    // Signature of the last capped set we emitted, keyed on the EMITTED
+    // content (kept files + group count), NOT the true file_count: once the
+    // capped prefix is full the shipped payload is identical even as slskd's
+    // total keeps climbing, so this lets the poller stop re-shipping the same
+    // multi-thousand-file payload every second (mem-001 coalesce). The counter
+    // freezes at the capped count until the terminal emit carries the true total.
+    let mut last_sig: Option<(usize, usize)> = None;
+    loop {
+        if handle.cancel.load(Ordering::SeqCst) {
+            applog::applog!(info, APP_SLSK, 9, "search poller cancelled", P2("search", id));
+            break;
+        }
+        match poll_and_emit_once(id, handle, cap, false, &mut last_sig, &mut fetch, &mut emit) {
+            Ok(true) => {
+                applog::applog!(info, APP_SLSK, 10, "search completed", P2("search", id), P2("elapsed_ms", start.elapsed().as_millis() as u64));
+                break;
+            }
+            Ok(false) => errors = 0,   // still running
+            Err(()) => {
+                errors += 1;
+                if errors >= 5 {
+                    applog::applog!(error, APP_SLSK, 11, "search poller gave up after repeated errors", P2("search", id));
+                    break;
+                }
+            }
+        }
+        if start.elapsed() > budget {
+            applog::applog!(warn, APP_SLSK, 12, "search poll budget elapsed", P2("search", id));
+            // Emit a final snapshot marked finished so the UI stops spinning.
+            let _ = poll_and_emit_once(id, handle, cap, true, &mut last_sig, &mut fetch, &mut emit);
+            break;
+        }
+        sleep();
+    }
 }
 
 /// Poll slskd once, cache the FULL unfiltered grouped result + meta on `handle` (so a
@@ -183,16 +225,15 @@ pub(super) fn spawn_search_poller(
 /// (used when the poll budget elapses) so the UI stops spinning.
 #[allow(clippy::too_many_arguments)]
 fn poll_and_emit_once(
-    app: &AppHandle,
-    channel: &str,
-    client: &SlskdClient,
     id: &str,
     handle: &SearchHandle,
     cap: usize,
     force_finished: bool,
     last_sig: &mut Option<(usize, usize)>,
+    fetch: &mut impl FnMut() -> Result<lyra_soulseek::models::Search, String>,
+    emit: &mut impl FnMut(&super::models::SearchUpdate) -> Result<(), String>,
 ) -> Result<bool, ()> {
-    match client.get_search(id, true) {
+    match fetch() {
         Ok(search) => {
             let finished = force_finished || search.completed();
             // Group with NO filters: the handle stores the full set; the active
@@ -212,14 +253,14 @@ fn poll_and_emit_once(
             let (update, sig) = build_update(id, &meta, &full, &filters, cap);
             if finished || *last_sig != Some(sig) {
                 *last_sig = Some(sig);
-                if let Err(e) = app.emit(channel, &update) {
-                    applog::applog!(error, APP_SLSK, 13, "search emit failed", P2("search", id), P2("error", e.to_string()));
+                if let Err(e) = emit(&update) {
+                    applog::applog!(error, APP_SLSK, 13, "search emit failed", P2("search", id), P2("error", e));
                 }
             }
             Ok(finished)
         }
         Err(e) => {
-            applog::applog!(warn, APP_SLSK, 14, "slskd poll failed", P2("search", id), P2("error", e.to_string()));
+            applog::applog!(warn, APP_SLSK, 14, "slskd poll failed", P2("search", id), P2("error", e));
             Err(())
         }
     }
@@ -262,41 +303,231 @@ pub(super) fn spawn_transfer_monitor(
     std::thread::Builder::new()
         .name("lyra-slsk-transfers".into())
         .spawn(move || {
-            let mut emitted: HashSet<String> = HashSet::new();
-            let mut misses: HashMap<String, u32> = HashMap::new();
-            while run.load(Ordering::SeqCst) {
-                if let Ok(users) = client.downloads() {
-                    let transfers = lyra_soulseek::UserDownloads::flatten(&users);
-                    let _ = app.emit("soulseek://transfer", &TransferSnapshot { transfers: transfers.clone() });
-
-                    for t in &transfers {
-                        if !t.succeeded() || emitted.contains(&t.id) {
-                            continue;
-                        }
-                        // Retry immediately for ~12s (slskd flush/rename race), then back off.
-                        let miss = misses.get(&t.id).copied().unwrap_or(0);
-                        if miss >= 10 && miss % 25 != 0 {
-                            misses.insert(t.id.clone(), miss + 1);
-                            continue;
-                        }
-                        if let Some(item) = resolve_and_cache_import(&downloads_dir, &imports, t) {
-                            emitted.insert(t.id.clone());
-                            misses.remove(&t.id);
-                            let _ = app.emit("soulseek://import", &item);
-                        } else {
-                            misses.insert(t.id.clone(), miss + 1);
-                        }
-                    }
-                }
-                std::thread::sleep(POLL_INTERVAL);
-            }
+            run_transfer_monitor(
+                &downloads_dir,
+                &imports,
+                &run,
+                || client.downloads().ok(),
+                |snap| {
+                    let _ = app.emit("soulseek://transfer", snap);
+                },
+                |item| {
+                    let _ = app.emit("soulseek://import", item);
+                },
+                || std::thread::sleep(POLL_INTERVAL),
+            );
         })
         .ok();
+}
+
+fn run_transfer_monitor(
+    downloads_dir: &Path,
+    imports: &Mutex<HashMap<String, ImportItem>>,
+    run: &AtomicBool,
+    mut fetch: impl FnMut() -> Option<Vec<lyra_soulseek::UserDownloads>>,
+    mut emit_transfer: impl FnMut(&TransferSnapshot),
+    mut emit_import: impl FnMut(&ImportItem),
+    mut sleep: impl FnMut(),
+) {
+    let mut emitted: HashSet<String> = HashSet::new();
+    let mut misses: HashMap<String, u32> = HashMap::new();
+    while run.load(Ordering::SeqCst) {
+        if let Some(users) = fetch() {
+            let transfers = lyra_soulseek::UserDownloads::flatten(&users);
+            emit_transfer(&TransferSnapshot { transfers: transfers.clone() });
+
+            for t in &transfers {
+                if !t.succeeded() || emitted.contains(&t.id) {
+                    continue;
+                }
+                // Retry immediately for ~12s (slskd flush/rename race), then back off.
+                let miss = misses.get(&t.id).copied().unwrap_or(0);
+                if miss >= 10 && miss % 25 != 0 {
+                    misses.insert(t.id.clone(), miss + 1);
+                    continue;
+                }
+                if let Some(item) = resolve_and_cache_import(downloads_dir, imports, t) {
+                    emitted.insert(t.id.clone());
+                    misses.remove(&t.id);
+                    emit_import(&item);
+                } else {
+                    misses.insert(t.id.clone(), miss + 1);
+                }
+            }
+        }
+        sleep();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lyra_soulseek::models::{DirectoryDownloads, Search, SearchResponse, SlskdFile, Transfer};
+
+    fn sample_search(state: &str, is_complete: bool, files: &[&str]) -> Search {
+        Search {
+            id: "s1".into(),
+            state: state.into(),
+            is_complete,
+            response_count: 1,
+            file_count: files.len() as i32,
+            responses: vec![SearchResponse {
+                username: "u1".into(),
+                file_count: files.len() as i32,
+                files: files
+                    .iter()
+                    .map(|f| SlskdFile {
+                        filename: (*f).into(),
+                        size: 1000,
+                        extension: Some("flac".into()),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn fake_emitter_coalesces_unchanged_ticks_and_finishes_on_last() {
+        let handle = SearchHandle::default();
+        let mut updates = Vec::new();
+        let mut sleeps = 0;
+        run_fake_emitter(&handle, "mem-1", 40, 4, 1, |u| updates.push(u.clone()), || sleeps += 1);
+        assert_eq!(sleeps, 4);
+        assert!(updates.len() <= 2, "cap=1 makes intermediate ticks coalesce: {}", updates.len());
+        assert!(updates.last().unwrap().finished);
+        assert_eq!(updates.last().unwrap().file_count, 40);
+        assert!(handle.latest.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn search_poller_coalesces_resets_errors_and_completes() {
+        let handle = SearchHandle::default();
+        let mut seq = vec![
+            Ok(sample_search("InProgress", false, &["@@u1\\a\\1.flac"])),
+            Ok(sample_search("InProgress", false, &["@@u1\\a\\1.flac"])), // coalesced
+            Err("transient".into()),
+            Ok(sample_search("InProgress", false, &["@@u1\\a\\1.flac", "@@u1\\a\\2.flac"])),
+            Ok(sample_search("Completed, Succeeded", true, &["@@u1\\a\\1.flac", "@@u1\\a\\2.flac"])),
+        ]
+        .into_iter();
+        let mut emitted = Vec::new();
+        run_search_poller(
+            "s1",
+            &handle,
+            100,
+            Duration::from_secs(60),
+            || seq.next().unwrap(),
+            |u| {
+                emitted.push((u.file_count, u.finished));
+                Ok(())
+            },
+            || {},
+        );
+        assert_eq!(emitted, vec![(1, false), (2, false), (2, true)]);
+    }
+
+    #[test]
+    fn search_poller_handles_cancel_repeated_errors_budget_and_emit_failure() {
+        // Immediate cancel skips fetching entirely.
+        let cancelled = SearchHandle::default();
+        cancelled.cancel.store(true, Ordering::SeqCst);
+        let mut calls = 0;
+        run_search_poller("sc", &cancelled, 10, Duration::from_secs(10), || {
+            calls += 1;
+            Err("should not run".into())
+        }, |_| Ok(()), || {});
+        assert_eq!(calls, 0);
+
+        // Five consecutive errors terminate polling.
+        let err_handle = SearchHandle::default();
+        let mut err_calls = 0;
+        run_search_poller("se", &err_handle, 10, Duration::from_secs(10), || {
+            err_calls += 1;
+            Err("offline".into())
+        }, |_| Ok(()), || {});
+        assert_eq!(err_calls, 5);
+
+        // Zero budget emits a forced terminal snapshot even when search is still InProgress.
+        let budget_handle = SearchHandle::default();
+        let mut finished_flags = Vec::new();
+        run_search_poller(
+            "sb",
+            &budget_handle,
+            10,
+            Duration::from_nanos(0),
+            || Ok(sample_search("InProgress", false, &["@@u1\\a\\1.flac"])),
+            |u| {
+                finished_flags.push(u.finished);
+                Err("webview closed".into())
+            },
+            || {},
+        );
+        assert_eq!(finished_flags, vec![false, true]);
+    }
+
+    #[test]
+    fn transfer_monitor_emits_once_and_backs_off_on_missing_file() {
+        let dir = std::env::temp_dir().join(format!("lyra-slsk-mon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sub = dir.join("artist");
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("01.flac");
+        let imports = Mutex::new(HashMap::new());
+        let run = AtomicBool::new(true);
+        let mut tick = 0u32;
+        let mut snapshots = 0u32;
+        let mut imported = Vec::new();
+
+        run_transfer_monitor(
+            &dir,
+            &imports,
+            &run,
+            || {
+                tick += 1;
+                if tick == 26 {
+                    // Appear on tick 26 (miss=25 -> retry triggers after backoff from 10..25).
+                    std::fs::write(&file, b"abcd").unwrap();
+                }
+                if tick >= 28 {
+                    run.store(false, Ordering::SeqCst);
+                }
+                let t = Transfer {
+                    id: "t1".into(),
+                    username: "peer1".into(),
+                    filename: "@peer1\\Music\\artist\\01.flac".into(),
+                    size: 4,
+                    state: "Completed, Succeeded".into(),
+                    ..Default::default()
+                };
+                let active = Transfer {
+                    id: "t2".into(),
+                    username: "peer1".into(),
+                    filename: "@peer1\\Music\\artist\\02.flac".into(),
+                    size: 4,
+                    state: "InProgress".into(),
+                    ..Default::default()
+                };
+                Some(vec![lyra_soulseek::UserDownloads {
+                    username: "peer1".into(),
+                    directories: vec![DirectoryDownloads {
+                        directory: "artist".into(),
+                        file_count: 2,
+                        files: vec![t, active],
+                    }],
+                }])
+            },
+            |_| snapshots += 1,
+            |item| imported.push(item.path.clone()),
+            || {},
+        );
+        assert_eq!(snapshots, 28);
+        assert_eq!(imported.len(), 1, "import must fire exactly once once the file appears");
+        assert_eq!(PathBuf::from(&imported[0]), file);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn resolve_and_cache_import_caches_found_file() {

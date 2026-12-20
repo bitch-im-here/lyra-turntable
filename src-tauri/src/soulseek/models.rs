@@ -21,13 +21,17 @@ const EMIT_FILE_CAP: usize = 2000;
 /// Resolve the per-emit file cap: `LYRA_SLSK_EMIT_CAP` if set (0 ⇒ usize::MAX),
 /// else [`EMIT_FILE_CAP`].
 pub(super) fn emit_file_cap() -> usize {
-    match std::env::var("LYRA_SLSK_EMIT_CAP") {
-        Ok(v) => match v.trim().parse::<usize>() {
+    parse_emit_cap(std::env::var("LYRA_SLSK_EMIT_CAP").ok().as_deref())
+}
+
+fn parse_emit_cap(raw: Option<&str>) -> usize {
+    match raw {
+        Some(v) => match v.trim().parse::<usize>() {
             Ok(0) => usize::MAX,
             Ok(n) => n,
             Err(_) => EMIT_FILE_CAP,
         },
-        Err(_) => EMIT_FILE_CAP,
+        None => EMIT_FILE_CAP,
     }
 }
 
@@ -572,5 +576,75 @@ mod tests {
         };
         // Both halves contain >2000 files, so both capped sets are the same first 2000.
         assert_eq!(files_of(&cap_prefix), files_of(&cap_full));
+    }
+
+    #[test]
+    fn parse_emit_cap_handles_unset_zero_valid_and_invalid() {
+        assert_eq!(parse_emit_cap(None), EMIT_FILE_CAP);
+        assert_eq!(parse_emit_cap(Some("0")), usize::MAX);
+        assert_eq!(parse_emit_cap(Some(" 250 ")), 250);
+        assert_eq!(parse_emit_cap(Some("nope")), EMIT_FILE_CAP);
+        let _g = crate::paths::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("LYRA_SLSK_EMIT_CAP");
+        std::env::set_var("LYRA_SLSK_EMIT_CAP", "123");
+        let got = emit_file_cap();
+        match prev {
+            Some(v) => std::env::set_var("LYRA_SLSK_EMIT_CAP", v),
+            None => std::env::remove_var("LYRA_SLSK_EMIT_CAP"),
+        }
+        assert_eq!(got, 123);
+    }
+
+    #[test]
+    fn build_update_filters_before_cap_and_reports_zero_match_diagnostics() {
+        let mut full = gen_fake_groups(40);
+        // Drop bit depth on the first file so the zero-result diagnostic path inspects None values.
+        full[0].folders[0].files[0].bit_depth = None;
+        full[0].folders[0].files[0].sample_rate = None;
+        let meta = SearchMeta {
+            state: "InProgress".into(),
+            is_complete: false,
+            response_count: 2,
+            file_count: 40,
+            finished: false,
+        };
+        let flac = SearchFilters { formats: vec!["flac".into()], ..Default::default() };
+        let (u, sig) = build_update("s-bu-1", &meta, &full, &flac, 5);
+        assert_eq!(u.id, "s-bu-1");
+        assert!(u.truncated);
+        assert_eq!(u.match_count, 40);
+        assert_eq!(sig.0, 5);
+        assert_eq!(u.groups.len(), sig.1);
+
+        let none = SearchFilters { formats: vec!["dsf".into()], ..Default::default() };
+        let (u0, sig0) = build_update("s-bu-zero", &meta, &full, &none, 10);
+        assert_eq!(u0.match_count, 0);
+        assert_eq!(sig0, (0, 0));
+        assert!(!u0.truncated);
+    }
+
+    #[test]
+    fn cap_groups_stops_mid_folder_and_collapse_roots_skips_empty_entries() {
+        let all = gen_fake_groups(30);
+        let (capped, kept, truncated) = cap_groups(all, 1);
+        assert!(truncated);
+        assert_eq!(kept, 1);
+        assert_eq!(capped.len(), 1);
+        assert_eq!(capped[0].folders.len(), 1);
+
+        let roots = collapse_roots(vec!["".into(), "   ".into(), "///".into(), "C:\\Music".into()]);
+        assert_eq!(roots, vec!["C:\\Music"]);
+    }
+
+    #[test]
+    fn dir_has_files_distinguishes_missing_empty_and_nonempty() {
+        let base = std::env::temp_dir().join(format!("lyra-slsk-dirhas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(!dir_has_files(&base));
+        std::fs::create_dir_all(&base).unwrap();
+        assert!(!dir_has_files(&base));
+        std::fs::write(base.join("a.flac"), b"x").unwrap();
+        assert!(dir_has_files(&base));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

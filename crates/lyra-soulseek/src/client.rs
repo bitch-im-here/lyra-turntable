@@ -38,9 +38,22 @@ impl SlskdClient {
     /// # Errors
     /// Returns [`Error::Io`] if the underlying HTTP client cannot be built.
     pub fn new(origin: impl Into<String>, api_key: impl Into<String>) -> Result<Self> {
+        Self::with_timeout(origin, api_key, Duration::from_secs(30))
+    }
+
+    /// Like [`SlskdClient::new`] with a different whole-request timeout. The
+    /// connect timeout stays at 5 s, or `timeout` if that is shorter.
+    ///
+    /// # Errors
+    /// Returns [`Error::Io`] if the underlying HTTP client cannot be built.
+    pub fn with_timeout(
+        origin: impl Into<String>,
+        api_key: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<Self> {
         let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .connect_timeout(Duration::from_secs(5))
+            .timeout(timeout)
+            .connect_timeout(timeout.min(Duration::from_secs(5)))
             // slskd is on loopback; never follow a redirect off-box.
             .redirect(reqwest::redirect::Policy::none())
             .build()

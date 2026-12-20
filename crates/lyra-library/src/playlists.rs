@@ -224,6 +224,7 @@ impl Playlists {
             "{}
              INSERT INTO playlist_items_v2 (playlist_id, position, path, subtrack, loop_count)
                  SELECT playlist_id, position, path, subtrack, loop_count FROM playlist_items
+                 WHERE playlist_id IN (SELECT id FROM playlists)
                  ORDER BY playlist_id, position;
              DROP TABLE playlist_items;
              ALTER TABLE playlist_items_v2 RENAME TO playlist_items;",
@@ -1150,8 +1151,33 @@ mod tests {
             assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), 3);
             ids
         };
-        let mut again = Playlists::open(&db).unwrap();
+        let again = Playlists::open(&db).unwrap();
         assert_eq!(row_ids(&again, 1), first, "ids survive a reopen");
+        drop(again);
+
+        // A row whose playlist no longer exists cannot block the migration (it was
+        // never shown, and it would break the foreign key in the new table).
+        let orphan_db = dir.join("orphan.sqlite");
+        let _ = std::fs::remove_file(&orphan_db);
+        {
+            let conn = Connection::open(&orphan_db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+                     is_current INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL);
+                 CREATE TABLE playlist_items (playlist_id INTEGER NOT NULL, position INTEGER NOT NULL,
+                     path TEXT NOT NULL, subtrack INTEGER, loop_count INTEGER NOT NULL DEFAULT 1,
+                     PRIMARY KEY (playlist_id, position));
+                 INSERT INTO playlists VALUES (1, 'kept', 0, 0);
+                 INSERT INTO playlist_items VALUES (1, 0, 'a.flac', NULL, 1);
+                 INSERT INTO playlist_items VALUES (9, 0, 'orphan.flac', NULL, 1);",
+            )
+            .unwrap();
+        }
+        let migrated = Playlists::open(&orphan_db).expect("an orphan row must not block opening");
+        assert_eq!(paths(&migrated, 1), ["a.flac"]);
+        drop(migrated);
+
+        let mut again = Playlists::open(&db).unwrap();
         again.remove(1).unwrap();
         assert_eq!(again.item_count(1).unwrap(), 0, "items still follow their playlist");
         drop(again);

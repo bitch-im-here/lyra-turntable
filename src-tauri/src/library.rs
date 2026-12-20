@@ -116,12 +116,15 @@ fn parse_id(id: &str) -> Result<i64, String> {
     id.parse::<i64>().map_err(|_| format!("invalid playlist id: {id}"))
 }
 
-/// Final path component, used as a title fallback when a file has no tags.
+/// Final path component, used as a title fallback when a file has no tags. A path
+/// without a file name (for example a share root) gives its last segment, never
+/// the whole path.
 fn file_stem(path: &str) -> String {
     Path::new(path)
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or(path)
+        .or_else(|| path.rsplit(['\\', '/']).find(|s| !s.is_empty()))
+        .unwrap_or_default()
         .to_string()
 }
 
@@ -678,6 +681,14 @@ mod row_tests {
         assert_eq!(closed.key, "", "the webview gets no path to open");
         assert_eq!((closed.row_id, closed.available, closed.loop_count), (7, false, 2));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_row_title_is_never_a_whole_path() {
+        let share_root = track_dto(&row(1, r"\\example.invalid\share", 1, false), None);
+        assert_eq!(share_root.title, "share");
+        let named = track_dto(&row(2, r"\\example.invalid\share\song.flac", 1, false), None);
+        assert_eq!(named.title, "song.flac");
     }
 
     #[test]

@@ -21,7 +21,7 @@ pub(super) enum Lifecycle {
 
 // The commands that change the lifecycle run off the UI thread (see `mod.rs`), so
 // waiting for this lock never freezes the window. A user action also asks a running
-// autostart to give way (`autostart_yield`), so it waits a fraction of a second, not
+// autostart to give way (`autostart_yield`), so it waits a few seconds at most, not
 // for slskd to become ready.
 impl SoulseekState {
     /// A user action takes over the lifecycle: a start that autostart is running is
@@ -43,11 +43,15 @@ impl SoulseekState {
         start()
     }
 
-    /// Save the OFF choice at once, before waiting for anything, then stop.
-    pub(super) fn disable_manually(&self, persist_off: impl FnOnce()) -> Result<(), String> {
+    /// Save the OFF choice at once, before waiting for anything, then stop. OFF is
+    /// saved again at the end: an Enable that held the lock saves ON when it finishes,
+    /// and the later user action must win.
+    pub(super) fn disable_manually(&self, persist_off: impl Fn()) -> Result<(), String> {
         persist_off();
         let _lifecycle = self.begin_manual()?;
-        self.stop_runtime()
+        let stopped = self.stop_runtime();
+        persist_off();
+        stopped
     }
 
     /// Run the launch autostart unless a user action came first. `start` gets a
@@ -256,6 +260,30 @@ mod tests {
         assert!(state.inner.lock().unwrap().supervisor.is_some());
         shutdown_on_exit(&state);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Review follow-up: Disable waiting behind a manual Enable must win, although
+    /// that Enable saves ON when it finishes.
+    #[test]
+    fn disable_after_a_running_enable_keeps_off_saved() {
+        let state = Arc::new(SoulseekState::default());
+        let on_saved = Arc::new(AtomicBool::new(false));
+        let (holding, held) = std::sync::mpsc::channel();
+        let (enable_state, enable_saved) = (Arc::clone(&state), Arc::clone(&on_saved));
+        let enable = std::thread::spawn(move || {
+            enable_state
+                .enable_manually(|| {
+                    holding.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(200));
+                    enable_saved.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
+                .unwrap();
+        });
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+        state.disable_manually(|| on_saved.store(false, Ordering::SeqCst)).unwrap();
+        enable.join().unwrap();
+        assert!(!on_saved.load(Ordering::SeqCst), "the last user action, Disable, is what stays saved");
     }
 
     #[test]

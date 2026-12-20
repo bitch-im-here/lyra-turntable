@@ -32,12 +32,20 @@ struct Drive {
 }
 
 impl Drive {
+    /// `None` only when no drive letter is free. Free letters that `subst` cannot
+    /// map are a failure, so a broken setup never passes without testing anything.
     fn borrow(target: &Path) -> Option<Self> {
-        let target = target.to_str()?.to_owned();
-        ('M'..='Y').rev().filter(|&c| letter_is_free(c)).find_map(|c| {
+        let target = target.to_str().unwrap().to_owned();
+        let free: Vec<char> = ('D'..='Y').rev().filter(|&c| letter_is_free(c)).collect();
+        if free.is_empty() {
+            return None;
+        }
+        let drive = free.iter().find_map(|c| {
             let letter = format!("{c}:");
             subst(&[&letter, &target]).then(|| Self { letter, target: target.clone() })
-        })
+        });
+        assert!(drive.is_some(), "subst could not map any of the free letters {free:?}");
+        drive
     }
 
     fn unplug(&self) {

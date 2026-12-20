@@ -347,8 +347,14 @@ impl Supervisor {
         self.wait_until(timeout, cancel, &mut probe)
     }
 
+    /// Readiness check with its own short timeout, so cancel and exit are noticed
+    /// within seconds even if slskd accepts a connection but does not answer.
     fn http_probe(&self) -> Result<Box<dyn FnMut() -> Result<()>>> {
-        let client = crate::client::SlskdClient::new(self.origin(), self.api_key.clone())?;
+        let client = crate::client::SlskdClient::with_timeout(
+            self.origin(),
+            self.api_key.clone(),
+            Duration::from_secs(2),
+        )?;
         Ok(Box::new(move || client.application().map(|_| ())))
     }
 
@@ -396,13 +402,19 @@ impl Supervisor {
         cancel: &dyn Fn() -> bool,
         make_probe: impl Fn(&Self) -> Result<Box<dyn FnMut() -> Result<()>>>,
     ) -> Result<()> {
+        if cancel() {
+            return Err(Error::Cancelled);
+        }
         self.start()?;
         let mut probe = make_probe(self)?;
         match self.wait_until(timeout, cancel, &mut probe) {
-            Err(Error::Exited) => {
+            Err(Error::Exited) if !cancel() => {
+                let old = self.config.listen_port;
                 applog::applog!(warn, CRT_SLSK, 12, "retrying the slskd start on a new listen port",
-                    P2("listen_port", self.config.listen_port));
-                self.config.listen_port = random_listen_port();
+                    P2("listen_port", old));
+                self.config.listen_port = std::iter::repeat_with(random_listen_port)
+                    .find(|&port| port != old)
+                    .unwrap_or(old);
                 self.start()?;
                 let mut probe = make_probe(self)?;
                 self.wait_until(timeout, cancel, &mut probe)
@@ -422,6 +434,10 @@ impl Supervisor {
             applog::applog!(error, CRT_SLSK, 13, "no free listen port for slskd", P2("preferred", self.config.listen_port));
             Error::PortInUse(self.config.listen_port)
         })?;
+        if listen != self.config.listen_port {
+            applog::applog!(info, CRT_SLSK, 14, "slskd listen port was reserved or busy, using another",
+                P2("preferred", self.config.listen_port), P2("used", listen));
+        }
         self.config.listen_port = listen;
         Ok(port)
     }
@@ -815,6 +831,7 @@ mod tests {
         assert!(matches!(err, Error::Exited), "got {err:?}");
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
         assert!(err.to_string().contains("slskd.log"), "the error says where to look: {err}");
+        cleanup(&sup);
     }
 
     #[test]
@@ -827,6 +844,7 @@ mod tests {
         let err = sup.wait_until(Duration::from_secs(10), &|| true, &mut probe).unwrap_err();
         assert!(matches!(err, Error::Cancelled), "got {err:?}");
         assert!(started.elapsed() < Duration::from_secs(2));
+        cleanup(&sup);
     }
 
     #[test]
@@ -840,6 +858,36 @@ mod tests {
         assert_eq!(ports.len(), 2);
         assert_ne!(ports[0], ports[1], "the retry uses another listen port");
         assert!(sup.is_running());
+        cleanup(&sup);
+    }
+
+    #[test]
+    fn a_cancelled_start_does_not_spawn_slskd() {
+        let spawner = FakeSpawner::new();
+        let mut sup = sup_with(&spawner);
+        let err = sup.start_ready_with(Duration::from_secs(10), &|| true, probe_of(&spawner)).unwrap_err();
+        assert!(matches!(err, Error::Cancelled), "got {err:?}");
+        assert_eq!(spawner.spawns.load(Ordering::SeqCst), 0);
+        cleanup(&sup);
+    }
+
+    /// The readiness probe must not inherit the API client's 30 s timeout: a helper
+    /// that accepts but never answers would hold up cancel and exit detection.
+    #[test]
+    fn readiness_probe_gives_up_quickly_on_a_silent_api() {
+        let silent = TcpListener::bind(("127.0.0.1", 0)).unwrap(); // loopback: no firewall prompt
+        let mut cfg = test_config();
+        cfg.web_port = silent.local_addr().unwrap().port();
+        let sup = Supervisor::new(cfg, "slskd.exe".into(), "k".repeat(16), None, FakeSpawner::new());
+        let mut probe = sup.http_probe().unwrap();
+        let started = Instant::now();
+        assert!(probe().is_err());
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        drop(silent);
+    }
+
+    fn cleanup(sup: &Supervisor) {
+        let _ = std::fs::remove_dir_all(sup.config.app_dir.parent().unwrap());
     }
 
     #[test]
@@ -854,6 +902,7 @@ mod tests {
         assert!(matches!(err, Error::Exited), "got {err:?}");
         assert_eq!(spawner.spawns.load(Ordering::SeqCst), 2);
         assert!(started.elapsed() < Duration::from_secs(4));
+        cleanup(&sup);
     }
 
     #[test]

@@ -1,5 +1,27 @@
 # Lyra roadmap
 
+## 2027 (public plan)
+
+These items are **intentions, not promises**. Dates and scope may change, and items may be dropped.
+
+**Planned for 2027**
+- Album library
+- More audio formats: Opus, WavPack and APE
+- Stories about the song being played
+- Support for external foobar2000 components
+
+**Not planned for 2027**
+- Ads or data collection
+- A phone app
+
+**Undecided**
+- macOS and Linux support
+- Streaming services
+
+---
+
+The sections below are older internal planning notes kept as history.
+
 Status as of 2026-12-13. Small polish items live in `docs/BACKLOG-polish.md`; this file is the
 feature-level plan. Every UI item goes design → Hoai's approval → implement → UI tested against the
 design + stress tests (CLAUDE.md "Definition of done").

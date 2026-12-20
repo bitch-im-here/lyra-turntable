@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn accessors_and_control_flags_reflect_handle_state() {
         let stats = Arc::new(SharedStats::default());
-        let (producer, mut consumer) = rtrb::RingBuffer::<u8>::new(16);
+        let (producer, consumer) = rtrb::RingBuffer::<u8>::new(16);
         let dropped = Arc::new(AtomicU64::new(3));
         let stop = Arc::new(AtomicBool::new(false));
         let spec = StreamSpec::Pcm(PcmSpec {

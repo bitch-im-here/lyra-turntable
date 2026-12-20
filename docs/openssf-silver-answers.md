@@ -9,12 +9,12 @@ Self-assessment for **Lyra Turntable** against all 55 OpenSSF Best Practices **s
 
 | Answer | Count |
 |---|---:|
-| Met | 35 |
-| Unmet | 15 |
+| Met | 37 |
+| Unmet | 13 |
 | N/A | 5 |
 | **Total** | **55** |
 
-Of the 15 **Unmet** criteria, **6** are **MUST**, **8** are **SHOULD**, and **1** is **SUGGESTED**.
+Of the 13 **Unmet** criteria, **4** are **MUST**, **8** are **SHOULD**, and **1** is **SUGGESTED**.
 
 ## All 55 criteria
 
@@ -32,7 +32,7 @@ Of the 15 **Unmet** criteria, **6** are **MUST**, **8** are **SHOULD**, and **1*
 | 10 | `documentation_architecture` | MUST | Met | `docs/ARCHITECTURE.md` covers the diagram, components, data flow, threads, storage, optional parts and design trade-offs, matching this branch (`file_dialog.rs`, `soulseek/lifecycle.rs`, `entry_path.rs`, `supervisor/windows.rs`). | https://github.com/bitch-im-here/lyra-turntable/blob/main/docs/ARCHITECTURE.md |
 | 11 | `documentation_security` | MUST | Met | `docs/SECURITY-DESIGN.md` explains what users can and cannot expect, trust boundaries, threat model, hardening and known weak spots, matching this branch. | https://github.com/bitch-im-here/lyra-turntable/blob/main/docs/SECURITY-DESIGN.md |
 | 12 | `documentation_quick_start` | MUST | Met | `README.md` has a 4-step **Download** quick start (including optional `gh attestation verify` from 1.1.9), **Using Lyra** task table and bit-perfect **Quick checklist**. | https://github.com/bitch-im-here/lyra-turntable/blob/main/README.md |
-| 13 | `documentation_current` | MUST | Unmet | `README.md`, `GOVERNANCE.md`, `CONTRIBUTING.md`, `PRIVACY.md`, `docs/ARCHITECTURE.md` and `docs/SECURITY-DESIGN.md` match this branch, but `THIRD-PARTY.md` still describes Soulseek as an unshipped `feature/p9-soulseek` branch and `THIRD-PARTY-NOTICES.md` still carries the `1.0.0` title/scope. | https://github.com/bitch-im-here/lyra-turntable/blob/main/THIRD-PARTY.md |
+| 13 | `documentation_current` | MUST | Met | `README.md`, `GOVERNANCE.md`, `CONTRIBUTING.md`, `PRIVACY.md`, `docs/ARCHITECTURE.md`, `docs/SECURITY-DESIGN.md`, `AGENTS.md`, `THIRD-PARTY.md` and `THIRD-PARTY-NOTICES.md` match this branch. `THIRD-PARTY.md` documents the default-compiled, runtime-off Soulseek integration and pinned `slskd` 0.26.2 download; `THIRD-PARTY-NOTICES.md` lists all 332 shipped third-party Rust crates (from `Cargo.lock` / `cargo metadata`), 8 runtime npm packages (`package-lock.json`), 10 bundled font files and verbatim licence texts copied from the local Cargo registry and `node_modules`. *(Caveats noted inside `THIRD-PARTY-NOTICES.md`: `applog` 0.2.0 declares no licence or LICENSE file, 21 crates omit LICENSE files from their crates.io archives, and no OFL text file is vendored for the bundled fonts.)* | https://github.com/bitch-im-here/lyra-turntable/blob/main/THIRD-PARTY-NOTICES.md |
 | 14 | `documentation_achievements` | MUST | Met | `README.md` displays the earned OpenSSF Best Practices passing badge for project 18421 (100%). | https://github.com/bitch-im-here/lyra-turntable/blob/main/README.md |
 | 15 | `accessibility_best_practices` | SHOULD | Unmet | `tests/ui/e2e/heuristic-audit.spec.ts` checks axe-core (0 serious/critical) locally, but Playwright does not run in CI and no screen-reader test is recorded. | https://github.com/bitch-im-here/lyra-turntable/blob/main/tests/ui/e2e/heuristic-audit.spec.ts |
 | 16 | `internationalization` | SHOULD | Unmet | `src/shared/i18n/vi.ts` exists alongside `en.ts`, but `lang` is hard-coded to `"en"` with no language switch, `slsk.ts` is English-only and some UI strings are inline. | https://github.com/bitch-im-here/lyra-turntable/blob/main/src/shared/i18n/index.ts |
@@ -59,7 +59,7 @@ Of the 15 **Unmet** criteria, **6** are **MUST**, **8** are **SHOULD**, and **1*
 | 37 | `test_statement_coverage80` | MUST | Unmet | UI statement coverage (`npm run test:ui:coverage`) is **93.69%**, but Rust coverage is **80.58%** as `cargo llvm-cov` counts it (including test code) and **74.01%** for production lines only. Strict production-only Rust line coverage is below 80%. | https://github.com/bitch-im-here/lyra-turntable/blob/main/tests/ui/coverage.vitest.config.ts |
 | 38 | `test_policy_mandated` | MUST | Met | `CONTRIBUTING.md` states: "Add automated tests for major new functionality. A bug fix should include a test that fails without the fix." | https://github.com/bitch-im-here/lyra-turntable/blob/main/CONTRIBUTING.md |
 | 39 | `tests_documented_added` | MUST | Met | Included in the **Pull requests** instructions of `CONTRIBUTING.md`. | https://github.com/bitch-im-here/lyra-turntable/blob/main/CONTRIBUTING.md |
-| 40 | `warnings_strict` | MUST | Unmet | `.github/workflows/release.yml` runs `cargo clippy --workspace --locked -- -D warnings` (default features, lib/bin targets only; omits `--all-targets` and `--all-features`), and does not set `RUSTFLAGS=-D warnings` for `cargo test` or the installer build. | https://github.com/bitch-im-here/lyra-turntable/blob/main/.github/workflows/release.yml |
+| 40 | `warnings_strict` | MUST | Met | `.github/workflows/release.yml` runs `cargo clippy --workspace --all-targets --locked -- -D warnings` and sets `RUSTFLAGS: -D warnings` on both Rust test steps, failing the build on Clippy or compiler warnings across all workspace targets (including tests and tools). The `Build installer` step keeps its repeatable-build `RUSTFLAGS` (`--remap-path-prefix=$cargo_home=/cargo`) unchanged. | https://github.com/bitch-im-here/lyra-turntable/blob/main/.github/workflows/release.yml |
 | 41 | `implement_secure_design` | MUST | Met | Applies fail-safe defaults, WebView CSP (`tauri.conf.json`), capability allowlist (`dialog:allow-open` only), native Rust dialogs (`file_dialog.rs`), local-only playlist/cue checks (`entry_path.rs`), pinned SHA-256 slskd download, Credential Manager + fresh per-launch web credentials, private Windows Job Object (`supervisor/windows.rs`), serialized lifecycle (`soulseek/lifecycle.rs`), and read-only audio defaults, documented in `docs/SECURITY-DESIGN.md`. (Caveats noted: `style-src-attr 'unsafe-inline'`, no per-command ACL, no symlink resolution on native paths.) | https://github.com/bitch-im-here/lyra-turntable/blob/main/docs/SECURITY-DESIGN.md |
 | 42 | `crypto_weaknesses` | MUST | Met | Lyra code uses SHA-256 (`sha2`) only; no SHA-1/MD5/DES/RC4 in Lyra source code. Outbound TLS uses `reqwest` defaults. | https://github.com/bitch-im-here/lyra-turntable/blob/main/crates/lyra-soulseek/src/install.rs |
 | 43 | `crypto_algorithm_agility` | SHOULD | N/A | Lyra implements no negotiable cryptographic protocols; TLS suites are handled by OS/library defaults, and slskd uses one pinned SHA-256 constant. | https://github.com/bitch-im-here/lyra-turntable/blob/main/crates/lyra-soulseek/src/install.rs |
@@ -79,8 +79,6 @@ Of the 15 **Unmet** criteria, **6** are **MUST**, **8** are **SHOULD**, and **1*
 ## Remaining MUST criteria not yet Met
 
 1. **`access_continuity` (#7):** Move the repository to a GitHub organization or add a second admin/owner who can manage repository settings, collaborators and private security advisories (and verify the GitHub account successor setting).
-2. **`documentation_current` (#13):** Update `THIRD-PARTY.md` (remove the `feature/p9-soulseek` / "not part of 1.0" wording) and refresh `THIRD-PARTY-NOTICES.md` from `1.0.0` to match the current shipped crates.
-3. **`coding_standards_enforced` (#23):** Add `cargo fmt --check` (and optionally a JS lint/format check) to `.github/workflows/release.yml`.
-4. **`test_statement_coverage80` (#37):** Add tests covering roughly 6% more Rust production lines so production-only coverage reaches ≥ 80% (currently 74.01%; `cargo llvm-cov` total is 80.58% and UI statement coverage is 93.69%).
-5. **`warnings_strict` (#40):** Run `cargo clippy --workspace --all-targets --locked -- -D warnings` and pass `-D warnings` via `RUSTFLAGS` (preserving `--remap-path-prefix` on the release build) to `cargo test` and `tauri build` in `.github/workflows/release.yml`.
-6. **`input_validation` (#51):** Add allowlist validation to the remaining unguarded command inputs (`cfg.shares` in `soulseek_enable`, `soulseek_open_folder`) and decide whether to resolve or reject symlinks/junctions in `entry_path.rs`.
+2. **`coding_standards_enforced` (#23):** Add `cargo fmt --check` (and optionally a JS lint/format check) to `.github/workflows/release.yml`.
+3. **`test_statement_coverage80` (#37):** Add tests covering roughly 6% more Rust production lines so production-only coverage reaches ≥ 80% (currently 74.01%; `cargo llvm-cov` total is 80.58% and UI statement coverage is 93.69%).
+4. **`input_validation` (#51):** Add allowlist validation to the remaining unguarded command inputs (`cfg.shares` in `soulseek_enable`, `soulseek_open_folder`) and decide whether to resolve or reject symlinks/junctions in `entry_path.rs`.

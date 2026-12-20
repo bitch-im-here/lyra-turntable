@@ -20,24 +20,41 @@ fn tmp_dir(tag: &str) -> PathBuf {
     d
 }
 
-fn valid_dsf(version: u32, fmt_id: u32, ch: u32, freq: u32, bps: u32, samples: u64, block: u32, meta_ptr: u64) -> Vec<u8> {
+struct DsfSpec {
+    version: u32,
+    fmt_id: u32,
+    ch: u32,
+    freq: u32,
+    bps: u32,
+    samples: u64,
+    block: u32,
+    meta_ptr: u64,
+}
+
+impl Default for DsfSpec {
+    fn default() -> Self {
+        Self { version: 1, fmt_id: 0, ch: 2, freq: 2_822_400, bps: 1, samples: 64, block: 4096, meta_ptr: 0 }
+    }
+}
+
+fn valid_dsf(spec: DsfSpec) -> Vec<u8> {
     let data_payload = 64u64;
     let total = 92 + data_payload;
     let mut b = Vec::with_capacity(total as usize);
     b.extend_from_slice(b"DSD ");
     b.extend_from_slice(&28u64.to_le_bytes());
     b.extend_from_slice(&total.to_le_bytes());
-    b.extend_from_slice(&meta_ptr.to_le_bytes());
+    b.extend_from_slice(&spec.meta_ptr.to_le_bytes());
     b.extend_from_slice(b"fmt ");
     b.extend_from_slice(&52u64.to_le_bytes());
-    b.extend_from_slice(&version.to_le_bytes());
-    b.extend_from_slice(&fmt_id.to_le_bytes());
+    b.extend_from_slice(&spec.version.to_le_bytes());
+    b.extend_from_slice(&spec.fmt_id.to_le_bytes());
     b.extend_from_slice(&2u32.to_le_bytes()); // channel type: stereo
-    b.extend_from_slice(&ch.to_le_bytes());
-    b.extend_from_slice(&freq.to_le_bytes());
-    b.extend_from_slice(&bps.to_le_bytes());
-    b.extend_from_slice(&samples.to_le_bytes());
-    b.extend_from_slice(&block.to_le_bytes());
+    b.extend_from_slice(&spec.ch.to_le_bytes());
+    b.extend_from_slice(&spec.freq.to_le_bytes());
+    b.extend_from_slice(&spec.bps.to_le_bytes());
+    b.extend_from_slice(&spec.samples.to_le_bytes());
+    b.extend_from_slice(&spec.block.to_le_bytes());
     b.extend_from_slice(&0u32.to_le_bytes());
     b.extend_from_slice(b"data");
     b.extend_from_slice(&(12 + data_payload).to_le_bytes());
@@ -114,14 +131,14 @@ fn sniff_and_dsf_malformed_headers_rejected() {
     assert!(matches!(open(&bad_magic), Err(LyraError::UnsupportedFormat(_))));
 
     let cases: Vec<(&str, Vec<u8>)> = vec![
-        ("bad_fmt.dsf", { let mut v = valid_dsf(1, 0, 2, 2_822_400, 1, 64, 4096, 0); v[28..32].copy_from_slice(b"XXXX"); v }),
-        ("ver2.dsf", valid_dsf(2, 0, 2, 2_822_400, 1, 64, 4096, 0)),
-        ("fmt1.dsf", valid_dsf(1, 1, 2, 2_822_400, 1, 64, 4096, 0)),
-        ("bps2.dsf", valid_dsf(1, 0, 2, 2_822_400, 2, 64, 4096, 0)),
-        ("ch0.dsf", valid_dsf(1, 0, 0, 2_822_400, 1, 64, 4096, 0)),
-        ("blk0.dsf", valid_dsf(1, 0, 2, 2_822_400, 1, 64, 0, 0)),
-        ("bad_data.dsf", { let mut v = valid_dsf(1, 0, 2, 2_822_400, 1, 64, 4096, 0); v[80..84].copy_from_slice(b"NOPE"); v }),
-        ("huge_count.dsf", valid_dsf(1, 0, 2, 2_822_400, 1, 10_000, 4096, 0)),
+        ("bad_fmt.dsf", { let mut v = valid_dsf(DsfSpec::default()); v[28..32].copy_from_slice(b"XXXX"); v }),
+        ("ver2.dsf", valid_dsf(DsfSpec { version: 2, ..DsfSpec::default() })),
+        ("fmt1.dsf", valid_dsf(DsfSpec { fmt_id: 1, ..DsfSpec::default() })),
+        ("bps2.dsf", valid_dsf(DsfSpec { bps: 2, ..DsfSpec::default() })),
+        ("ch0.dsf", valid_dsf(DsfSpec { ch: 0, ..DsfSpec::default() })),
+        ("blk0.dsf", valid_dsf(DsfSpec { block: 0, ..DsfSpec::default() })),
+        ("bad_data.dsf", { let mut v = valid_dsf(DsfSpec::default()); v[80..84].copy_from_slice(b"NOPE"); v }),
+        ("huge_count.dsf", valid_dsf(DsfSpec { samples: 10_000, ..DsfSpec::default() })),
     ];
     for (name, bytes) in cases {
         let p = dir.join(name);
@@ -130,7 +147,7 @@ fn sniff_and_dsf_malformed_headers_rejected() {
     }
 
     // Valid DSF with ID3v2 pointer inside file sets metadata region.
-    let mut with_meta = valid_dsf(1, 0, 2, 2_822_400, 1, 64, 4096, 156);
+    let mut with_meta = valid_dsf(DsfSpec { meta_ptr: 156, ..DsfSpec::default() });
     with_meta.extend_from_slice(b"ID3\x04\x00\x00\x00\x00\x00\x00");
     let total = with_meta.len() as u64;
     with_meta[12..20].copy_from_slice(&total.to_le_bytes());

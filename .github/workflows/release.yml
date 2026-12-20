@@ -71,13 +71,17 @@ jobs:
         run: npm run build
 
       - name: Static analysis (clippy)
-        run: cargo clippy --workspace --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # Tests that need Hoai's music corpus skip themselves when it is absent.
       - name: Rust tests
+        env:
+          RUSTFLAGS: -D warnings
         run: cargo test --workspace --locked -- --skip coalesced_reloads_flush_and_reprime_once
       # Known timing flake (docs/runs/ux-004-report.md): must pass within 3 attempts.
       - name: Rust test with a known timing flake
+        env:
+          RUSTFLAGS: -D warnings
         run: |
           for attempt in 1 2 3; do
             cargo test -p lyra-engine --locked coalesced_reloads_flush_and_reprime_once && exit 0

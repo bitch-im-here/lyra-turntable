@@ -651,7 +651,7 @@ mod expand_tests {
         let d = tmp("dironly");
         fs::write(d.join("a.flac"), b"x").unwrap();
         let folder = d.to_string_lossy().into_owned();
-        let got = expand_paths(&[folder.clone()]);
+        let got = expand_paths(std::slice::from_ref(&folder));
         assert!(!got.contains(&folder), "the directory path is never an item: {got:?}");
         assert!(got.iter().all(|p| Path::new(p).is_file()));
         fs::remove_dir_all(&d).ok();

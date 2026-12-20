@@ -462,8 +462,7 @@ mod tests {
         // The Default-Playlist keep flag (R5 data-loss fix) starts false and survives a
         // JSON round trip, and an older settings.json without it loads as false.
         assert!(!AppSettings::default().default_touched);
-        let mut s = AppSettings::default();
-        s.default_touched = true;
+        let s = AppSettings { default_touched: true, ..AppSettings::default() };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"defaultTouched\":true"), "serialised as camelCase: {json}");
         let back: AppSettings = serde_json::from_str(&json).unwrap();
@@ -478,8 +477,7 @@ mod tests {
         // a JSON round trip as camelCase, and an older settings.json without it loads OFF
         // (so a user who never touched Soulseek never auto-starts slskd).
         assert!(!AppSettings::default().soulseek_enabled);
-        let mut s = AppSettings::default();
-        s.soulseek_enabled = true;
+        let s = AppSettings { soulseek_enabled: true, ..AppSettings::default() };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"soulseekEnabled\":true"), "serialised as camelCase: {json}");
         let back: AppSettings = serde_json::from_str(&json).unwrap();

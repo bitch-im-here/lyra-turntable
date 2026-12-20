@@ -32,10 +32,14 @@ function Find-SdkTool([string]$Name) {
 
 if (-not $SkipBuild) {
   Push-Location $Root
+  $prevStore = $env:VITE_STORE_EDITION
   try {
-    & npx tauri build --no-bundle
+    $env:VITE_STORE_EDITION = "1"
+    & npx tauri build --no-bundle -- --no-default-features
     if ($LASTEXITCODE -ne 0) { throw "tauri build --no-bundle failed ($LASTEXITCODE)" }
   } finally {
+    if ($null -eq $prevStore) { Remove-Item Env:VITE_STORE_EDITION -ErrorAction SilentlyContinue }
+    else { $env:VITE_STORE_EDITION = $prevStore }
     Pop-Location
   }
 }

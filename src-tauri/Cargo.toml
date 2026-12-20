@@ -8,6 +8,10 @@ edition = "2021"
 name = "turntable_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = ["soulseek"]
+soulseek = ["dep:lyra-soulseek"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -41,7 +45,9 @@ lyra-library = { path = "../crates/lyra-library" }
 lyra-analysis = { path = "../crates/lyra-analysis" }
 # Soulseek plugin (S10 / ADR-014): supervised slskd sidecar + REST client. The
 # plugin is OFF by default; this only links the client/supervisor, not slskd.
-lyra-soulseek = { path = "../crates/lyra-soulseek" }
+# Soulseek plugin (S10 / ADR-014): supervised slskd sidecar + REST client.
+# Excluded from Microsoft Store MSIX builds via `--no-default-features`.
+lyra-soulseek = { path = "../crates/lyra-soulseek", optional = true }
 applog = { workspace = true }
 
 # NOTE: the `[profile.release]` section moved to the workspace root Cargo.toml.

@@ -7,6 +7,7 @@
 // `Esc` always returns to the playlist. Crossfeed, ReplayGain and Signal path are
 // wired to the engine (dsp-ui-001); their panels live in `src/dsp/`.
 
+import { STORE_EDITION } from "../../shared/lib/edition";
 import type { IconKey } from "./icons";
 
 /** Which panel occupies the right column. `playlists` is the default playlist card. */
@@ -29,7 +30,7 @@ export type Feature = {
   shortcut: string | null;
 };
 
-export const FEATURES: Feature[] = [
+const ALL_FEATURES: Feature[] = [
   { id: "equalizer", label: "Equalizer", icon: "equalizer", shortcut: "1" },
   { id: "crossfeed", label: "Crossfeed", icon: "crossfeed", shortcut: "2" },
   { id: "replaygain", label: "ReplayGain", icon: "replaygain", shortcut: "3" },
@@ -38,11 +39,14 @@ export const FEATURES: Feature[] = [
   { id: "library", label: "Library", icon: "library", shortcut: "6" },
   { id: "playlists", label: "Playlists", icon: "playlists", shortcut: "7" },
   // Soulseek — opens the one self-contained Soulseek screen (Search · Downloads ·
-  // Settings), off by default. No keyboard shortcut (8 would collide with nothing,
-  // but the dock + click is the entry point; keep "," for the app's own Settings).
+  // Settings), off by default. Omitted from Microsoft Store builds.
   { id: "soulseek", label: "Soulseek", icon: "soulseek", shortcut: "8" },
   { id: "settings", label: "Settings", icon: "settings", shortcut: "," },
 ];
+
+export const FEATURES: Feature[] = STORE_EDITION
+  ? ALL_FEATURES.filter((f) => f.id !== "soulseek")
+  : ALL_FEATURES;
 
 /** Map a pressed key to the feature it opens, or undefined. */
 export function featureForKey(key: string): Feature | undefined {

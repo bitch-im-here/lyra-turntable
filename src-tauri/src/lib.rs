@@ -21,6 +21,7 @@ mod quality;
 mod replaygain;
 mod settings;
 mod signalpath;
+#[cfg(feature = "soulseek")]
 mod soulseek;
 mod uilog;
 mod volume;
@@ -95,7 +96,12 @@ pub fn run() {
         .manage(replaygain::ReplayGainState::default())
         .manage(albums::AlbumsState::default())
         .manage(devicewatch::DeviceWatchSeam::default())
-        .manage(soulseek::SoulseekState::default())
+        .manage({
+            #[cfg(feature = "soulseek")]
+            { soulseek::SoulseekState::default() }
+            #[cfg(not(feature = "soulseek"))]
+            { () }
+        })
         .invoke_handler(tauri::generate_handler![
             // foobar2000 backend (unchanged)
             foobar::fb_add,
@@ -171,20 +177,34 @@ pub fn run() {
             albums::albums_facets,
             albums::albums_detail,
             albums::album_cover,
-            // Soulseek plugin (S10 / ADR-014); off by default.
+            // Soulseek plugin (S10 / ADR-014); excluded in Store builds (--no-default-features).
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_status,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_enable,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_disable,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_set_credentials,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_search,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_set_search_filters,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_download,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_cancel,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_clear_finished,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_transfers,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_imports,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_open_folder,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_library_roots,
+            #[cfg(feature = "soulseek")]
             soulseek::soulseek_test_emit_search,
             window_aspect::window_set_aspect,
             uilog::ui_log,
@@ -229,6 +249,7 @@ pub fn run() {
             // If the user left the Soulseek plugin ON with stored credentials, start
             // the slskd sidecar in the background now (fix-slsk R61) — never blocks
             // launch, and does nothing when it was off or has no credentials.
+            #[cfg(feature = "soulseek")]
             soulseek::autostart(app.handle());
             // Open-with registration is backend-agnostic (it just launches Lyra). The
             // native engine is the default and only path a fresh user ever lands on
@@ -250,6 +271,7 @@ pub fn run() {
             engine::shutdown_on_exit(app);
             dop_restore::restore_if_armed(app);
             // Stop the Soulseek sidecar + its poll threads (kill only what we started).
+            #[cfg(feature = "soulseek")]
             soulseek::shutdown_on_exit(&app.state::<soulseek::SoulseekState>());
             foobar::shutdown_on_exit();
             applog::applog!(info, APP_MAIN, 3, "=== END ===");

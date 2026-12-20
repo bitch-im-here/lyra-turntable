@@ -348,6 +348,7 @@ pub fn default_touched_set(app: AppHandle, touched: bool) -> Result<(), String> 
 /// Record whether the Soulseek plugin is ON (slsk-ui / fix-slsk R61). Loads, updates
 /// only this field, and re-persists (never clobbers other settings). Called by the
 /// Soulseek enable/disable commands so the choice survives a quit/relaunch.
+#[cfg_attr(not(feature = "soulseek"), allow(dead_code))]
 pub fn set_soulseek_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
     update(app, |s| s.soulseek_enabled = enabled).map(|_| ())
 }
@@ -372,6 +373,7 @@ pub fn add_library_roots(app: &AppHandle, roots: &[String]) {
 
 /// Record the resolved Soulseek downloads folder (slsk-polish task 3), updating only
 /// this field. Best-effort; a persist failure never blocks enabling the plugin.
+#[cfg_attr(not(feature = "soulseek"), allow(dead_code))]
 pub fn set_soulseek_downloads_dir(app: &AppHandle, dir: &str) {
     let _ = update(app, |s| s.soulseek_downloads_dir = Some(dir.to_string()));
 }

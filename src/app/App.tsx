@@ -10,6 +10,7 @@ import { QualityLibrary, QualityTrack, useLibraryScan, usePlaylistVerdicts } fro
 import { loadAppearance, loadTheme, saveAppearance, saveTheme, SettingsPanel, type Appearance, type ThemeMode } from "../features/settings";
 import { SoulseekPanel } from "../features/soulseek";
 import { inTauri, invokeTauri as invoke, readSettingsMirror } from "../shared/api/tauri";
+import { STORE_EDITION } from "../shared/lib/edition";
 import { storage as store } from "../shared/lib/storage";
 import { AppModals } from "./AppModals";
 import { TitleBar, type FileMenuItem } from "./TitleBar";
@@ -62,6 +63,7 @@ export default function App() {
 
   const selectPanel = (id: PanelId) => {
     setMenu(false);
+    if (STORE_EDITION && id === "soulseek") return;
     if (id === "equalizer") { setEqOpen(true); setShowList(true); return; }
     if ((activePanel === "settings" || activePanel === "soulseek") && settingsDirty && id !== activePanel) { setConfirmNav(id); return; }
     setEqOpen(false);
@@ -283,7 +285,7 @@ export default function App() {
       />
     ) : activePanel === "signalpath" ? (
       <SignalPathPanel eqConfig={eq} />
-    ) : activePanel === "soulseek" ? (
+    ) : !STORE_EDITION && activePanel === "soulseek" ? (
       <SoulseekPanel
         onImport={(path) => void pl.importDownloadedFile(path)}
         onPlayPath={(path) => void pl.openPaths([path])}

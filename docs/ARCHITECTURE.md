@@ -77,7 +77,7 @@ thread and hands bytes to the output feeder thread through a lock-free ring (see
 | Component | Responsibility | Key files |
 |---|---|---|
 | React UI (`src/`) | Deck, playlists, panels and settings. Picks the player backend (native or legacy foobar2000); calls Rust commands and listens to events | [App.tsx](../src/app/App.tsx), [NativeBackend.ts](../src/entities/playback/NativeBackend.ts), [FoobarBackend.ts](../src/entities/playback/FoobarBackend.ts), [tauri.ts](../src/shared/api/tauri.ts) |
-| App shell (`src-tauri`, package `turntable`) | Registers commands and managed state; starts and stops the engine and forwards its events; settings; device hot-plug watch; endpoint volume; window aspect lock; tray; single instance; "Open with"; logging | [lib.rs](../src-tauri/src/lib.rs), [engine/mod.rs](../src-tauri/src/engine/mod.rs), [engine/events.rs](../src-tauri/src/engine/events.rs), [settings.rs](../src-tauri/src/settings.rs), [devicewatch.rs](../src-tauri/src/devicewatch.rs), [volume.rs](../src-tauri/src/volume.rs), [window_aspect.rs](../src-tauri/src/window_aspect.rs), [logging.rs](../src-tauri/src/logging.rs) |
+| App shell (`src-tauri`, package `turntable`) | Registers commands and managed state; starts and stops the engine and forwards its events; settings; device hot-plug watch; endpoint volume; native file dialogs for AutoEQ and playlist import/export; WebView CSP; window aspect lock; tray; single instance; "Open with"; logging | [lib.rs](../src-tauri/src/lib.rs), [engine/mod.rs](../src-tauri/src/engine/mod.rs), [engine/events.rs](../src-tauri/src/engine/events.rs), [file_dialog.rs](../src-tauri/src/file_dialog.rs), [soulseek/lifecycle.rs](../src-tauri/src/soulseek/lifecycle.rs), [settings.rs](../src-tauri/src/settings.rs), [devicewatch.rs](../src-tauri/src/devicewatch.rs), [volume.rs](../src-tauri/src/volume.rs), [window_aspect.rs](../src-tauri/src/window_aspect.rs), [logging.rs](../src-tauri/src/logging.rs), [tauri.conf.json](../src-tauri/tauri.conf.json) |
 | `lyra-core` | Shared contracts: stream specs, `Decoder` and `OutputDevice` traits, `EngineCommand` / `EngineEvent`, EQ / crossfeed / ReplayGain config. No I/O | [lib.rs](../crates/lyra-core/src/lib.rs), [command.rs](../crates/lyra-core/src/command.rs), [event.rs](../crates/lyra-core/src/event.rs), [replaygain.rs](../crates/lyra-core/src/replaygain.rs) |
 | `lyra-engine` | Transport, queue, gapless pre-roll, cue virtual tracks, DSD routing, the DSP stage and the bit-perfect flag | [engine.rs](../crates/lyra-engine/src/engine.rs), [control.rs](../crates/lyra-engine/src/control.rs), [worker.rs](../crates/lyra-engine/src/worker.rs), [source.rs](../crates/lyra-engine/src/source.rs), [routing.rs](../crates/lyra-engine/src/routing.rs), [dsp.rs](../crates/lyra-engine/src/dsp.rs) |
 | `lyra-decode` | PCM decoding with `symphonia` (FLAC, WAV/RF64, AIFF, ALAC, AAC/MP4, MP3, Ogg Vorbis): exact length, sample-accurate seek, tolerant FLAC metadata | [lib.rs](../crates/lyra-decode/src/lib.rs), [backend.rs](../crates/lyra-decode/src/backend.rs), [Cargo.toml](../crates/lyra-decode/Cargo.toml) |
@@ -85,9 +85,9 @@ thread and hands bytes to the output feeder thread through a lock-free ring (see
 | `lyra-eq` | 64-bit float biquad EQ (graphic and parametric), preamp and auto-headroom, TPDF quantiser | [lib.rs](../crates/lyra-eq/src/lib.rs), [bank.rs](../crates/lyra-eq/src/bank.rs) |
 | `lyra-crossfeed` | Bauer / bs2b-style headphone crossfeed | [lib.rs](../crates/lyra-crossfeed/src/lib.rs) |
 | `lyra-output` | WASAPI exclusive and shared output: format negotiation, real-time feeder, MMCSS priority, device tap | [wasapi_backend.rs](../crates/lyra-output/src/wasapi_backend.rs), [negotiate.rs](../crates/lyra-output/src/negotiate.rs), [pad.rs](../crates/lyra-output/src/pad.rs), [mmcss.rs](../crates/lyra-output/src/mmcss.rs) |
-| `lyra-library` | Tags (`lofty`), artwork, cue sheets, SQLite playlists, tag cache, ReplayGain store and tag writer, album index | [lib.rs](../crates/lyra-library/src/lib.rs), [playlists.rs](../crates/lyra-library/src/playlists.rs), [cache.rs](../crates/lyra-library/src/cache.rs), [replaygain.rs](../crates/lyra-library/src/replaygain.rs) |
-| `lyra-analysis` | Audio-quality analyzer (spectrum, cutoff, effective bits, lossy fingerprint, loudness, verdict) with a SQLite cache | [lib.rs](../crates/lyra-analysis/src/lib.rs), [cache.rs](../crates/lyra-analysis/src/cache.rs) |
-| `lyra-soulseek` (optional) | slskd download and SHA-256 check, process supervisor, REST client, Windows Credential Manager storage | [install.rs](../crates/lyra-soulseek/src/install.rs), [supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs), [client.rs](../crates/lyra-soulseek/src/client.rs), [credentials.rs](../crates/lyra-soulseek/src/credentials.rs) |
+| `lyra-library` | Tags (`lofty`), artwork, cue sheets, local-entry path rules, SQLite playlists, tag cache, ReplayGain store and tag writer, album index | [lib.rs](../crates/lyra-library/src/lib.rs), [entry_path.rs](../crates/lyra-library/src/entry_path.rs), [playlists.rs](../crates/lyra-library/src/playlists.rs), [cache.rs](../crates/lyra-library/src/cache.rs), [replaygain.rs](../crates/lyra-library/src/replaygain.rs) |
+| `lyra-analysis` | Audio-quality analyzer (spectrum, cutoff, effective bits, lossy fingerprint, loudness, verdict) with input checks (8–768 kHz, finite float samples, exact-length short-read check, per-track panic catch) and a SQLite cache | [lib.rs](../crates/lyra-analysis/src/lib.rs), [decode.rs](../crates/lyra-analysis/src/decode.rs), [cache.rs](../crates/lyra-analysis/src/cache.rs) |
+| `lyra-soulseek` (optional) | slskd download and SHA-256 check, process supervisor (Windows private Job Object and `CreateProcessW` launch), REST client, Windows Credential Manager storage | [install.rs](../crates/lyra-soulseek/src/install.rs), [supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs), [supervisor/windows.rs](../crates/lyra-soulseek/src/supervisor/windows.rs), [client.rs](../crates/lyra-soulseek/src/client.rs), [credentials.rs](../crates/lyra-soulseek/src/credentials.rs) |
 | Tools (not in the app) | `lyra-probe` (QA CLI), `lyra-play` (headless player with `--tap` / `--offline`), `lyra-fuzz` (mutation fuzzer for the file parsers) | [lyra-probe](../tools/lyra-probe/src/main.rs), [lyra-play](../tools/lyra-play/src/main.rs), [lyra-fuzz](../tools/lyra-fuzz/src/main.rs) |
 
 `crates/lyra-plugin` is a placeholder ("Implemented in P7") and is not linked into the app.
@@ -100,15 +100,24 @@ thread and hands bytes to the output feeder thread through a lock-free ring (see
 - The app shell links `lyra-core`, `lyra-output`, `lyra-engine`, `lyra-dsd`, `lyra-library`,
   `lyra-analysis` and, behind the default `soulseek` Cargo feature, `lyra-soulseek`
   ([src-tauri/Cargo.toml](../src-tauri/Cargo.toml)).
-- `lyra-core`, `lyra-decode`, `lyra-dsd`, `lyra-eq`, `lyra-crossfeed`, `lyra-engine`, `lyra-library` and
-  `lyra-analysis` declare `#![forbid(unsafe_code)]` in their `lib.rs`. Calls into Windows APIs that need
-  `unsafe` live in `lyra-output`, `lyra-soulseek` and the app shell.
+- `lyra-core`, `lyra-decode`, `lyra-dsd`, `lyra-eq`, `lyra-crossfeed`, `lyra-engine` and
+  `lyra-analysis` declare `#![forbid(unsafe_code)]` in their `lib.rs`. `lyra-library` declares
+  `#![deny(unsafe_code)]` with one `#[allow(unsafe_code)]` call to `GetDriveTypeW` in
+  [entry_path.rs](../crates/lyra-library/src/entry_path.rs). Other calls into Windows APIs that need
+  `unsafe` live in `lyra-output`, `lyra-soulseek` (`credentials.rs`, `supervisor/windows.rs`) and the
+  app shell.
 
 ### UI and shell
 
 The UI calls Rust with Tauri `invoke` (`invokeTauri` in [tauri.ts](../src/shared/api/tauri.ts)). All
 commands are plain `#[tauri::command]` functions registered in one `generate_handler!` list in
-[lib.rs](../src-tauri/src/lib.rs). The shell pushes events back:
+[lib.rs](../src-tauri/src/lib.rs). The WebView enforces an explicit Content Security Policy
+([tauri.conf.json](../src-tauri/tauri.conf.json); tested in
+[webview.rs](../src-tauri/tests/webview.rs)), allowing `'unsafe-inline'` only for `style-src-attr`.
+For AutoEQ import (`eq_read_text`) and native playlist import/export (`playlists_import_m3u`,
+`playlists_export_m3u`), Rust opens the native file picker and validates the selected file format
+([file_dialog.rs](../src-tauri/src/file_dialog.rs)); the UI capability keeps `dialog:allow-open` only
+([capabilities/default.json](../src-tauri/capabilities/default.json)). The shell pushes events back:
 
 | Event | Payload | Emitted by |
 |---|---|---|
@@ -182,11 +191,11 @@ example inside Tauri or WebView2) are not listed.
 | `lyra-devicewatch` | same | Applies the hot-plug policy (`decide`) and emits device lost / returned | Receives that channel; reads settings and `EngineState` |
 | `lyra-quality-scan` | `quality_scan_library` in [quality.rs](../src-tauri/src/quality.rs) | Library quality scan | `Arc<AtomicBool>` cancel and scanning flags; its own SQLite connection |
 | `lyra-replaygain-scan` | `replaygain_scan` in [replaygain.rs](../src-tauri/src/replaygain.rs) | Loudness scan into the ReplayGain store | `Arc<AtomicBool>` flags, `AtomicU64` counter; its own SQLite connection |
-| `lyra-slsk-autostart` | `autostart` in [soulseek/mod.rs](../src-tauri/src/soulseek/mod.rs) | At launch, starts slskd if the plugin was left on and credentials exist | `SoulseekState` (`Mutex<Inner>`) |
+| `lyra-slsk-autostart` | `autostart` in [soulseek/mod.rs](../src-tauri/src/soulseek/mod.rs) | At launch, starts slskd if the plugin was left on and credentials exist; yields to manual changes | `SoulseekState` (`lifecycle` then `inner` mutexes, [lifecycle.rs](../src-tauri/src/soulseek/lifecycle.rs)) |
 | `lyra-slsk-search` (one per search) | [soulseek/pollers.rs](../src-tauri/src/soulseek/pollers.rs) | Polls slskd every 1 s for up to 25 s | `SearchHandle` (shared state and a cancel flag) |
 | `lyra-slsk-transfers` | same | Polls downloads every 1 s; emits transfer and import events | `Arc<AtomicBool>` run flag; `Arc<Mutex<HashMap>>` of imports |
 | `lyra-slsk-memtest` | same, test-only (`LYRA_E2E`) | Synthetic search results for memory tests | as `lyra-slsk-search` |
-| slskd output pumps (unnamed) | `pump` in [supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs) | Copy slskd stdout / stderr to `slskd.log` with secrets redacted | `Arc<Mutex<File>>` |
+| slskd output pumps (unnamed) | `pump` in [supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs) | Copy slskd stdout / stderr to `slskd.log` with stored secrets and per-launch web credentials redacted | `Arc<Mutex<File>>` |
 | "Open with" registration (unnamed) | `setup` in [lib.rs](../src-tauri/src/lib.rs); skipped when `LYRA_E2E` is set | Writes the HKCU "Open with" keys with `reg.exe` | none |
 | foobar2000 window hider (unnamed) | `keep_hidden` in [foobar.rs](../src-tauri/src/foobar.rs); legacy backend only | Keeps a foobar2000 that Lyra started hidden for a few seconds | static atomics |
 
@@ -200,7 +209,7 @@ Lyra keeps its data in the app config dir: `%APPDATA%\com.hoai.turntable`, or th
 |---|---|---|
 | `settings.json` | `AppSettings`: backend, device, output mode, per-device DSD and crossfeed, EQ, ReplayGain mode, appearance, Soulseek on/off and downloads folder | `settings::update`: read-modify-write under a `Mutex`, written atomically (temp file, flush, rename) ([settings.rs](../src-tauri/src/settings.rs)) |
 | `dop-test-pending.json` | Endpoint volume to restore if the app stops during a Test DoP | [dop_restore.rs](../src-tauri/src/dop_restore.rs) |
-| `playlists.sqlite` | Tables `playlists`, `playlist_items` (path, cue sub-track, repeat count) | [playlists.rs](../crates/lyra-library/src/playlists.rs) via [library.rs](../src-tauri/src/library.rs) |
+| `playlists.sqlite` | Tables `playlists`, `playlist_items` (path, cue sub-track, repeat count); native reads, edits, imports and cue sheets filter to local fixed/removable drives via `EntryPaths` (without resolving symlinks/junctions; hidden rows keep their slots on edit) | [entry_path.rs](../crates/lyra-library/src/entry_path.rs), [playlists.rs](../crates/lyra-library/src/playlists.rs), [cue.rs](../crates/lyra-library/src/cue.rs) via [library.rs](../src-tauri/src/library.rs) |
 | `tags.sqlite` | Tag cache keyed by path, modified time and size | [cache.rs](../crates/lyra-library/src/cache.rs) |
 | `analysis.sqlite` | Quality analysis cache | [lyra-analysis cache.rs](../crates/lyra-analysis/src/cache.rs) via [quality.rs](../src-tauri/src/quality.rs) |
 | `replaygain.sqlite` | Measured ReplayGain values | [lyra-library replaygain.rs](../crates/lyra-library/src/replaygain.rs) via [replaygain.rs](../src-tauri/src/replaygain.rs) |
@@ -212,13 +221,16 @@ Outside the config dir:
 
 - **Secrets.** The Soulseek username, password and the generated slskd API key live in Windows Credential
   Manager under `Lyra Turntable/Soulseek/*`, not in files ([credentials.rs](../crates/lyra-soulseek/src/credentials.rs)).
+  Per-launch slskd web credentials (`SLSKD_USERNAME`, `SLSKD_PASSWORD`, `SLSKD_JWT_KEY`) live only in
+  the child environment for that launch ([supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs)).
 - **Webview localStorage.** A mirror of the settings (`tt.settings`) and UI preferences such as
   `tt.showList` ([tauri.ts](../src/shared/api/tauri.ts), [App.tsx](../src/app/App.tsx)).
 - **Registry (HKCU).** "Open with" entries under `Software\Classes` ([foobar.rs](../src-tauri/src/foobar.rs) `register_open_with`).
 - **Tauri app cache dir.** The Test DoP signal `dop-test-dsd64.dsf` ([dsd_test.rs](../src-tauri/src/dsd_test.rs)).
 - **Folders the user chooses.** Soulseek downloads (default `<Music>\Lyra Soulseek`,
   [soulseek/models.rs](../src-tauri/src/soulseek/models.rs)) and M3U exports (`playlists_export_m3u` in
-  [library.rs](../src-tauri/src/library.rs)).
+  [library.rs](../src-tauri/src/library.rs), chosen via native dialog in
+  [file_dialog.rs](../src-tauri/src/file_dialog.rs)).
 - **The user's audio files.** Playback, tag reading, quality and ReplayGain scans only read them
   ([quality.rs](../src-tauri/src/quality.rs), [lyra-analysis/src/lib.rs](../crates/lyra-analysis/src/lib.rs),
   [replaygain.rs](../src-tauri/src/replaygain.rs) module docs). The one write path is `write_tags` in
@@ -236,13 +248,19 @@ Outside the config dir:
 - **Install.** On first enable Lyra downloads the pinned slskd 0.26.2 release from slskd's GitHub
   releases, checks its SHA-256 and deletes it on a mismatch ([install.rs](../crates/lyra-soulseek/src/install.rs)).
 - **Process.** slskd runs as a separate child process with no console window. Lyra writes its YAML config
-  with the web API bound to `127.0.0.1` and no shares by default; the login and API key go to the child
-  as environment variables, not into the file ([config.rs](../crates/lyra-soulseek/src/config.rs),
-  [supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs)). When the plugin is turned off
-  (`soulseek_disable`) and when the app exits (`shutdown_on_exit`, called on `RunEvent::Exit` in
-  [lib.rs](../src-tauri/src/lib.rs)), the supervisor stops the slskd process it started
-  (`Supervisor::stop` in [supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs);
-  [soulseek/mod.rs](../src-tauri/src/soulseek/mod.rs)).
+  with the web API bound to `127.0.0.1`, authentication enabled (`disabled: false`), and no shares by
+  default; the login, API key, and fresh per-launch web credentials (`SLSKD_USERNAME`, `SLSKD_PASSWORD`,
+  `SLSKD_JWT_KEY`, `SLSKD_NO_AUTH=false`) go to the child as environment variables, not into the file
+  ([config.rs](../crates/lyra-soulseek/src/config.rs),
+  [supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs)). On Windows, `OsChild::spawn` starts the
+  helper with `CreateProcessW` inside a private Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) and
+  restricts inherited handles to stdio via `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, so it ends with Lyra
+  even on an unexpected exit ([supervisor/windows.rs](../crates/lyra-soulseek/src/supervisor/windows.rs)).
+  Lifecycle transitions (enable, disable, credential update, autostart) are serialized in
+  [soulseek/lifecycle.rs](../src-tauri/src/soulseek/lifecycle.rs), stopping the previous runtime before
+  starting another; `shutdown_on_exit` (called on `RunEvent::Exit` in [lib.rs](../src-tauri/src/lib.rs))
+  uses `try_lock()` so exit does not wait on a startup in progress while closing the job handle still
+  ends the child ([soulseek/mod.rs](../src-tauri/src/soulseek/mod.rs)).
 - **Talk.** A blocking REST client calls `http://127.0.0.1:<port>/api/v0/...` with an `X-API-Key` header
   ([client.rs](../crates/lyra-soulseek/src/client.rs)); poll threads turn results into events.
 - **Build switch.** The Cargo feature `soulseek` (on by default) compiles the plugin in
@@ -294,6 +312,9 @@ in this repository.
 | SQLite for playlists and caches | No reason is recorded in the repo (the plan said "SQLite or JSON"). | No trade-off is recorded in the repo. | [PLAN-replace-foobar2000.md](PLAN-replace-foobar2000.md) §4 |
 | File logging with `applog` in the config dir | "About 30 `eprintln!` calls write nowhere when the GUI exe runs on Windows"; next to the exe "loses logs on upgrade or uninstall" | "Logs contain music file paths and playlist titles"; Windows locks the config dir while Lyra runs | [applog design](superpowers/specs/2026-12-18-applog-design.md); [APPLOG.md](APPLOG.md) |
 | Resizable window with an aspect lock; the UI is one layout scaled with CSS `zoom` | No reason is recorded in the repo for this design; CHANGELOG 1.1.2 records the change | No trade-off is recorded in the repo. | `resizable`, `maximizable` in [tauri.conf.json](../src-tauri/tauri.conf.json); [window_aspect.rs](../src-tauri/src/window_aspect.rs); [CHANGELOG.md](../CHANGELOG.md) 1.1.2 |
+| Native playlists and cue sheets restricted to local fixed/removable drives | Reject network paths, mapped drives (`DRIVE_REMOTE`), streams and reserved names consistently across imports, edits and saved rows | NAS users must keep local copies; paths are checked lexically (`std::path::absolute`) and not resolved through symlinks or junctions | [entry_path.rs](../crates/lyra-library/src/entry_path.rs); [CHANGELOG.md](../CHANGELOG.md) 1.1.8 |
+| Native file dialogs owned by Rust for AutoEQ and playlist import/export | Keep selection and file handling together and validate extensions (plus UTF-8 and 64 KiB cap for AutoEQ); remove `dialog:allow-save` from the WebView capability | Native dialogs require a desktop session for manual testing; AutoEQ presets must fit in 64 KiB | [file_dialog.rs](../src-tauri/src/file_dialog.rs); [eq.rs](../src-tauri/src/eq.rs); [capabilities/default.json](../src-tauri/capabilities/default.json) |
+| Repeatable builds and Sigstore attestation (no Authenticode yet) | Deterministic `lyra.exe` (`/Brepro`), NSIS `SetDateSave off`, Cargo path remap; keyless Sigstore build-provenance attestation with `.sigstore.json` bundle from 1.1.9 on | Cross-machine reproduction is not yet proven; Windows SmartScreen does not read Sigstore attestations | [2026-12-20-repeatable-build.md](benchmarks/2026-12-20-repeatable-build.md); [release.yml](../.github/workflows/release.yml) |
 
 ## Where to read next
 

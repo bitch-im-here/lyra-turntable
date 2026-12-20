@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::config::{api_key_env_value, SlskdConfig};
+use crate::config::{api_key_env_value, random_hex, SlskdConfig};
 use crate::error::{Error, Result};
 use crate::redact::redact_secrets;
 
@@ -26,7 +26,7 @@ use crate::redact::redact_secrets;
 pub struct SpawnSpec {
     pub program: PathBuf,
     pub args: Vec<String>,
-    /// Environment overlay (includes the secrets: API key, Soulseek user/pass).
+    /// Environment overlay including the API key, web credentials and optional Soulseek login.
     pub envs: Vec<(String, String)>,
     /// Working directory for the child.
     pub cwd: PathBuf,
@@ -112,6 +112,12 @@ pub struct Supervisor {
     log_path: PathBuf,
 }
 
+impl Drop for Supervisor {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
 impl Supervisor {
     /// Build a supervisor. `exe` is the verified slskd binary, `api_key` the
     /// generated key, `credentials` the optional Soulseek login.
@@ -174,11 +180,21 @@ impl Supervisor {
 
         let mut envs = vec![
             ("SLSKD_API_KEY".to_string(), api_key_env_value(&self.api_key)),
+            ("SLSKD_NO_AUTH".to_string(), "false".to_string()),
             ("SLSKD_SLSK_LISTEN_PORT".to_string(), self.config.listen_port.to_string()),
             // Belt-and-suspenders: force the loopback bind via env too.
             ("SLSKD_HTTP_IP_ADDRESS".to_string(), "127.0.0.1".to_string()),
         ];
         let mut secrets = vec![self.api_key.clone()];
+        // Lyra uses the API key, so web credentials need only live for one child.
+        for (name, value) in [
+            ("SLSKD_USERNAME", random_hex::<16>()?),
+            ("SLSKD_PASSWORD", random_hex::<32>()?),
+            ("SLSKD_JWT_KEY", random_hex::<32>()?),
+        ] {
+            secrets.push(value.clone());
+            envs.push((name.to_string(), value));
+        }
         if let Some((user, pass)) = &self.credentials {
             envs.push(("SLSKD_SLSK_USERNAME".to_string(), user.clone()));
             envs.push(("SLSKD_SLSK_PASSWORD".to_string(), pass.clone()));
@@ -246,12 +262,13 @@ impl Supervisor {
     /// # Errors
     /// [`Error::Io`] if the kill call fails.
     pub fn stop(&mut self) -> Result<()> {
-        if let Some(mut child) = self.child.take() {
+        if let Some(child) = self.child.as_mut() {
             if child.is_alive() {
                 applog::applog!(info, CRT_SLSK, 7, "slskd stopping", P2("pid", child.pid()));
                 child.kill()?;
             }
         }
+        self.child = None;
         self.died_at = None;
         Ok(())
     }
@@ -358,18 +375,25 @@ pub fn claim_port(preferred: u16) -> Option<u16> {
 /// with secrets redacted. On Windows the child gets no console window.
 pub struct OsSpawner;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::OsChild;
+
 /// A real child process plus its log-pump threads.
+#[cfg(not(windows))]
 pub struct OsChild {
     child: std::process::Child,
 }
 
+#[cfg(not(windows))]
 impl ChildHandle for OsChild {
     fn is_alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        !matches!(self.child.try_wait(), Ok(Some(_)))
     }
     fn kill(&mut self) -> Result<()> {
         self.child.kill().map_err(|e| Error::Io(e.to_string()))?;
-        let _ = self.child.wait();
+        self.child.wait()?;
         Ok(())
     }
     fn pid(&self) -> u32 {
@@ -377,13 +401,35 @@ impl ChildHandle for OsChild {
     }
 }
 
+#[cfg(not(windows))]
+impl Drop for OsChild {
+    fn drop(&mut self) {
+        if self.is_alive() {
+            let _ = self.kill();
+        }
+    }
+}
+
 impl Spawner for OsSpawner {
     fn spawn(&self, spec: &SpawnSpec) -> Result<Box<dyn ChildHandle>> {
-        use std::process::{Command, Stdio};
-
         if let Some(parent) = spec.log_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let log = Arc::new(Mutex::new(open_log(&spec.log_path)?));
+        let child = OsChild::spawn(spec, &log).map_err(|e| {
+            Error::Io(format!("failed to start slskd ({}): {e}", spec.program.display()))
+        })?;
+        if let Ok(mut g) = log.lock() {
+            let _ = writeln!(g, "--- slskd started (pid {}) ---", child.pid());
+        }
+        Ok(Box::new(child))
+    }
+}
+
+#[cfg(not(windows))]
+impl OsChild {
+    fn spawn(spec: &SpawnSpec, log: &Arc<Mutex<std::fs::File>>) -> std::io::Result<Self> {
+        use std::process::{Command, Stdio};
 
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args)
@@ -394,34 +440,14 @@ impl Spawner for OsSpawner {
         for (k, v) in &spec.envs {
             cmd.env(k, v);
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
+        let mut owned = Self { child: cmd.spawn()? };
+        if let Some(out) = owned.child.stdout.take() {
+            pump(out, Arc::clone(log), spec.secrets.clone());
         }
-
-        let mut child = cmd.spawn().map_err(|e| {
-            Error::Io(format!("failed to start slskd ({}): {e}", spec.program.display()))
-        })?;
-
-        // Shared, append-mode log sink guarded by a mutex so both pumps interleave
-        // cleanly. A header records the start without any secret.
-        let log = Arc::new(Mutex::new(open_log(&spec.log_path)?));
-        {
-            let mut g = log.lock().unwrap();
-            let _ = writeln!(g, "--- slskd started (pid {}) ---", child.id());
+        if let Some(err) = owned.child.stderr.take() {
+            pump(err, Arc::clone(log), spec.secrets.clone());
         }
-
-        let secrets = spec.secrets.clone();
-        if let Some(out) = child.stdout.take() {
-            pump(out, Arc::clone(&log), secrets.clone());
-        }
-        if let Some(err) = child.stderr.take() {
-            pump(err, Arc::clone(&log), secrets);
-        }
-
-        Ok(Box::new(OsChild { child }))
+        Ok(owned)
     }
 }
 
@@ -516,6 +542,34 @@ mod tests {
 
     fn fast_policy() -> BackoffPolicy {
         BackoffPolicy { base: Duration::from_millis(10), max: Duration::from_millis(40), max_restarts: 3 }
+    }
+
+    #[test]
+    fn replacing_supervisor_keeps_only_current_shares() {
+        let spawner = FakeSpawner::new();
+        let mut cfg = test_config();
+        let dir = cfg.app_dir.parent().unwrap().to_owned();
+        std::fs::create_dir(&dir).unwrap();
+        let path = cfg.app_dir.join("lyra-slskd.yml");
+        let make = |config| Supervisor::new(
+            config, "slskd.exe".into(), "k".repeat(16), None, spawner.clone(),
+        );
+        cfg.shares.push("first-folder".into());
+        let mut current = make(cfg.clone());
+        current.start().unwrap();
+        let first = spawner.last_alive.lock().unwrap().clone().unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("first-folder"));
+
+        cfg.shares.clear();
+        current = make(cfg);
+        assert!(!first.load(Ordering::SeqCst));
+        current.start().unwrap();
+        assert!(current.is_running());
+        let yaml = std::fs::read_to_string(path).unwrap();
+        assert!(yaml.contains("directories: []"));
+        assert!(!yaml.contains("first-folder"));
+        current.stop().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -625,6 +679,48 @@ mod tests {
             spawner,
         );
         assert!(sup.start().is_err());
+    }
+
+    #[test]
+    fn web_credentials_are_private_and_fresh_per_launch() {
+        fn env<'a>(spec: &'a SpawnSpec, name: &str) -> &'a str {
+            spec.envs
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+                .unwrap_or_else(|| panic!("missing {name}"))
+        }
+
+        let cfg = test_config();
+        let dir = cfg.app_dir.parent().unwrap().to_owned();
+        std::fs::create_dir(&dir).unwrap();
+        let mut sup = Supervisor::new(
+            cfg, "slskd.exe".into(), "k".repeat(48), None, FakeSpawner::new(),
+        );
+        let first = sup.build_spec().unwrap();
+        let second = sup.build_spec().unwrap();
+        sup.credentials = Some(("alice".into(), "account-password".into()));
+        let signed_in = sup.build_spec().unwrap();
+        let yaml = std::fs::read_to_string(&sup.config_path).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+
+        assert!(yaml.contains("authentication:\n    disabled: false"));
+        let mut seen = std::collections::HashSet::from([sup.api_key()]);
+        for spec in [&first, &second, &signed_in] {
+            let secrets: Vec<_> = spec.secrets.iter().map(String::as_str).collect();
+            for key in ["SLSKD_USERNAME", "SLSKD_PASSWORD", "SLSKD_JWT_KEY"] {
+                let value = env(spec, key);
+                assert!(value.len() >= 32 && value.bytes().all(|b| b.is_ascii_hexdigit()));
+                assert!(seen.insert(value), "reused {key}");
+                assert!(!yaml.contains(value));
+                assert!(!spec.args.iter().any(|arg| arg.contains(value)));
+                assert!(redact_secrets(value, &secrets) == crate::redact::PLACEHOLDER);
+            }
+            assert_eq!(env(spec, "SLSKD_NO_AUTH"), "false");
+            assert_eq!(env(spec, "SLSKD_API_KEY"), api_key_env_value(sup.api_key()));
+        }
+        assert_eq!(env(&signed_in, "SLSKD_SLSK_USERNAME"), "alice");
+        assert_eq!(env(&signed_in, "SLSKD_SLSK_PASSWORD"), "account-password");
     }
 
     #[test]

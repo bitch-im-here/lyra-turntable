@@ -38,7 +38,9 @@ impl OutputHandle {
     /// are the returned [`SharedStats`]. Lets code that wraps an `OutputHandle` (the
     /// engine's WASAPI sink) be tested without audio hardware. Nothing acknowledges a
     /// flush, so [`OutputHandle::flush`] waits for its timeout unless the caller sets
-    /// `flush_ack` or `device_lost`.
+    /// `flush_ack` or `device_lost`. Test-only: built with the `test-support` feature,
+    /// which only dev-dependencies enable.
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     #[must_use]
     pub fn detached(

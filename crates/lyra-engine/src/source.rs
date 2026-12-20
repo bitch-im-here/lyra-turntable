@@ -434,7 +434,12 @@ fn dop_word_spec(dsd: DsdSpec) -> PcmSpec {
 /// Best-effort device capabilities for routing. Any probe error (off-Windows, or no
 /// endpoint) yields all-false caps, which routes DSD to the PCM path.
 fn probe_caps(device: &DeviceId) -> lyra_core::DeviceCaps {
-    match lyra_output::probe(device) {
+    caps_from(lyra_output::probe(device))
+}
+
+/// Body of [`probe_caps`]: map a probe result to routing caps.
+fn caps_from(probe: lyra_core::Result<lyra_output::DeviceProbe>) -> lyra_core::DeviceCaps {
+    match probe {
         Ok(p) => lyra_core::DeviceCaps {
             name: p.info.name,
             exclusive: !p.exclusive_formats.is_empty(),
@@ -481,3 +486,33 @@ fn tag(tags: &TagMap, keys: &[&str]) -> Option<String> {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod caps_tests {
+    use super::caps_from;
+    use lyra_core::{DsdRate, LyraError, SampleFormat};
+    use lyra_output::{DeviceInfo, DeviceProbe, ExclusiveFormat};
+
+    #[test]
+    fn probe_results_map_to_routing_caps_and_errors_route_dsd_to_pcm() {
+        let probe = |exclusive: bool, shared: bool, dop: bool, native: bool| DeviceProbe {
+            info: DeviceInfo { id: "ep".into(), name: "DAC".into(), is_default: false },
+            shared_mix_rate: shared.then_some(48_000),
+            exclusive_formats: if exclusive {
+                vec![ExclusiveFormat { rate: 44_100, format: SampleFormat::S24, valid_bits: 24 }]
+            } else {
+                Vec::new()
+            },
+            dop_capable: dop,
+            native_dsd_rates: if native { vec![DsdRate::Dsd64] } else { Vec::new() },
+        };
+        let full = caps_from(Ok(probe(true, true, true, true)));
+        assert_eq!(full.name, "DAC");
+        assert!(full.exclusive && full.shared && full.dop && full.native_dsd && !full.asio);
+        let bare = caps_from(Ok(probe(false, false, false, false)));
+        assert!(!bare.exclusive && !bare.shared && !bare.dop && !bare.native_dsd);
+        assert_eq!(bare.name, "DAC");
+        let err = caps_from(Err(LyraError::Io("no endpoint".into())));
+        assert!(err.name.is_empty() && !err.exclusive && !err.shared && !err.dop && !err.native_dsd && !err.asio);
+    }
+}

@@ -9,12 +9,12 @@ Self-assessment for **Lyra Turntable** against all 55 OpenSSF Best Practices **s
 
 | Answer | Count |
 |---|---:|
-| Met | 38 |
-| Unmet | 12 |
+| Met | 39 |
+| Unmet | 11 |
 | N/A | 5 |
 | **Total** | **55** |
 
-Of the 12 **Unmet** criteria, **3** are **MUST**, **8** are **SHOULD**, and **1** is **SUGGESTED**.
+Of the 11 **Unmet** criteria, **2** are **MUST**, **8** are **SHOULD**, and **1** is **SUGGESTED**.
 
 ## All 55 criteria
 
@@ -56,7 +56,7 @@ Of the 12 **Unmet** criteria, **3** are **MUST**, **8** are **SHOULD**, and **1*
 | 34 | `interfaces_current` | SHOULD | Unmet | Clippy `-D warnings` checks deprecated Rust APIs on default-feature lib/bin targets only; `windows` is pinned to 0.57, React to 18.3, `Cargo.lock` has duplicate `reqwest` 0.12/0.13, and no JS deprecation lint runs. | https://github.com/bitch-im-here/lyra-turntable/blob/main/src-tauri/Cargo.toml |
 | 35 | `automated_integration_testing` | MUST | Met | `release.yml` runs `tsc`, vitest component & smoke, clippy and `cargo test --workspace --locked` on every push to `main` and PR touching app paths; failure blocks release. | https://github.com/bitch-im-here/lyra-turntable/blob/main/.github/workflows/release.yml |
 | 36 | `regression_tests_added50` | MUST | Met | `docs/FIX-LOG.md` has 101 entries; before the 7 new 1.1.8 fix entries (each of which names new tests), 47/60 (78%) product-bug entries and 55/85 (65%) of all entries named a new/changed test. | https://github.com/bitch-im-here/lyra-turntable/blob/main/docs/FIX-LOG.md |
-| 37 | `test_statement_coverage80` | MUST | Unmet | UI: 93.57% statement coverage of `src/` (`npm run test:ui:coverage`). Rust, all shipped crates and `src-tauri`: 85.2% as `cargo llvm-cov` counts it, and 78.1% of production lines with test code left out (10,915 of 13,981, `tools/coverage/summarize.mjs`). We use the stricter number, which is below 80%. | https://github.com/bitch-im-here/lyra-turntable/blob/main/tools/coverage/summarize.mjs |
+| 37 | `test_statement_coverage80` | MUST | Met | UI: 93.57% statement coverage of `src/` (`npm run test:ui:coverage`). Rust, all shipped crates and `src-tauri`: 87.3% as `cargo llvm-cov` counts it, and 80.7% of production lines with test code left out (11,320 of 14,027, `tools/coverage/summarize.mjs`, clean `cargo llvm-cov` run on commit `ac605fc`). We use the stricter number, which is at least 80%. | https://github.com/bitch-im-here/lyra-turntable/blob/main/tools/coverage/summarize.mjs |
 | 38 | `test_policy_mandated` | MUST | Met | `CONTRIBUTING.md` states: "Add automated tests for major new functionality. A bug fix should include a test that fails without the fix." | https://github.com/bitch-im-here/lyra-turntable/blob/main/CONTRIBUTING.md |
 | 39 | `tests_documented_added` | MUST | Met | Included in the **Pull requests** instructions of `CONTRIBUTING.md`. | https://github.com/bitch-im-here/lyra-turntable/blob/main/CONTRIBUTING.md |
 | 40 | `warnings_strict` | MUST | Met | `.github/workflows/release.yml` runs `cargo clippy --workspace --all-targets --locked -- -D warnings` and sets `RUSTFLAGS: -D warnings` on both Rust test steps, failing the build on Clippy or compiler warnings across all workspace targets (including tests and tools). The `Build installer` step keeps its repeatable-build `RUSTFLAGS` (`--remap-path-prefix=$cargo_home=/cargo`) unchanged. | https://github.com/bitch-im-here/lyra-turntable/blob/main/.github/workflows/release.yml |

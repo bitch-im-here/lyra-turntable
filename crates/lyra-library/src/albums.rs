@@ -824,3 +824,6 @@ mod tests {
         assert_eq!(id1, id2, "album id must be deterministic across builds");
     }
 }
+
+#[cfg(test)]
+mod more_tests;

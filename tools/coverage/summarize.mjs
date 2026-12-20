@@ -120,6 +120,27 @@ export function testRanges(source) {
   return ranges;
 }
 
+// Files of out-of-line modules declared in `rel` (`mod name;`): only those marked `#[cfg(test)]`,
+// or all of them with `all = true`. Returns both candidate paths (`name.rs` and `name/mod.rs`).
+// `#[path = ...]` is not used in this code base and is not handled.
+export function testModuleFiles(rel, source, all = false) {
+  const p = rel.replace(/\\/g, "/");
+  const dir = path.posix.dirname(p);
+  const base = path.posix.basename(p, ".rs");
+  const childDir = ["lib", "main", "mod"].includes(base) ? dir : `${dir}/${base}`;
+  const out = [];
+  const lines = source.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*(pub(\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/.exec(lines[i]);
+    if (!m) continue;
+    let j = i - 1;
+    let cfgTest = false;
+    while (j >= 0 && lines[j].trim().startsWith("#[")) { if (/^#\[cfg\((test|all\(test\b[^)]*\))\)\]$/.test(lines[j].trim())) cfgTest = true; j--; }
+    if (all || cfgTest) out.push(`${childDir}/${m[3]}.rs`, `${childDir}/${m[3]}/mod.rs`);
+  }
+  return out;
+}
+
 export function classify(rel) {
   const p = rel.replace(/\\/g, "/");
   if (/\/(tests|examples|benches)\//.test(p)) return null;
@@ -141,12 +162,27 @@ const KINDS = ["tool", "raw", "prod"];
 // prod = raw minus the lines of `#[cfg(test)]` items.
 export function summarize(records, repoRoot, readSource) {
   const root = path.resolve(repoRoot);
+  const relOf = (r) => path.relative(root, path.resolve(r.file)).replace(/\\/g, "/");
+  // Files that only exist for tests: out-of-line `#[cfg(test)] mod x;` modules and everything
+  // they declare in turn. They stay in the tool number (llvm-cov counts them unless they are
+  // named tests.rs / *_tests.rs) but are not production code.
+  const testFiles = new Set();
+  for (const r of records) for (const f of testModuleFiles(relOf(r), readSource(relOf(r)))) testFiles.add(f);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const r of records) {
+      const rel = relOf(r);
+      if (!testFiles.has(rel)) continue;
+      for (const f of testModuleFiles(rel, readSource(rel), true)) if (!testFiles.has(f)) { testFiles.add(f); grew = true; }
+    }
+  }
   const files = [];
   for (const r of records) {
-    const rel = path.relative(root, path.resolve(r.file)).replace(/\\/g, "/");
+    const rel = relOf(r);
     const cls = classify(rel);
     if (!cls) continue;
-    const ranges = testRanges(readSource(rel));
+    const testOnly = testFiles.has(rel);
+    const ranges = testOnly ? [[1, Number.MAX_SAFE_INTEGER]] : testRanges(readSource(rel));
     const inTest = (ln) => ranges.some(([a, b]) => ln >= a && ln <= b);
     const raw = empty();
     const prod = empty();

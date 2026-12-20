@@ -1,7 +1,7 @@
 // node --test tools/coverage/summarize.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseLcov, testRanges, classify, summarize, lineStats, recordsFromJson } from "./summarize.mjs";
+import { parseLcov, testRanges, classify, summarize, lineStats, recordsFromJson, testModuleFiles } from "./summarize.mjs";
 
 // Segment = [line, col, count, hasCount, isRegionEntry, isGapRegion] (llvm-cov export format).
 test("lineStats follows llvm-cov: wrapped regions map continuation lines, gaps and skipped lines do not", () => {
@@ -74,6 +74,25 @@ test("classify maps paths to shipped crates and developer tools", () => {
   assert.equal(classify("crates/lyra-dsd/tests/dff.rs"), null);
   assert.equal(classify("crates/lyra-analysis/examples/validate.rs"), null);
   assert.equal(classify("C:/Users/x/.cargo/registry/src/a/lib.rs"), null);
+});
+
+test("testModuleFiles resolves out-of-line #[cfg(test)] modules to their files", () => {
+  const files = testModuleFiles("crates/a/src/lib.rs", "#[cfg(test)]\nmod fixtures;\nmod real;\n#[cfg(test)]\npub(crate) mod helpers;\n");
+  assert.deepEqual(files.sort(), ["crates/a/src/fixtures.rs", "crates/a/src/fixtures/mod.rs", "crates/a/src/helpers.rs", "crates/a/src/helpers/mod.rs"]);
+  // a non-root file's children live in a folder named after it
+  assert.deepEqual(testModuleFiles("crates/a/src/sink.rs", "#[cfg(test)]\nmod offline;\n").sort(), ["crates/a/src/sink/offline.rs", "crates/a/src/sink/offline/mod.rs"]);
+});
+
+test("summarize leaves files of #[cfg(test)] modules out of prod but keeps them in tool", () => {
+  const recs = [
+    { file: "/r/crates/a/src/lib.rs", lines: new Map([[1, 1], [2, 0]]) },
+    { file: "/r/crates/a/src/fixtures.rs", lines: new Map([[1, 1], [2, 1], [3, 1]]) },
+  ];
+  const sources = { "crates/a/src/lib.rs": "fn x() {}\n#[cfg(test)]\nmod fixtures;\n" };
+  const s = summarize(recs, "/r", (rel) => sources[rel] ?? "");
+  const a = s.crates.find((c) => c.crate === "a");
+  assert.deepEqual([a.prod.covered, a.prod.total], [1, 1]); // lib.rs line 2 is the `#[cfg(test)]` item itself
+  assert.deepEqual([a.tool.covered, a.tool.total], [4, 5]);
 });
 
 test("summarize reports raw and production-only coverage per crate and group", () => {

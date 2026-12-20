@@ -482,30 +482,28 @@ describe("usePlaylistManager — foobar2000 backend path", () => {
 
 describe("usePlaylistManager — load / save playlist files (native backend)", () => {
   it("loadPlaylist imports the m3u, selects the new playlist and refreshes (no append)", async () => {
-    h.pick.mockResolvedValue("C:/lists/album.m3u8");
     h.invoke.mockImplementation(async (cmd: string) => (cmd === "playlists_import_m3u" ? "imported" : cmd === "default_touched_get" ? true : undefined));
     const m = mount();
     await booted(m.p);
     await act(async () => { await m.hook.result.current.actions.loadPlaylist(); });
-    const opts = h.pick.mock.calls[0][0] as { multiple: boolean; filters: { extensions: string[] }[] };
-    expect(opts.multiple).toBe(false);
-    expect(opts.filters[0].extensions).toEqual(["m3u", "m3u8"]);
-    expect(invokes("playlists_import_m3u")).toEqual([["playlists_import_m3u", { path: "C:/lists/album.m3u8" }]]);
+    expect(h.pick).not.toHaveBeenCalled();
+    expect(invokes("playlists_import_m3u")).toHaveLength(1);
+    expect(invokes("playlists_import_m3u")[0][1]).toBeUndefined();
     expect(m.p.selectPlaylist).toHaveBeenCalledWith("imported");
     expect(invokes("playlists_add")).toHaveLength(0);
   });
 
   it("loadPlaylist ignores a cancelled dialog", async () => {
-    h.pick.mockResolvedValue(null);
+    h.invoke.mockImplementation(async (cmd: string) => (cmd === "playlists_import_m3u" ? null : cmd === "default_touched_get" ? true : undefined));
     const m = mount();
     await booted(m.p);
     await act(async () => { await m.hook.result.current.actions.loadPlaylist(); });
-    expect(invokes("playlists_import_m3u")).toHaveLength(0);
+    expect(invokes("playlists_import_m3u")).toHaveLength(1);
+    expect(m.p.selectPlaylist).not.toHaveBeenCalled();
     expect(m.say).not.toHaveBeenCalled();
   });
 
   it("loadPlaylist shows the error when the import fails", async () => {
-    h.pick.mockResolvedValue("bad.m3u8");
     h.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "playlists_import_m3u") throw new Error("not a playlist");
       return cmd === "default_touched_get" ? true : undefined;
@@ -518,21 +516,21 @@ describe("usePlaylistManager — load / save playlist files (native backend)", (
   });
 
   it("savePlaylist exports the selected playlist to the chosen file and confirms", async () => {
-    h.save.mockResolvedValue("C:/out/mix.m3u8");
+    h.invoke.mockImplementation(async (cmd: string) => (cmd === "playlists_export_m3u" || cmd === "default_touched_get" ? true : undefined));
     const m = mount();
     await booted(m.p);
     await act(async () => { await m.hook.result.current.actions.savePlaylist(); });
-    expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ title: S.savePlaylistTitle }));
-    expect(invokes("playlists_export_m3u")).toEqual([["playlists_export_m3u", { id: "mix", path: "C:/out/mix.m3u8" }]]);
+    expect(h.save).not.toHaveBeenCalled();
+    expect(invokes("playlists_export_m3u")).toEqual([["playlists_export_m3u", { id: "mix" }]]);
     expect(m.say).toHaveBeenCalledWith(S.playlistSaved);
   });
 
-  it("savePlaylist cancelled: no export and no toast", async () => {
-    h.save.mockResolvedValue(null);
+  it("savePlaylist cancelled in the native dialog: no toast", async () => {
+    h.invoke.mockImplementation(async (cmd: string) => (cmd === "playlists_export_m3u" ? false : cmd === "default_touched_get" ? true : undefined));
     const m = mount();
     await booted(m.p);
     await act(async () => { await m.hook.result.current.actions.savePlaylist(); });
-    expect(invokes("playlists_export_m3u")).toHaveLength(0);
+    expect(invokes("playlists_export_m3u")).toHaveLength(1);
     expect(m.say).not.toHaveBeenCalled();
   });
 
@@ -545,7 +543,6 @@ describe("usePlaylistManager — load / save playlist files (native backend)", (
   });
 
   it("savePlaylist shows the export error instead of 'Playlist saved'", async () => {
-    h.save.mockResolvedValue("C:/out/mix.m3u8");
     h.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "playlists_export_m3u") throw new Error("Export failed");
       return cmd === "default_touched_get" ? true : undefined;

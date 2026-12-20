@@ -284,7 +284,7 @@ fn os_spawner_redacts_secrets_and_kills_child() {
     let log_path = dir.join("logs").join("child.log");
     let secret = "ULTRA_SECRET_TOKEN_XYZ";
     let spec = SpawnSpec {
-        program: PathBuf::from("cmd.exe"),
+        program: std::env::var_os("COMSPEC").unwrap().into(), // the spawner needs a full path
         args: vec!["/C".into(), format!("echo line-{secret}-end & ping -n 10 127.0.0.1 >nul")],
         envs: vec![("LYRA_TEST_SECRET".into(), secret.into())],
         cwd: dir.clone(),

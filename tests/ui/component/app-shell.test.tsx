@@ -15,7 +15,7 @@ const h = vi.hoisted(() => {
   let eqCfg: unknown = null;
   let cfCfg: unknown = null;
   let rgCfg: unknown = null;
-  let eqText: string | Error = "";
+  let eqText: string | Error | null = "";
   let pickValue: string | string[] | null = null;
   const freshPlaylists = () => [
     { id: "mix", title: "Mixtape", isCurrent: true, itemCount: 2 },
@@ -106,7 +106,7 @@ const h = vi.hoisted(() => {
     setEq: (v: unknown) => { eqCfg = v; },
     setCf: (v: unknown) => { cfCfg = v; },
     setRg: (v: unknown) => { rgCfg = v; },
-    setEqText: (v: string | Error) => { eqText = v; },
+    setEqText: (v: string | Error | null) => { eqText = v; },
     setPick: (v: string | string[] | null) => { pickValue = v; },
     setDrop: (f: (e: { payload: unknown }) => void) => { dropHandler = f; },
     getDrop: () => dropHandler,
@@ -332,7 +332,8 @@ describe("keyboard shortcuts", () => {
     await waitFor(() => expect(h.openDialog).toHaveBeenCalledTimes(1));
     expect(o.defaultPrevented).toBe(true);
     const s = press("s", { ctrlKey: true });
-    await waitFor(() => expect(h.openDialog).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(calledWith("playlists_export_m3u")).toHaveLength(1));
+    expect(h.openDialog).toHaveBeenCalledTimes(1);
     expect(s.defaultPrevented).toBe(true);
   });
 
@@ -581,8 +582,7 @@ describe("Equalizer wiring", () => {
     expect(document.querySelector(".ds-signal-badge")?.className).toContain("ds-signal-bitPerfect");
   });
 
-  it("AutoEQ import reads the picked file via eq_read_text and reports the filter count", async () => {
-    h.setPick("C:/eq/Headphone ParametricEq.txt");
+  it("AutoEQ import asks Rust for the chosen file's text and reports the filter count", async () => {
     h.setEqText("Preamp: -4.5 dB\nFilter 1: ON PK Fc 100 Hz Gain 2.0 dB Q 1.00\nFilter 2: ON PK Fc 1000 Hz Gain -3.0 dB Q 2.00\n");
     await renderApp();
     press("1");
@@ -591,7 +591,8 @@ describe("Equalizer wiring", () => {
     h.calls.length = 0;
     fireEvent.click(await screen.findByRole("button", { name: /Import ParametricEq/ }));
     await waitFor(() => expect(calledWith("eq_read_text")).toHaveLength(1));
-    expect(calledWith("eq_read_text")[0].args).toEqual({ path: "C:/eq/Headphone ParametricEq.txt" });
+    expect(calledWith("eq_read_text")[0].args ?? {}).toEqual({});
+    expect(h.openDialog).not.toHaveBeenCalled();
     expect(await screen.findByText(/2 .*-4\.5 dB/)).toBeTruthy();
     await waitFor(() => expect(calledWith("eq_set")).toHaveLength(1));
     const sent = calledWith("eq_set")[0].args.eq as { filters: unknown[]; preampDb: number };
@@ -600,21 +601,19 @@ describe("Equalizer wiring", () => {
   });
 
   it("cancelling the import dialog changes nothing", async () => {
-    h.setPick(null);
+    h.setEqText(null);
     await renderApp();
     press("1");
     fireEvent.click(await screen.findByRole("tab", { name: "Parametric" }));
     await waitFor(() => expect(calledWith("eq_set")).toHaveLength(1));
     h.calls.length = 0;
     fireEvent.click(await screen.findByRole("button", { name: /Import ParametricEq/ }));
-    await waitFor(() => expect(h.openDialog).toHaveBeenCalled());
+    await waitFor(() => expect(calledWith("eq_read_text")).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 120));
-    expect(calledWith("eq_read_text")).toHaveLength(0);
     expect(calledWith("eq_set")).toHaveLength(0);
   });
 
   it("an unreadable import file shows the error and sends no eq_set", async () => {
-    h.setPick("C:/eq/bad.txt");
     h.setEqText(new Error("read failed"));
     await renderApp();
     press("1");

@@ -20,6 +20,77 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-20 - Two vulnerable Rust crates, and the slskd unpacker did not refuse symbolic links (openssf-001)
+- **Symptom:** `cargo audit` reported 9 vulnerabilities: `zip` 2.6.1 (RUSTSEC-2026-0367, -0368, -0369, -0429,
+  -0545, -0548) and `serde_json` 1.0.154 (RUSTSEC-2026-0649, -0650, -0659).
+- **Root cause:** the lockfile had not been refreshed since these advisories came out. Reading `install.rs` showed
+  the real exposure is small: `zip` is only used to unpack the SHA-256-pinned slskd download, and Lyra unpacks it with
+  its own loop, not the `ZipArchive::extract` functions most advisories name. But the loop had no rule for symbolic-link
+  entries: it wrote them as plain files. That is safe today, yet nothing stopped a future change (or a new zip version)
+  from creating a real link that points outside the install folder.
+- **Fix:** `zip` 2.6.1 -> 9.10.0 (`b329d26`) and `serde_json` -> 1.0.157 (`e202fba`), each with `cargo update -p <crate>`
+  only. `extract` now refuses the whole archive if any entry is a symbolic link, before writing it. Three tests
+  (`extract_rejects_symlink_entry_pointing_outside`, `extract_rejects_absolute_symlink_target`,
+  `extract_symlink_then_file_through_it_writes_nothing_outside`) check the disk, not just the error: no link is
+  created and nothing appears outside the install folder. The zip-slip guard and its test are unchanged.
+- **Alternatives considered:** skip link entries silently (a missing file would then fail later with a confusing
+  error); use `ZipArchive::extract` from zip 9, which now confines links (we would depend on the library's rules
+  instead of our own one-line check); add `cargo audit` ignores (forbidden for real vulnerabilities).
+- **Strengths:** fails closed, small, and proven against the real archive: the pinned `slskd-0.26.2-win-x64.zip`
+  has 36 entries and 0 links, and still unpacks.
+- **Weaknesses / trade-offs:** if a future slskd release ships a link inside its zip, enabling Soulseek will fail
+  until the unpacker learns to handle it. zip 9 adds four small crates to the lockfile (`nix` only on Unix). `cargo
+  audit` still warns about unmaintained crates with no fix (`chrono` via `applog` at runtime, `paste` at compile time;
+  the rest are Linux-only) and four yanked versions.
+- **Lessons:** run `cargo audit` in every release cycle; when a library is used for untrusted input, write down which
+  of its functions we call so an advisory can be triaged in minutes.
+- **Evidence:** `target/cc-runs/openssf-001/logs/audit-before.log`, `audit-after.log`, `zip-tdd-red.log`,
+  `zip-tests-v9.log`, `slskd-real-asset-check.log`, `unfixed-advisories-tree.log`.
+
+## 2026-12-20 - Clippy had four warnings, so a `-D warnings` CI gate would have failed (openssf-001)
+- **Symptom:** `cargo clippy --workspace --locked -- -D warnings` stopped at `lyra-analysis` (`needless_range_loop`).
+  Without `-D`, the whole workspace had exactly four warnings.
+- **Root cause:** clippy never ran in CI, so new lints (and the newer `manual_is_multiple_of`) built up unnoticed.
+- **Fix:** `470c114` fixes the four (`spectral.rs` iterator with the same indices and arithmetic,
+  `pollers.rs` `is_multiple_of`, a collapsed `if let` in `soulseek/mod.rs`, a `3..=5` range in `window_aspect.rs`);
+  no `#[allow]` was needed. `3666071` adds the clippy step to `release.yml` before the Rust tests.
+- **Alternatives considered:** run clippy without `-D warnings` (warnings would keep piling up); allow the lints
+  (hides them).
+- **Strengths:** every future pull request is checked; the fixes do not touch the audio path.
+- **Weaknesses / trade-offs:** CI uses the runner's stable Rust with no pinned toolchain, so a new Rust release can
+  add a lint and fail a pull request that changed nothing related.
+- **Lessons:** add the linter in CI on day one; a gate is cheapest when the count is zero.
+- **Evidence:** `logs/before-clippy.log`, `before-clippy-all-warnings.log`, `after-clippy.log`, `cargo-test.log`.
+
+## 2026-12-20 - README and CHANGELOG said things that were no longer true (openssf-001)
+- **Symptom:** README said "Current version: **1.0.1**" (the latest release is 1.1.5), named the installer
+  `Lyra Turntable_1.0.1_x64-setup.exe` (releases ship `Lyra-Turntable-<version>-x64-setup.exe`), said the installer
+  lands in `src-tauri\target\...` (it is the workspace `target\`), and asked for Node 20+ (jsdom needs Node 22.22.2+,
+  so `npm run test:ui` fails on 20). CHANGELOG had `1.1.1 — unreleased` holding the 1.1.2 UI work, and no sections
+  for 1.1.2–1.1.5.
+- **Root cause:** releases became automatic (1.1.1 onwards), but the version text was written by hand and nobody
+  updated it; the changelog was not part of the release checklist. Found by comparing tags, `git log vA..vB`, and
+  `release.yml`.
+- **Fix:** `66c19d3`, `f9dd420`: README points to the latest release and CHANGELOG instead of naming a version; the
+  other three statements are corrected. CHANGELOG has dated sections for 1.1.1–1.1.5 built from the tag ranges, and an
+  undated `## 1.1.6` section that `release-notes.sh` prints.
+- **Alternatives considered:** keep a version number in README and bump it in CI (more moving parts for no gain).
+- **Strengths:** the README line can no longer go stale; each changelog bullet traces to a commit.
+- **Weaknesses / trade-offs:** the changelog is still written by hand, so a merge without a changelog section ships
+  release notes with only the pull-request list.
+- **Lessons:** never write "current version" in prose; link to the release page.
+- **Evidence:** `logs/release-ranges.log`, `release-notes-1.1.6.md`, `release-notes-1.1.5.md`,
+  `release-notes-1.1.1.md`, `plan-release.log`.
+
+## 2026-12-20 - `plan-release.sh` could not run locally: `jq` missing (openssf-001, tooling)
+- **Symptom:** `bash .github/scripts/plan-release.sh` -> `jq: command not found`.
+- **Root cause:** the script reads `tauri.conf.json` with `jq`, which GitHub runners have and this laptop did not.
+- **Fix:** `winget install jqlang.jq` (1.8.2). Git Bash does not see the new PATH until a new shell, so the run
+  prefixed PATH with the WinGet package folder. Result: `changed=true`, `version=1.1.6`.
+- **Strengths / weaknesses:** no repo change; the next local run needs a fresh shell or the same PATH prefix.
+- **Lessons:** CONTRIBUTING lists the commands contributors run; release scripts may need tools it does not list.
+- **Evidence:** `logs/plan-release.log`.
+
 ## 2026-12-18 - Soulseek filters pushed ~18 times a second (found with the first applog run)
 - **Symptom:** After a search, applying a quality filter showed no results (or flickered); the app felt heavy.
 - **Root cause:** `app.2026-12-18.log` had 1722 lines `tag=APP_SLSK, id=6, "search filters changed"` in about 90 s,

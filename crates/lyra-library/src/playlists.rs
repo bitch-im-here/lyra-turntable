@@ -1185,6 +1185,34 @@ mod tests {
     }
 
     #[test]
+    fn oldest_databases_gain_loop_counts_then_row_ids() {
+        let dir = tmp_dir("loop_count_migration");
+        let db = dir.join("oldest.sqlite");
+        let _ = std::fs::remove_file(&db);
+        {
+            // The first schema: no loop_count, no item_id.
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+                     is_current INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL);
+                 CREATE TABLE playlist_items (playlist_id INTEGER NOT NULL, position INTEGER NOT NULL,
+                     path TEXT NOT NULL, subtrack INTEGER, PRIMARY KEY (playlist_id, position));
+                 INSERT INTO playlists VALUES (1, 'first', 0, 0);
+                 INSERT INTO playlist_items VALUES (1, 1, 'b.flac', NULL);
+                 INSERT INTO playlist_items VALUES (1, 0, 'a.flac', 2);",
+            )
+            .unwrap();
+        }
+        let store = Playlists::open(&db).unwrap();
+        let got: Vec<_> =
+            store.rows(1).unwrap().iter().map(|r| (r.track.path.clone(), r.track.subtrack, r.loop_count)).collect();
+        assert_eq!(got, [("a.flac".to_string(), Some(2), 1), ("b.flac".to_string(), None, 1)]);
+        assert!(store.has_item_column("loop_count").unwrap() && store.has_item_column("item_id").unwrap());
+        drop(store);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn subtrack_round_trips_in_store() {
         let mut pl = mem();
         let id = pl.create("P", false).unwrap();

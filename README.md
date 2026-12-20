@@ -79,7 +79,7 @@ is the default and only normal backend.
 
 - Tauri v2 (Rust + WebView2), React 18, TypeScript, Vite
 - Transparent, frameless window
-- Current version: **1.0.1** — FLAC, WAV and DSD (DSF/DFF), bit-perfect, no foobar2000 needed. Shipped with known underrun issues: see [Known issues](#known-issues) and [Status](#status-as-of-2026-11-27)
+- Latest version: see the [latest release](https://github.com/bitch-im-here/lyra-turntable/releases/latest) and [CHANGELOG.md](CHANGELOG.md). FLAC, WAV and DSD (DSF/DFF), bit-perfect, no foobar2000 needed. For what is still open, see [Known issues](#known-issues) and [Status](#status-as-of-2026-11-27)
 
 > The UI is in English (song titles are shown as tagged). UI strings live in `src/shared/i18n/` (`en.ts`, `vi.ts`, `slsk.ts`), so language toggles remain centralized.
 
@@ -101,7 +101,7 @@ and closes it only if Lyra started it.
 ## 2. Installation
 
 **Option 1: installer**
-Run `Lyra Turntable_1.0.1_x64-setup.exe`. It installs for the current user only, to
+Download `Lyra-Turntable-<version>-x64-setup.exe` from the [latest release](https://github.com/bitch-im-here/lyra-turntable/releases/latest) and run it. It installs for the current user only, to
 `%LOCALAPPDATA%\Lyra Turntable\lyra.exe`, with no admin rights needed.
 
 Lyra is a standalone app and keeps its own playlists. It does **not** import foobar2000's
@@ -110,12 +110,14 @@ foobar2000). Your foobar2000 files are never touched.
 
 **Option 2: build from source**
 ```powershell
-# needs: Node 20+, Rust (msvc), VS Build Tools 2022 (C++ workload + Windows SDK)
+# needs: Node 22.22.2 or newer (or 24.15+), Rust (msvc), VS Build Tools 2022 (C++ workload + Windows SDK)
 npm install
 npm run tauri dev     # run in development
-npx tauri build       # installer lands in src-tauri\target\release\bundle\nsis\
+npx tauri build       # installer lands in target\release\bundle\nsis\
 ```
-**Automatic releases.** Every merge into `main` that changes the app runs `.github/workflows/release.yml`: type check, component, smoke and Rust tests, then the installer build, then a new GitHub Release marked as latest. If a test fails, nothing is published. Docs-only merges do not make a release. The version is the last release + 1 patch; for a minor or major release, raise `version` in `src-tauri/tauri.conf.json` in the same pull request. Text under a `## <version>` heading in `CHANGELOG.md` is copied into the release notes. Pull requests run the same tests and keep the installer as a build artifact for 14 days. The real-window, audio-device and exploratory checks of the release gate cannot run on GitHub, so do them before merging.
+The test commands are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+**Automatic releases.** Every merge into `main` that changes the app runs `.github/workflows/release.yml`: type check, component, smoke, clippy and Rust tests, then the installer build, then a new GitHub Release marked as latest. If a test fails, nothing is published. Docs-only merges do not make a release. The version is the last release + 1 patch; for a minor or major release, raise `version` in `src-tauri/tauri.conf.json` in the same pull request. Text under a `## <version>` heading in `CHANGELOG.md` is copied into the release notes. Pull requests run the same tests and keep the installer as a build artifact for 14 days. The real-window, audio-device and exploratory checks of the release gate cannot run on GitHub, so do them before merging.
 
 To change the icon, edit `app-icon.svg` and run `npx tauri icon app-icon.svg`.
 
@@ -271,7 +273,7 @@ then, those formats only play through the legacy foobar2000 backend.
 | Sound is "wider", louder or coloured | Windows *Audio enhancements* or *Spatial sound* (e.g. Dolby Atmos) is on. Turn both **Off** for the output device |
 | Lyra is missing from *Open with* | Launch Lyra once (it registers on first run). Lyra never makes itself the default app |
 | The old icon still shows | Windows icon cache. Sign out and back in |
-| Something fails and there is no message | Lyra writes a log: `%APPDATA%\com.hoai.turntable\logs\app.<date>.log`. Set `level=debug` in `applog.conf` next to it for more detail (applies in about a second). Each line has a `tag` and `id` that lead to the code that wrote it ([docs/APPLOG.md](docs/APPLOG.md)) |
+| Something fails and there is no message | Lyra writes a log: `%APPDATA%\com.hoai.turntable\logs\app.<date>.log`. Set `level=debug` in `%APPDATA%\com.hoai.turntable\applog.conf` (one folder above `logs`) for more detail (applies in about a second). Each line has a `tag` and `id` that lead to the code that wrote it ([docs/APPLOG.md](docs/APPLOG.md)) |
 
 ---
 
@@ -354,6 +356,13 @@ target\release\lyra-play.exe --probe               # list every device's exclusi
 
 The test corpus is read-only; generated audio, golden decodes and reports stay under
 `target/` and are never committed.
+
+---
+
+## Contributing and security
+
+- Want to report a bug or send a pull request? Read [CONTRIBUTING.md](CONTRIBUTING.md).
+- Found a security problem? Follow [SECURITY.md](SECURITY.md) and do not post details in a public issue.
 
 ---
 

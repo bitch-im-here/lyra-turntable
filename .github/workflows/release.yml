@@ -81,6 +81,9 @@ jobs:
       - name: Build web UI (the Rust crate embeds dist/)
         run: npm run build
 
+      - name: Static analysis (clippy)
+        run: cargo clippy --workspace --locked -- -D warnings
+
       # Tests that need Hoai's music corpus skip themselves when it is absent.
       - name: Rust tests
         run: cargo test --workspace --locked -- --skip coalesced_reloads_flush_and_reprime_once

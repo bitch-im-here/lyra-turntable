@@ -318,9 +318,9 @@ impl Spectral {
                 let (lo, hi) = (w[0], w[1]);
                 if hi > lo + 1 {
                     let (vlo, vhi) = (rows[lo], rows[hi]);
-                    for k in (lo + 1)..hi {
+                    for (k, row) in rows.iter_mut().enumerate().take(hi).skip(lo + 1) {
                         let t = (k - lo) as f64 / (hi - lo) as f64;
-                        rows[k] = vlo + (vhi - vlo) * t;
+                        *row = vlo + (vhi - vlo) * t;
                     }
                 }
             }

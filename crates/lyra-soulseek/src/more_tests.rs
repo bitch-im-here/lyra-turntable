@@ -481,15 +481,25 @@ fn os_spawner_reports_unstartable_programs_bad_arguments_and_an_unopenable_log()
         "the log is opened (and its folder made) first"
     );
 
-    // A NUL in the program path or a quote in an argument is refused up front.
+    assert!(m.contains("os error"), "an OS start failure: {m}");
+
+    // A NUL in the program path or a quote in an argument is refused up front, as
+    // invalid input, before any start is attempted (so no "file not found").
+    let invalid = std::io::Error::from(std::io::ErrorKind::InvalidInput).to_string();
     let m = err_text(&spec(PathBuf::from("bad\0name.exe"), vec![], log.clone()));
-    assert!(m.contains("failed to start slskd"), "{m}");
+    assert!(
+        m.contains("failed to start slskd") && m.contains(&invalid) && !m.contains("os error"),
+        "{m}"
+    );
     let m = err_text(&spec(
         missing.clone(),
         vec!["--x=\"y\"".into()],
         log.clone(),
     ));
-    assert!(m.contains("failed to start slskd"), "{m}");
+    assert!(
+        m.contains("failed to start slskd") && m.contains(&invalid) && !m.contains("os error"),
+        "{m}"
+    );
 
     // A log path that is a folder cannot be opened.
     let m = err_text(&spec(missing, vec![], dir.clone()));
@@ -532,15 +542,16 @@ fn a_download_url_that_does_not_parse_is_a_transport_error_without_any_request()
 }
 
 #[test]
-fn completed_path_prefers_the_exact_size_and_stops_at_the_first_exact_match() {
+fn completed_path_prefers_the_exact_size_over_name_only_matches() {
+    // The answers do not depend on the order read_dir lists the folders in: only one
+    // file has the exact size, and the name-only case accepts either name match.
     let dir = tmp_dir("resolve-order");
-    // read_dir lists these folders in name order on NTFS.
     for (sub, name, bytes) in [
         ("a", "other.flac", &b"1234"[..]),
         ("a", "01 Track.flac", &b"123"[..]),
         ("b", "01 Track.flac", &b"12"[..]),
         ("c", "01 Track.flac", &b"1234"[..]),
-        ("d", "01 Track.flac", &b"1234"[..]),
+        ("d", "zz.flac", &b"1234"[..]),
     ] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
         std::fs::write(dir.join(sub).join(name), bytes).unwrap();
@@ -550,10 +561,21 @@ fn completed_path_prefers_the_exact_size_and_stops_at_the_first_exact_match() {
         resolve_completed_path(&dir, remote, 4),
         Some(dir.join("c").join("01 Track.flac"))
     );
-    // Unknown size: the first name match wins.
-    assert_eq!(
-        resolve_completed_path(&dir, remote, 0),
-        Some(dir.join("a").join("01 Track.flac"))
+    // Unknown size: some name match (never the differently named file).
+    let any = resolve_completed_path(&dir, remote, 0).unwrap();
+    assert!(
+        ["a", "b", "c"]
+            .iter()
+            .any(|s| any == dir.join(s).join("01 Track.flac")),
+        "{any:?}"
+    );
+    // A size no file has: a name-only match, not None.
+    let name_only = resolve_completed_path(&dir, remote, 99).unwrap();
+    assert!(
+        ["a", "b", "c"]
+            .iter()
+            .any(|s| name_only == dir.join(s).join("01 Track.flac")),
+        "{name_only:?}"
     );
     assert_eq!(
         resolve_completed_path(&dir.join("missing"), remote, 4),

@@ -336,8 +336,9 @@ mod crafted_header_tests {
                 ],
             ),
         );
-        let info = probe(&p).unwrap();
+        let probed = probe(&p);
         let _ = std::fs::remove_file(&p);
+        let info = probed.unwrap();
         assert_eq!(info.spec.channels, 2);
         assert_eq!(info.spec.rate, lyra_core::DsdRate::Dsd64);
         assert_eq!(info.total_frames, 64); // 16 bytes / 2 ch * 8 bits

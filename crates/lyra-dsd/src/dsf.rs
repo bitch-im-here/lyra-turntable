@@ -183,8 +183,9 @@ mod crafted_header_tests {
     #[test]
     fn wrong_magic_and_an_out_of_range_channel_count_are_rejected() {
         let ok = patched("ok", &[]);
-        assert_eq!(probe(&ok).unwrap().spec.channels, 2);
+        let probed = probe(&ok);
         let _ = std::fs::remove_file(&ok);
+        assert_eq!(probed.unwrap().spec.channels, 2);
 
         // The parser checks its own magic (the sniffer is not its only guard).
         let p = patched("magic", &[(0, b"XSD ")]);

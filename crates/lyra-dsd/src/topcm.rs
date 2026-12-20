@@ -317,6 +317,51 @@ mod design_tests {
         );
     }
 
+    /// The window value at each tap whose sinc is not near zero: tap / centre tap,
+    /// divided by the same ratio of the ideal sinc.
+    fn window_of(h: &[f64], fs: f64, fp: f64, fstop: f64) -> Vec<(f64, f64)> {
+        let n = h.len();
+        let m = (n - 1) as f64;
+        let mid = (n - 1) / 2;
+        let wc = 2.0 * PI * 0.5 * (fp + fstop) / fs;
+        let sinc = |k: usize| {
+            let x = k as f64 - m / 2.0;
+            if x.abs() < 1e-9 {
+                wc / PI
+            } else {
+                (wc * x).sin() / (PI * x)
+            }
+        };
+        (0..n)
+            .filter(|&k| sinc(k).abs() > 0.05 * sinc(mid))
+            .map(|k| {
+                (
+                    2.0 * k as f64 / m - 1.0,
+                    h[k] / h[mid] * sinc(mid) / sinc(k),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_kaiser_window_follows_the_attenuation_target() {
+        let (fs, fp, fstop) = (2_822_400.0, 20_000.0, 44_100.0);
+        // Below 21 dB the window is rectangular (beta 0): every tap is the plain sinc.
+        let rect = window_of(&design_lowpass(fs, fp, fstop, 10.0), fs, fp, fstop);
+        assert!(rect.iter().all(|&(_, w)| (w - 1.0).abs() < 1e-9));
+        // 21..50 dB uses Kaiser's mid-range beta; the window tapers towards the edges.
+        let beta: f64 = 0.5842 * 19f64.powf(0.4) + 0.078_86 * 19.0;
+        let kaiser = window_of(&design_lowpass(fs, fp, fstop, 40.0), fs, fp, fstop);
+        for &(r, w) in &kaiser {
+            let want = bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / bessel_i0(beta);
+            assert!((w - want).abs() < 1e-9, "r={r} w={w} want={want}");
+        }
+        assert!(
+            kaiser.iter().any(|&(_, w)| w < 0.5),
+            "the edges are attenuated"
+        );
+    }
+
     #[test]
     fn a_zero_channel_converter_produces_nothing() {
         let mut c = DsdToPcm::new(

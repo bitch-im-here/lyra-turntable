@@ -30,7 +30,7 @@ from it (see CLAUDE.md, "Log every error").
   `tinypool`; those old copies are what the advisories hit. The app's own `vite` (6.4.6, which builds the shipped UI)
   and its `esbuild` (0.25.12) are outside every advisory range. Found with `npm ls vite esbuild` and `npm audit --json`.
   Nothing vulnerable was ever in the installer: these packages only run tests on a developer machine or in CI.
-- **Fix:** `vitest` `^2.1.9` -> `^5.1.2` (the current release). Vitest 5 uses the project's own `vite` (it is now a
+- **Fix:** `aa3e84a`: `vitest` `^2.1.9` -> `^5.1.2` (the current release). Vitest 5 uses the project's own `vite` (it is now a
   peer dependency, `^6.4.0`), and no longer uses `vite-node` or `tinypool`. The lockfile lost 68 package entries,
   gained 4 and changed 9, all inside Vitest's own dependency tree. Top-level `vite`, React and Tauri are unchanged.
   The Node minimum does not move: Vitest 5 needs `^22.12.0 || ^24.0.0`, and jsdom 31 already needed
@@ -61,7 +61,7 @@ from it (see CLAUDE.md, "Log every error").
   (`dist/index.js` line 28: `y("function", e) || y("undefined", e)`), so `vi.spyOn(window, "matchMedia")` quietly
   created the missing function and `mockRestore()` removed it again. Vitest 5 only spies on functions that exist. The
   test comment "jsdom matchMedia defaults to no-match" was wrong: there was never a jsdom `matchMedia`.
-- **Fix:** the three tests now install the reduced-motion `matchMedia` with `vi.stubGlobal("matchMedia", vi.fn(...))`,
+- **Fix:** `aa3e84a`: the three tests now install the reduced-motion `matchMedia` with `vi.stubGlobal("matchMedia", vi.fn(...))`,
   and an `afterEach(() => vi.unstubAllGlobals())` in that `describe` removes it. Same mock, same assertions, same
   count. The probe confirmed that `vi.stubGlobal` reaches both the bare `matchMedia` that `LedMeter` calls and
   `window.matchMedia`, and that `unstubAllGlobals` removes it.

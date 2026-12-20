@@ -3,6 +3,28 @@
 All notable changes to Lyra Turntable are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.1.7
+
+No change to the app. This release changes test tools only: no app source or Rust code changed, and the web UI
+that goes into the installer builds byte-identical before and after the upgrade (same 14 files, same SHA-256). It
+is published because the release workflow treats any change to `package.json` / `package-lock.json` as an app change.
+
+### Security (developer tools, never shipped)
+- **`vitest` upgraded 2.1.9 → 5.1.2.** `npm audit` reported 6 vulnerable packages (3 critical, 3 moderate), all
+  pulled in by Vitest 2 for running tests: `vitest`, `@vitest/mocker`, `tinypool`, `vite-node`, and Vitest's own
+  older copies of `vite` (5.4.21) and `esbuild` (0.21.5). Examples: GHSA-5xrq-8626-4rwp (vitest),
+  GHSA-5gmw-xhrv-c9v3 and GHSA-85c8-ppgw-ccpr (tinypool), GHSA-p4f5-76q4-ffq7 (vite),
+  GHSA-82fw-gwwq-j7x9 and GHSA-qxg6-89mg-rqv8 (`@vitest/mocker`), GHSA-67mh-4wv8-2f99 (esbuild).
+  Vitest 5 uses the project's own `vite` 6.4.6 and no longer needs `vite-node` or `tinypool`. `npm audit` now
+  reports 0, as does `npm audit --omit=dev` (which was already 0: none of these packages were in the installer).
+  The `vite` that builds the UI, React and Tauri are unchanged.
+
+### Changed (developer-facing)
+- Three `LedMeter` component tests install their `matchMedia` stub with `vi.stubGlobal` instead of `vi.spyOn`,
+  because Vitest 5 cannot spy on a function that jsdom does not have. Same assertions; still 221 component and 24
+  smoke tests.
+- The Node.js requirement for building and testing is unchanged (22.22.2 or newer, or 24.15+).
+
 ## 1.1.6
 
 ### Security

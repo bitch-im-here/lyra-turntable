@@ -301,6 +301,8 @@ mod real {
 
             assert_eq!(sink.negotiated(), spec);
             assert!(sink.is_bit_perfect());
+            let (mixed, _, _) = OutputHandle::detached(spec, false, "", "", 8);
+            assert!(!WasapiSink { handle: mixed }.is_bit_perfect());
             assert_eq!(sink.open_device_id(), "{fake-endpoint}");
             assert_eq!(sink.open_device_name(), "Fake DAC");
 

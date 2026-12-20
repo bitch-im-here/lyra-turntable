@@ -18,3 +18,5 @@ lyra-output = { path = "../lyra-output" }
 crossbeam-channel = "0.5"
 
 [dev-dependencies]
+# OutputHandle::detached for the WASAPI sink wrapper test (no device).
+lyra-output = { path = "../lyra-output", features = ["test-support"] }

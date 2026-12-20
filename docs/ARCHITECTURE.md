@@ -171,7 +171,7 @@ example inside Tauri or WebView2) are not listed.
 
 | Thread | Started in | What it does | Talks to others through |
 |---|---|---|---|
-| Main (UI) thread | Tauri | Window and event loop; runs the `WM_SIZING` aspect-lock subclass and the WebView2 crash handler | Tauri managed state behind `Mutex`es ([lib.rs](../src-tauri/src/lib.rs), [window_aspect.rs](../src-tauri/src/window_aspect.rs)) |
+| Webview / window thread | Tauri | Runs the WebView2 crash handler, which `with_webview` runs "on the webview's own (UI) thread" (comment in `install_webview_crash_recovery`, [lib.rs](../src-tauri/src/lib.rs)), and the `WM_SIZING` aspect-lock subclass, which "runs on the window's own thread" (comment in `install`, [window_aspect.rs](../src-tauri/src/window_aspect.rs)) | Windows messages; the aspect ratio and scale in static atomics ([window_aspect.rs](../src-tauri/src/window_aspect.rs)) |
 | `lyra-engine-events` | `start` in [engine/mod.rs](../src-tauri/src/engine/mod.rs) | Turns each `EngineEvent` into an `EnginePayload` and emits it; rebuilds the signal path | Engine event channel (crossbeam, unbounded); `Arc<Shared>` of atomics and `Mutex`es shared with commands ([engine/events.rs](../src-tauri/src/engine/events.rs)) |
 | `lyra-control` | `Engine::spawn` in [engine.rs](../crates/lyra-engine/src/engine.rs) | Transport state machine; owns the queue; the only sender of `EngineEvent` | `crossbeam_channel::select!` over handle commands and worker events ([control.rs](../crates/lyra-engine/src/control.rs)) |
 | `lyra-decode-worker` | `Engine::spawn` | Opens decoders and the output, runs DSP or padding, fills the ring, measures position and meters; wakes every 5 ms; MMCSS "Audio" priority | `WorkerCmd` / `WorkerEvt` channels; the output ring ([worker.rs](../crates/lyra-engine/src/worker.rs)) |
@@ -238,7 +238,11 @@ Outside the config dir:
 - **Process.** slskd runs as a separate child process with no console window. Lyra writes its YAML config
   with the web API bound to `127.0.0.1` and no shares by default; the login and API key go to the child
   as environment variables, not into the file ([config.rs](../crates/lyra-soulseek/src/config.rs),
-  [supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs)). Lyra stops it on disable and on app exit.
+  [supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs)). When the plugin is turned off
+  (`soulseek_disable`) and when the app exits (`shutdown_on_exit`, called on `RunEvent::Exit` in
+  [lib.rs](../src-tauri/src/lib.rs)), the supervisor stops the slskd process it started
+  (`Supervisor::stop` in [supervisor.rs](../crates/lyra-soulseek/src/supervisor.rs);
+  [soulseek/mod.rs](../src-tauri/src/soulseek/mod.rs)).
 - **Talk.** A blocking REST client calls `http://127.0.0.1:<port>/api/v0/...` with an `X-API-Key` header
   ([client.rs](../crates/lyra-soulseek/src/client.rs)); poll threads turn results into events.
 - **Build switch.** The Cargo feature `soulseek` (on by default) compiles the plugin in

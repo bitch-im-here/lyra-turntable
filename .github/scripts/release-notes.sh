@@ -8,7 +8,7 @@ sha=$(awk 'NR == 1 { print toupper($1) }' "$2")
 file="Lyra-Turntable-$version-x64-setup.exe"
 repo=${GITHUB_REPOSITORY:-bitch-im-here/lyra-turntable}
 # First release built with the attest step (keep in sync with README "Download", step 4).
-attested_since=1.1.7
+attested_since=1.1.9
 
 cat <<NOTES
 ## Install

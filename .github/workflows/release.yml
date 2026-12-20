@@ -148,15 +148,26 @@ jobs:
       # Sign the exact file that is published below (same path, checked above). If signing or the
       # check after it fails, the job stops here and nothing is published.
       - name: Attest the installer (Sigstore build provenance)
+        id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: out/Lyra-Turntable-${{ needs.plan.outputs.version }}-x64-setup.exe
       - name: Verify the attestation like a user would
         run: gh attestation verify "out/Lyra-Turntable-$VERSION-x64-setup.exe" -R "$GH_REPO"
+      # Publish the signed bundle next to the installer too, so it can be checked without GitHub's
+      # attestation store. Check that exact file before it is uploaded.
+      - name: Add the signed bundle to the release files
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          installer="out/Lyra-Turntable-$VERSION-x64-setup.exe"
+          cp "$BUNDLE" "$installer.sigstore.json"
+          gh attestation verify "$installer" -R "$GH_REPO" --bundle "$installer.sigstore.json"
       - name: Publish
         run: |
           bash .github/scripts/release-notes.sh "$VERSION" out/SHA256SUMS.txt > notes.md
           gh release create "v$VERSION" "out/Lyra-Turntable-$VERSION-x64-setup.exe" \
+            "out/Lyra-Turntable-$VERSION-x64-setup.exe.sigstore.json" \
             --target "$GITHUB_SHA" \
             --title "Lyra Turntable $VERSION" \
             --notes-file notes.md \

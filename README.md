@@ -18,14 +18,14 @@
 1. Open the [latest release](https://github.com/bitch-im-here/lyra-turntable/releases/latest) and download `Lyra-Turntable-<version>-x64-setup.exe`.
 2. Run it. The installer is **not Windows Authenticode code-signed yet**, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**.
 3. Optional: check the file against the SHA-256 listed in the release notes (`Get-FileHash .\Lyra-Turntable-*-setup.exe`).
-4. Optional, from version **1.1.7** on: check that the installer was built by this repository's release workflow and
+4. Optional, from version **1.1.9** on: check that the installer was built by this repository's release workflow and
    not changed since. Each release installer has a signed GitHub artifact attestation (Sigstore, keyless). With the
    [GitHub CLI](https://cli.github.com/):
    ```
    gh attestation verify Lyra-Turntable-<version>-x64-setup.exe -R bitch-im-here/lyra-turntable
    ```
    This is **not** Windows Authenticode code signing. Windows does not read the attestation, so SmartScreen can still
-   warn as described in step 2. Releases before 1.1.7 have no attestation.
+   warn as described in step 2. Releases before 1.1.9 have no attestation.
 
 Requires Windows 10/11 (x64). WebView2 is installed automatically if missing.
 The optional Soulseek plugin needs your own Soulseek account and downloads slskd (~55 MB) the first time you turn it on.

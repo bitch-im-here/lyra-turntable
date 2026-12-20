@@ -13,8 +13,8 @@ This project follows [Semantic Versioning](https://semver.org/).
   Lyra supplies fresh local sign-in details each time the helper starts.
 - Native playlists and cue sheets play local files on fixed and removable
   drives, optical drives, mounted ISO images and RAM disks. Lyra skips network
-  locations, mapped network drives and streams: such tracks stay in the list
-  but do not play. For music on a NAS, copy the tracks locally and update the
+  locations, mapped network drives and streams: they are not added, and such
+  tracks already in a playlist stay in the list but do not play. For music on a NAS, copy the tracks locally and update the
   paths before importing.
 - Playlist rows keep their place when a USB drive or memory card is plugged in
   or removed while the list is open. Playing, removing, moving, sorting and

@@ -65,7 +65,11 @@ impl CrossfeedSettings {
 /// falling back to the default (off, Natural) when none is stored.
 #[tauri::command]
 pub fn crossfeed_get(app: AppHandle, device_id: Option<String>) -> CrossfeedSettings {
-    let s = settings::load(&app);
+    for_device(&settings::load(&app), device_id)
+}
+
+/// Body of [`crossfeed_get`] against loaded settings.
+fn for_device(s: &settings::AppSettings, device_id: Option<String>) -> CrossfeedSettings {
     let key = device_id.unwrap_or_default();
     s.crossfeed_devices.get(&key).cloned().unwrap_or_default()
 }
@@ -80,15 +84,30 @@ pub fn crossfeed_set(
     device_id: Option<String>,
     crossfeed: CrossfeedSettings,
 ) -> Result<(), String> {
+    set_with(
+        device_id,
+        crossfeed,
+        |edit| settings::update(&app, edit),
+        |cfg| crate::engine::apply_crossfeed(&state, cfg),
+    )
+}
+
+/// Body of [`crossfeed_set`] with the settings update and the live apply passed in.
+fn set_with(
+    device_id: Option<String>,
+    crossfeed: CrossfeedSettings,
+    update: impl FnOnce(&dyn Fn(&mut settings::AppSettings)) -> Result<settings::AppSettings, String>,
+    apply: impl FnOnce(lyra_core::CrossfeedConfig),
+) -> Result<(), String> {
     crossfeed.validate()?;
     let key = device_id.unwrap_or_default();
-    let s = settings::update(&app, |s| {
+    let s = update(&|s| {
         s.crossfeed_devices.insert(key.clone(), crossfeed.clone());
     })?;
 
     // Apply live only when the edited device is the active one.
     if key == s.device_id {
-        crate::engine::apply_crossfeed(&state, crossfeed.to_core());
+        apply(crossfeed.to_core());
     }
     Ok(())
 }
@@ -132,5 +151,36 @@ mod tests {
         assert_eq!(classic.to_core().preset, CrossfeedPreset::Classic);
         let fallback = CrossfeedSettings { enabled: true, preset: "other".into(), ..Default::default() };
         assert_eq!(fallback.to_core().preset, CrossfeedPreset::Natural);
+    }
+
+    #[test]
+    fn set_persists_per_device_and_applies_live_only_for_the_active_output() {
+        // A fake settings store whose active output is "{hp}".
+        let saved = std::cell::RefCell::new(None::<settings::AppSettings>);
+        let store = |edit: &dyn Fn(&mut settings::AppSettings)| {
+            let mut s = settings::AppSettings { device_id: "{hp}".into(), ..Default::default() };
+            edit(&mut s);
+            *saved.borrow_mut() = Some(s.clone());
+            Ok::<_, String>(s)
+        };
+        let strong = CrossfeedSettings { enabled: true, preset: "strong".into(), ..Default::default() };
+
+        let mut applied = Vec::new();
+        set_with(Some("{hp}".into()), strong.clone(), store, |c| applied.push(c.preset)).unwrap();
+        assert_eq!(applied, vec![CrossfeedPreset::Strong]);
+        let s = saved.borrow().clone().unwrap();
+        assert_eq!(for_device(&s, Some("{hp}".into())).preset, "strong");
+        // Another device (or the default with no entry) reads the default: off, Natural.
+        let other = for_device(&s, None);
+        assert!(!other.enabled && other.preset == "natural");
+
+        // Editing a device that is not playing persists but does not touch the engine.
+        set_with(Some("{spk}".into()), strong.clone(), store, |_| panic!("not the active output")).unwrap();
+        assert_eq!(for_device(&saved.borrow().clone().unwrap(), Some("{spk}".into())).preset, "strong");
+
+        // Invalid settings never reach the store; a store error is returned.
+        let bad = CrossfeedSettings { cut_freq_hz: 0.0, ..Default::default() };
+        assert!(set_with(None, bad, |_| panic!("must not persist"), |_| panic!("must not apply")).is_err());
+        assert_eq!(set_with(None, strong, |_| Err("disk full".into()), |_| panic!("must not apply")).unwrap_err(), "disk full");
     }
 }

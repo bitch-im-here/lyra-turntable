@@ -409,7 +409,7 @@ mod tests {
     fn analyze_track_refuses_non_local_paths_before_touching_the_cache() {
         let dir = temp("an");
         let state = QualityState::default();
-        let err = analyze_track(&state, r"\\server\share\a.flac", None, || panic!("db must not be resolved")).unwrap_err();
+        let err = analyze_track(&state, r"\\example.invalid\share\a.flac", None, || panic!("db must not be resolved")).unwrap_err();
         assert!(err.contains("local drive"), "{err}");
         // A db-path failure is reported as the error.
         let wav = dir.join("tone.wav");
@@ -463,6 +463,8 @@ mod tests {
         assert!(last.finished && !last.cancelled);
         assert_eq!((last.done, last.total), (1, 1));
         assert_eq!(rrx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), roots);
+        // The sender drops only when the worker returns, after its cache handle closed.
+        while rx.recv_timeout(std::time::Duration::from_secs(60)).is_ok() {}
         let t0 = std::time::Instant::now();
         while state.scanning.load(Ordering::SeqCst) && t0.elapsed() < std::time::Duration::from_secs(10) {
             std::thread::sleep(std::time::Duration::from_millis(10));

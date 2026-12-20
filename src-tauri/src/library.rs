@@ -230,14 +230,28 @@ pub fn migrate_foobar_once(app: &AppHandle) {
         return; // no %APPDATA%: nothing to migrate from
     };
     let profile = Path::new(&appdata).join("foobar2000-v2");
+    let state = app.state::<LibraryState>();
+    migrate_foobar_from(
+        &profile,
+        |profile| with_store(app, &state, |store| store.migrate_foobar_playlists(profile).map_err(|e| e.to_string())),
+        || crate::settings::update(app, |s| s.foobar_migrated = true).map(|_| ()),
+    );
+}
+
+/// One `(title, result)` per foobar2000 playlist, as returned by the store.
+type FoobarReport = Vec<(String, std::result::Result<lyra_library::playlists::ImportSummary, lyra_core::LyraError>)>;
+
+/// Body of [`migrate_foobar_once`] for a profile dir, with the store import and the
+/// guard write passed in. The profile is only read.
+fn migrate_foobar_from(
+    profile: &Path,
+    migrate: impl FnOnce(&Path) -> Result<FoobarReport, String>,
+    mark_done: impl FnOnce() -> Result<(), String>,
+) {
     if !profile.join("playlists-v2.0").join("index.txt").exists() {
         return; // foobar2000 v2 not installed / no playlists: no-op, leave guard unset
     }
-
-    let state = app.state::<LibraryState>();
-    let outcome = with_store(app, &state, |store| {
-        store.migrate_foobar_playlists(&profile).map_err(|e| e.to_string())
-    });
+    let outcome = migrate(profile);
     match outcome {
         Ok(report) => {
             for (title, result) in &report {
@@ -248,8 +262,8 @@ pub fn migrate_foobar_once(app: &AppHandle) {
             }
             // Mark done even if individual playlists failed: we attempted the
             // migration against a real profile, so it must not run again.
-            if let Err(e) = crate::settings::update(app, |s| s.foobar_migrated = true) {
-                applog::applog!(error, APP_LIB, 3, "foobar migrate: could not persist guard, may retry next start", P2("error", e.to_string()));
+            if let Err(e) = mark_done() {
+                applog::applog!(error, APP_LIB, 3, "foobar migrate: could not persist guard, may retry next start", P2("error", e));
             }
         }
         // Could not even read the index: leave the guard unset so a transient
@@ -921,7 +935,7 @@ mod store_tests {
         let a_s = a.to_string_lossy().into_owned();
         let missing = d.join("gone.wav").to_string_lossy().into_owned();
         // The store refuses network paths outright.
-        assert!(append_paths(&mut store, mix, &[r"\\server\share\remote.flac".to_string()]).is_err());
+        assert!(append_paths(&mut store, mix, &[r"\\example.invalid\share\remote.flac".to_string()]).is_err());
         append_paths(&mut store, mix, &[a_s.clone(), missing.clone(), a_s.clone()]).unwrap();
 
         let dtos = list_dtos(&mut store).unwrap();
@@ -936,6 +950,40 @@ mod store_tests {
         delete_playlist(&mut store, mix).unwrap();
         let left: Vec<i64> = store.list().unwrap().iter().map(|p| p.id).collect();
         assert_eq!(left, vec![default_id]);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn foobar_migration_imports_a_fake_profile_once_and_keeps_the_guard_rules() {
+        let d = tmp("fbmig");
+        let profile = d.join("foobar2000-v2");
+        let pl_dir = profile.join("playlists-v2.0");
+        let mut store = Playlists::open(Path::new(":memory:")).unwrap();
+        let mut marks = 0;
+
+        // No index.txt: nothing is imported and the guard stays unset.
+        migrate_foobar_from(&profile, |_| panic!("no profile: nothing to import"), || panic!("guard must stay unset"));
+
+        std::fs::create_dir_all(&pl_dir).unwrap();
+        std::fs::write(pl_dir.join("index.txt"), "G1:Road Trip\nG2:Gone\n").unwrap();
+        std::fs::write(pl_dir.join("playlist-G1.fplite"), "file://C:\\Music\\a.flac\n").unwrap();
+        migrate_foobar_from(
+            &profile,
+            |p| store.migrate_foobar_playlists(p).map_err(|e| e.to_string()),
+            || {
+                marks += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(marks, 1, "a partly failed migration still sets the guard");
+        let road = store.list().unwrap().into_iter().find(|p| p.title == "Road Trip").expect("imported");
+        assert_eq!(store.items(road.id).unwrap()[0].path, "C:\\Music\\a.flac");
+
+        // An unreadable index leaves the guard unset so a later start retries.
+        migrate_foobar_from(&profile, |_| Err("locked".into()), || panic!("guard must stay unset"));
+        // A failed guard write is logged, not fatal.
+        migrate_foobar_from(&profile, |_| Ok(Vec::new()), || Err("disk full".into()));
         drop(store);
         let _ = std::fs::remove_dir_all(&d);
     }

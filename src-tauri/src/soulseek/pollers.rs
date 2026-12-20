@@ -405,11 +405,21 @@ mod tests {
     #[test]
     fn search_poller_coalesces_resets_errors_and_completes() {
         let handle = SearchHandle::default();
+        let err = || Err::<Search, String>("transient".into());
+        // Four errors, a success, four more errors: only a reset after the success keeps
+        // the poller below its five-in-a-row limit so it reaches the completed search.
         let mut seq = vec![
             Ok(sample_search("InProgress", false, &["@@u1\\a\\1.flac"])),
             Ok(sample_search("InProgress", false, &["@@u1\\a\\1.flac"])), // coalesced
-            Err("transient".into()),
+            err(),
+            err(),
+            err(),
+            err(),
             Ok(sample_search("InProgress", false, &["@@u1\\a\\1.flac", "@@u1\\a\\2.flac"])),
+            err(),
+            err(),
+            err(),
+            err(),
             Ok(sample_search("Completed, Succeeded", true, &["@@u1\\a\\1.flac", "@@u1\\a\\2.flac"])),
         ]
         .into_iter();
@@ -477,7 +487,7 @@ mod tests {
         let file = sub.join("01.flac");
         let imports = Mutex::new(HashMap::new());
         let run = AtomicBool::new(true);
-        let mut tick = 0u32;
+        let tick = std::cell::Cell::new(0u32);
         let mut snapshots = 0u32;
         let mut imported = Vec::new();
 
@@ -486,12 +496,13 @@ mod tests {
             &imports,
             &run,
             || {
-                tick += 1;
-                if tick == 26 {
-                    // Appear on tick 26 (miss=25 -> retry triggers after backoff from 10..25).
+                tick.set(tick.get() + 1);
+                if tick.get() == 12 {
+                    // The file lands during the back-off (misses 10..24 are skipped), so it is
+                    // only picked up by the retry at miss 25, on tick 26.
                     std::fs::write(&file, b"abcd").unwrap();
                 }
-                if tick >= 28 {
+                if tick.get() >= 28 {
                     run.store(false, Ordering::SeqCst);
                 }
                 let t = Transfer {
@@ -520,12 +531,11 @@ mod tests {
                 }])
             },
             |_| snapshots += 1,
-            |item| imported.push(item.path.clone()),
+            |item| imported.push((tick.get(), PathBuf::from(&item.path))),
             || {},
         );
         assert_eq!(snapshots, 28);
-        assert_eq!(imported.len(), 1, "import must fire exactly once once the file appears");
-        assert_eq!(PathBuf::from(&imported[0]), file);
+        assert_eq!(imported, vec![(26, file)], "one import, at the first retry after the back-off");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

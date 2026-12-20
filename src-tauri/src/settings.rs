@@ -219,8 +219,12 @@ fn read_settings(path: &Path) -> Result<Option<AppSettings>, String> {
 /// Start with defaults on failure, but never treat unreadable settings as permission to clear.
 #[must_use]
 pub fn load(app: &AppHandle) -> AppSettings {
-    settings_path(app)
-        .and_then(|path| read_settings(&path))
+    load_from(settings_path(app))
+}
+
+/// Body of [`load`] for an already-resolved settings path.
+fn load_from(path: Result<PathBuf, String>) -> AppSettings {
+    path.and_then(|path| read_settings(&path))
         .unwrap_or_else(|_| Some(AppSettings { default_touched: true, ..Default::default() }))
         .unwrap_or_default()
 }
@@ -348,8 +352,13 @@ impl SettingsPatch {
 
 #[tauri::command]
 pub fn settings_set(app: AppHandle, settings: SettingsPatch) -> Result<AppSettings, String> {
+    set_patch(settings, || settings_path(&app))
+}
+
+/// Body of [`settings_set`]; `path` resolves the settings file after validation.
+fn set_patch(settings: SettingsPatch, path: impl FnOnce() -> Result<PathBuf, String>) -> Result<AppSettings, String> {
     settings.validate()?;
-    update(&app, |current| settings.apply(current)).inspect(|s| {
+    path().and_then(|path| update_file(&path, |current| settings.apply(current))).inspect(|s| {
         applog::applog!(info, APP_CFG, 1, "settings saved",
             P2("backend", &s.backend), P2("device_id", &s.device_id), P2("mode", &s.mode), P2("dsd_mode", &s.dsd_mode));
     }).inspect_err(|e| {
@@ -413,6 +422,36 @@ pub fn set_soulseek_downloads_dir(app: &AppHandle, dir: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn load_from_falls_back_safely_and_set_patch_validates_before_writing() {
+        use super::{load_from, set_patch, SettingsPatch};
+        let dir = std::env::temp_dir().join(format!("lyra-settings-seam-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        // No config dir or unreadable JSON: defaults, but never "safe to clear".
+        assert!(load_from(Err("no config dir".into())).default_touched);
+        std::fs::write(&path, b"{ not json").unwrap();
+        assert!(load_from(Ok(path.clone())).default_touched);
+        std::fs::remove_file(&path).unwrap();
+        // A missing file is a clean first run.
+        assert!(!load_from(Ok(path.clone())).default_touched);
+
+        let bad: SettingsPatch = serde_json::from_str(r#"{"mode":"asio"}"#).unwrap();
+        assert!(set_patch(bad, || panic!("an invalid patch must not resolve the path")).is_err());
+        assert!(!path.exists(), "nothing written for an invalid patch");
+        let none: SettingsPatch = serde_json::from_str(r#"{"mode":"shared"}"#).unwrap();
+        assert_eq!(set_patch(none, || Err("no config dir".into())).unwrap_err(), "no config dir");
+
+        let good: SettingsPatch = serde_json::from_str(r#"{"mode":"shared","deviceName":"DAC"}"#).unwrap();
+        let saved = set_patch(good, || Ok(path.clone())).unwrap();
+        assert_eq!((saved.mode.as_str(), saved.device_name.as_str()), ("shared", "DAC"));
+        let reread = load_from(Ok(path.clone()));
+        assert_eq!((reread.mode.as_str(), reread.device_name.as_str()), ("shared", "DAC"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn settings_patch_rejects_unknown_enum_values() {
         let valid: SettingsPatch = serde_json::from_str(

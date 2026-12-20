@@ -166,12 +166,21 @@ fn read_autoeq(file: impl Read) -> Result<String, String> {
 /// relative to audio I/O: the engine swaps its filter bank off the render thread.
 #[tauri::command]
 pub fn eq_set(app: AppHandle, state: State<'_, EngineState>, eq: EqSettings) -> Result<(), String> {
+    set_with(eq, |edit| settings::update(&app, edit), |enabled, cfg| crate::engine::apply_eq(&state, enabled, cfg))
+}
+
+/// Body of [`eq_set`] with the settings update and the live apply passed in.
+fn set_with(
+    eq: EqSettings,
+    update: impl FnOnce(&dyn Fn(&mut settings::AppSettings)) -> Result<settings::AppSettings, String>,
+    apply: impl FnOnce(bool, EqConfig),
+) -> Result<(), String> {
     eq.validate()?;
     // Persist first so a crash or restart keeps the choice.
-    settings::update(&app, |s| s.eq = eq.clone())?;
+    update(&|s| s.eq = eq.clone())?;
 
     // Push live to the engine if it is running (and update the badge flag).
-    crate::engine::apply_eq(&state, eq.enabled, eq.to_core());
+    apply(eq.enabled, eq.to_core());
     Ok(())
 }
 
@@ -253,5 +262,43 @@ mod tests {
         let back: EqSettings = serde_json::from_str(&j).unwrap();
         assert!(back.enabled);
         assert_eq!(back.preamp_db, -2.5);
+    }
+
+    #[test]
+    fn set_persists_before_applying_and_maps_every_filter_kind() {
+        let mut eq = EqSettings { enabled: true, mode: "parametric".into(), ..Default::default() };
+        eq.filters = ["highShelf", "lowPass", "highPass", "lowShelf", "peak"]
+            .iter()
+            .map(|k| EqFilterDto { kind: (*k).into(), ..Default::default() })
+            .collect();
+        let order = std::cell::RefCell::new(Vec::new());
+        set_with(
+            eq.clone(),
+            |edit| {
+                let mut s = settings::AppSettings::default();
+                edit(&mut s);
+                assert!(s.eq.enabled && s.eq.filters.len() == 5, "the edit stores the new EQ");
+                order.borrow_mut().push("persist");
+                Ok(s)
+            },
+            |enabled, cfg| {
+                assert!(enabled);
+                let kinds: Vec<FilterType> = cfg.filters.iter().map(|f| f.kind).collect();
+                assert_eq!(
+                    kinds,
+                    [FilterType::HighShelf, FilterType::LowPass, FilterType::HighPass, FilterType::LowShelf, FilterType::Peak]
+                );
+                order.borrow_mut().push("apply");
+            },
+        )
+        .unwrap();
+        assert_eq!(*order.borrow(), ["persist", "apply"]);
+
+        // A failed save is returned and the engine is left alone; invalid input never saves.
+        assert_eq!(set_with(eq, |_| Err("disk full".into()), |_, _| panic!("must not apply")).unwrap_err(), "disk full");
+        let bad = EqSettings { mode: "spline".into(), ..Default::default() };
+        assert!(set_with(bad, |_| panic!("must not persist"), |_, _| panic!("must not apply")).is_err());
+        // An unknown kind maps to Peak in the engine config.
+        assert_eq!(EqFilterDto { kind: "notch".into(), ..Default::default() }.to_core().kind, FilterType::Peak);
     }
 }

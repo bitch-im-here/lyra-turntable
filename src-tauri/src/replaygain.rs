@@ -690,7 +690,7 @@ mod tests {
         state.cancel.store(true, Ordering::SeqCst); // a stale cancel is cleared by a new scan
         let total = start_scan(
             &state,
-            vec![wav.to_string_lossy().into_owned(), r"\\server\share\remote.wav".into()],
+            vec![wav.to_string_lossy().into_owned(), r"\\example.invalid\share\remote.wav".into()],
             Some(false),
             || Ok(dir.join("replaygain.sqlite")),
             move |ev| {
@@ -711,6 +711,8 @@ mod tests {
         assert!(last.finished && !last.cancelled);
         assert_eq!(last.done, 1);
         assert!(events[0].track_gain_db.is_some(), "the local wav is measured");
+        // The sender drops only when the worker returns, after its store closed.
+        while rx.recv_timeout(std::time::Duration::from_secs(60)).is_ok() {}
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -742,7 +744,7 @@ mod tests {
         let res = write_tags_at(
             &blocker.join("rg.sqlite"),
             &fresh,
-            vec![r"\\server\share\a.flac".into(), wav.to_string_lossy().into_owned()],
+            vec![r"\\example.invalid\share\a.flac".into(), wav.to_string_lossy().into_owned()],
         )
         .unwrap();
         assert!(res[0].error.as_deref().unwrap().contains("local file"));

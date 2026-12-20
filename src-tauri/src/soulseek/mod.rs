@@ -831,6 +831,8 @@ mod tests {
 
     #[test]
     fn filter_change_re_emits_from_the_cached_full_result() {
+        // emit_file_cap() reads LYRA_SLSK_EMIT_CAP, which another test sets briefly.
+        let _env = crate::paths::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let state = SoulseekState::default();
         set_filters_in(&state, "nope", None, |_, _| panic!("an unknown id must not emit")).unwrap();
 

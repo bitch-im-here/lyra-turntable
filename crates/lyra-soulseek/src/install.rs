@@ -91,15 +91,15 @@ pub fn exe_path(install_dir: &Path) -> PathBuf {
 /// archive contains no `slskd.exe`.
 pub fn extract(zip_path: &Path, install_dir: &Path) -> Result<PathBuf> {
     let out_root = install_dir.join(format!("slskd-{SLSKD_VERSION}"));
-    std::fs::create_dir_all(&out_root)?;
 
     let file = std::fs::File::open(zip_path)?;
     let mut archive =
         zip::ZipArchive::new(file).map_err(|e| Error::Io(format!("open zip: {e}")))?;
 
-    let mut exe: Option<PathBuf> = None;
+    // Pass 1: check every entry before writing anything, so a refused archive
+    // leaves no partial install behind (a later enable would trust `slskd.exe`).
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| Error::Io(format!("zip entry: {e}")))?;
+        let entry = archive.by_index(i).map_err(|e| Error::Io(format!("zip entry: {e}")))?;
         // Use the archive's safe name if present; reject entries that escape.
         let Some(rel) = entry.enclosed_name() else {
             return Err(Error::Io(format!("zip entry {i} has an unsafe path")));
@@ -110,10 +110,21 @@ pub fn extract(zip_path: &Path, install_dir: &Path) -> Result<PathBuf> {
             return Err(Error::Io(format!("zip entry escapes target: {}", rel.display())));
         }
         // Fail closed on symlinks: slskd's release has none, and an archive that
-        // carries one is hostile or corrupt. Nothing is written for this entry.
+        // carries one is hostile or corrupt.
         if entry.is_symlink() {
             return Err(Error::Io(format!("zip entry {} is a symbolic link", rel.display())));
         }
+    }
+
+    // Pass 2: every entry is safe, write them.
+    std::fs::create_dir_all(&out_root)?;
+    let mut exe: Option<PathBuf> = None;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| Error::Io(format!("zip entry: {e}")))?;
+        let Some(rel) = entry.enclosed_name() else {
+            return Err(Error::Io(format!("zip entry {i} has an unsafe path")));
+        };
+        let dest = out_root.join(&rel);
         if entry.is_dir() {
             std::fs::create_dir_all(&dest)?;
             continue;
@@ -501,6 +512,39 @@ mod tests {
         assert!(res.is_err(), "symlink-then-file archive must be rejected");
         assert!(!outside.join("payload.exe").exists());
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "outside must stay empty");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_writes_nothing_when_a_later_entry_is_refused() {
+        // A link after slskd.exe: the old single-pass loop left slskd.exe on disk,
+        // and a later enable would trust it. Nothing may be written at all.
+        let dir = symlink_test_dir("allornothing-link");
+        let zip_path = dir.join("evil.zip");
+        {
+            let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            zw.start_file("slskd.exe", zip_opts()).unwrap();
+            zw.write_all(b"MZ").unwrap();
+            zw.add_symlink("evil-link", "../../outside-target", zip_opts()).unwrap();
+            zw.finish().unwrap();
+        }
+        let install = dir.join("install");
+        assert!(extract(&zip_path, &install).is_err(), "symlink entry must be rejected");
+        assert!(!exe_path(&install).exists(), "slskd.exe must not be left behind");
+
+        // Same for a path-escaping entry after slskd.exe.
+        let zip_path = dir.join("evil2.zip");
+        {
+            let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            zw.start_file("slskd.exe", zip_opts()).unwrap();
+            zw.write_all(b"MZ").unwrap();
+            zw.start_file("../escape.exe", zip_opts()).unwrap();
+            zw.write_all(b"x").unwrap();
+            zw.finish().unwrap();
+        }
+        let install2 = dir.join("install2");
+        assert!(extract(&zip_path, &install2).is_err(), "escaping entry must be rejected");
+        assert!(!exe_path(&install2).exists(), "slskd.exe must not be left behind");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

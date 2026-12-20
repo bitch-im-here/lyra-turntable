@@ -3,6 +3,16 @@
 All notable changes to Lyra Turntable are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.1.9
+
+### Fixed
+- A cue sheet with an impossibly large time no longer gives wrong track positions; the time counts as malformed and
+  adds a warning, like other bad times.
+
+### Developer tools, never shipped
+- The file parsers (DSF, DFF, cue, M3U, fplite, fpl, FLAC tags) are fuzzed with `cargo-fuzz` in CI, on Linux only
+  (`fuzz/`, `.github/workflows/fuzz.yml`). On Windows, `tools/lyra-fuzz` still does this job.
+
 ## 1.1.8
 
 ### Changed

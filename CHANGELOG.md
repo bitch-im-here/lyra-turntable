@@ -3,7 +3,65 @@
 All notable changes to Lyra Turntable are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## 1.1.1 — unreleased
+## 1.1.6
+
+### Security
+- **`zip` upgraded 2.6.1 → 9.10.0.** This fixes six published advisories: RUSTSEC-2026-0367
+  (SUID/SGID bits kept during extraction), -0368 (`ZipArchive::extract` creates symbolic links that
+  point outside the destination folder), -0369 (`extract()` applies Unix permissions through
+  symlinks), -0429 (`extract` aborts the process on a symlink entry with a large declared size),
+  -0545 (AES entries returned without checking their authentication code) and -0548 (`ZipStreamReader`
+  uses local-header names that can differ from the central directory). Who was affected: Lyra only
+  uses `zip` to unpack the slskd engine that the Soulseek plugin downloads (SHA-256-pinned), and it
+  never called the vulnerable `extract` functions, so no known exploit path existed. It is updated anyway.
+- **The slskd unpacker now refuses any archive that contains a symbolic link.**
+- **`serde_json` upgraded 1.0.154 → 1.0.157.** This fixes RUSTSEC-2026-0649 (deserializing a
+  `RawValue` from a map skips JSON validation), -0650 (parsing a `Value` from untrusted input can
+  overflow the stack) and -0659 (deserializing a `bool` map key can produce a non-UTF-8 error message).
+
+### Changed (developer-facing)
+- CI now runs `cargo clippy --workspace --locked -- -D warnings` before the Rust tests, and the four
+  existing clippy warnings are fixed (no behaviour change).
+- Added `SECURITY.md` (how to report a vulnerability) and `CONTRIBUTING.md` (build, test and pull
+  request steps), both linked from the README.
+- README: the "Current version" line, installer file name, Node requirement and build output path
+  no longer name stale versions or paths.
+
+## 1.1.5 — 2026-12-20
+
+No user-visible change in the GitHub installer. This release added Microsoft Store packaging only:
+`PRIVACY.md`, an MSIX build script (`packaging/msix/`), and a build option that leaves the Soulseek
+plugin out of the Store build. The default build (what the GitHub installer uses) still includes
+Soulseek, unchanged.
+
+## 1.1.4 — 2026-12-19
+
+### Added
+- **Live foobar2000 meters.** When the legacy foobar2000 backend is playing, the VU/LED meters now
+  follow the real output level read from Windows Core Audio instead of staying idle.
+- **Turntable finishes.** The Turntable deck has a redesign with two finishes, **Walnut & Brass** and
+  **Obsidian & Silver**, chosen in Settings.
+
+### Changed
+- The LED meter scale is recalibrated.
+
+## 1.1.3 — 2026-12-18
+
+### Added
+- **Log file.** Lyra now writes a log to `%APPDATA%\com.hoai.turntable\logs\app.<date>.log` (engine,
+  device switching, Soulseek, window and UI events, plus errors from the decode, DSD, library,
+  analysis and output crates). Set `level=debug` in `applog.conf` next to it for more detail. See
+  `docs/APPLOG.md`.
+
+### Fixed
+- **Soulseek search filters were re-sent on every screen redraw** (1,722 times in 90 seconds in the
+  first log run); they are now sent only when they change.
+- **Window centering was rejected** by a missing permission; it is now allowed.
+
+### Changed
+- The UI screenshots in the docs were replaced with the Cassette and Dark Walnut showcases.
+
+## 1.1.2 — 2026-12-18
 
 ### UI Enhancement & Architecture Refactor (`ui-enhance`, 2026-12-18)
 - **Feature-Sliced Design (FSD) & Rust modularization:** Reorganized the frontend under
@@ -27,6 +85,21 @@ This project follows [Semantic Versioning](https://semver.org/).
   adapt dynamically to monitor work-area bounds, edges/corners resize proportionally via Win32
   `WM_SIZING` with a TitleBar Maximize/Restore button and `20px` rounded frame corners, and the
   `‹`/`›` collapse control works on every screen with flush dock alignment in compact solo-deck mode.
+
+## 1.1.1 — 2026-12-18
+
+### Fixed (Ponytail audit, 2026-12-16 – 12-17)
+- DoP testing and playlist persistence are protected against bad state; output settings are kept
+  across a restart; queue edits and native M3U operations stay in sync with the engine.
+- ASIO is hidden because it is not supported; a scan that fails is now reported as inconclusive
+  instead of as a verdict.
+- Smaller fixes in the equalizer, crossfeed, ReplayGain, settings, library and quality-scan code,
+  and four follow-up fixes found after rebasing; a shared audio-file helper now replaces two copies.
+- Soulseek import works with the rebased playlist helper.
+
+### Changed (build)
+- Every merge into `main` that changes the app now builds and publishes the Windows installer as a
+  GitHub Release, after the tests pass.
 
 ### Soulseek polish (slsk-polish, 2026-12-16)
 - **Share picker lists your library roots.** Settings → Shared folders now offers the folders Lyra's

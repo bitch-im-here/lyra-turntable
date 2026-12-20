@@ -478,11 +478,16 @@ mod wav_sample_format_tests {
         b.extend_from_slice(b"data");
         b.extend_from_slice(&(data.len() as u32).to_le_bytes());
         b.extend_from_slice(data);
-        let dir = std::env::temp_dir().join(format!("lyra-dec-fmt-{}", std::process::id()));
+        // One folder per file so parallel tests never share (or delete) each other's dir.
+        let dir = std::env::temp_dir().join(format!("lyra-dec-fmt-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join(name);
         std::fs::write(&p, b).unwrap();
         p
+    }
+
+    fn remove(path: &std::path::Path) {
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     fn decode_all(path: &std::path::Path) -> (lyra_core::PcmSpec, Vec<u8>) {
@@ -501,9 +506,11 @@ mod wav_sample_format_tests {
 
     #[test]
     fn unsigned_8_bit_pcm_is_recentred_into_s16() {
-        let (spec, out) = decode_all(&wav("u8.wav", 1, 8, &[128, 255, 0, 64]));
+        let p = wav("u8.wav", 1, 8, &[128, 255, 0, 64]);
+        let (spec, out) = decode_all(&p);
+        remove(&p);
         assert_eq!((spec.format, spec.bits_valid, spec.rate, spec.channels), (SampleFormat::S16, 8, 8_000, 1));
-        let s: Vec<i16> = out.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        let s: Vec<i16> = out.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect();
         assert_eq!(s, [0, 127, -128, -64]);
     }
 
@@ -513,8 +520,11 @@ mod wav_sample_format_tests {
         let data: Vec<u8> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
         let p = wav("s16.wav", 1, 16, &data);
         let d = crate::open(&p, &crate::OpenOptions::new()).unwrap();
-        assert_eq!(d.total_frames(), Some(6), "mono: one frame per sample");
+        let total = d.total_frames();
+        drop(d);
         let (spec, out) = decode_all(&p);
+        remove(&p);
+        assert_eq!(total, Some(6), "mono: one frame per sample");
         assert_eq!((spec.format, spec.bits_valid), (SampleFormat::S16, 16));
         assert_eq!(out, data, "16-bit PCM must decode byte-identical");
     }

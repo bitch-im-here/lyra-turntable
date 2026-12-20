@@ -53,10 +53,11 @@ These are Lyra's security requirements. Each one is met to the degree stated in 
   ([tauri.conf.json][tauri.conf.json]) that blocks remote scripts, frames, objects and form actions,
   while allowing `'unsafe-inline'` for `style-src-attr` (React inline styles). Requests to Beefweb go
   through `tauri-plugin-http`, outside WebView `connect-src`.
-- **No symlink resolution on native playlist paths.** Native playlists and cue sheets accept only
-  local fixed or removable drives and skip mapped network drives (`DRIVE_REMOTE`), network paths,
-  streams and reserved device names ([entry_path.rs][entry_path.rs]), but paths are checked lexically
-  with `std::path::absolute` and are **not** resolved through symlinks, junctions or reparse points.
+- **No symlink resolution on local paths:** Native playlists, cue sheets, Soulseek folder checks, and
+  scan/library commands accept only local fixed or removable drives and skip mapped network drives
+  (`DRIVE_REMOTE`), network paths, streams and reserved device names ([entry_path.rs][entry_path.rs]),
+  but paths are checked lexically with `std::path::absolute` and are **not** resolved through symlinks,
+  junctions or reparse points inside local folders.
 - **No integer overflow checks in release builds.** This is the Rust default ([Cargo.toml][root-cargo]
   sets no `overflow-checks`); an overflow wraps instead of stopping.
 - **Logs are not anonymous.** Log files contain music file paths and playlist titles ([APPLOG.md][applog]).
@@ -311,10 +312,25 @@ Checks against an allowlist (type, range, pattern or a known set) that exist tod
 - **SQL:** fixed statements with bound parameters only ([playlists.rs][playlists.rs], [cache.rs][cache.rs]).
 - **Native playlist, cue sheet and dialog inputs:** native dialogs for AutoEQ and playlist import/export run in Rust, accept only disk files (`FilePath::Path`), and check extensions (`.txt` for AutoEQ; `.m3u`/`.m3u8` for playlists) ([file_dialog.rs][file-dialog], test `selection_matches_the_dialog_format`); AutoEQ text must be valid UTF-8 and ≤ 64 KiB (`read_autoeq`, test `autoeq_import_checks_text_format_and_size` in [eq.rs][eq.rs]). Native playlists, cue sheets and `expand_paths` accept only local fixed/removable drives via `EntryPaths` / `is_local_entry` ([entry_path.rs][entry_path.rs]): empty/control names, alternate-data-stream colons, UNC/device/rooted-without-drive paths, Windows reserved device names and mapped network drives (`DRIVE_REMOTE`) are rejected/skipped. Native paths are checked lexically with `std::path::absolute` and are **not** resolved through symlinks, junctions or reparse points.
 - **Quality scans:** sample rates outside 8–768 kHz are rejected; `open_for_analysis` rejects non-finite floating-point samples (`NaN`, `±inf`) before integer conversion; zero-frame reads and incomplete exact-length streams (`wav`, `flac`, `alac`) fail without being cached; per-track panics are caught so library scans continue ([lyra-analysis lib.rs][analysis-lib], [lyra-decode lib.rs][decode-lib], tests in [lyra-analysis cache.rs][analysis-cache]).
-- **Typed command arguments:** every command takes typed arguments that serde decodes before the
+- **Typed command arguments and allowlists:** every command takes typed arguments that serde decodes before the
   command runs (numbers, strings, structs; ports as `u16`); playlist ids must parse as integers
   (`parse_id` in [library.rs][library.rs]); album cover ids must exist in the album index
   (`album_cover` in [albums.rs][albums.rs]).
+- **Soulseek folder and path checks:** `soulseek_enable` requires every share folder to be an existing
+  absolute local directory without `..` or quotes, and any explicit downloads folder to be an absolute
+  local path that is not an existing file (`soulseek/path_rules.rs` reusing [entry_path.rs][entry_path.rs]);
+  `soulseek_open_folder` opens only the Soulseek downloads folder, files inside it (component-wise check,
+  no `..`, no prefix-sibling matching), or files Lyra lists from a local drive; `soulseek_download`
+  rejects blank usernames.
+- **Settings, engine, DSP and legacy controls:** `settings_set` and `engine_start` accept only known
+  values for backend, output mode, DSD mode, skin/colourway/meter and per-device DSD delivery fields;
+  `eq_set`, `crossfeed_set` and `replaygain_set` check mode/preset/filter-kind allowlists and require
+  finite (and where needed positive) numeric parameters; `endpoint_volume_set` rejects non-finite levels;
+  `replaygain_write_tags` requires local paths and normalizes separators, `..` segments and verbatim
+  prefixes before enforcing the read-only corpus guard; `replaygain_scan`, `replaygain_resolve`,
+  `quality_analyze_track`, `quality_scan_library` and `albums_build` apply `is_local_entry`;
+  `fb_add` drops blank, flag-prefixed (`/`, `-`) or control-character entries; `fb_command` allows only
+  `"Save playlist..."` and `"Preferences"`.
 - **Settings file:** typed JSON; an unreadable file falls back to defaults and is never overwritten
   ([settings.rs][settings.rs]).
 - **"Open with" arguments:** arguments that start with `/` or `-` are dropped, and each path must exist

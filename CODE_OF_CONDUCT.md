@@ -32,15 +32,18 @@ It also applies when someone represents the project in public.
 
 ## Reporting
 
-To report a problem, write to Hoai Pham at `hoaipham2501@gmail.com`,
-or contact the maintainers listed in [GOVERNANCE.md](GOVERNANCE.md) on GitHub.
-Reports are treated privately. The people who handle a report will respect the privacy and
-safety of the person who made it.
+The project lead, Hoai Pham ([bitch-im-here](https://github.com/bitch-im-here)), receives reports.
+Write to `hoaipham2501@gmail.com`.
+
+If you cannot use email, open a public issue titled **Code of conduct contact request**.
+Put **no details** about the problem in it. The project lead will then set up a private channel with you.
+
+The project lead treats a report privately. Do not put the details of a report in a public issue.
 
 ## Enforcement
 
-The maintainers enforce this code. They can edit or remove comments, issues and pull requests that
-break it. They choose a response that fits what happened, in this order:
+The project lead enforces this code. The lead can edit or remove comments, issues and pull requests that
+break it, and chooses a response that fits what happened, in this order:
 
 1. **Correction.** A private or public note that explains what was wrong. A written apology may be asked for.
 2. **Warning.** A warning about a single incident or a series of them. Further breaches have consequences.

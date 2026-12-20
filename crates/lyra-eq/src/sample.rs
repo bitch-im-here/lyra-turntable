@@ -132,6 +132,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn s32_reads_use_the_full_32_bit_scale() {
+        assert_eq!(
+            read_sample(SampleFormat::S32, &i32::MIN.to_le_bytes()),
+            -1.0
+        );
+        assert_eq!(
+            read_sample(SampleFormat::S32, &(1i32 << 30).to_le_bytes()),
+            0.5
+        );
+        // A 24-bit value left-justified in 32 bits reads like the S24 sample.
+        let s24 = read_sample(SampleFormat::S24, &[0x00, 0x00, 0xC0]);
+        let s32 = read_sample(SampleFormat::S32, &[0x00, 0x00, 0x00, 0xC0]);
+        assert_eq!(s24, s32);
+        assert_eq!(s32, -0.5);
+    }
+
+    #[test]
     fn roundtrip_s16_within_one_lsb() {
         let mut q = Quantizer::default();
         for raw in [-32_768i16, -1000, 0, 1, 12_345, 32_767] {

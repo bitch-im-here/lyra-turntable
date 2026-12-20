@@ -207,6 +207,39 @@ mod tests {
     const FS: f64 = 48_000.0;
 
     #[test]
+    fn magnitude_reports_finite_extremes_at_a_pole_or_a_null() {
+        // A pole on the unit circle at DC (den = 1 - 2 + 1 = 0).
+        let pole = BiquadCoeffs {
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: -2.0,
+            a2: 1.0,
+        };
+        assert_eq!(pole.magnitude_db(0.0, FS), 200.0);
+        // A high-pass has a true null at DC.
+        let hp = BiquadCoeffs::design(FilterType::HighPass, 1_000.0, 0.0, 0.707, FS);
+        assert_eq!(hp.magnitude_db(0.0, FS), -200.0);
+    }
+
+    #[test]
+    fn set_coeffs_swaps_the_filter_and_keeps_its_state() {
+        let mut b = Biquad::new(BiquadCoeffs::IDENTITY);
+        assert!((b.process(0.25) - 0.25).abs() < 1e-12);
+        let one_tap_delay = BiquadCoeffs {
+            b0: 0.0,
+            b1: 1.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+        };
+        b.set_coeffs(one_tap_delay);
+        // The identity left no history, so the first delayed output is 0, then x[n-1].
+        assert!(b.process(0.5).abs() < 1e-12);
+        assert!((b.process(0.0) - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
     fn identity_passes_through() {
         let mut b = Biquad::new(BiquadCoeffs::IDENTITY);
         for &x in &[0.0, 0.5, -0.3, 1.0, -1.0, 0.123] {

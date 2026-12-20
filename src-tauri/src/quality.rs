@@ -83,6 +83,9 @@ pub fn quality_analyze_track(
 ) -> Result<Analysis, String> {
     let opts = if full.unwrap_or(false) { AnalyzeOptions::full() } else { AnalyzeOptions::fast() };
     let p = PathBuf::from(&path);
+    if !lyra_library::is_local_entry(&p) {
+        return Err("Refused: path must be on a local drive".into());
+    }
     with_cache(&app, &state, |cache| cache.get_or_analyze(&p, opts, None).map_err(|e| e.to_string()))
 }
 
@@ -167,7 +170,11 @@ fn run_scan_worker(
         emit(ScanProgress { done, total, path, verdict, finished: true, cancelled });
     };
     let mut files = Vec::new();
-    for root in &roots {
+    let local_roots: Vec<String> = roots
+        .into_iter()
+        .filter(|r| lyra_library::is_local_entry(Path::new(r)))
+        .collect();
+    for root in &local_roots {
         if cancelled() {
             break;
         }
@@ -180,7 +187,7 @@ fn run_scan_worker(
     }
 
     // These roots are only suggestions in the Soulseek share picker.
-    record_roots(&roots);
+    record_roots(&local_roots);
     emit(ScanProgress {
         done: 0, total, path: String::new(), verdict: String::new(), finished: false, cancelled: false,
     });
@@ -278,6 +285,31 @@ mod tests {
             b.extend_from_slice(&s.to_le_bytes());
         }
         b
+    }
+
+    #[test]
+    fn scan_worker_skips_non_local_roots() {
+        let dir = std::env::temp_dir().join(format!("lyra-tauri-qa-nonlocal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("tone.wav");
+        std::fs::write(&wav, make_wav(4410)).unwrap();
+        let db = dir.join("analysis.sqlite");
+        let verbatim = format!(r"\\?\{}", wav.display());
+
+        let state = QualityState::default();
+        let recorded = Mutex::new(Vec::<String>::new());
+        state.scanning.store(true, Ordering::SeqCst);
+        run_scan_worker(
+            db,
+            vec![verbatim, r"\\server\share\music".into()],
+            Arc::clone(&state.cancel),
+            Arc::clone(&state.scanning),
+            |_| {},
+            |r| *recorded.lock().unwrap() = r.to_vec(),
+        );
+        assert!(recorded.into_inner().unwrap().is_empty(), "non-local roots must be skipped");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

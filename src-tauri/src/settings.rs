@@ -283,6 +283,32 @@ pub struct SettingsPatch {
 }
 
 impl SettingsPatch {
+    fn validate(&self) -> Result<(), String> {
+        fn check_opt(field: &str, value: Option<&str>, allowed: &[&str]) -> Result<(), String> {
+            if let Some(v) = value {
+                if !allowed.contains(&v) {
+                    return Err(format!("invalid {field}: {v}"));
+                }
+            }
+            Ok(())
+        }
+        check_opt("backend", self.backend.as_deref(), &["native", "foobar"])?;
+        check_opt("mode", self.mode.as_deref(), &["exclusive", "shared"])?;
+        check_opt("dsdMode", self.dsd_mode.as_deref(), &["auto", "dop", "native", "pcm"])?;
+        check_opt("playerStyle", self.player_style.as_deref(), &["turntable", "cassette"])?;
+        check_opt("cassetteColour", self.cassette_colour.as_deref(), &["orange", "black"])?;
+        check_opt("turntableColour", self.turntable_colour.as_deref(), &["walnut", "obsidian"])?;
+        check_opt("meterStyle", self.meter_style.as_deref(), &["vu", "led"])?;
+        if let Some(devs) = &self.dsd_devices {
+            for pref in devs.values() {
+                if !matches!(pref.delivery.as_str(), "pcm" | "dop") {
+                    return Err(format!("invalid dsd delivery: {}", pref.delivery));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn apply(self, current: &mut AppSettings) {
         if let Some(value) = self.backend {
             current.backend = value;
@@ -322,6 +348,7 @@ impl SettingsPatch {
 
 #[tauri::command]
 pub fn settings_set(app: AppHandle, settings: SettingsPatch) -> Result<AppSettings, String> {
+    settings.validate()?;
     update(&app, |current| settings.apply(current)).inspect(|s| {
         applog::applog!(info, APP_CFG, 1, "settings saved",
             P2("backend", &s.backend), P2("device_id", &s.device_id), P2("mode", &s.mode), P2("dsd_mode", &s.dsd_mode));
@@ -386,6 +413,28 @@ pub fn set_soulseek_downloads_dir(app: &AppHandle, dir: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn settings_patch_rejects_unknown_enum_values() {
+        let valid: SettingsPatch = serde_json::from_str(
+            r#"{"backend":"native","mode":"exclusive","dsdMode":"dop","playerStyle":"turntable","cassetteColour":"orange","turntableColour":"walnut","meterStyle":"vu","dsdDevices":{"ep1":{"delivery":"dop"}}}"#,
+        ).unwrap();
+        assert!(valid.validate().is_ok());
+
+        for bad_json in [
+            r#"{"backend":"other"}"#,
+            r#"{"mode":"asio"}"#,
+            r#"{"dsdMode":"magic"}"#,
+            r#"{"playerStyle":"reel"}"#,
+            r#"{"cassetteColour":"pink"}"#,
+            r#"{"turntableColour":"gold"}"#,
+            r#"{"meterStyle":"analog"}"#,
+            r#"{"dsdDevices":{"ep1":{"delivery":"raw"}}}"#,
+        ] {
+            let patch: SettingsPatch = serde_json::from_str(bad_json).unwrap();
+            assert!(patch.validate().is_err(), "expected validation failure for {bad_json}");
+        }
+    }
+
     #[test]
     fn concurrent_soulseek_and_output_updates_keep_both_changes() {
         let path = std::env::temp_dir().join(format!("lyra-settings-overlap-{}.json", std::process::id()));

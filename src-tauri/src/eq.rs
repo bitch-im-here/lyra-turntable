@@ -89,6 +89,30 @@ impl Default for EqSettings {
 }
 
 impl EqSettings {
+    fn validate(&self) -> Result<(), String> {
+        if !matches!(self.mode.as_str(), "graphic" | "parametric") {
+            return Err(format!("invalid EQ mode: {}", self.mode));
+        }
+        if !self.graphic_q.is_finite() || self.graphic_q <= 0.0 {
+            return Err("EQ graphicQ must be finite and positive".into());
+        }
+        if !self.preamp_db.is_finite() {
+            return Err("EQ preampDb must be finite".into());
+        }
+        if self.graphic_gains_db.iter().any(|g| !g.is_finite()) {
+            return Err("EQ graphic gains must be finite".into());
+        }
+        for f in &self.filters {
+            if !matches!(f.kind.as_str(), "peak" | "lowShelf" | "highShelf" | "lowPass" | "highPass") {
+                return Err(format!("invalid EQ filter kind: {}", f.kind));
+            }
+            if !f.freq.is_finite() || f.freq <= 0.0 || !f.gain_db.is_finite() || !f.q.is_finite() || f.q <= 0.0 {
+                return Err("EQ filter parameters must be finite with positive freq and q".into());
+            }
+        }
+        Ok(())
+    }
+
     /// Build the engine [`EqConfig`] from these settings (clamping the band array to
     /// exactly [`GRAPHIC_BANDS`] entries).
     #[must_use]
@@ -142,6 +166,7 @@ fn read_autoeq(file: impl Read) -> Result<String, String> {
 /// relative to audio I/O: the engine swaps its filter bank off the render thread.
 #[tauri::command]
 pub fn eq_set(app: AppHandle, state: State<'_, EngineState>, eq: EqSettings) -> Result<(), String> {
+    eq.validate()?;
     // Persist first so a crash or restart keeps the choice.
     settings::update(&app, |s| s.eq = eq.clone())?;
 
@@ -153,6 +178,21 @@ pub fn eq_set(app: AppHandle, state: State<'_, EngineState>, eq: EqSettings) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eq_settings_validation_rejects_bad_mode_kind_and_non_finite() {
+        assert!(EqSettings::default().validate().is_ok());
+        assert!(EqSettings { mode: "bad".into(), ..Default::default() }.validate().is_err());
+        assert!(EqSettings { preamp_db: f64::NAN, ..Default::default() }.validate().is_err());
+        assert!(EqSettings { graphic_q: 0.0, ..Default::default() }.validate().is_err());
+        assert!(EqSettings { graphic_gains_db: vec![f64::INFINITY], ..Default::default() }.validate().is_err());
+        let bad_filter = EqFilterDto { kind: "notch".into(), ..Default::default() };
+        assert!(EqSettings { filters: vec![bad_filter], ..Default::default() }.validate().is_err());
+        let bad_freq = EqFilterDto { freq: -10.0, ..Default::default() };
+        assert!(EqSettings { filters: vec![bad_freq], ..Default::default() }.validate().is_err());
+        let bad_q = EqFilterDto { q: f64::NAN, ..Default::default() };
+        assert!(EqSettings { filters: vec![bad_q], ..Default::default() }.validate().is_err());
+    }
 
     #[test]
     fn autoeq_import_checks_text_format_and_size() {

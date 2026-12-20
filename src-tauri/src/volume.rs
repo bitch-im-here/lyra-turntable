@@ -150,7 +150,22 @@ pub fn endpoint_volume_get(device_id: Option<String>) -> Result<f32, String> {
 /// Set the endpoint volume, 0.0..=1.0. Does not touch the audio stream.
 #[tauri::command]
 pub fn endpoint_volume_set(device_id: Option<String>, level: f32) -> Result<(), String> {
+    if !level.is_finite() {
+        return Err("volume level must be finite".into());
+    }
     imp::set(device_id.as_deref(), level)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_volume_set_rejects_non_finite_level() {
+        assert!(endpoint_volume_set(None, f32::NAN).is_err());
+        assert!(endpoint_volume_set(None, f32::INFINITY).is_err());
+        assert!(endpoint_volume_set(None, f32::NEG_INFINITY).is_err());
+    }
 }
 
 /// Live stereo peak meter `[left, right]` (`0.0..=1.0`) from Windows Core Audio.

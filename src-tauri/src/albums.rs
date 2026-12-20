@@ -56,7 +56,10 @@ fn albums_build_in(dir: &Path, state: &AlbumsState, roots: Vec<String>) -> Resul
 
     let mut files: Vec<PathBuf> = Vec::new();
     for root in &roots {
-        collect_audio_files(Path::new(root), AUDIO_EXTENSIONS, &mut files, &|| false);
+        let p = Path::new(root);
+        if lyra_library::is_local_entry(p) {
+            collect_audio_files(p, AUDIO_EXTENSIONS, &mut files, &|| false);
+        }
     }
 
     let mut tracks: Vec<LibraryTrack> = Vec::with_capacity(files.len());
@@ -179,6 +182,23 @@ mod tests {
         b.extend_from_slice(&data_len.to_le_bytes());
         b.resize(44 + data_len as usize, 0);
         b
+    }
+
+    #[test]
+    fn albums_build_skips_non_local_roots() {
+        let dir = std::env::temp_dir().join(format!("lyra-tauri-albums-nonlocal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = dir.join("cfg");
+        let music = dir.join("music");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::write(music.join("track.wav"), make_wav(4410)).unwrap();
+
+        let state = AlbumsState::default();
+        let verbatim = format!(r"\\?\{}", music.display());
+        let count = albums_build_in(&cfg, &state, vec![verbatim, r"\\server\share\music".into()]).unwrap();
+        assert_eq!(count, 0, "non-local roots must be skipped");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

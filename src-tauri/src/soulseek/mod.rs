@@ -26,6 +26,7 @@
 
 mod lifecycle;
 mod models;
+mod path_rules;
 mod pollers;
 
 use std::collections::{HashMap, HashSet};
@@ -272,8 +273,11 @@ fn enable_inner(
         crate::settings::set_soulseek_downloads_dir(app, &resolved.to_string_lossy());
         config.downloads_dir = resolved;
     }
+    if let Some(explicit) = cfg.downloads_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        path_rules::validate_downloads_dir(explicit)?;
+    }
     if let Some(shares) = &cfg.shares {
-        config.shares = shares.iter().map(PathBuf::from).collect();
+        config.shares = path_rules::validate_share_folders(shares)?;
     }
 
     // 3. Generate/reuse the API key, read optional Soulseek credentials.
@@ -507,6 +511,9 @@ pub fn soulseek_download(
     user: String,
     files: Vec<QueueDownloadRequest>,
 ) -> Result<Vec<String>, String> {
+    if user.trim().is_empty() {
+        return Err("username is required".into());
+    }
     if files.is_empty() {
         return Err("no files to download".into());
     }
@@ -592,12 +599,34 @@ pub fn soulseek_imports(state: State<'_, SoulseekState>) -> Vec<ImportItem> {
 /// # Errors
 /// If neither `path` nor its parent directory exists, or launching the file manager fails.
 #[tauri::command]
-pub fn soulseek_open_folder(path: String) -> Result<(), String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err("No folder path configured".into());
+pub fn soulseek_open_folder(
+    app: AppHandle,
+    state: State<'_, SoulseekState>,
+    library: State<'_, crate::library::LibraryState>,
+    path: String,
+) -> Result<(), String> {
+    let (mut downloads_dirs, mut known_paths) = {
+        let inner = state.inner.lock().unwrap();
+        let dirs: Vec<PathBuf> = inner
+            .config
+            .as_ref()
+            .map(|c| c.downloads_dir.clone())
+            .into_iter()
+            .collect();
+        let imports: Vec<String> = inner.imports.lock().unwrap().values().map(|i| i.path.clone()).collect();
+        (dirs, imports)
+    };
+    if let Some(stored) = crate::settings::load(&app).soulseek_downloads_dir {
+        let trimmed = stored.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if !downloads_dirs.contains(&p) {
+                downloads_dirs.push(p);
+            }
+        }
     }
-    let target = PathBuf::from(trimmed);
+    known_paths.extend(crate::library::all_playlist_paths(&app, &library));
+    let target = path_rules::check_open_folder_target(&path, &downloads_dirs, &known_paths)?;
     open_in_file_manager(&target)
 }
 

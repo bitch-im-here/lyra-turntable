@@ -226,18 +226,37 @@ pub fn shutdown_on_exit() {
     }
 }
 
+fn safe_fb_paths(paths: &[String]) -> Vec<&str> {
+    paths
+        .iter()
+        .map(String::as_str)
+        .filter(|p| {
+            let t = p.trim();
+            !t.is_empty() && !t.starts_with('/') && !t.starts_with('-') && !p.chars().any(char::is_control)
+        })
+        .collect()
+}
+
+fn allowed_fb_command(name: &str) -> bool {
+    matches!(name, "Save playlist..." | "Preferences")
+}
+
 #[tauri::command]
 pub fn fb_add(paths: Vec<String>) {
-    if paths.is_empty() {
+    let safe = safe_fb_paths(&paths);
+    if safe.is_empty() {
         return;
     }
     let mut args: Vec<&str> = vec!["/immediate", "/add"];
-    args.extend(paths.iter().map(|s| s.as_str()));
+    args.extend(safe);
     foobar(&args);
 }
 
 #[tauri::command]
 pub fn fb_command(name: String) {
+    if !allowed_fb_command(&name) {
+        return;
+    }
     let a = format!("/command:{name}");
     foobar(&[&a]);
 }
@@ -256,6 +275,23 @@ pub fn quit_app(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fb_add_and_fb_command_reject_switches_and_unknown_commands() {
+        let paths = vec![
+            r"C:\Music\a.flac".into(),
+            "https://radio.example/stream".into(),
+            "/exit".into(),
+            "-flag".into(),
+            "a\0b.flac".into(),
+            "   ".into(),
+        ];
+        assert_eq!(safe_fb_paths(&paths), vec![r"C:\Music\a.flac", "https://radio.example/stream"]);
+        assert!(allowed_fb_command("Save playlist..."));
+        assert!(allowed_fb_command("Preferences"));
+        assert!(!allowed_fb_command("Exit"));
+        assert!(!allowed_fb_command("Preferences /exit"));
+    }
 
     #[test]
     fn files_from_filters_flags_and_missing_and_pending_drains() {

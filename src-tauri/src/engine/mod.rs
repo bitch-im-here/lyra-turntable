@@ -193,6 +193,18 @@ pub struct EngineConfigDto {
     pub dsd_mode: String,
 }
 
+impl EngineConfigDto {
+    fn validate(&self) -> Result<(), String> {
+        if !matches!(self.mode.as_str(), "exclusive" | "shared") {
+            return Err(format!("invalid output mode: {}", self.mode));
+        }
+        if !matches!(self.dsd_mode.as_str(), "auto" | "dop" | "native" | "pcm") {
+            return Err(format!("invalid dsdMode: {}", self.dsd_mode));
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn restart_settings(mut saved: settings::AppSettings, config: EngineConfigDto) -> settings::AppSettings {
     if saved.device_id != config.device_id {
         saved.device_name.clear();
@@ -207,6 +219,7 @@ pub(super) fn restart_settings(mut saved: settings::AppSettings, config: EngineC
 /// relative to decode/device I/O (the engine opens its device only on first play).
 #[tauri::command]
 pub fn engine_start(app: AppHandle, state: State<'_, EngineState>, config: EngineConfigDto) -> Result<(), String> {
+    config.validate()?;
     let s = restart_settings(settings::load(&app), config);
     // The webview swallows this Err, so it is logged here.
     start_resolved(&app, &state, s.to_engine_config(), &s.device_name).inspect_err(|e| {
@@ -423,6 +436,15 @@ pub fn shutdown_on_exit(app: &AppHandle) {
 #[cfg(test)]
 mod cmd_label_tests {
     use super::{cmd_label, UiCommand};
+
+    #[test]
+    fn engine_config_dto_rejects_unknown_modes() {
+        use super::EngineConfigDto;
+        assert!(EngineConfigDto { device_id: String::new(), mode: "exclusive".into(), dsd_mode: "auto".into() }.validate().is_ok());
+        assert!(EngineConfigDto { device_id: "d".into(), mode: "shared".into(), dsd_mode: "pcm".into() }.validate().is_ok());
+        assert!(EngineConfigDto { device_id: String::new(), mode: "invalid".into(), dsd_mode: "auto".into() }.validate().is_err());
+        assert!(EngineConfigDto { device_id: String::new(), mode: "exclusive".into(), dsd_mode: "invalid".into() }.validate().is_err());
+    }
 
     #[test]
     fn queue_commands_log_only_their_length() {

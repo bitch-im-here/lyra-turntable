@@ -55,6 +55,16 @@ impl Default for RgSettings {
 }
 
 impl RgSettings {
+    fn validate(&self) -> Result<(), String> {
+        if !matches!(self.mode.as_str(), "off" | "track" | "album" | "auto") {
+            return Err(format!("invalid ReplayGain mode: {}", self.mode));
+        }
+        if !self.preamp_with_rg_db.is_finite() || !self.preamp_without_rg_db.is_finite() {
+            return Err("ReplayGain preamp values must be finite".into());
+        }
+        Ok(())
+    }
+
     /// Build the core config.
     #[must_use]
     pub fn to_core(&self) -> ReplayGainConfig {
@@ -102,6 +112,7 @@ pub fn replaygain_get(app: AppHandle) -> RgSettings {
 /// stores the choice; a `mode = off` resolve yields unity and the app clears any gain.
 #[tauri::command]
 pub fn replaygain_set(app: AppHandle, settings_in: RgSettings) -> Result<(), String> {
+    settings_in.validate()?;
     settings::update(&app, |s| s.replaygain = settings_in).map(|_| ())
 }
 
@@ -205,7 +216,12 @@ fn resolve_core_at(
 ) -> Result<(lyra_core::TrackGain, lyra_core::ResolvedGain), String> {
     let p = PathBuf::from(path);
     let values = with_store_at(db, state, |store| store.get(&p).map_err(|e| e.to_string()))?
-        .or_else(|| read_tags(&p).ok().map(|m| read_tag_values(&m)))
+        .or_else(|| {
+            if !lyra_library::is_local_entry(&p) {
+                return None;
+            }
+            read_tags(&p).ok().map(|m| read_tag_values(&m))
+        })
         .unwrap_or_default();
     let resolved = resolve_replaygain(
         cfg,
@@ -291,7 +307,11 @@ pub fn replaygain_scan(
     }
     state.cancel.store(false, Ordering::SeqCst);
     let album = album.unwrap_or(false);
-    let files: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let files: Vec<PathBuf> = paths
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|p| lyra_library::is_local_entry(p))
+        .collect();
     let total = files.len() as u64;
     applog::applog!(info, APP_RG, 1, "ReplayGain scan requested", P2("files", total), P2("album", album));
 
@@ -418,6 +438,10 @@ fn write_tags_at(
             out.push(WriteTagResult { path, written: false, error: Some("refused: read-only music corpus".into()) });
             continue;
         }
+        if !lyra_library::is_local_entry(&p) {
+            out.push(WriteTagResult { path, written: false, error: Some("refused: path must be a local file".into()) });
+            continue;
+        }
         let values = match with_store_at(db, state, |store| store.get(&p).map_err(|e| e.to_string())) {
             Ok(Some(v)) => v,
             Ok(None) => {
@@ -437,10 +461,31 @@ fn write_tags_at(
     Ok(out)
 }
 
-/// `true` when `path` is inside the read-only corpus (case-insensitive prefix).
+/// `true` when `path` is inside the read-only corpus (case-insensitive,
+/// separator-normalized, `..` collapsed, and verbatim `\\?\` prefix stripped).
 fn is_under_readonly_corpus(path: &Path) -> bool {
-    let p = path.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
-    p.starts_with(&READONLY_CORPUS.to_ascii_lowercase())
+    fn norm_segs(s: &str) -> Vec<String> {
+        let stripped = s.replace('/', "\\");
+        let stripped = stripped
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&stripped);
+        let mut out: Vec<String> = Vec::new();
+        for seg in stripped.split('\\') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    if out.len() > 1 {
+                        out.pop();
+                    }
+                }
+                other => out.push(other.to_ascii_lowercase()),
+            }
+        }
+        out
+    }
+    let p = norm_segs(&path.to_string_lossy());
+    let corpus = norm_segs(READONLY_CORPUS);
+    p.len() >= corpus.len() && p[..corpus.len()] == corpus[..]
 }
 
 #[cfg(test)]
@@ -465,7 +510,17 @@ mod tests {
     fn readonly_corpus_is_refused() {
         assert!(is_under_readonly_corpus(Path::new(r"C:\SoulSeek_Music\complete\x\a.flac")));
         assert!(is_under_readonly_corpus(Path::new(r"c:/soulseek_music/complete/x/a.flac")));
+        assert!(is_under_readonly_corpus(Path::new(r"C:\SoulSeek_Music\other\..\complete\x\a.flac")));
+        assert!(is_under_readonly_corpus(Path::new(r"\\?\C:\SoulSeek_Music\complete\x\a.flac")));
         assert!(!is_under_readonly_corpus(Path::new(r"C:\Users\me\Music\a.flac")));
+    }
+
+    #[test]
+    fn rg_settings_validation_rejects_bad_mode_or_non_finite_preamp() {
+        assert!(RgSettings::default().validate().is_ok());
+        assert!(RgSettings { mode: "nonsense".into(), ..Default::default() }.validate().is_err());
+        assert!(RgSettings { preamp_with_rg_db: f64::NAN, ..Default::default() }.validate().is_err());
+        assert!(RgSettings { preamp_without_rg_db: f64::INFINITY, ..Default::default() }.validate().is_err());
     }
 
     fn make_wav(frames: u32, amp: i16) -> Vec<u8> {

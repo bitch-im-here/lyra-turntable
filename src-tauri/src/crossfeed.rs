@@ -38,6 +38,16 @@ impl Default for CrossfeedSettings {
 }
 
 impl CrossfeedSettings {
+    fn validate(&self) -> Result<(), String> {
+        if !matches!(self.preset.as_str(), "natural" | "classic" | "strong" | "custom") {
+            return Err(format!("invalid crossfeed preset: {}", self.preset));
+        }
+        if !self.cut_freq_hz.is_finite() || self.cut_freq_hz <= 0.0 || !self.feed_db.is_finite() {
+            return Err("crossfeed parameters must be finite with positive cutFreqHz".into());
+        }
+        Ok(())
+    }
+
     /// Build the engine [`CrossfeedConfig`] from these settings.
     #[must_use]
     pub fn to_core(&self) -> CrossfeedConfig {
@@ -70,6 +80,7 @@ pub fn crossfeed_set(
     device_id: Option<String>,
     crossfeed: CrossfeedSettings,
 ) -> Result<(), String> {
+    crossfeed.validate()?;
     let key = device_id.unwrap_or_default();
     let s = settings::update(&app, |s| {
         s.crossfeed_devices.insert(key.clone(), crossfeed.clone());
@@ -85,6 +96,14 @@ pub fn crossfeed_set(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crossfeed_validation_rejects_unknown_preset_and_non_finite() {
+        assert!(CrossfeedSettings::default().validate().is_ok());
+        assert!(CrossfeedSettings { preset: "other".into(), ..Default::default() }.validate().is_err());
+        assert!(CrossfeedSettings { cut_freq_hz: f64::NAN, ..Default::default() }.validate().is_err());
+        assert!(CrossfeedSettings { feed_db: f64::NEG_INFINITY, ..Default::default() }.validate().is_err());
+    }
 
     #[test]
     fn default_is_off_natural() {

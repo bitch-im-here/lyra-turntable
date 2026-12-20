@@ -218,3 +218,130 @@ mod silent_dsf_tests {
         let _ = std::fs::remove_file(&path);
     }
 }
+
+#[cfg(test)]
+mod fake_source_tests {
+    use super::*;
+    use lyra_core::{PcmSpec, SampleFormat, StreamSpec, TagMap};
+
+    /// A scripted decoder: each `read` returns the next `(frames, bytes)` pair.
+    struct Fake {
+        spec: StreamSpec,
+        total: Option<u64>,
+        reads: Vec<(usize, Vec<u8>)>,
+        tags: TagMap,
+    }
+
+    impl Decoder for Fake {
+        fn spec(&self) -> StreamSpec {
+            self.spec
+        }
+        fn total_frames(&self) -> Option<u64> {
+            self.total
+        }
+        fn seek(&mut self, frame: u64) -> Result<u64> {
+            Ok(frame)
+        }
+        fn read(&mut self, out: &mut Vec<u8>) -> Result<usize> {
+            if self.reads.is_empty() {
+                return Ok(0);
+            }
+            let (n, bytes) = self.reads.remove(0);
+            out.extend_from_slice(&bytes);
+            Ok(n)
+        }
+        fn tags(&self) -> &TagMap {
+            &self.tags
+        }
+    }
+
+    fn fake(
+        spec: StreamSpec,
+        total: Option<u64>,
+        reads: Vec<(usize, Vec<u8>)>,
+    ) -> Box<dyn Decoder> {
+        Box::new(Fake {
+            spec,
+            total,
+            reads,
+            tags: TagMap::new(),
+        })
+    }
+
+    fn dsd(channels: u16) -> StreamSpec {
+        StreamSpec::Dsd(DsdSpec {
+            rate: DsdRate::Dsd64,
+            channels,
+            msb_first: true,
+        })
+    }
+
+    /// Accepts `budget` bytes, then every write fails.
+    struct Failing {
+        budget: usize,
+    }
+
+    impl Write for Failing {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if b.len() > self.budget {
+                return Err(std::io::Error::other("disk full"));
+            }
+            self.budget -= b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn write_dsf_rejects_sources_it_cannot_store() {
+        let mut out = Vec::new();
+        let pcm = StreamSpec::Pcm(PcmSpec {
+            rate: 44_100,
+            channels: 2,
+            bits_valid: 16,
+            format: SampleFormat::S16,
+        });
+        assert!(matches!(
+            write_dsf(fake(pcm, Some(8), vec![]), &mut out),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        match write_dsf(fake(dsd(0), Some(8), vec![]), &mut out) {
+            Err(LyraError::Decode(m)) => assert!(m.contains("zero channels"), "{m}"),
+            other => panic!("expected a decode error, got {other:?}"),
+        }
+        match write_dsf(fake(dsd(2), None, vec![]), &mut out) {
+            Err(LyraError::Decode(m)) => assert!(m.contains("unknown length"), "{m}"),
+            other => panic!("expected a decode error, got {other:?}"),
+        }
+        assert!(out.is_empty(), "nothing is written for a rejected source");
+
+        // A decoder that appends bytes but reports end of stream is a bug, not EOF.
+        match write_dsf(fake(dsd(2), Some(16), vec![(0, vec![1, 2])]), &mut out) {
+            Err(LyraError::Decode(m)) => assert!(m.contains("returned 0 with bytes"), "{m}"),
+            other => panic!("expected a decode error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn write_dsf_deinterleaves_and_bit_reverses_and_reports_a_failed_write() {
+        // Two channels, 16 frames = 2 bytes per channel, interleaved L0 R0 L1 R1.
+        let reads = || vec![(16, vec![0x01, 0x80, 0x03, 0xC0])];
+        let mut out = Vec::new();
+        write_dsf(fake(dsd(2), Some(16), reads()), &mut out).unwrap();
+        let block = BLOCK as usize;
+        assert_eq!(out.len(), 92 + 2 * block);
+        // MSB-first source bytes are bit-reversed into LSB-first DSF blocks.
+        assert_eq!(&out[92..94], &[0x80, 0xC0]);
+        assert_eq!(&out[92 + block..92 + block + 2], &[0x01, 0x03]);
+        assert!(out[94..92 + block].iter().all(|&b| b == 0), "block padding");
+
+        // The header fits, the first block does not.
+        let mut failing = Failing { budget: 92 };
+        match write_dsf(fake(dsd(2), Some(16), reads()), &mut failing) {
+            Err(LyraError::Io(m)) => assert!(m.contains("disk full"), "{m}"),
+            other => panic!("expected an Io error, got {other:?}"),
+        }
+    }
+}

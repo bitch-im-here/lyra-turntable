@@ -294,3 +294,42 @@ fn bessel_i0(x: f64) -> f64 {
     }
     sum
 }
+
+#[cfg(test)]
+mod design_tests {
+    use super::*;
+
+    #[test]
+    fn low_and_mid_attenuation_designs_are_symmetric_with_unit_dc_gain() {
+        // 40 dB uses the mid-range Kaiser beta, 10 dB a rectangular window (beta 0).
+        for atten in [40.0, 10.0] {
+            let h = design_lowpass(2_822_400.0, 20_000.0, 44_100.0, atten);
+            assert!(h.len() % 2 == 1, "odd length");
+            let dc: f64 = h.iter().sum();
+            assert!((dc - 1.0).abs() < 1e-9, "DC gain {dc}");
+            let n = h.len();
+            assert!((0..n / 2).all(|k| (h[k] - h[n - 1 - k]).abs() < 1e-12));
+        }
+        // A weaker filter needs fewer taps.
+        assert!(
+            design_lowpass(2_822_400.0, 20_000.0, 44_100.0, 10.0).len()
+                < design_lowpass(2_822_400.0, 20_000.0, 44_100.0, 40.0).len()
+        );
+    }
+
+    #[test]
+    fn a_zero_channel_converter_produces_nothing() {
+        let mut c = DsdToPcm::new(
+            DsdSpec {
+                rate: lyra_core::DsdRate::Dsd64,
+                channels: 0,
+                msb_first: false,
+            },
+            TargetRate::Pcm88_2,
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        c.process(&[0x69; 64], &mut out);
+        assert!(out.is_empty());
+    }
+}

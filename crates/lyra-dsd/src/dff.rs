@@ -236,3 +236,110 @@ pub(crate) fn probe(path: &Path) -> Result<DsdInfo> {
         metadata: dff.metadata,
     })
 }
+
+#[cfg(test)]
+mod crafted_header_tests {
+    use super::*;
+
+    fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut c = id.to_vec();
+        c.extend_from_slice(&(body.len() as u64).to_be_bytes());
+        c.extend_from_slice(body);
+        if body.len() % 2 == 1 {
+            c.push(0);
+        }
+        c
+    }
+
+    fn prop(fs: u32, extra: &[u8]) -> Vec<u8> {
+        let mut p = b"SND ".to_vec();
+        p.extend(chunk(b"FS  ", &fs.to_be_bytes()));
+        p.extend(chunk(b"CHNL", b"\x00\x02SLFTSRGT"));
+        p.extend_from_slice(extra);
+        p
+    }
+
+    /// `FRM8` form of type `form` holding `chunks`.
+    fn form(form: &[u8; 4], chunks: &[Vec<u8>]) -> Vec<u8> {
+        let mut inner = form.to_vec();
+        for c in chunks {
+            inner.extend_from_slice(c);
+        }
+        let mut f = b"FRM8".to_vec();
+        f.extend_from_slice(&(inner.len() as u64).to_be_bytes());
+        f.extend(inner);
+        f
+    }
+
+    fn write(tag: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("lyra-dff-{tag}-{}.dff", std::process::id()));
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    fn err_of(tag: &str, bytes: &[u8]) -> LyraError {
+        let p = write(tag, bytes);
+        let r = probe(&p);
+        let _ = std::fs::remove_file(&p);
+        match r {
+            Err(e) => e,
+            Ok(_) => panic!("the file must be rejected"),
+        }
+    }
+
+    #[test]
+    fn wrong_form_type_oversized_prop_and_bad_rate_are_rejected() {
+        let sound = chunk(b"DSD ", &[0x69; 16]);
+        let e = err_of("form", &form(b"AIFF", std::slice::from_ref(&sound)));
+        assert!(
+            matches!(&e, LyraError::UnsupportedFormat(m) if m.contains("not a DSDIFF")),
+            "{e:?}"
+        );
+
+        let mut big = b"SND ".to_vec();
+        big.resize((MAX_PROP + 1) as usize, 0);
+        let e = err_of(
+            "bigprop",
+            &form(b"DSD ", &[chunk(b"PROP", &big), sound.clone()]),
+        );
+        assert!(
+            matches!(&e, LyraError::Decode(m) if m.contains("PROP chunk too large")),
+            "{e:?}"
+        );
+
+        // 44.1 kHz is a PCM rate, not a DSD rate.
+        let e = err_of(
+            "rate",
+            &form(b"DSD ", &[chunk(b"PROP", &prop(44_100, &[])), sound]),
+        );
+        assert!(matches!(e, LyraError::UnsupportedFormat(_)), "{e:?}");
+
+        // The parser itself checks the form header, not only the sniffed magic.
+        let p = write("magic", b"NOPE____DSD ____");
+        assert!(matches!(open(&p), Err(LyraError::UnsupportedFormat(_))));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn unknown_and_oversized_prop_sub_chunks_are_skipped() {
+        // An unknown sub-chunk, then one that claims more bytes than PROP holds.
+        let mut extra = chunk(b"ABSS", &[0, 0, 0, 0, 0, 0, 0, 0]);
+        extra.extend_from_slice(b"LSCO");
+        extra.extend_from_slice(&1000u64.to_be_bytes());
+        let p = write(
+            "subchunks",
+            &form(
+                b"DSD ",
+                &[
+                    chunk(b"PROP", &prop(2_822_400, &extra)),
+                    chunk(b"DSD ", &[0x69; 16]),
+                ],
+            ),
+        );
+        let info = probe(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(info.spec.channels, 2);
+        assert_eq!(info.spec.rate, lyra_core::DsdRate::Dsd64);
+        assert_eq!(info.total_frames, 64); // 16 bytes / 2 ch * 8 bits
+    }
+}

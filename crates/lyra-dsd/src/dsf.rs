@@ -163,3 +163,49 @@ pub(crate) fn probe(path: &Path) -> Result<DsdInfo> {
         metadata: dsf.metadata,
     })
 }
+
+#[cfg(test)]
+mod crafted_header_tests {
+    use super::*;
+
+    /// A valid near-silent DSF with `patch` applied at byte offsets.
+    fn patched(tag: &str, patch: &[(usize, &[u8])]) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("lyra-dsf-{tag}-{}.dsf", std::process::id()));
+        crate::write_silent_dsf(&p, lyra_core::DsdRate::Dsd64, 0.01).unwrap();
+        let mut b = std::fs::read(&p).unwrap();
+        for (at, bytes) in patch {
+            b[*at..*at + bytes.len()].copy_from_slice(bytes);
+        }
+        std::fs::write(&p, b).unwrap();
+        p
+    }
+
+    #[test]
+    fn wrong_magic_and_an_out_of_range_channel_count_are_rejected() {
+        let ok = patched("ok", &[]);
+        assert_eq!(probe(&ok).unwrap().spec.channels, 2);
+        let _ = std::fs::remove_file(&ok);
+
+        // The parser checks its own magic (the sniffer is not its only guard).
+        let p = patched("magic", &[(0, b"XSD ")]);
+        let Err(e) = open(&p) else {
+            panic!("a wrong magic must be rejected")
+        };
+        let _ = std::fs::remove_file(&p);
+        assert!(
+            matches!(&e, LyraError::UnsupportedFormat(m) if m.contains("not a DSF")),
+            "{e:?}"
+        );
+
+        // fmt chunk starts at 28; channel_num is at fmt + 24.
+        let p = patched("channels", &[(52, &70_000u32.to_le_bytes())]);
+        let Err(e) = probe(&p) else {
+            panic!("70000 channels must be rejected")
+        };
+        let _ = std::fs::remove_file(&p);
+        assert!(
+            matches!(&e, LyraError::Decode(m) if m.contains("channel count out of range")),
+            "{e:?}"
+        );
+    }
+}

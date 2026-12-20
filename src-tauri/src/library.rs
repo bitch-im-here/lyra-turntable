@@ -103,9 +103,18 @@ fn with_store<T>(
     state: &LibraryState,
     f: impl FnOnce(&mut Playlists) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_store_at(|| db_path(app), state, f)
+}
+
+/// Body of [`with_store`]; `db` resolves the database path on first open.
+fn with_store_at<T>(
+    db: impl FnOnce() -> Result<PathBuf, String>,
+    state: &LibraryState,
+    f: impl FnOnce(&mut Playlists) -> Result<T, String>,
+) -> Result<T, String> {
     let mut guard = state.0.lock().unwrap();
     if guard.is_none() {
-        let path = db_path(app)?;
+        let path = db()?;
         *guard = Some(Playlists::open(&path).map_err(|e| e.to_string())?);
     }
     f(guard.as_mut().expect("store just opened"))
@@ -186,19 +195,21 @@ fn queue_of(rows: &[PlaylistRow]) -> QueueDto {
 /// returns an empty list if the store cannot be opened. Duplicates are not removed
 /// here — the caller de-duplicates when it collapses paths to roots.
 pub fn all_playlist_paths(app: &AppHandle, state: &LibraryState) -> Vec<String> {
-    with_store(app, state, |store| {
-        let mut paths: Vec<String> = Vec::new();
-        for pl in store.list().map_err(|e| e.to_string())? {
-            // Only rows Lyra can open now: their folders are checked on disk next.
-            for row in store.rows(pl.id).map_err(|e| e.to_string())? {
-                if row.available && !row.track.path.is_empty() {
-                    paths.push(row.track.path);
-                }
+    with_store(app, state, playlist_paths).unwrap_or_default()
+}
+
+/// Body of [`all_playlist_paths`] against an open store.
+fn playlist_paths(store: &mut Playlists) -> Result<Vec<String>, String> {
+    let mut paths: Vec<String> = Vec::new();
+    for pl in store.list().map_err(|e| e.to_string())? {
+        // Only rows Lyra can open now: their folders are checked on disk next.
+        for row in store.rows(pl.id).map_err(|e| e.to_string())? {
+            if row.available && !row.track.path.is_empty() {
+                paths.push(row.track.path);
             }
         }
-        Ok(paths)
-    })
-    .unwrap_or_default()
+    }
+    Ok(paths)
 }
 
 /// One-time import of foobar2000 v2 playlists into the native library (P8.4).
@@ -250,20 +261,23 @@ pub fn migrate_foobar_once(app: &AppHandle) {
 /// List all playlists with their item counts.
 #[tauri::command]
 pub fn playlists_list(app: AppHandle, state: State<'_, LibraryState>) -> Result<Vec<PlaylistDto>, String> {
-    with_store(&app, &state, |store| {
-        let playlists = store.list().map_err(|e| e.to_string())?;
-        let mut out = Vec::with_capacity(playlists.len());
-        for p in playlists {
-            let item_count = store.item_count(p.id).map_err(|e| e.to_string())?;
-            out.push(PlaylistDto {
-                id: p.id.to_string(),
-                title: p.title,
-                is_current: p.is_current,
-                item_count,
-            });
-        }
-        Ok(out)
-    })
+    with_store(&app, &state, list_dtos)
+}
+
+/// Body of [`playlists_list`] against an open store.
+fn list_dtos(store: &mut Playlists) -> Result<Vec<PlaylistDto>, String> {
+    let playlists = store.list().map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(playlists.len());
+    for p in playlists {
+        let item_count = store.item_count(p.id).map_err(|e| e.to_string())?;
+        out.push(PlaylistDto {
+            id: p.id.to_string(),
+            title: p.title,
+            is_current: p.is_current,
+            item_count,
+        });
+    }
+    Ok(out)
 }
 
 /// Create an empty playlist, returning its new id. It does not become current:
@@ -540,17 +554,20 @@ pub fn playlists_reorder_list(app: AppHandle, state: State<'_, LibraryState>, id
 pub fn playlists_delete(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<(), String> {
     applog::applog!(info, APP_LIB, 7, "playlist delete requested", P2("id", &id));
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| {
-        let is_default = store
-            .list()
-            .map_err(|e| e.to_string())?
-            .iter()
-            .any(|p| p.id == pid && p.title == lyra_library::playlists::DEFAULT_PLAYLIST_TITLE);
-        if is_default {
-            return Err("the Default Playlist cannot be deleted".into());
-        }
-        store.remove(pid).map_err(|e| e.to_string())
-    })
+    with_store(&app, &state, |store| delete_playlist(store, pid))
+}
+
+/// Body of [`playlists_delete`]: refuses the Default Playlist.
+fn delete_playlist(store: &mut Playlists, pid: i64) -> Result<(), String> {
+    let is_default = store
+        .list()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .any(|p| p.id == pid && p.title == lyra_library::playlists::DEFAULT_PLAYLIST_TITLE);
+    if is_default {
+        return Err("the Default Playlist cannot be deleted".into());
+    }
+    store.remove(pid).map_err(|e| e.to_string())
 }
 
 /// Clear all items from a playlist.
@@ -857,5 +874,104 @@ mod expand_tests {
         let got2 = expand_paths(&["https://stream.example/radio".to_string()]);
         assert!(got2.is_empty());
         fs::remove_dir_all(&d).ok();
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+    use std::cmp::Ordering;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lyra_store_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn with_store_opens_once_and_reports_path_and_open_errors() {
+        let d = tmp("open");
+        let state = LibraryState::default();
+        // A failing path resolver leaves the store closed.
+        assert_eq!(with_store_at(|| Err("no config".into()), &state, |_| Ok(())).unwrap_err(), "no config");
+        // A path that cannot be a database file fails to open.
+        let blocker = d.join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        assert!(with_store_at(|| Ok(blocker.join("p.sqlite")), &state, |_| Ok(())).is_err());
+        assert!(state.0.lock().unwrap().is_none());
+
+        let db = d.join("playlists.sqlite");
+        let id = with_store_at(|| Ok(db.clone()), &state, |s| s.create("Mix", false).map_err(|e| e.to_string())).unwrap();
+        // Second call reuses the open store: the resolver is not asked again.
+        let titles = with_store_at(|| panic!("store already open"), &state, list_dtos).unwrap();
+        assert!(titles.iter().any(|p| p.id == id.to_string() && p.title == "Mix" && p.item_count == 0));
+        drop(state);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn list_paths_and_delete_against_a_real_store() {
+        let d = tmp("ops");
+        let a = d.join("a.wav");
+        std::fs::write(&a, b"RIFF").unwrap();
+        let mut store = Playlists::open(&d.join("p.sqlite")).unwrap();
+        let (default_id, _) = store.ensure_default().unwrap();
+        let mix = store.create("Mix", false).unwrap();
+        let a_s = a.to_string_lossy().into_owned();
+        let missing = d.join("gone.wav").to_string_lossy().into_owned();
+        // The store refuses network paths outright.
+        assert!(append_paths(&mut store, mix, &[r"\\server\share\remote.flac".to_string()]).is_err());
+        append_paths(&mut store, mix, &[a_s.clone(), missing.clone(), a_s.clone()]).unwrap();
+
+        let dtos = list_dtos(&mut store).unwrap();
+        let mix_dto = dtos.iter().find(|p| p.id == mix.to_string()).unwrap();
+        assert_eq!(mix_dto.item_count, 2, "the repeated path is de-duplicated");
+        let def_dto = dtos.iter().find(|p| p.id == default_id.to_string()).unwrap();
+        assert_eq!(def_dto.item_count, 0);
+        // Every local-drive row, in item order (a missing file on a local drive stays listed).
+        assert_eq!(playlist_paths(&mut store).unwrap(), vec![a_s, missing]);
+
+        assert_eq!(delete_playlist(&mut store, default_id).unwrap_err(), "the Default Playlist cannot be deleted");
+        delete_playlist(&mut store, mix).unwrap();
+        let left: Vec<i64> = store.list().unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(left, vec![default_id]);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn parse_id_rejects_non_numbers() {
+        assert_eq!(parse_id("42"), Ok(42));
+        assert_eq!(parse_id("4x").unwrap_err(), "invalid playlist id: 4x");
+    }
+
+    #[test]
+    fn natural_cmp_prefix_and_leading_zero_edges() {
+        assert_eq!(natural_cmp("track", "track 1"), Ordering::Less);
+        assert_eq!(natural_cmp("track 1", "track"), Ordering::Greater);
+        assert_eq!(natural_cmp("01", "1"), Ordering::Greater, "same value: fewer leading zeros first");
+        assert_eq!(natural_cmp("1", "01"), Ordering::Less);
+        assert_eq!(natural_cmp("a01b", "a1c"), Ordering::Greater);
+        assert_eq!(natural_cmp("Disc 2", "disc 2"), Ordering::Equal);
+        let mut out = Vec::new();
+        collect_audio_files(&std::env::temp_dir().join(format!("lyra-no-such-dir-{}", std::process::id())), &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn available_row_whose_file_vanished_falls_back_to_file_name() {
+        let d = tmp("vanish");
+        let mut cache = TagCache::open(&d.join("tags.sqlite")).unwrap();
+        let p = d.join("Song Name.flac").to_string_lossy().into_owned();
+        let row = PlaylistRow { item_id: 7, track: TrackRef::file(p.clone()), loop_count: 0, available: true };
+        for dto in [track_dto(&row, Some(&mut cache)), track_dto(&row, None)] {
+            assert_eq!(dto.title, "Song Name.flac");
+            assert_eq!((dto.artist.as_str(), dto.length, dto.loop_count, dto.row_id), ("", 0.0, 1, 7));
+            assert!(dto.available);
+            assert_eq!(dto.key, p);
+        }
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

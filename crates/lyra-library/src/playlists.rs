@@ -1885,3 +1885,217 @@ C:\Music\eight.flac"#;
         }
     }
 }
+
+/// Database failures are reported as `Io` errors that name the operation, never a
+/// panic. Failures are injected through the store's own connection: dropped tables,
+/// triggers that refuse writes, an already-open transaction, wrongly typed values,
+/// a file that is not a database, and an old schema whose items table is a view.
+#[cfg(test)]
+mod db_error_tests {
+    use super::*;
+
+    fn io_msg<T: std::fmt::Debug>(r: Result<T>) -> String {
+        match r {
+            Err(LyraError::Io(m)) => m,
+            other => panic!("expected an Io error, got {other:?}"),
+        }
+    }
+
+    fn named(msg: &str, ctx: &str) {
+        assert!(
+            msg.contains(&format!("playlist store ({ctx})")),
+            "{ctx}: {msg}"
+        );
+    }
+
+    fn store_with_rows() -> (Playlists, i64, Vec<i64>) {
+        let mut s = Playlists::open(Path::new(":memory:")).unwrap();
+        let id = s.create("P", false).unwrap();
+        s.add_items(
+            id,
+            &[
+                TrackRef::file(r"C:\m\a.flac"),
+                TrackRef::file(r"C:\m\b.flac"),
+                TrackRef::file(r"C:\m\c.flac"),
+            ],
+        )
+        .unwrap();
+        let ids = s.rows(id).unwrap().iter().map(|r| r.item_id).collect();
+        (s, id, ids)
+    }
+
+    #[test]
+    fn missing_tables_fail_every_query_with_its_operation_name() {
+        let (mut s, id, ids) = store_with_rows();
+        s.conn
+            .execute_batch("DROP TABLE playlist_items; DROP TABLE playlists;")
+            .unwrap();
+        named(&io_msg(s.list()), "list playlists");
+        named(&io_msg(s.create("Q", false)), "create playlist");
+        named(&io_msg(s.remove(id)), "remove playlist");
+        named(&io_msg(s.rename(id, "R")), "rename playlist");
+        named(&io_msg(s.current()), "current playlist");
+        named(&io_msg(s.dedupe_default_titles()), "dedupe default");
+        named(&io_msg(s.ensure_default()), "dedupe default");
+        named(&io_msg(s.items(id)), "read items");
+        named(&io_msg(s.set_row_loop(id, ids[0], 2)), "set item loop");
+        named(&io_msg(s.item_count(id)), "count items");
+        named(
+            &io_msg(s.add_items(id, &[TrackRef::file(r"C:\m\d.flac")])),
+            "add items",
+        );
+        named(&io_msg(s.clear(id)), "clear playlist");
+    }
+
+    #[test]
+    fn refused_writes_and_an_open_transaction_are_reported_not_applied() {
+        let (mut s, id, ids) = store_with_rows();
+        // A transaction already open on the connection: every write path that starts
+        // its own transaction fails up front and leaves the rows as they were.
+        s.conn.execute_batch("BEGIN").unwrap();
+        named(&io_msg(s.set_current(id)), "set current");
+        named(
+            &io_msg(s.add_items(id, &[TrackRef::file(r"C:\m\d.flac")])),
+            "add items",
+        );
+        named(&io_msg(s.remove_rows(id, &[ids[0]])), "rewrite items");
+        s.conn.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(s.item_count(id).unwrap(), 3);
+
+        // Triggers that refuse writes.
+        s.conn
+            .execute_batch(
+                "CREATE TRIGGER no_flag BEFORE UPDATE ON playlists BEGIN SELECT RAISE(ABORT, 'refused'); END;
+                 CREATE TRIGGER no_del BEFORE DELETE ON playlist_items BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        named(&io_msg(s.set_current(id)), "set current");
+        assert_eq!(s.current().unwrap(), None);
+        named(&io_msg(s.move_row(id, ids[0], None)), "rewrite items");
+        s.conn
+            .execute_batch(
+                "DROP TRIGGER no_del;
+                 CREATE TRIGGER no_add BEFORE INSERT ON playlist_items BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        named(
+            &io_msg(s.sort_rows(id, &[ids[2], ids[1], ids[0]])),
+            "rewrite items",
+        );
+        named(
+            &io_msg(s.add_items(id, &[TrackRef::file(r"C:\m\d.flac")])),
+            "add items",
+        );
+        // The failed rewrite rolled back: order and count are unchanged.
+        let now: Vec<i64> = s.rows(id).unwrap().iter().map(|r| r.item_id).collect();
+        assert_eq!(now, ids);
+
+        // An empty stray default copy that cannot be deleted.
+        s.conn
+            .execute_batch(
+                "DROP TRIGGER no_flag;
+                 INSERT INTO playlists (title, is_current, position) VALUES ('Default Playlist', 0, 5), ('Default Playlist', 0, 6);
+                 CREATE TRIGGER no_drop BEFORE DELETE ON playlists BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        named(&io_msg(s.dedupe_default_titles()), "dedupe default");
+    }
+
+    #[test]
+    fn wrongly_typed_values_fail_the_read_instead_of_panicking() {
+        let (s, id, _) = store_with_rows();
+        s.conn
+            .execute_batch(
+                "UPDATE playlists SET title = x'00ff';
+                 UPDATE playlist_items SET path = x'00ff';",
+            )
+            .unwrap();
+        named(&io_msg(s.list()), "list playlists");
+        named(&io_msg(s.items(id)), "read items");
+        let mut s = s;
+        named(&io_msg(s.dedupe_default_titles()), "dedupe default");
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_database_and_an_unmigratable_schema_fail_to_open() {
+        let dir = std::env::temp_dir().join(format!("lyra-pl-dberr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let junk = dir.join("junk.sqlite");
+        std::fs::write(&junk, vec![b'x'; 4096]).unwrap();
+        match Playlists::open(&junk) {
+            Err(LyraError::Io(m)) => named(&m, "create schema"),
+            Err(e) => panic!("expected an Io error, got {e:?}"),
+            Ok(_) => panic!("a non-database file must not open"),
+        }
+
+        // An old store whose items "table" is a view: neither migration can alter it.
+        let view = |name: &str, cols: &str| {
+            let p = dir.join(name);
+            let c = Connection::open(&p).unwrap();
+            c.execute_batch(&format!(
+                "CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+                     is_current INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL);
+                 CREATE VIEW playlist_items AS SELECT {cols};"
+            ))
+            .unwrap();
+            drop(c);
+            p
+        };
+        let no_loop = view(
+            "no_loop.sqlite",
+            "1 AS playlist_id, 0 AS position, 'C:\\a.flac' AS path, NULL AS subtrack",
+        );
+        match Playlists::open(&no_loop) {
+            Err(LyraError::Io(m)) => named(&m, "migrate loop_count"),
+            other => panic!("expected an Io error, got {:?}", other.err()),
+        }
+        let no_ids = view(
+            "no_ids.sqlite",
+            "1 AS playlist_id, 0 AS position, 'C:\\a.flac' AS path, NULL AS subtrack, 1 AS loop_count",
+        );
+        match Playlists::open(&no_ids) {
+            Err(LyraError::Io(m)) => named(&m, "migrate item_id"),
+            other => panic!("expected an Io error, got {:?}", other.err()),
+        }
+        // The failed migration rolled back: the old view is still there.
+        let c = Connection::open(&no_ids).unwrap();
+        let kind: String = c
+            .query_row(
+                "SELECT type FROM sqlite_master WHERE name = 'playlist_items'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kind, "view");
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn moves_onto_themselves_or_into_place_change_nothing() {
+        let (mut s, id, ids) = store_with_rows();
+        assert!(!s.move_row(id, ids[1], Some(ids[1])).unwrap());
+        // Moving the first row in front of the second keeps the order: no rewrite.
+        assert!(s.move_row(id, ids[0], Some(ids[1])).unwrap());
+        let now: Vec<i64> = s.rows(id).unwrap().iter().map(|r| r.item_id).collect();
+        assert_eq!(now, ids);
+    }
+
+    #[test]
+    fn blank_lines_and_index_lines_without_a_colon_are_skipped() {
+        let (items, skipped) =
+            parse_fplite_text(b"file://C:\\m\\a.flac\n\n  \nfile://C:\\m\\b.flac\n");
+        assert_eq!(items.len(), 2);
+        assert_eq!(skipped, 0);
+        let index = parse_index(b"guid-1:First: with colon\nno colon here\n\nguid-2:Second\n");
+        assert_eq!(
+            index,
+            vec![
+                ("guid-1".to_string(), "First: with colon".to_string()),
+                ("guid-2".to_string(), "Second".to_string()),
+            ]
+        );
+    }
+}

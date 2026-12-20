@@ -715,4 +715,67 @@ mod tests {
         drop(w);
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    fn io_err<T>(r: Result<T>) -> String {
+        match r {
+            Err(LyraError::Io(m)) => m,
+            Err(e) => panic!("expected an Io error, got {e:?}"),
+            Ok(_) => panic!("expected an error"),
+        }
+    }
+
+    #[test]
+    fn database_failures_are_io_errors_naming_the_operation() {
+        let dir = temp_dir("dberr");
+        let wav = dir.join("a.wav");
+        std::fs::write(&wav, wav_bytes(441)).unwrap();
+
+        let junk = dir.join("junk.sqlite");
+        std::fs::write(&junk, vec![b'x'; 4096]).unwrap();
+        let m = io_err(TagCache::open(&junk));
+        assert!(m.contains("tag cache (create schema)"), "{m}");
+
+        // A fresh row whose typed column holds text cannot be decoded.
+        let mut cache = mem();
+        cache.get_or_read(&wav).unwrap();
+        cache
+            .conn
+            .execute_batch("UPDATE tag_cache SET sample_rate = 'fast'")
+            .unwrap();
+        let m = io_err(cache.get_or_read(&wav));
+        assert!(m.contains("tag cache (decode cached row)"), "{m}");
+
+        // A write the database refuses.
+        cache
+            .conn
+            .execute_batch(
+                "DELETE FROM tag_cache;
+                 CREATE TRIGGER no_add BEFORE INSERT ON tag_cache BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        let m = io_err(cache.get_or_read(&wav));
+        assert!(m.contains("tag cache (cache store)"), "{m}");
+        assert!(cache.is_empty().unwrap());
+
+        // The table is gone.
+        cache.conn.execute_batch("DROP TABLE tag_cache").unwrap();
+        for (m, ctx) in [
+            (io_err(cache.get_or_read(&wav)), "cache lookup"),
+            (io_err(cache.invalidate(&wav)), "invalidate"),
+            (io_err(cache.clear()), "clear cache"),
+            (io_err(cache.len()), "count"),
+            (io_err(cache.is_empty()), "count"),
+        ] {
+            assert!(m.contains(&format!("tag cache ({ctx})")), "{ctx}: {m}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn non_string_values_in_stored_tag_json_are_skipped() {
+        let map = tags_from_json(r#"{"ARTIST":"A","TRACKTOTAL":12,"GENRE":null}"#);
+        assert_eq!(map.get("ARTIST"), Some("A"));
+        assert_eq!(map.get("TRACKTOTAL"), None);
+        assert_eq!(map.get("GENRE"), None);
+    }
 }

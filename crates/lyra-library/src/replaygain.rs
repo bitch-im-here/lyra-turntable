@@ -534,4 +534,95 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    fn io_err<T>(r: Result<T>) -> String {
+        match r {
+            Err(LyraError::Io(m)) => m,
+            Err(e) => panic!("expected an Io error, got {e:?}"),
+            Ok(_) => panic!("expected an error"),
+        }
+    }
+
+    #[test]
+    fn store_failures_are_io_errors_naming_the_operation() {
+        let dir = tmp("dberr");
+        let wav = dir.join("tone.wav");
+        std::fs::write(&wav, wav_tone(2_000, 10_000)).unwrap();
+
+        let junk = dir.join("junk.sqlite");
+        std::fs::write(&junk, vec![b'x'; 4096]).unwrap();
+        let m = io_err(ReplayGainStore::open(&junk));
+        assert!(m.contains("replaygain store (create schema)"), "{m}");
+
+        let mut store = mem();
+        store.conn.execute_batch("DROP TABLE replaygain").unwrap();
+        let values = TrackGain {
+            track_gain_db: Some(-3.0),
+            ..TrackGain::default()
+        };
+        for (m, ctx) in [
+            (io_err(store.get(&wav)), "lookup"),
+            (io_err(store.store(&wav, &values)), "store"),
+            (io_err(store.len()), "count"),
+            (io_err(store.is_empty()), "count"),
+        ] {
+            assert!(
+                m.contains(&format!("replaygain store ({ctx})")),
+                "{ctx}: {m}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn write_tags_writes_only_the_given_fields_and_reports_a_read_only_file() {
+        let dir = tmp("write2");
+        let wav = dir.join("tone.wav");
+        std::fs::write(&wav, wav_tone(2_000, 10_000)).unwrap();
+
+        // Album fields only, into a file that has no tag yet.
+        let album = TrackGain {
+            track_gain_db: None,
+            track_peak: None,
+            album_gain_db: Some(-4.25),
+            album_peak: Some(0.5),
+        };
+        write_tags(&wav, &album).unwrap();
+        let read = read_tag_values(&crate::read_tags(&wav).unwrap());
+        assert!(
+            (read.album_gain_db.unwrap() + 4.25).abs() < 1e-6,
+            "{read:?}"
+        );
+        assert!((read.album_peak.unwrap() - 0.5).abs() < 1e-6, "{read:?}");
+        assert_eq!(read.track_gain_db, None);
+        assert_eq!(read.track_peak, None);
+
+        // Track fields into the now-tagged file keep the album fields.
+        let track = TrackGain {
+            track_gain_db: Some(-6.5),
+            track_peak: Some(0.75),
+            album_gain_db: None,
+            album_peak: None,
+        };
+        write_tags(&wav, &track).unwrap();
+        let read = read_tag_values(&crate::read_tags(&wav).unwrap());
+        assert!((read.track_gain_db.unwrap() + 6.5).abs() < 1e-6, "{read:?}");
+        assert!(
+            (read.album_gain_db.unwrap() + 4.25).abs() < 1e-6,
+            "{read:?}"
+        );
+
+        // A read-only file is not changed and the failure names the file.
+        let before = std::fs::read(&wav).unwrap();
+        let mut perm = std::fs::metadata(&wav).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&wav, perm.clone()).unwrap();
+        let m = io_err(write_tags(&wav, &album));
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        std::fs::set_permissions(&wav, perm).unwrap();
+        assert!(m.contains("writing ReplayGain tags to"), "{m}");
+        assert_eq!(std::fs::read(&wav).unwrap(), before);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

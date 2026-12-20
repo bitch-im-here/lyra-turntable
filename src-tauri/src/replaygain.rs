@@ -302,6 +302,20 @@ pub fn replaygain_scan(
     paths: Vec<String>,
     album: Option<bool>,
 ) -> Result<u64, String> {
+    let app2 = app.clone();
+    start_scan(&state, paths, album, || db_path(&app), move |ev| {
+        let _ = app2.emit(SCAN_CHANNEL, ev);
+    })
+}
+
+/// Body of [`replaygain_scan`] with the store path and the progress sink passed in.
+fn start_scan(
+    state: &ReplayGainState,
+    paths: Vec<String>,
+    album: Option<bool>,
+    db_path: impl FnOnce() -> Result<PathBuf, String>,
+    emit: impl Fn(RgScanProgress) + Send + 'static,
+) -> Result<u64, String> {
     if state.scanning.swap(true, Ordering::SeqCst) {
         return Err("a ReplayGain scan is already in progress".into());
     }
@@ -315,7 +329,7 @@ pub fn replaygain_scan(
     let total = files.len() as u64;
     applog::applog!(info, APP_RG, 1, "ReplayGain scan requested", P2("files", total), P2("album", album));
 
-    let db = match db_path(&app) {
+    let db = match db_path() {
         Ok(p) => p,
         Err(e) => {
             state.scanning.store(false, Ordering::SeqCst);
@@ -325,14 +339,11 @@ pub fn replaygain_scan(
     let cancel = Arc::clone(&state.cancel);
     let scanning = Arc::clone(&state.scanning);
     let done = Arc::new(AtomicU64::new(0));
-    let app2 = app.clone();
 
     std::thread::Builder::new()
         .name("lyra-replaygain-scan".into())
         .spawn(move || {
-            run_scan_worker(db, files, album, cancel, scanning, done, |ev| {
-                let _ = app2.emit(SCAN_CHANNEL, ev);
-            });
+            run_scan_worker(db, files, album, cancel, scanning, done, emit);
         })
         .map_err(|e| {
             state.scanning.store(false, Ordering::SeqCst);
@@ -648,6 +659,96 @@ mod tests {
         );
         assert!(eev.into_inner().unwrap().last().unwrap().finished);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lyra-tauri-rg-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn start_scan_filters_non_local_paths_and_guards_the_scanning_flag() {
+        let dir = temp("start");
+        let wav = dir.join("t.wav");
+        std::fs::write(&wav, make_wav(22_050, 9_000)).unwrap();
+        let state = ReplayGainState::default();
+
+        state.scanning.store(true, Ordering::SeqCst);
+        let err = start_scan(&state, vec![], None, || panic!("must not resolve db"), |_| {}).unwrap_err();
+        assert!(err.contains("already in progress"));
+        assert!(state.scanning.load(Ordering::SeqCst));
+        state.scanning.store(false, Ordering::SeqCst);
+
+        let err = start_scan(&state, vec![], None, || Err("no config dir".into()), |_| {}).unwrap_err();
+        assert_eq!(err, "no config dir");
+        assert!(!state.scanning.load(Ordering::SeqCst), "a failed start must release the flag");
+
+        let (tx, rx) = std::sync::mpsc::channel::<RgScanProgress>();
+        state.cancel.store(true, Ordering::SeqCst); // a stale cancel is cleared by a new scan
+        let total = start_scan(
+            &state,
+            vec![wav.to_string_lossy().into_owned(), r"\\server\share\remote.wav".into()],
+            Some(false),
+            || Ok(dir.join("replaygain.sqlite")),
+            move |ev| {
+                let _ = tx.send(ev);
+            },
+        )
+        .unwrap();
+        assert_eq!(total, 1, "the UNC path is filtered out");
+        let mut events = Vec::new();
+        while let Ok(ev) = rx.recv_timeout(std::time::Duration::from_secs(60)) {
+            let fin = ev.finished;
+            events.push(ev);
+            if fin {
+                break;
+            }
+        }
+        let last = events.last().expect("scan must report progress");
+        assert!(last.finished && !last.cancelled);
+        assert_eq!(last.done, 1);
+        assert!(events[0].track_gain_db.is_some(), "the local wav is measured");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn album_scan_cancelled_before_start_and_write_tags_refusals() {
+        let dir = temp("alb");
+        let wav = dir.join("t.wav");
+        std::fs::write(&wav, make_wav(22_050, 9_000)).unwrap();
+        let state = ReplayGainState::default();
+        state.cancel.store(true, Ordering::SeqCst);
+        let events = Mutex::new(Vec::<RgScanProgress>::new());
+        run_scan_worker(
+            dir.join("rg.sqlite"),
+            vec![wav.clone()],
+            true,
+            Arc::clone(&state.cancel),
+            Arc::clone(&state.scanning),
+            Arc::new(AtomicU64::new(0)),
+            |ev| events.lock().unwrap().push(ev),
+        );
+        let events = events.into_inner().unwrap();
+        assert_eq!(events.len(), 1, "a cancelled album scan only sends the final tick");
+        assert!(events[0].cancelled && events[0].finished && events[0].done == 0);
+
+        // Non-local paths are refused; a store that cannot open is reported per file.
+        let fresh = ReplayGainState::default();
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"not a dir").unwrap();
+        let res = write_tags_at(
+            &blocker.join("rg.sqlite"),
+            &fresh,
+            vec![r"\\server\share\a.flac".into(), wav.to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        assert!(res[0].error.as_deref().unwrap().contains("local file"));
+        assert!(!res[1].written);
+        let e1 = res[1].error.as_deref().unwrap();
+        assert!(!e1.contains("not scanned") && !e1.contains("refused"), "store-open error expected: {e1}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

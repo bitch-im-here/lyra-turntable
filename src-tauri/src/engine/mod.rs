@@ -262,6 +262,10 @@ pub struct EngineStatusDto {
 /// Return [`EngineStatusDto`] — the open endpoint + state + position.
 #[tauri::command]
 pub fn engine_status(state: State<'_, EngineState>) -> EngineStatusDto {
+    status_of(&state)
+}
+
+fn status_of(state: &EngineState) -> EngineStatusDto {
     let guard = state.0.lock().unwrap();
     let Some(rt) = guard.as_ref() else { return EngineStatusDto::default() };
     let s = &rt.shared;
@@ -290,13 +294,23 @@ fn cmd_label(cmd: &UiCommand) -> String {
 /// on the first command. Never blocks on decode or device I/O.
 #[tauri::command]
 pub fn engine_send(app: AppHandle, state: State<'_, EngineState>, cmd: UiCommand) -> Result<bool, String> {
+    send_with(&state, cmd, || ensure_started(&app, &state))
+}
+
+/// Body of [`engine_send`]; `ensure` lazily starts the engine and returns `true` when
+/// it had to.
+fn send_with(
+    state: &EngineState,
+    cmd: UiCommand,
+    ensure: impl FnOnce() -> Result<bool, String>,
+) -> Result<bool, String> {
     // Returns true when the engine had to be (re)started for this command, e.g.
     // after a switch to the foobar2000 backend shut it down. Its queue is then
     // empty, so Play/Next/Prev are NOT forwarded: the webview reloads the queue and
     // plays the intended track instead.
     let editing = matches!(cmd, UiCommand::UpdateQueue { .. });
     let fresh = !editing
-        && ensure_started(&app, &state).inspect_err(|e| {
+        && ensure().inspect_err(|e| {
             applog::applog!(error, APP_ENG, 9, "engine_send could not start the engine", P2("error", e));
         })?;
     if fresh {
@@ -314,7 +328,17 @@ pub fn engine_send(app: AppHandle, state: State<'_, EngineState>, cmd: UiCommand
         "engine not running"
     })?;
     applog::applog!(debug, APP_ENG, 12, "engine command", P2("cmd", cmd_label(&cmd)));
-    let engine_cmd = match cmd {
+    let engine_cmd = to_engine_command(cmd, &runtime.shared);
+    if let Some(handle) = runtime.handle.as_ref() {
+        handle.send(engine_cmd);
+    }
+    Ok(fresh)
+}
+
+/// Map a webview command to the engine command. `Seek` seconds become a source frame
+/// at the last sample rate seen on a `Track`/`Format` event.
+fn to_engine_command(cmd: UiCommand, shared: &Shared) -> EngineCommand {
+    match cmd {
         UiCommand::Play => EngineCommand::Play,
         UiCommand::Pause => EngineCommand::Pause,
         UiCommand::Stop => EngineCommand::Stop,
@@ -322,7 +346,7 @@ pub fn engine_send(app: AppHandle, state: State<'_, EngineState>, cmd: UiCommand
         UiCommand::Prev => EngineCommand::Prev,
         UiCommand::PlayAt { index } => EngineCommand::PlayAtPlaylistRow(index),
         UiCommand::Seek { seconds } => {
-            let rate = runtime.shared.source_rate.load(Ordering::Relaxed);
+            let rate = shared.source_rate.load(Ordering::Relaxed);
             let frame = (seconds.max(0.0) * f64::from(rate)).round() as u64;
             EngineCommand::Seek(frame)
         }
@@ -339,11 +363,7 @@ pub fn engine_send(app: AppHandle, state: State<'_, EngineState>, cmd: UiCommand
         },
         UiCommand::SetQueueLoops { loops } => EngineCommand::SetQueueLoops(loops),
         UiCommand::SetTrackLoop { index, loops } => EngineCommand::SetTrackLoop { index, loops },
-    };
-    if let Some(handle) = runtime.handle.as_ref() {
-        handle.send(engine_cmd);
     }
-    Ok(fresh)
 }
 
 /// Enumerate render endpoints and probe each for its exclusive-mode caps.
@@ -382,6 +402,17 @@ pub fn apply_crossfeed(state: &EngineState, config: lyra_core::CrossfeedConfig) 
 /// (`SetGain`; 0 dB for the device-volume / off paths), and refresh the signal path.
 /// No-op if the engine is not running.
 pub fn apply_replaygain(app: &AppHandle, state: &EngineState, source: &str, gain_db: f64, digital_db: f64) {
+    apply_replaygain_with(state, source, gain_db, digital_db, |shared| emit_signal_path(app, shared));
+}
+
+/// Body of [`apply_replaygain`]; `refresh` rebuilds and emits the signal path.
+fn apply_replaygain_with(
+    state: &EngineState,
+    source: &str,
+    gain_db: f64,
+    digital_db: f64,
+    refresh: impl FnOnce(&Shared),
+) {
     let guard = state.0.lock().unwrap();
     if let Some(rt) = guard.as_ref() {
         *rt.shared.rg_source.lock().unwrap() = source.to_string();
@@ -391,7 +422,7 @@ pub fn apply_replaygain(app: &AppHandle, state: &EngineState, source: &str, gain
         }
         // The digital path triggers a Format event that refreshes the path; the
         // device-volume / off paths do not, so refresh here too (cheap, idempotent).
-        emit_signal_path(app, &rt.shared);
+        refresh(&rt.shared);
     }
 }
 
@@ -528,5 +559,124 @@ mod cmd_label_tests {
         stop(&state);
         assert!(!state.is_running());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod send_tests {
+    use super::*;
+
+    /// A running engine with no output handle: commands are mapped but not sent.
+    fn running(shared: &Arc<Shared>) -> EngineState {
+        let state = EngineState::default();
+        *state.0.lock().unwrap() =
+            Some(EngineRuntime { handle: None, event_thread: None, shared: Arc::clone(shared) });
+        state
+    }
+
+    #[test]
+    fn to_engine_command_maps_every_variant_and_converts_seek_seconds_to_frames() {
+        let shared = Shared::default();
+        shared.source_rate.store(48_000, Ordering::Relaxed);
+        let s = |v: &[&str]| v.iter().map(|p| (*p).to_string()).collect::<Vec<_>>();
+        let t = |v: &[&str]| v.iter().map(|p| TrackRef::file(*p)).collect::<Vec<_>>();
+        let cases = vec![
+            (UiCommand::Play, EngineCommand::Play),
+            (UiCommand::Pause, EngineCommand::Pause),
+            (UiCommand::Stop, EngineCommand::Stop),
+            (UiCommand::Next, EngineCommand::Next),
+            (UiCommand::Prev, EngineCommand::Prev),
+            (UiCommand::PlayAt { index: 3 }, EngineCommand::PlayAtPlaylistRow(3)),
+            (UiCommand::Seek { seconds: 1.5 }, EngineCommand::Seek(72_000)),
+            // Negative seconds clamp to the start.
+            (UiCommand::Seek { seconds: -4.0 }, EngineCommand::Seek(0)),
+            (UiCommand::SetQueue { paths: s(&["a.flac", "b.flac"]) }, EngineCommand::SetQueue(t(&["a.flac", "b.flac"]))),
+            (UiCommand::UpdateQueue { paths: s(&["b.flac"]) }, EngineCommand::UpdateQueue(t(&["b.flac"]))),
+            (
+                UiCommand::SyncQueueOrder { paths: s(&["b.flac", "a.flac"]), loops: vec![2, 1], current_index: Some(1) },
+                EngineCommand::SyncQueueOrder { queue: t(&["b.flac", "a.flac"]), loops: vec![2, 1], current_index: Some(1) },
+            ),
+            (UiCommand::SetQueueLoops { loops: vec![1, 3] }, EngineCommand::SetQueueLoops(vec![1, 3])),
+            (UiCommand::SetTrackLoop { index: 2, loops: 5 }, EngineCommand::SetTrackLoop { index: 2, loops: 5 }),
+        ];
+        for (ui, want) in cases {
+            let label = format!("{ui:?}");
+            assert_eq!(to_engine_command(ui, &shared), want, "{label}");
+        }
+        // Rounds to the nearest frame at a 44.1 kHz source.
+        shared.source_rate.store(44_100, Ordering::Relaxed);
+        assert_eq!(to_engine_command(UiCommand::Seek { seconds: 0.5 }, &shared), EngineCommand::Seek(22_050));
+    }
+
+    #[test]
+    fn send_with_lazy_start_rules() {
+        let shared = Arc::new(Shared::default());
+
+        // No engine + a queue edit: nothing starts and nothing is sent.
+        let idle = EngineState::default();
+        let mut started = false;
+        let r = send_with(&idle, UiCommand::UpdateQueue { paths: vec![] }, || {
+            started = true;
+            Ok(true)
+        });
+        assert_eq!(r, Ok(false));
+        assert!(!started, "a queue edit must not start the engine");
+
+        // A fresh start swallows Play/Next/Prev (the webview reloads the queue).
+        for cmd in [UiCommand::Play, UiCommand::Next, UiCommand::Prev] {
+            assert_eq!(send_with(&idle, cmd, || Ok(true)), Ok(true));
+        }
+
+        // Start failure is returned as the error.
+        assert_eq!(send_with(&idle, UiCommand::Stop, || Err("no device".into())), Err("no device".into()));
+
+        // Nothing running and nothing started: an error, not a silent drop.
+        assert_eq!(send_with(&idle, UiCommand::Pause, || Ok(false)), Err("engine not running".into()));
+
+        // Running engine: commands go through and report "not freshly started".
+        let state = running(&shared);
+        assert_eq!(send_with(&state, UiCommand::Seek { seconds: 2.0 }, || Ok(false)), Ok(false));
+        assert_eq!(send_with(&state, UiCommand::UpdateQueue { paths: vec!["x.flac".into()] }, || unreachable!()), Ok(false));
+        // A fresh start with a non-transport command still forwards it and says "fresh".
+        assert_eq!(send_with(&state, UiCommand::Stop, || Ok(true)), Ok(true));
+    }
+
+    #[test]
+    fn status_reports_idle_running_and_defaults_empty_state_to_stopped() {
+        let idle = status_of(&EngineState::default());
+        assert!(!idle.running);
+        assert!(idle.state.is_empty());
+
+        let shared = Arc::new(Shared::default());
+        let state = running(&shared);
+        let s = status_of(&state);
+        assert!(s.running);
+        assert_eq!(s.state, "stopped");
+
+        *shared.open_device_id.lock().unwrap() = "{dev-1}".into();
+        *shared.device_name.lock().unwrap() = "DAC".into();
+        *shared.last_state.lock().unwrap() = "playing".into();
+        shared.last_position_ms.store(1234, Ordering::Relaxed);
+        let s = status_of(&state);
+        assert_eq!(
+            (s.open_device_id.as_str(), s.open_device_name.as_str(), s.state.as_str(), s.position_ms),
+            ("{dev-1}", "DAC", "playing", 1234)
+        );
+    }
+
+    #[test]
+    fn apply_replaygain_records_source_and_refreshes_only_when_running() {
+        let mut refreshed = 0;
+        apply_replaygain_with(&EngineState::default(), "digital", -6.0, -6.0, |_| refreshed += 1);
+        assert_eq!(refreshed, 0);
+
+        let shared = Arc::new(Shared::default());
+        let state = running(&shared);
+        apply_replaygain_with(&state, "deviceVolume", -3.5, 0.0, |s| {
+            refreshed += 1;
+            assert_eq!(s.rg_source.lock().unwrap().as_str(), "deviceVolume");
+        });
+        assert_eq!(refreshed, 1);
+        assert_eq!(*shared.rg_db.lock().unwrap(), -3.5);
     }
 }

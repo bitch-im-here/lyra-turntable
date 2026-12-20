@@ -48,15 +48,7 @@ fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::paths::config_dir(app)?.join("analysis.sqlite"))
 }
 
-/// Run `f` against the cache, opening it on first use.
-fn with_cache<T>(
-    app: &AppHandle,
-    state: &QualityState,
-    f: impl FnOnce(&mut AnalysisCache) -> Result<T, String>,
-) -> Result<T, String> {
-    with_cache_at(&db_path(app)?, state, f)
-}
-
+/// Run `f` against the cache at `db`, opening it on first use.
 fn with_cache_at<T>(
     db: &Path,
     state: &QualityState,
@@ -81,12 +73,23 @@ pub fn quality_analyze_track(
     path: String,
     full: Option<bool>,
 ) -> Result<Analysis, String> {
+    analyze_track(&state, &path, full, || db_path(&app))
+}
+
+/// Body of [`quality_analyze_track`]; `db` resolves the cache path (only once the path
+/// passed the local-drive check).
+fn analyze_track(
+    state: &QualityState,
+    path: &str,
+    full: Option<bool>,
+    db: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<Analysis, String> {
     let opts = if full.unwrap_or(false) { AnalyzeOptions::full() } else { AnalyzeOptions::fast() };
-    let p = PathBuf::from(&path);
+    let p = PathBuf::from(path);
     if !lyra_library::is_local_entry(&p) {
         return Err("Refused: path must be on a local drive".into());
     }
-    with_cache(&app, &state, |cache| cache.get_or_analyze(&p, opts, None).map_err(|e| e.to_string()))
+    with_cache_at(&db()?, state, |cache| cache.get_or_analyze(&p, opts, None).map_err(|e| e.to_string()))
 }
 
 /// One progress tick for a library scan.
@@ -121,13 +124,34 @@ pub fn quality_scan_library(
     state: State<'_, QualityState>,
     roots: Vec<String>,
 ) -> Result<(), String> {
+    let (app_emit, app_roots) = (app.clone(), app.clone());
+    start_scan(
+        &state,
+        roots,
+        || db_path(&app),
+        move |ev| {
+            let _ = app_emit.emit(SCAN_CHANNEL, ev);
+        },
+        move |r| crate::settings::add_library_roots(&app_roots, r),
+    )
+}
+
+/// Body of [`quality_scan_library`] with the cache path, the progress sink and the
+/// roots recorder passed in.
+fn start_scan(
+    state: &QualityState,
+    roots: Vec<String>,
+    db_path: impl FnOnce() -> Result<PathBuf, String>,
+    emit: impl Fn(ScanProgress) + Send + 'static,
+    record_roots: impl FnOnce(&[String]) + Send + 'static,
+) -> Result<(), String> {
     if state.scanning.swap(true, Ordering::SeqCst) {
         return Err("a scan is already in progress".into());
     }
     state.cancel.store(false, Ordering::SeqCst);
     applog::applog!(info, APP_QA, 1, "library scan requested", P2("roots", roots.len()));
 
-    let db = match db_path(&app) {
+    let db = match db_path() {
         Ok(p) => p,
         Err(e) => {
             state.scanning.store(false, Ordering::SeqCst);
@@ -137,14 +161,11 @@ pub fn quality_scan_library(
 
     let cancel = Arc::clone(&state.cancel);
     let scanning = Arc::clone(&state.scanning);
-    let app2 = app.clone();
 
     std::thread::Builder::new()
         .name("lyra-quality-scan".into())
         .spawn(move || {
-            run_scan_worker(db, roots, cancel, scanning, |ev| {
-                let _ = app2.emit(SCAN_CHANNEL, ev);
-            }, |r| crate::settings::add_library_roots(&app2, r));
+            run_scan_worker(db, roots, cancel, scanning, emit, record_roots);
         })
         .map_err(|e| {
             state.scanning.store(false, Ordering::SeqCst);
@@ -375,5 +396,87 @@ mod tests {
         );
         assert_eq!(err_events.into_inner().unwrap().last().unwrap().verdict, "error");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lyra-tauri-qa-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn analyze_track_refuses_non_local_paths_before_touching_the_cache() {
+        let dir = temp("an");
+        let state = QualityState::default();
+        let err = analyze_track(&state, r"\\server\share\a.flac", None, || panic!("db must not be resolved")).unwrap_err();
+        assert!(err.contains("local drive"), "{err}");
+        // A db-path failure is reported as the error.
+        let wav = dir.join("tone.wav");
+        std::fs::write(&wav, make_wav(44_100)).unwrap();
+        let wav_s = wav.to_string_lossy().into_owned();
+        assert_eq!(analyze_track(&state, &wav_s, None, || Err("no config dir".into())).unwrap_err(), "no config dir");
+        // Fast and full passes both analyze a local file and store it in the cache.
+        let db = dir.join("analysis.sqlite");
+        let fast = analyze_track(&state, &wav_s, None, || Ok(db.clone())).unwrap();
+        let full = analyze_track(&state, &wav_s, Some(true), || Ok(db.clone())).unwrap();
+        assert!(!fast.verdict.is_empty());
+        assert_eq!(fast.verdict, full.verdict);
+        let rows = cached_results_at(&db, &state).unwrap();
+        assert!(rows.iter().any(|r| r.path == wav_s), "analyzed file must be cached: {rows:?}");
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn start_scan_rejects_overlap_resets_on_db_error_and_runs_to_completion() {
+        let dir = temp("start");
+        let music = dir.join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::write(music.join("a.wav"), make_wav(4_410)).unwrap();
+        let state = QualityState::default();
+
+        // A db failure clears the scanning flag so the next scan can start.
+        let err = start_scan(&state, vec![], || Err("no config dir".into()), |_| {}, |_| {}).unwrap_err();
+        assert_eq!(err, "no config dir");
+        assert!(!state.scanning.load(Ordering::SeqCst));
+
+        let (tx, rx) = std::sync::mpsc::channel::<ScanProgress>();
+        let (rtx, rrx) = std::sync::mpsc::channel::<Vec<String>>();
+        let roots = vec![music.to_string_lossy().into_owned()];
+        state.cancel.store(true, Ordering::SeqCst); // a stale cancel must be cleared by start
+        start_scan(&state, roots.clone(), || Ok(dir.join("analysis.sqlite")), move |ev| {
+            let _ = tx.send(ev);
+        }, move |r| {
+            let _ = rtx.send(r.to_vec());
+        })
+        .unwrap();
+        let mut last = None;
+        while let Ok(ev) = rx.recv_timeout(std::time::Duration::from_secs(60)) {
+            let fin = ev.finished;
+            last = Some(ev);
+            if fin {
+                break;
+            }
+        }
+        let last = last.expect("scan must report progress");
+        assert!(last.finished && !last.cancelled);
+        assert_eq!((last.done, last.total), (1, 1));
+        assert_eq!(rrx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), roots);
+        let t0 = std::time::Instant::now();
+        while state.scanning.load(Ordering::SeqCst) && t0.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!state.scanning.load(Ordering::SeqCst));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn start_scan_refuses_while_flag_is_set() {
+        let state = QualityState::default();
+        state.scanning.store(true, Ordering::SeqCst);
+        let err = start_scan(&state, vec![], || panic!("must not resolve db"), |_| {}, |_| {}).unwrap_err();
+        assert!(err.contains("already in progress"));
+        assert!(state.scanning.load(Ordering::SeqCst), "the running scan keeps its flag");
     }
 }

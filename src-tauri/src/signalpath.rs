@@ -233,6 +233,42 @@ mod tests {
         }
     }
 
+    fn stage<'a>(p: &'a SignalPathDto, name: &str) -> &'a SignalStageDto {
+        p.stages.iter().find(|s| s.name == name).unwrap()
+    }
+
+    #[test]
+    fn digital_gain_is_processed_and_an_unexplained_loss_is_re_quantized() {
+        // Digital ReplayGain marks the RG step processed and names the gain.
+        let p = build(&BuildCtx {
+            rg_source: "digital",
+            rg_db: -4.3,
+            bit_perfect: false,
+            codec_ext: None,
+            ..ctx()
+        });
+        let rg = stage(&p, "ReplayGain");
+        assert_eq!(rg.detail.as_deref(), Some("digital -4.3 dB"));
+        assert_eq!(rg.quality, PROCESSED);
+        // No codec known: the source shows the bare format.
+        assert_eq!(stage(&p, "Source").format.as_deref(), Some("24/96"));
+        // The gain explains the lost bit-perfect flag: the output itself is clean.
+        assert_eq!(stage(&p, "Output").quality, BITPERFECT);
+
+        // Not bit-perfect, no DSP, PCM source, exclusive: the output re-quantized.
+        let p = build(&BuildCtx {
+            bit_perfect: false,
+            ..ctx()
+        });
+        let out = stage(&p, "Output");
+        assert_eq!(
+            out.detail.as_deref(),
+            Some("WASAPI exclusive · re-quantized")
+        );
+        assert_eq!(out.quality, PROCESSED);
+        assert!(!p.bit_perfect);
+    }
+
     fn out(p: &SignalPathDto) -> &SignalStageDto {
         p.stages.iter().find(|s| s.name == "Output").unwrap()
     }

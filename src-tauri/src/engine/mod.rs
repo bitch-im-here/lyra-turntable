@@ -706,13 +706,14 @@ mod start_tests {
             );
         }
 
-        // Events from the engine reach the callback as webview payloads.
+        // UI commands reach the running engine (no lazy start: `ensure` says it was
+        // already running), and its events reach the callback as webview payloads.
         let wav_s = wav.to_string_lossy().to_string();
-        send_to_engine(
-            &state,
-            EngineCommand::SetQueue(vec![TrackRef::file(wav_s.clone())]),
-        );
-        send_to_engine(&state, EngineCommand::Play);
+        let set = UiCommand::SetQueue {
+            paths: vec![wav_s.clone()],
+        };
+        assert_eq!(send_with(&state, set, || Ok(false)), Ok(false));
+        assert_eq!(send_with(&state, UiCommand::Play, || Ok(false)), Ok(false));
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut track_seen = false;
         while Instant::now() < deadline && !track_seen {
@@ -723,6 +724,17 @@ mod start_tests {
             }
         }
         assert!(track_seen, "the Track event must be forwarded");
+
+        // A ReplayGain decision is recorded for the signal path and refreshed.
+        let mut refreshed = None;
+        apply_replaygain_with(&state, "album", -3.5, -3.5, |shared| {
+            refreshed = Some(shared.rg_source.lock().unwrap().clone());
+        });
+        assert_eq!(refreshed.as_deref(), Some("album"));
+        {
+            let guard = state.0.lock().unwrap();
+            assert_eq!(*guard.as_ref().unwrap().shared.rg_db.lock().unwrap(), -3.5);
+        }
 
         // A second start tears the first engine down (its event thread ends and drops
         // the first callback) before the new one runs.

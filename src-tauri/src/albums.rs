@@ -268,4 +268,61 @@ mod tests {
         assert_eq!(album_cover_in(&cfg, &state, "missing").unwrap(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn unreadable_files_are_skipped_verdicts_come_from_the_cache_and_covers_keep_their_type() {
+        let dir =
+            std::env::temp_dir().join(format!("lyra-tauri-albums-more-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = dir.join("cfg");
+        let gif_album = dir.join("gif");
+        let jpg_album = dir.join("jpg");
+        for d in [&cfg, &gif_album, &jpg_album] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let good = gif_album.join("good.wav");
+        std::fs::write(&good, make_wav(4410)).unwrap();
+        std::fs::write(gif_album.join("broken.wav"), b"RIFF not really audio").unwrap();
+        std::fs::write(gif_album.join("cover.gif"), b"GIF89a\x01\x00\x01\x00").unwrap();
+        std::fs::write(jpg_album.join("only.wav"), make_wav(4410)).unwrap();
+        // Unknown image bytes: the type comes from the file name.
+        std::fs::write(jpg_album.join("cover.jpg"), b"not an image header").unwrap();
+
+        // A verdict already cached by an earlier quality scan.
+        let verdict = {
+            let mut cache = AnalysisCache::open(&cfg.join("analysis.sqlite")).unwrap();
+            cache
+                .get_or_analyze(&good, lyra_analysis::AnalyzeOptions::fast(), None)
+                .unwrap()
+                .verdict
+        };
+
+        let state = AlbumsState::default();
+        let roots = |p: &Path| vec![p.to_string_lossy().into_owned()];
+        assert_eq!(albums_build_in(&cfg, &state, roots(&gif_album)).unwrap(), 1);
+        let id = albums_query_state(&state, AlbumQuery::default()).albums[0]
+            .id
+            .clone();
+        let detail = albums_detail_state(&state, &id).unwrap();
+        assert_eq!(detail.tracks.len(), 1, "the broken file is skipped");
+        assert_eq!(detail.tracks[0].quality_verdict.as_deref(), Some(&*verdict));
+        let cover = album_cover_in(&cfg, &state, &id).unwrap().unwrap();
+        assert!(cover.starts_with("data:image/gif;base64,"), "{cover}");
+
+        assert_eq!(albums_build_in(&cfg, &state, roots(&jpg_album)).unwrap(), 1);
+        let id = albums_query_state(&state, AlbumQuery::default()).albums[0]
+            .id
+            .clone();
+        let cover = album_cover_in(&dir.join("cfg2"), &state, &id)
+            .unwrap()
+            .unwrap();
+        assert!(cover.starts_with("data:image/jpeg;base64,"), "{cover}");
+
+        // The cover cache folder cannot be created where a file already is.
+        std::fs::create_dir_all(dir.join("blocked2")).unwrap();
+        std::fs::write(dir.join("blocked2").join("covers"), b"x").unwrap();
+        let err = album_cover_in(&dir.join("blocked2"), &state, &id).unwrap_err();
+        assert!(err.contains("creating cover cache"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

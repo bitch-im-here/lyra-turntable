@@ -158,6 +158,11 @@ pub fn soulseek_status(state: State<'_, SoulseekState>) -> SoulseekStatus {
 fn status_of(state: &SoulseekState) -> SoulseekStatus {
     let mut inner = state.inner.lock().unwrap();
     let creds = state.store.credentials().ok().flatten();
+    status_from(&mut inner, creds)
+}
+
+/// Body of [`status_of`] with the stored credentials passed in as a value.
+fn status_from(inner: &mut Inner, creds: Option<Credentials>) -> SoulseekStatus {
     let has_credentials = creds.is_some();
     // The username is safe to surface (never the password); empty = treat as unset.
     let username = creds.map(|c| c.username).filter(|s| !s.is_empty());
@@ -1114,6 +1119,60 @@ mod fake_slskd_tests {
             "username": "peer1",
             "directories": [{ "directory": "@@peer1\\Music", "files": files }]
         })
+    }
+
+    #[test]
+    fn status_reports_credentials_readiness_and_server_state() {
+        let mut inner = Inner::default();
+        let off = status_from(&mut inner, None);
+        assert!(!off.enabled && !off.running && !off.has_credentials);
+        assert_eq!(off.username, None);
+        assert_eq!(off.downloads_dir, None);
+        assert_eq!(off.server_state, None);
+        assert_eq!(off.slskd_version, SLSKD_VERSION);
+
+        // A stored login with an empty user name counts as "has credentials" but
+        // shows no name; the password is never part of the status.
+        let blank = Credentials {
+            username: String::new(),
+            password: "pw".into(),
+        };
+        let s = status_from(&mut inner, Some(blank));
+        assert!(s.has_credentials);
+        assert_eq!(s.username, None);
+
+        let (port, join) = serve(vec![
+            (
+                200,
+                r#"{"server":{"state":"Connected, LoggedIn"},"version":{"current":"x"}}"#.into(),
+            ),
+            (500, "{}".into()),
+        ]);
+        let dir = std::env::temp_dir().join("lyra-slsk-status");
+        let mut cfg = SlskdConfig::with_data_dir(&dir);
+        cfg.downloads_dir = dir.join("dl");
+        inner.client = Some(SlskdClient::loopback(port, "k").unwrap());
+        inner.config = Some(cfg);
+        let me = || Credentials {
+            username: "me".into(),
+            password: "pw".into(),
+        };
+        let up = status_from(&mut inner, Some(me()));
+        assert!(up.running);
+        assert_eq!(up.server_state.as_deref(), Some("Connected, LoggedIn"));
+        assert_eq!(up.username.as_deref(), Some("me"));
+        assert_eq!(
+            up.downloads_dir,
+            Some(dir.join("dl").to_string_lossy().into_owned())
+        );
+        // slskd answering with an error is "not running", with no server state.
+        let down = status_from(&mut inner, Some(me()));
+        assert!(!down.running);
+        assert_eq!(down.server_state, None);
+        assert_eq!(
+            join.join().unwrap(),
+            ["GET /api/v0/application", "GET /api/v0/application"]
+        );
     }
 
     #[test]

@@ -20,6 +20,30 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-20 - After the Vitest 5 upgrade, test logs in agent runs lost per-file counts and warnings (vitest-001)
+- **Symptom:** the code review of vitest-001 noticed that `after/test-ui.log` had 13 lines while `before/test-ui.log`
+  had 77: no per-file test counts and no console warnings, so the before and after logs could not be compared file by
+  file. Earlier in the run a probe test's `console.log` had also printed nothing.
+- **Root cause:** Vitest 5 picks its reporter from the environment:
+  `reporters: [isAgent ? "minimal" : "default", …]` (`node_modules/vitest/dist/chunks/defaults.*.js`, line 67). `isAgent`
+  comes from `std-env`, which checks variables such as `CLAUDECODE` and `AI_AGENT`. Claude Code sets `CLAUDECODE`, so
+  every executor run gets the `minimal` reporter, which also hides output from passing tests. CI (GitHub Actions)
+  still gets `default` plus `github-actions`. The plan's migration table did not include output changes, so I assumed
+  the logs would look the same.
+- **Fix:** the final verification also runs both suites with `--reporter=default --silent=false` and compares
+  per-file counts and `act()` warnings with the Vitest 2 logs (`final/SUMMARY.txt`). The CHANGELOG 1.1.7 section explains
+  how to get the full output. The vitest configs are not changed.
+- **Alternatives considered:** pin `reporters: ["default"]` in both configs (this would also drop the automatic
+  `github-actions` reporter in CI unless it is listed too); add `--reporter=default` to the npm scripts (the same
+  problem in CI).
+- **Strengths:** no config change; CI output stays exactly as before; totals are still correct in the short output.
+- **Weaknesses / trade-offs:** future agent runs still get short logs unless they pass the flag; a new warning in a
+  passing test stays invisible there.
+- **Lessons:** when a test tool gets a major upgrade, compare a full before and after log, not only the totals. Output
+  defaults are part of what changes.
+- **Evidence:** `target/cc-runs/vitest-001/before/test-ui.log` (77 lines, 17 per-file lines),
+  `after/test-ui.log` (13 lines, 0 per-file lines), `final/SUMMARY.txt`, `final/perfile-diff-*.txt`.
+
 ## 2026-12-20 - `npm audit`: 6 vulnerable test-tool packages, all from Vitest 2 (vitest-001)
 - **Symptom:** `npm audit` reported 6 vulnerable packages (3 critical, 3 moderate): `vitest` 2.1.9, `tinypool`
   1.1.1, `vite-node` 2.1.9, `@vitest/mocker` 2.1.9, and a second copy of `vite` (5.4.21) and `esbuild` (0.21.5).

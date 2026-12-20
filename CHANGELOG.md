@@ -24,6 +24,9 @@ is published because the release workflow treats any change to `package.json` / 
   because Vitest 5 cannot spy on a function that jsdom does not have. Same assertions; still 221 component and 24
   smoke tests.
 - The Node.js requirement for building and testing is unchanged (22.22.2 or newer, or 24.15+).
+- When Vitest 5 detects an AI coding agent (for example `CLAUDECODE=1`), it prints a short summary: no per-file
+  counts and no console output from passing tests. CI and a normal terminal still get the full default output. For
+  the full output in an agent session, add `-- --reporter=default --silent=false` to `npm run test:ui` or `test:ui:smoke`.
 
 ## 1.1.6
 

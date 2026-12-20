@@ -224,8 +224,6 @@ mod tests {
 
     #[test]
     fn set_coeffs_swaps_the_filter_and_keeps_its_state() {
-        let mut b = Biquad::new(BiquadCoeffs::IDENTITY);
-        assert!((b.process(0.25) - 0.25).abs() < 1e-12);
         let one_tap_delay = BiquadCoeffs {
             b0: 0.0,
             b1: 1.0,
@@ -233,10 +231,15 @@ mod tests {
             a1: 0.0,
             a2: 0.0,
         };
-        b.set_coeffs(one_tap_delay);
-        // The identity left no history, so the first delayed output is 0, then x[n-1].
+        let mut b = Biquad::new(one_tap_delay);
+        // The delay outputs 0 now and holds 0.5 in its state for the next sample.
         assert!(b.process(0.5).abs() < 1e-12);
+        b.set_coeffs(BiquadCoeffs::IDENTITY);
+        // State kept: the held 0.5 comes out (a reset would give 0.0).
         assert!((b.process(0.0) - 0.5).abs() < 1e-12);
+        // Coefficients swapped: the identity now passes the input straight through
+        // (the old delay would give 0.0).
+        assert!((b.process(0.25) - 0.25).abs() < 1e-12);
     }
 
     #[test]

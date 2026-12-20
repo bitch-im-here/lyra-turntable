@@ -62,6 +62,47 @@ test("testRanges finds #[cfg(test)] modules with nested braces, strings and comm
   assert.deepEqual(testRanges(src), [[3, 8], [10, 11], [12, 15]]);
 });
 
+test("testRanges stops at the end of a cfg(test) enum variant and does not swallow later items", () => {
+  const src = [
+    "enum Cmd {", // 1
+    "    A,", // 2
+    "    #[cfg(test)]", // 3
+    "    Sync(u8),", // 4
+    "    B { x: u8 },", // 5
+    "}", // 6
+    "fn prod() { let a = 1; }", // 7
+    "fn prod2() {}", // 8
+  ].join("\n");
+  assert.deepEqual(testRanges(src), [[3, 4]]);
+});
+
+test("testRanges handles a last enum variant without a comma (parent brace ends it)", () => {
+  const src = ["enum E {", "    A,", "    #[cfg(test)]", "    T(u8)", "}", "fn prod() {}"].join("\n");
+  assert.deepEqual(testRanges(src), [[3, 4]]);
+});
+
+test("testRanges stops at a cfg(test) struct field and a struct-literal field", () => {
+  const src = [
+    "struct S {", // 1
+    "    a: u8,", // 2
+    "    #[cfg(test)]", // 3
+    "    probe: Vec<u8>,", // 4
+    "}", // 5
+    "impl S {", // 6
+    "    fn new() -> Self { S { a: 1,", // 7
+    "        #[cfg(test)]", // 8
+    "        probe: vec![1, 2],", // 9
+    "    } }", // 10
+    "}", // 11
+  ].join("\n");
+  assert.deepEqual(testRanges(src), [[3, 4], [8, 9]]);
+});
+
+test("testRanges does not end a cfg(test) fn at a ';' inside an array type", () => {
+  const src = ["#[cfg(test)]", "fn h(x: [u8; 4]) -> u8 {", "    x[0]", "}", "fn prod() {}"].join("\n");
+  assert.deepEqual(testRanges(src), [[1, 4]]);
+});
+
 test("testRanges ignores cfg(not(test)) and keeps code after a char literal brace", () => {
   const src = ["#[cfg(not(test))]", "fn a() { let c = '{'; }", "fn b() {}"].join("\n");
   assert.deepEqual(testRanges(src), []);
@@ -85,8 +126,8 @@ test("testModuleFiles resolves out-of-line #[cfg(test)] modules to their files",
 
 test("summarize leaves files of #[cfg(test)] modules out of prod but keeps them in tool", () => {
   const recs = [
-    { file: "/r/crates/a/src/lib.rs", lines: new Map([[1, 1], [2, 0]]) },
-    { file: "/r/crates/a/src/fixtures.rs", lines: new Map([[1, 1], [2, 1], [3, 1]]) },
+    { file: "/r/crates/a/src/lib.rs", lines: new Map([[1, 1], [2, 0]]), summary: { count: 2, covered: 1 } },
+    { file: "/r/crates/a/src/fixtures.rs", lines: new Map([[1, 1], [2, 1], [3, 1]]), summary: { count: 3, covered: 3 } },
   ];
   const sources = { "crates/a/src/lib.rs": "fn x() {}\n#[cfg(test)]\nmod fixtures;\n" };
   const s = summarize(recs, "/r", (rel) => sources[rel] ?? "");

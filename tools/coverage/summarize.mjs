@@ -3,13 +3,15 @@
 // Reads the JSON export written by `cargo llvm-cov report --json` (preferred: line counts equal
 // llvm-cov's own, checked per file) or an lcov file, and prints per-crate and per-file tables
 // in two flavours:
-//   raw   - every line llvm-cov instruments (the standard cargo-llvm-cov number). Inline
-//           `#[cfg(test)]` modules count here, and they are almost always fully covered.
+//   tool  - the line count `cargo llvm-cov` itself prints (llvm-cov summary: line counts summed
+//           per function group). Inline `#[cfg(test)]` modules count here. JSON input only.
+//   raw   - llvm-cov's per-line view (as `llvm-cov show` and the lcov export), test code included.
 //   prod  - the same, minus lines inside `#[cfg(test)]` items: production code only.
 // Files are grouped as "shipped" (src-tauri, crates/*) and "dev" (tools/*, developer-only
 // binaries). Integration tests, examples and benches are left out, as cargo-llvm-cov does.
 //
 // Usage: node tools/coverage/summarize.mjs <coverage.json|lcov.info> <out.md> [out.json]
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,6 +93,9 @@ function codeOnly(line, state) {
 }
 
 // Returns [startLine, endLine] (1-based, inclusive) for every item marked `#[cfg(test)]`.
+// The item ends at its matching `}` (fn, mod, impl, block), or, before any `{`, at a `;` or `,`
+// outside parentheses/brackets (statement, field, enum variant, struct-literal field), or just
+// before the parent's closing `}` (last variant or field without a comma).
 export function testRanges(source) {
   const lines = source.split(/\r?\n/);
   const ranges = [];
@@ -100,19 +105,30 @@ export function testRanges(source) {
     const start = i + 1;
     let j = i + 1;
     while (j < lines.length && (lines[j].trim() === "" || lines[j].trim().startsWith("#["))) j++;
-    let depth = 0;
+    let brace = 0;
+    let nest = 0; // ( and [ depth
     let opened = false;
     const state = { inBlock: false };
     let end = lines.length;
     for (; j < lines.length; j++) {
       const code = codeOnly(lines[j], state);
       let done = false;
-      for (const ch of code) {
-        if (ch === "{") { depth++; opened = true; }
-        else if (ch === "}") { depth--; if (opened && depth === 0) { done = true; break; } }
-        else if (ch === ";" && !opened && depth === 0) { done = true; break; }
+      let parentClose = -1;
+      for (let k = 0; k < code.length && !done; k++) {
+        const ch = code[k];
+        if (ch === "(" || ch === "[") nest++;
+        else if (ch === ")" || ch === "]") nest--;
+        else if (ch === "{") { brace++; opened = true; }
+        else if (ch === "}") {
+          if (brace === 0) { parentClose = k; done = true; }
+          else { brace--; if (opened && brace === 0) done = true; }
+        } else if ((ch === ";" || ch === ",") && brace === 0 && nest === 0 && !opened) done = true;
       }
-      if (done) { end = j + 1; break; }
+      if (done) {
+        // The parent's `}` with nothing of the item before it on this line: the item ended above.
+        end = parentClose >= 0 && code.slice(0, parentClose).trim() === "" ? j : j + 1;
+        break;
+      }
     }
     ranges.push([start, end]);
     i = end - 1;
@@ -191,7 +207,7 @@ export function summarize(records, repoRoot, readSource) {
       if (hits > 0) raw.covered++;
       if (!inTest(ln)) { prod.total++; if (hits > 0) prod.covered++; }
     }
-    const tool = r.summary ? { covered: r.summary.covered, total: r.summary.count } : { ...raw };
+    const tool = r.summary ? { covered: r.summary.covered, total: r.summary.count } : empty();
     files.push({ file: rel, ...cls, tool, raw, prod });
   }
   const byCrate = new Map();
@@ -211,20 +227,20 @@ export function summarize(records, repoRoot, readSource) {
 const pct = (c) => (c.total ? ((100 * c.covered) / c.total).toFixed(2) + "%" : "-");
 const cell = (c) => `${c.covered} / ${c.total} | ${pct(c)}`;
 
-export function toMarkdown(s, title) {
-  const out = [`# ${title}`, "",
+export function toMarkdown(s, title, provenance = "") {
+  const out = [`# ${title}`, "", ...(provenance ? [provenance, ""] : []),
     "Line coverage from `cargo llvm-cov`. **tool** = the number `cargo llvm-cov` itself prints (llvm-cov summary;",
     "inline `#[cfg(test)]` code included). **prod** = production code only: llvm-cov's per-line view",
     "(same as `llvm-cov show` / lcov) with the lines of `#[cfg(test)]` items removed. Integration tests,",
     "examples and benches are not counted in either.", "",
-    "## Totals", "", "| Scope | tool covered / total | tool % | prod covered / total | prod % | prod missed |", "|---|---|---|---|---|---|"];
+    "## Totals", "", "| Scope | tool covered / total | tool % | raw % | prod covered / total | prod % | prod missed |", "|---|---|---|---|---|---|---|"];
   for (const [k, label] of [["shipped", "**Shipped** (src-tauri + crates/*)"], ["dev", "Developer tools (tools/*)"], ["all", "All Rust code"]]) {
-    out.push(`| ${label} | ${cell(s.groups[k].tool)} | ${cell(s.groups[k].prod)} | ${s.groups[k].prod.total - s.groups[k].prod.covered} |`);
+    out.push(`| ${label} | ${cell(s.groups[k].tool)} | ${pct(s.groups[k].raw)} | ${cell(s.groups[k].prod)} | ${s.groups[k].prod.total - s.groups[k].prod.covered} |`);
   }
-  out.push("", "## Per crate", "", "| Group | Crate | tool covered / total | tool % | prod covered / total | prod % | prod missed |", "|---|---|---|---|---|---|---|");
-  for (const c of s.crates) out.push(`| ${c.group} | ${c.crate} | ${cell(c.tool)} | ${cell(c.prod)} | ${c.prod.total - c.prod.covered} |`);
-  out.push("", "## Per file", "", "| File | tool covered / total | tool % | prod covered / total | prod % | prod missed |", "|---|---|---|---|---|---|");
-  for (const f of s.files) out.push(`| ${f.file} | ${cell(f.tool)} | ${cell(f.prod)} | ${f.prod.total - f.prod.covered} |`);
+  out.push("", "## Per crate", "", "| Group | Crate | tool covered / total | tool % | raw % | prod covered / total | prod % | prod missed |", "|---|---|---|---|---|---|---|---|");
+  for (const c of s.crates) out.push(`| ${c.group} | ${c.crate} | ${cell(c.tool)} | ${pct(c.raw)} | ${cell(c.prod)} | ${c.prod.total - c.prod.covered} |`);
+  out.push("", "## Per file", "", "| File | tool covered / total | tool % | raw % | prod covered / total | prod % | prod missed |", "|---|---|---|---|---|---|---|");
+  for (const f of s.files) out.push(`| ${f.file} | ${cell(f.tool)} | ${pct(f.raw)} | ${cell(f.prod)} | ${f.prod.total - f.prod.covered} |`);
   return out.join("\n") + "\n";
 }
 
@@ -245,9 +261,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`self-check: per-line view equals lcov.info for ${records.length} files`);
   }
   const s = summarize(records, repoRoot, (rel) => {
-    try { return readFileSync(path.join(repoRoot, rel), "utf8"); } catch { return ""; }
+    // A source that cannot be read would silently count its inline tests as production code.
+    try { return readFileSync(path.join(repoRoot, rel), "utf8"); } catch (e) {
+      if (classify(rel)) { console.error(`cannot read source ${rel}: ${e.message}`); process.exit(1); }
+      return "";
+    }
   });
-  writeFileSync(mdPath, toMarkdown(s, `Rust coverage - ${path.basename(path.dirname(path.resolve(inPath)))}`));
+  // Sources (for #[cfg(test)] ranges) are read from the working tree; record which state that was.
+  const git = (...a) => { try { return execFileSync("git", a, { cwd: repoRoot, encoding: "utf8" }).replace(/\s+$/, ""); } catch { return "?"; } };
+  const dirty = git("status", "--porcelain", "--", "src-tauri/src", "crates", "tools").split(/\r?\n/).filter((l) => l.endsWith(".rs")).join("\n");
+  const provenance = `Sources read from the working tree at ${git("rev-parse", "--short", "HEAD")}` +
+    (dirty ? ` with uncommitted changes in: ${dirty.split(/\r?\n/).map((l) => l.slice(3)).join(", ")}` : " (clean)") +
+    ". They must match the sources of the coverage run.";
+  if (dirty) console.error("warning: " + provenance);
+  writeFileSync(mdPath, toMarkdown(s, `Rust coverage - ${path.basename(path.dirname(path.resolve(inPath)))}`, provenance));
   if (jsonPath) writeFileSync(jsonPath, JSON.stringify(s, null, 2));
   for (const k of ["shipped", "dev", "all"]) console.log(`${k.padEnd(8)} tool ${pct(s.groups[k].tool).padStart(7)}  prod ${pct(s.groups[k].prod).padStart(7)}  (prod ${s.groups[k].prod.covered}/${s.groups[k].prod.total}, missed ${s.groups[k].prod.total - s.groups[k].prod.covered})`);
 }

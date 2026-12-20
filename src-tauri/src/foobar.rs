@@ -252,3 +252,30 @@ pub fn quit_app(app: AppHandle) {
     applog::applog!(info, APP_MAIN, 4, "quit requested by the window");
     app.exit(0);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_from_filters_flags_and_missing_and_pending_drains() {
+        let dir = std::env::temp_dir().join(format!("lyra-foobar-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let existing = dir.join("song.flac");
+        std::fs::write(&existing, b"x").unwrap();
+        let missing = dir.join("missing.flac");
+
+        let got = files_from(vec![
+            "-flag".into(),
+            "/hide".into(),
+            missing.to_string_lossy().into_owned(),
+            existing.to_string_lossy().into_owned(),
+        ]);
+        assert_eq!(got, vec![existing.to_string_lossy().into_owned()]);
+
+        set_pending(got.clone());
+        assert_eq!(take_pending(), got);
+        assert!(take_pending().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

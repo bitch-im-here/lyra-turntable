@@ -46,7 +46,10 @@ pub struct AlbumsState(Mutex<Option<AlbumIndex>>);
 /// are skipped.
 #[tauri::command]
 pub fn albums_build(app: AppHandle, state: State<'_, AlbumsState>, roots: Vec<String>) -> Result<usize, String> {
-    let dir = config_dir(&app)?;
+    albums_build_in(&config_dir(&app)?, &state, roots)
+}
+
+fn albums_build_in(dir: &Path, state: &AlbumsState, roots: Vec<String>) -> Result<usize, String> {
     let mut tags = TagCache::open(&dir.join("tags.sqlite")).map_err(|e| e.to_string())?;
     // The analysis cache is optional: a missing DB just means no verdicts yet.
     let analysis = AnalysisCache::open(&dir.join("analysis.sqlite")).ok();
@@ -74,6 +77,10 @@ pub fn albums_build(app: AppHandle, state: State<'_, AlbumsState>, roots: Vec<St
 /// [`albums_build`]; an unbuilt index returns an empty page.
 #[tauri::command]
 pub fn albums_query(state: State<'_, AlbumsState>, query: AlbumQuery) -> AlbumPage {
+    albums_query_state(&state, query)
+}
+
+fn albums_query_state(state: &AlbumsState, query: AlbumQuery) -> AlbumPage {
     let guard = state.0.lock().unwrap();
     match guard.as_ref() {
         Some(idx) => idx.query(&query),
@@ -84,6 +91,10 @@ pub fn albums_query(state: State<'_, AlbumsState>, query: AlbumQuery) -> AlbumPa
 /// Facet counts for the filter rail (albums per tier / codec), over the whole index.
 #[tauri::command]
 pub fn albums_facets(state: State<'_, AlbumsState>) -> FacetCounts {
+    albums_facets_state(&state)
+}
+
+fn albums_facets_state(state: &AlbumsState) -> FacetCounts {
     let guard = state.0.lock().unwrap();
     match guard.as_ref() {
         Some(idx) => idx.facets(),
@@ -99,25 +110,33 @@ pub fn albums_facets(state: State<'_, AlbumsState>) -> FacetCounts {
 /// The track list for one album id, or `null` if not found.
 #[tauri::command]
 pub fn albums_detail(state: State<'_, AlbumsState>, id: String) -> Option<AlbumDetail> {
-    state.0.lock().unwrap().as_ref().and_then(|idx| idx.detail(&id))
+    albums_detail_state(&state, &id)
+}
+
+fn albums_detail_state(state: &AlbumsState, id: &str) -> Option<AlbumDetail> {
+    state.0.lock().unwrap().as_ref().and_then(|idx| idx.detail(id))
 }
 
 /// Return an album's cover art as a base64 `data:` URL, or `null` if none. Extracts
 /// into the app cache dir only (never the music folder).
 #[tauri::command]
 pub fn album_cover(app: AppHandle, state: State<'_, AlbumsState>, id: String) -> Result<Option<String>, String> {
+    album_cover_in(&config_dir(&app)?, &state, &id)
+}
+
+fn album_cover_in(config_dir: &Path, state: &AlbumsState, id: &str) -> Result<Option<String>, String> {
     // Find the representative track for this album.
     let rep = {
         let guard = state.0.lock().unwrap();
         let Some(idx) = guard.as_ref() else { return Ok(None) };
-        let Some(detail) = idx.detail(&id) else { return Ok(None) };
+        let Some(detail) = idx.detail(id) else { return Ok(None) };
         detail.summary.rep_path
     };
     if rep.is_empty() {
         return Ok(None);
     }
-    let cache_dir = config_dir(&app)?.join("covers");
-    let cached = cache_album_cover(Path::new(&rep), &cache_dir, &id).map_err(|e| e.to_string())?;
+    let cache_dir = config_dir.join("covers");
+    let cached = cache_album_cover(Path::new(&rep), &cache_dir, id).map_err(|e| e.to_string())?;
     let Some(path) = cached else { return Ok(None) };
     let data = std::fs::read(&path).map_err(|e| e.to_string())?;
     let mime = match path.extension().and_then(|e| e.to_str()) {
@@ -137,4 +156,62 @@ fn mtime_secs(path: &Path) -> i64 {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_wav(frames: u32) -> Vec<u8> {
+        let data_len = frames * 4;
+        let mut b = Vec::with_capacity(44 + data_len as usize);
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_len).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&44_100u32.to_le_bytes());
+        b.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
+        b.extend_from_slice(&4u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data_len.to_le_bytes());
+        b.resize(44 + data_len as usize, 0);
+        b
+    }
+
+    #[test]
+    fn albums_build_query_facets_detail_and_cover_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("lyra-tauri-albums-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = dir.join("cfg");
+        let music = dir.join("music");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&music).unwrap();
+
+        let state = AlbumsState::default();
+        assert_eq!(albums_query_state(&state, AlbumQuery::default()).total, 0);
+        assert_eq!(albums_facets_state(&state).total_albums, 0);
+        assert!(albums_detail_state(&state, "missing").is_none());
+        assert_eq!(album_cover_in(&cfg, &state, "missing").unwrap(), None);
+
+        std::fs::write(music.join("track.wav"), make_wav(4410)).unwrap();
+        let png = vec![0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+        std::fs::write(music.join("cover.png"), &png).unwrap();
+
+        let count = albums_build_in(&cfg, &state, vec![music.to_string_lossy().into_owned()]).unwrap();
+        assert_eq!(count, 1);
+        let page = albums_query_state(&state, AlbumQuery::default());
+        assert_eq!(page.total, 1);
+        let facets = albums_facets_state(&state);
+        assert_eq!(facets.total_albums, 1);
+        assert_eq!(facets.total_tracks, 1);
+        let id = &page.albums[0].id;
+        assert!(albums_detail_state(&state, id).is_some());
+        let cover = album_cover_in(&cfg, &state, id).unwrap().unwrap();
+        assert!(cover.starts_with("data:image/png;base64,"));
+        assert_eq!(album_cover_in(&cfg, &state, "missing").unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

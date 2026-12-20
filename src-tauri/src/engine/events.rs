@@ -597,4 +597,96 @@ mod payload_field_names {
         assert_eq!(j["kind"], "deviceLost");
         assert_eq!(j["message"], "Sony Audio was disconnected — playback paused.");
     }
+
+    #[test]
+    fn to_payload_and_format_helpers_cover_all_variants() {
+        use super::{dsd_label, format_name, frames_to_seconds, khz, to_payload, Shared};
+        use lyra_core::{DsdRate, DsdSpec, EngineEvent, LyraError, PcmSpec, PlayState, SampleFormat, StreamSpec, TrackInfo, TrackRef};
+        use std::sync::atomic::Ordering;
+
+        assert_eq!(khz(44_100), "44.1");
+        assert_eq!(khz(96_000), "96");
+        assert_eq!(dsd_label(DsdRate::Dsd64), "DSD64");
+        assert_eq!(dsd_label(DsdRate::Dsd128), "DSD128");
+        assert_eq!(dsd_label(DsdRate::Dsd256), "DSD256");
+        assert_eq!(dsd_label(DsdRate::Dsd512), "DSD512");
+        assert_eq!(format_name(SampleFormat::S16), "S16");
+        assert_eq!(format_name(SampleFormat::S24), "S24");
+        assert_eq!(format_name(SampleFormat::S32), "S32");
+        assert_eq!(format_name(SampleFormat::F32), "F32");
+        assert_eq!(frames_to_seconds(48_000, 0), 0.0);
+        assert_eq!(frames_to_seconds(96_000, 48_000), 2.0);
+
+        let shared = Shared::default();
+        let (p, changed) = to_payload(EngineEvent::State(PlayState::Playing), &shared);
+        assert!(!changed);
+        assert!(matches!(p, EnginePayload::State { state: "playing" }));
+        let _ = to_payload(EngineEvent::State(PlayState::Paused), &shared);
+        assert_eq!(*shared.last_state.lock().unwrap(), "paused");
+
+        let pcm = StreamSpec::Pcm(PcmSpec { rate: 96_000, channels: 2, bits_valid: 24, format: SampleFormat::S24 });
+        let dsd = StreamSpec::Dsd(DsdSpec { rate: DsdRate::Dsd64, channels: 2, msb_first: false });
+
+        let (tr, changed) = to_payload(
+            EngineEvent::Track(TrackInfo {
+                track: TrackRef::file("music/song.flac"),
+                title: Some("Song".into()),
+                artist: Some("Artist".into()),
+                album: Some("Album".into()),
+                duration_frames: Some(192_000),
+                spec: pcm,
+            }),
+            &shared,
+        );
+        assert!(!changed);
+        assert!(matches!(tr, EnginePayload::Track { duration_seconds: Some(s), source: Some(ref src), .. } if (s - 2.0).abs() < 1e-9 && src == "FLAC"));
+
+        let (pos, _) = to_payload(EngineEvent::Position { frame: 96_000 }, &shared);
+        assert!(matches!(pos, EnginePayload::Position { frame: 96_000, seconds } if (seconds - 1.0).abs() < 1e-9));
+        assert_eq!(shared.last_position_ms.load(Ordering::Relaxed), 1000);
+
+        let (opened, changed) = to_payload(
+            EngineEvent::DeviceOpened { device_id: "ep-1".into(), device_name: "USB DAC".into() },
+            &shared,
+        );
+        assert!(changed);
+        assert!(matches!(opened, EnginePayload::DeviceOpened { ref device_id, ref device_name } if device_id == "ep-1" && device_name == "USB DAC"));
+        assert_eq!(*shared.device_name.lock().unwrap(), "USB DAC");
+
+        let (lp, _) = to_payload(EngineEvent::LoopPass { index: 1, pass: 2, total: 3 }, &shared);
+        assert!(matches!(lp, EnginePayload::LoopPass { index: 1, pass: 2, total: 3 }));
+
+        // Format badge: EQ off with ext, EQ off without ext, EQ on PCM, EQ on DSD->PCM.
+        let (f1, changed) = to_payload(EngineEvent::Format { source: pcm, device: pcm, bit_perfect: true }, &shared);
+        assert!(changed);
+        assert!(matches!(f1, EnginePayload::Format { ref badge, bit_perfect: true, .. } if badge == "FLAC 24/96 → 24/96 ✓"));
+
+        *shared.track_ext.lock().unwrap() = None;
+        let (f2, _) = to_payload(EngineEvent::Format { source: pcm, device: pcm, bit_perfect: false }, &shared);
+        assert!(matches!(f2, EnginePayload::Format { ref badge, bit_perfect: false, .. } if badge == "24/96 → 24/96 ✗"));
+
+        shared.eq_enabled.store(true, Ordering::Relaxed);
+        let (f3, _) = to_payload(EngineEvent::Format { source: pcm, device: pcm, bit_perfect: false }, &shared);
+        assert!(matches!(f3, EnginePayload::Format { ref badge, .. } if badge == "Processed · EQ (64-bit float)"));
+
+        let pcm_dop = StreamSpec::Pcm(PcmSpec { rate: 176_400, channels: 2, bits_valid: 24, format: SampleFormat::S32 });
+        let (f4, _) = to_payload(EngineEvent::Format { source: dsd, device: pcm_dop, bit_perfect: false }, &shared);
+        assert!(matches!(f4, EnginePayload::Format { ref badge, .. } if badge == "Processed · EQ · DSD64 → PCM 176.4 kHz"));
+        let (f5, _) = to_payload(EngineEvent::Format { source: dsd, device: dsd, bit_perfect: false }, &shared);
+        assert!(matches!(f5, EnginePayload::Format { ref badge, .. } if badge.contains("DSD64")));
+
+        let (ur, _) = to_payload(EngineEvent::Underrun { raw: 5, counted: 2, suppressed: 3 }, &shared);
+        assert!(matches!(ur, EnginePayload::Underrun { count: 2 }));
+        let (mt, _) = to_payload(EngineEvent::Meter { peak: [0.5, 0.25], rms: [0.1, 0.2] }, &shared);
+        assert!(matches!(mt, EnginePayload::Meter { peak_l, peak_r, rms_l, rms_r } if peak_l == 0.5 && peak_r == 0.25 && rms_l == 0.1 && rms_r == 0.2));
+        let (er, _) = to_payload(EngineEvent::Error(LyraError::Io("is a directory (os error 21)".into())), &shared);
+        assert!(matches!(er, EnginePayload::Error { ref message } if message.contains("folder")));
+
+        let _ = to_payload(EngineEvent::State(PlayState::Stopped), &shared);
+        assert_eq!(shared.last_position_ms.load(Ordering::Relaxed), 0);
+
+        assert!(friendly_error("is a directory (os error 21)").contains("folder"));
+        assert!(friendly_error("cannot find the path specified").contains("missing"));
+        assert!(friendly_error("boom (os error 99)").contains("can’t be played"));
+    }
 }

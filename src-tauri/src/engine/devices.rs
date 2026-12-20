@@ -115,4 +115,22 @@ mod device_fallback {
         assert!(matches!(dev, DeviceId::Default));
         assert!(notice.is_none());
     }
+
+    #[test]
+    fn format_dto_and_device_label_map_values() {
+        use super::{device_label, FormatDto};
+        use lyra_core::SampleFormat;
+        use lyra_output::ExclusiveFormat;
+
+        let dto = FormatDto::from(&ExclusiveFormat {
+            rate: 96_000,
+            format: SampleFormat::S32,
+            valid_bits: 24,
+        });
+        assert_eq!(dto.rate, 96_000);
+        assert_eq!(dto.format, "S32");
+        assert_eq!(dto.valid_bits, 24);
+        assert_eq!(device_label(&DeviceId::Default), "System default");
+        assert_eq!(device_label(&DeviceId::Endpoint("ep-9".into())), "ep-9");
+    }
 }

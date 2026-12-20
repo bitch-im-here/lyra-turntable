@@ -239,4 +239,30 @@ mod tests {
         dsp.process(&input, &mut out);
         assert_eq!(out.len(), 500 * 2 * 2);
     }
+
+    #[test]
+    fn reset_clears_filter_state_and_reseeds_dither() {
+        let src = spec(SampleFormat::S16, 16, 44_100);
+        let mut g = [0.0; GRAPHIC_BANDS];
+        g[2] = 9.0;
+        let eq = EqConfig { enabled: true, mode: EqMode::Graphic, graphic_gains_db: g, ..Default::default() };
+        let cf = CrossfeedConfig { enabled: true, preset: CrossfeedPreset::Strong, ..Default::default() };
+        let c = cfg(eq, cf, -2.0);
+        // A loud, unequal stereo burst so the EQ and crossfeed carry state across calls.
+        let mut input = Vec::new();
+        for i in 0..400 {
+            let l = ((i as f64 * 0.07).sin() * 12_000.0) as i16;
+            let r = ((i as f64 * 0.19).cos() * 6_000.0) as i16;
+            input.extend_from_slice(&l.to_le_bytes());
+            input.extend_from_slice(&r.to_le_bytes());
+        }
+        let mut dsp = DspChain::new(&c, src, SampleFormat::S16, 16);
+        let (mut first, mut carried, mut after_reset) = (Vec::new(), Vec::new(), Vec::new());
+        dsp.process(&input, &mut first);
+        dsp.process(&input, &mut carried);
+        assert_ne!(first, carried, "without a reset the second pass continues the old state");
+        dsp.reset();
+        dsp.process(&input, &mut after_reset);
+        assert_eq!(first, after_reset, "after reset the chain behaves like a fresh one");
+    }
 }

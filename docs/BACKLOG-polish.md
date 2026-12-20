@@ -202,3 +202,16 @@ documented (ADR-020…023; `docs/benchmarks/2026-12-13-features-engine.md`). Par
   needs LLVM/libclang and the Steinberg ASIO SDK (licence). Plan: `docs/benchmarks/2026-12-13-hardware.md` Part 4.
 - [ ] **Per-device DSD delivery setting** (Convert to PCM / DoP / ASIO later) with a safe "Test DoP" flow -
   design `design-003` waiting for approval; needed because Windows cannot detect DoP support.
+
+## 1.1.8 review follow-ups (hardening-002, 2026-12-21)
+
+Open after the fixes for H-1, the H-2 drive types, I-3, P-1, M-1 and M-3.
+
+| # | Item | Notes |
+|---|---|---|
+| H2 | **Music on a NAS or mapped network drive** (needs Hoai's decision) | Rows on network locations stay listed but do not play, and Add files/folder skips them. Options from the review: (a) keep as now; (b) allow files the user picks or drops, keep filtering paths read from playlist/cue files and stored rows; (c) a one-time "Allow network locations" setting. |
+| M2 | **Spawn lock for handle inheritance** (skipped) | While slskd starts, its three pipe handles are inheritable for a moment, so a process Lyra starts at the same time on another thread (`reg`, `tasklist`, `explorer`, foobar2000) can inherit them and delay the end of slskd's log until it exits. Low, no security effect. A shared lock would have to be cfg-gated (`lyra-soulseek` is optional in the MSIX build), wrap 8 call sites (4 of them `output()`/`status()`, which must be split so the lock is not held while waiting) and still could not cover spawns inside dependencies. Better fix: start slskd with `std::process::Command` (which holds std's own spawn lock) suspended, assign it to the job, then resume it. |
+| M4 | Leftover slskd from 1.1.7 | Helpers started by 1.1.7 keep running until Windows restarts (the changelog asks for a restart). Lyra could stop `slskd.exe` processes whose image is its own `soulseek\bin` folder at launch. |
+| M6 | Content policy in the real-app suite | The policy is only checked with the embedded frontend. Add the review's `csp-real.spec.ts` (embedded mode) to `npm run test:real-app`. |
+| Q1 | Drive changes during playback | The engine queue is built when playback starts; a drive that comes back during playback is used from the next play-at or list edit. A listener for drive arrival/removal could reload the list and the queue. |
+| Q2 | Autostart gives up quietly | If the launch autostart fails (for example the retry also stops), Soulseek stays off while the setting says on, and only the log says why. Show it in the Soulseek panel. |

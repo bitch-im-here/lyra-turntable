@@ -159,6 +159,12 @@ impl Supervisor {
         self.config.origin()
     }
 
+    /// The config of the current (or next) child, with the ports it really uses.
+    #[must_use]
+    pub fn config(&self) -> &SlskdConfig {
+        &self.config
+    }
+
     /// The API key.
     #[must_use]
     pub fn api_key(&self) -> &str {

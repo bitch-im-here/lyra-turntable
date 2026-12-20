@@ -84,6 +84,9 @@ pub struct SoulseekState {
     lifecycle: Mutex<Lifecycle>,
     inner: Mutex<Inner>,
     store: Arc<Store>,
+    /// Set by a user action (enable, disable) and on exit: a running autostart stops
+    /// waiting for slskd and gives way, and autostart never starts afterwards.
+    autostart_yield: AtomicBool,
 }
 
 impl Default for SoulseekState {
@@ -92,8 +95,21 @@ impl Default for SoulseekState {
             lifecycle: Mutex::new(Lifecycle::default()),
             inner: Mutex::new(Inner::default()),
             store: Arc::new(Store::default_store()),
+            autostart_yield: AtomicBool::new(false),
         }
     }
+}
+
+/// Run a lifecycle command body on a blocking worker thread. Plain (non-async)
+/// Tauri commands run on the main thread, where waiting for the lifecycle lock or
+/// for slskd would freeze the whole window.
+async fn off_main_thread<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || work(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Helper so both Windows and non-Windows stores construct the same way.
@@ -182,28 +198,29 @@ fn status_of(state: &SoulseekState) -> SoulseekStatus {
 /// # Errors
 /// Any install / spawn / readiness failure, as a string (rejected promise).
 #[tauri::command]
-pub fn soulseek_enable(
-    app: AppHandle,
-    state: State<'_, SoulseekState>,
-    cfg: Option<EnableConfig>,
-) -> Result<SoulseekStatus, String> {
-    // Run the enable steps, emitting `soulseek://enable` phase events as we go, and
-    // turning any failure into a classified `error` event before it rejects the
-    // promise (so the setup strip can swap to the right message without re-polling).
-    state.enable_manually(|| {
-        let status = enable_inner(&app, &state, cfg.unwrap_or_default())?;
-        let _ = crate::settings::set_soulseek_enabled(&app, true);
-        let _ = app.emit("soulseek://enable", &EnableProgress::phase("ready"));
-        Ok(status)
-    }).inspect_err(|e| {
-        let _ = app.emit("soulseek://enable", &EnableProgress::error(classify_enable_error(e), e.clone()));
+pub async fn soulseek_enable(app: AppHandle, cfg: Option<EnableConfig>) -> Result<SoulseekStatus, String> {
+    off_main_thread(app, move |app| {
+        let state = app.state::<SoulseekState>();
+        // Run the enable steps, emitting `soulseek://enable` phase events as we go, and
+        // turning any failure into a classified `error` event before it rejects the
+        // promise (so the setup strip can swap to the right message without re-polling).
+        state.enable_manually(|| {
+            let status = enable_inner(app, &state, cfg.unwrap_or_default(), &|| false)?;
+            let _ = crate::settings::set_soulseek_enabled(app, true);
+            let _ = app.emit("soulseek://enable", &EnableProgress::phase("ready"));
+            Ok(status)
+        }).inspect_err(|e| {
+            let _ = app.emit("soulseek://enable", &EnableProgress::error(classify_enable_error(e), e.clone()));
+        })
     })
+    .await
 }
 
 fn enable_inner(
     app: &AppHandle,
     state: &SoulseekState,
     cfg: EnableConfig,
+    cancel: &dyn Fn() -> bool,
 ) -> Result<SoulseekStatus, String> {
     let data_dir = data_dir(app)?;
     let install_dir = data_dir.join("bin");
@@ -263,7 +280,7 @@ fn enable_inner(
     let api_key = state.store.api_key_or_create().map_err(|e| e.to_string())?;
 
     let _ = app.emit("soulseek://enable", &EnableProgress::phase("starting"));
-    state.start_runtime(app, config, exe, api_key)?;
+    state.start_runtime(app, config, exe, api_key, cancel)?;
     Ok(status_of(state))
 }
 
@@ -272,13 +289,16 @@ fn enable_inner(
 /// # Errors
 /// If stopping the child fails.
 #[tauri::command]
-pub fn soulseek_disable(app: AppHandle, state: State<'_, SoulseekState>) -> Result<(), String> {
-    let mut lifecycle = state.begin_change()?;
-    *lifecycle = Lifecycle::Manual;
-    // Persist the OFF choice first so a crash right after this still relaunches off
-    // (fix-slsk R61). Credentials are kept, so the tabs (not setup) show next time.
-    let _ = crate::settings::set_soulseek_enabled(&app, false);
-    state.stop_runtime()
+pub async fn soulseek_disable(app: AppHandle) -> Result<(), String> {
+    off_main_thread(app, |app| {
+        // Persist the OFF choice first, before waiting for a start in progress, so a
+        // crash right after this still relaunches off (fix-slsk R61). Credentials are
+        // kept, so the tabs (not setup) show next time.
+        app.state::<SoulseekState>().disable_manually(|| {
+            let _ = crate::settings::set_soulseek_enabled(app, false);
+        })
+    })
+    .await
 }
 
 /// Auto-start the slskd sidecar at app launch when the user left the plugin ON and
@@ -295,15 +315,14 @@ pub fn autostart(app: &AppHandle) {
         .name("lyra-slsk-autostart".into())
         .spawn(move || {
             let state = app.state::<SoulseekState>();
-            let Ok(lifecycle) = state.begin_change() else { return };
-            if !matches!(*lifecycle, Lifecycle::Initial) || state.inner.lock().unwrap().supervisor.is_some() {
-                return;
-            }
-            // No credentials → nothing to log in with; leave it off (setup will show).
-            if state.store.credentials().ok().flatten().is_none() {
-                return;
-            }
-            let _ = enable_inner(&app, &state, EnableConfig::default());
+            // A user action (enable/disable) makes this give way: see `autostart_with`.
+            state.autostart_with(|cancelled| {
+                // No credentials → nothing to log in with; leave it off (setup will show).
+                if state.store.credentials().ok().flatten().is_none() {
+                    return Ok(());
+                }
+                enable_inner(&app, &state, EnableConfig::default(), cancelled).map(|_| ())
+            });
         })
         .ok();
 }
@@ -315,35 +334,36 @@ pub fn autostart(app: &AppHandle) {
 /// # Errors
 /// On a credential-store or restart failure.
 #[tauri::command]
-pub fn soulseek_set_credentials(
-    app: AppHandle,
-    state: State<'_, SoulseekState>,
-    username: String,
-    password: String,
-) -> Result<(), String> {
+pub async fn soulseek_set_credentials(app: AppHandle, username: String, password: String) -> Result<(), String> {
     if username.trim().is_empty() {
         return Err("username is required".into());
     }
-    let _lifecycle = state.begin_change()?;
-    state
-        .store
-        .set_credentials(&Credentials { username, password })
-        .map_err(|e| e.to_string())?;
+    off_main_thread(app, move |app| {
+        let state = app.state::<SoulseekState>();
+        // Waits (off the UI thread) for an autostart in progress, then restarts it
+        // with the new login if it is running.
+        let _lifecycle = state.begin_change()?;
+        state
+            .store
+            .set_credentials(&Credentials { username, password })
+            .map_err(|e| e.to_string())?;
 
-    // If running, rebuild the supervisor with the new credentials.
-    let (config, exe, api_key) = {
-        let inner = state.inner.lock().unwrap();
-        if inner.supervisor.is_none() {
-            return Ok(());
-        }
-        (
-            inner.config.clone().ok_or("no stored config")?,
-            inner.exe.clone().ok_or("no stored exe")?,
-            inner.api_key.clone().ok_or("no stored api key")?,
-        )
-    };
-    state.stop_runtime()?;
-    state.start_runtime(&app, config, exe, api_key)
+        // If running, rebuild the supervisor with the new credentials.
+        let (config, exe, api_key) = {
+            let inner = state.inner.lock().unwrap();
+            if inner.supervisor.is_none() {
+                return Ok(());
+            }
+            (
+                inner.config.clone().ok_or("no stored config")?,
+                inner.exe.clone().ok_or("no stored exe")?,
+                inner.api_key.clone().ok_or("no stored api key")?,
+            )
+        };
+        state.stop_runtime()?;
+        state.start_runtime(app, config, exe, api_key, &|| false)
+    })
+    .await
 }
 
 /// Start a search. Returns the slskd-assigned search id; incremental grouped
@@ -700,6 +720,7 @@ fn client_of(state: &State<'_, SoulseekState>) -> Result<SlskdClient, String> {
 /// The process ends right after this, which closes the sidecar's job handle and
 /// so also stops a child that is still starting.
 pub fn shutdown_on_exit(state: &SoulseekState) {
+    state.autostart_yield.store(true, Ordering::SeqCst);
     let mut lifecycle = match state.lifecycle.try_lock() {
         Ok(guard) => guard,
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),

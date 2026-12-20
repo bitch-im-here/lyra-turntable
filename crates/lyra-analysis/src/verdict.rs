@@ -295,6 +295,24 @@ mod tests {
         };
         assert_eq!(classify(&f).verdict, Verdict::Upsampled);
     }
+
+    #[test]
+    fn upsampled_and_bit_padded_names_both() {
+        // A 24/96 file that is really 16/44.1: upsampled wins, and the reason also says
+        // how many bits are real.
+        let f = Features {
+            cutoff_hz: 22_050.0,
+            nyquist_hz: 48_000.0,
+            rolloff_db_per_khz: 40.0,
+            lossy_detected: false,
+            declared_bits: 24,
+            effective_bits: Some(16),
+            ..base()
+        };
+        let c = classify(&f);
+        assert_eq!(c.verdict, Verdict::Upsampled);
+        assert!(c.reason.contains("Also bit-padded: ~16 effective bits of 24 declared."), "{}", c.reason);
+    }
 }
 
 #[cfg(test)]

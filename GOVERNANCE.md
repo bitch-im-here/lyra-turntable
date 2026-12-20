@@ -59,8 +59,7 @@ The installer is not code-signed.
 
 What keeps working if one person is away:
 
-- Two people can merge into `main`: the lead and the maintainer.
-- `main` has no branch protection (checked 2026-12-20), so the maintainer can merge without the lead.
+- Two people can review and merge pull requests into `main`: the lead and the maintainer, who has write access (checked 2026-12-20).
 - Releases need no personal secret, so the maintainer can publish them by merging.
 - Thuc has agreed to handle issues, review code and publish releases within one week if Hoai is away.
 
@@ -74,8 +73,6 @@ These are gaps, not promises. We do not say if or when they will be fixed.
   The maintainer can see an advisory only if the owner adds them to it.
 - The repository is under a personal account, not an organization.
 - It is not known from the repository whether a GitHub successor is set for the account.
-- Anyone with write access can edit the workflow files, including the permissions of `GITHUB_TOKEN`,
-  because `main` is not protected.
 - The code-of-conduct email reaches only the lead ([CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)).
 - Most commits so far come from the lead (358 of 377 on `main`, checked 2026-12-20). The maintainer
   can do the tasks listed above, but has written far less of the code.

@@ -450,3 +450,134 @@ fn resolve_completed_path_skips_non_matching_and_too_deep_dirs() {
     assert_eq!(resolve_completed_path(&dir, "x\\deep.flac", 3), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn os_spawner_reports_unstartable_programs_bad_arguments_and_an_unopenable_log() {
+    // Nothing here starts a process: the program does not exist or is refused
+    // before CreateProcess.
+    let dir = tmp_dir("spawnfail");
+    let spec = |program: PathBuf, args: Vec<String>, log_path: PathBuf| SpawnSpec {
+        program,
+        args,
+        envs: vec![("LYRA_TEST_ONLY".into(), "1".into())],
+        cwd: dir.clone(),
+        log_path,
+        secrets: vec![],
+    };
+    let err_text = |s: &SpawnSpec| match OsSpawner.spawn(s) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("must not start"),
+    };
+    let log = dir.join("logs").join("child.log");
+    let missing = dir.join("no-such-program.exe");
+
+    let m = err_text(&spec(missing.clone(), vec!["--x".into()], log.clone()));
+    assert!(
+        m.contains("failed to start slskd") && m.contains("no-such-program.exe"),
+        "{m}"
+    );
+    assert!(
+        log.is_file(),
+        "the log is opened (and its folder made) first"
+    );
+
+    // A NUL in the program path or a quote in an argument is refused up front.
+    let m = err_text(&spec(PathBuf::from("bad\0name.exe"), vec![], log.clone()));
+    assert!(m.contains("failed to start slskd"), "{m}");
+    let m = err_text(&spec(
+        missing.clone(),
+        vec!["--x=\"y\"".into()],
+        log.clone(),
+    ));
+    assert!(m.contains("failed to start slskd"), "{m}");
+
+    // A log path that is a folder cannot be opened.
+    let m = err_text(&spec(missing, vec![], dir.clone()));
+    assert!(m.contains("open log"), "{m}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn search_responses_are_fetched_and_decoded() {
+    let body = serde_json::json!([{
+        "username": "peer1",
+        "fileCount": 1,
+        "files": [{ "filename": "@@peer1\\Music\\a.flac", "size": 4 }]
+    }])
+    .to_string()
+    .into_bytes();
+    let (port, server) = spawn_http_server(vec![(200, "application/json", body)]);
+    let client = SlskdClient::loopback(port, "k").unwrap();
+    let got = client.get_search_responses("s-1").unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].username, "peer1");
+    assert_eq!(got[0].files[0].filename, "@@peer1\\Music\\a.flac");
+    let seen = server.join().unwrap();
+    assert!(
+        seen[0].starts_with("GET /api/v0/searches/s-1/responses "),
+        "{}",
+        seen[0]
+    );
+}
+
+#[test]
+fn a_download_url_that_does_not_parse_is_a_transport_error_without_any_request() {
+    let dir = tmp_dir("badurl");
+    match http_download("not a url", &dir.join("x.zip")) {
+        Err(Error::Transport(_)) => {}
+        other => panic!("expected a transport error, got {other:?}"),
+    }
+    assert!(!dir.join("x.zip").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn completed_path_prefers_the_exact_size_and_stops_at_the_first_exact_match() {
+    let dir = tmp_dir("resolve-order");
+    // read_dir lists these folders in name order on NTFS.
+    for (sub, name, bytes) in [
+        ("a", "other.flac", &b"1234"[..]),
+        ("a", "01 Track.flac", &b"123"[..]),
+        ("b", "01 Track.flac", &b"12"[..]),
+        ("c", "01 Track.flac", &b"1234"[..]),
+        ("d", "01 Track.flac", &b"1234"[..]),
+    ] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+        std::fs::write(dir.join(sub).join(name), bytes).unwrap();
+    }
+    let remote = "@@peer\\Album\\01 Track.flac";
+    assert_eq!(
+        resolve_completed_path(&dir, remote, 4),
+        Some(dir.join("c").join("01 Track.flac"))
+    );
+    // Unknown size: the first name match wins.
+    assert_eq!(
+        resolve_completed_path(&dir, remote, 0),
+        Some(dir.join("a").join("01 Track.flac"))
+    );
+    assert_eq!(
+        resolve_completed_path(&dir.join("missing"), remote, 4),
+        None
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sanitising_drops_dot_only_segments_keeps_the_deepest_tail_and_bounds_is_within() {
+    use crate::sanitize::{is_within, sanitize_relative_path};
+    assert_eq!(
+        sanitize_relative_path("x/ . /...  /y.flac").unwrap(),
+        PathBuf::from("x").join("y.flac")
+    );
+    let deep: Vec<String> = (0..40).map(|i| format!("d{i}")).collect();
+    let kept = sanitize_relative_path(&deep.join("\\")).unwrap();
+    assert_eq!(kept.components().count(), 32);
+    assert!(kept.starts_with("d8") && kept.ends_with("d39"), "{kept:?}");
+
+    let base = std::path::Path::new(r"C:\dl");
+    assert!(is_within(base, &base.join("a").join("..").join("b")));
+    // A relative tail is judged on its own components.
+    assert!(is_within(base, std::path::Path::new(r".\b")));
+    assert!(!is_within(base, &base.join("..").join("x")));
+    assert!(!is_within(base, std::path::Path::new(r"D:\elsewhere\x")));
+}

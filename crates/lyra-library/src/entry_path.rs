@@ -33,6 +33,19 @@ impl EntryPaths {
         true
     }
 
+    /// A snapshot where one drive letter is known to be present or missing.
+    #[cfg(test)]
+    pub fn with_drive(letter: u8, local: bool) -> Self {
+        let mut paths = Self::default();
+        #[cfg(windows)]
+        {
+            paths.drives[usize::from(letter.to_ascii_uppercase() - b'A')] = Some(local);
+        }
+        #[cfg(not(windows))]
+        let _ = (letter, local);
+        paths
+    }
+
     /// Check both the name and the resolved path, including its source directory.
     pub fn resolve(&mut self, base: Option<&Path>, name: &str) -> Option<PathBuf> {
         let path = Path::new(name);

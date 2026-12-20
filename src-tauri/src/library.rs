@@ -21,6 +21,7 @@ use std::sync::Mutex;
 
 use base64::Engine as _;
 use lyra_core::TrackRef;
+use lyra_library::playlists::PlaylistRow;
 use lyra_library::{artwork, is_local_entry, read_tags, Playlists, TagCache};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -51,11 +52,27 @@ pub struct TrackDto {
     pub album: String,
     /// Length in seconds.
     pub length: f64,
-    /// Stable per-item key: the source file path (the webview needs it to build
-    /// the engine play queue).
+    /// The source file path, or empty when the row is unavailable (the webview
+    /// must never open it).
     pub key: String,
     /// Per-playlist track repeat count (`>= 1`, default `1`).
     pub loop_count: u32,
+    /// Stable row id. Every row action names the row by this id.
+    pub row_id: i64,
+    /// The row can be opened now. Unavailable rows stay listed and are skipped.
+    pub available: bool,
+}
+
+/// The engine play queue of a playlist: its available rows, in order.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueDto {
+    /// Row id of each queue entry.
+    pub row_ids: Vec<i64>,
+    /// File path of each queue entry.
+    pub paths: Vec<String>,
+    /// Loop count of each queue entry.
+    pub loops: Vec<u32>,
 }
 
 /// Tags read from one file, keyed path → `(key, value)` pairs.
@@ -108,10 +125,23 @@ fn file_stem(path: &str) -> String {
         .to_string()
 }
 
-/// Resolve one playlist item to its display row via `read_tags`, falling back to
+/// Resolve one playlist row to its display row via `read_tags`, falling back to
 /// the file name when the file is missing or untaggable (never fails).
-fn track_dto(item: &TrackRef, loop_count: u32, cache: Option<&mut TagCache>) -> TrackDto {
-    let path = item.path.clone();
+fn track_dto(row: &PlaylistRow, cache: Option<&mut TagCache>) -> TrackDto {
+    let path = row.track.path.clone();
+    if !row.available {
+        // Never open it: a missing drive letter can later point at a network share.
+        return TrackDto {
+            title: file_stem(&path),
+            artist: String::new(),
+            album: String::new(),
+            length: 0.0,
+            key: String::new(),
+            loop_count: row.loop_count.max(1),
+            row_id: row.item_id,
+            available: false,
+        };
+    }
     let (title, artist, album, length) = match cache
         .and_then(|cache| cache.get_or_read(Path::new(&path)).ok())
         .map_or_else(|| read_tags(Path::new(&path)), Ok)
@@ -124,7 +154,27 @@ fn track_dto(item: &TrackRef, loop_count: u32, cache: Option<&mut TagCache>) -> 
         ),
         Err(_) => (file_stem(&path), String::new(), String::new(), 0.0),
     };
-    TrackDto { title, artist, album, length, key: path, loop_count: loop_count.max(1) }
+    TrackDto {
+        title,
+        artist,
+        album,
+        length,
+        key: path,
+        loop_count: row.loop_count.max(1),
+        row_id: row.item_id,
+        available: row.available,
+    }
+}
+
+/// The rows the engine may open, with their ids and loop counts.
+fn queue_of(rows: &[PlaylistRow]) -> QueueDto {
+    let mut queue = QueueDto::default();
+    for row in rows.iter().filter(|row| row.available) {
+        queue.row_ids.push(row.item_id);
+        queue.paths.push(row.track.path.clone());
+        queue.loops.push(row.loop_count);
+    }
+    queue
 }
 
 /// Every track file path across all playlists, in playlist/item order (slsk-polish
@@ -136,9 +186,10 @@ pub fn all_playlist_paths(app: &AppHandle, state: &LibraryState) -> Vec<String> 
     with_store(app, state, |store| {
         let mut paths: Vec<String> = Vec::new();
         for pl in store.list().map_err(|e| e.to_string())? {
-            for item in store.items(pl.id).map_err(|e| e.to_string())? {
-                if !item.path.is_empty() {
-                    paths.push(item.path);
+            // Only rows Lyra can open now: their folders are checked on disk next.
+            for row in store.rows(pl.id).map_err(|e| e.to_string())? {
+                if row.available && !row.track.path.is_empty() {
+                    paths.push(row.track.path);
                 }
             }
         }
@@ -225,66 +276,64 @@ pub fn playlists_create(app: AppHandle, state: State<'_, LibraryState>, title: S
     r
 }
 
-/// List the items of a playlist, each resolved to a display row via `read_tags`.
+/// List every row of a playlist. Available rows are resolved via `read_tags`;
+/// unavailable rows (missing drive, network location) show their file name and are
+/// never opened.
 #[tauri::command]
 pub fn playlists_items(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<Vec<TrackDto>, String> {
     let pid = parse_id(&id)?;
-    let items = with_store(&app, &state, |store| store.items_with_loops(pid).map_err(|e| e.to_string()))?;
+    let rows = with_store(&app, &state, |store| store.rows(pid).map_err(|e| e.to_string()))?;
     let mut cache = TagCache::open(&crate::paths::config_dir(&app)?.join("tags.sqlite")).ok();
-    Ok(items.iter().map(|(item, loops)| track_dto(item, *loops, cache.as_mut())).collect())
+    Ok(rows.iter().map(|row| track_dto(row, cache.as_mut())).collect())
 }
 
-/// Return playback paths in playlist order without opening any audio files.
+/// The engine play queue (available rows, their ids and loop counts) from one
+/// read of the store, without opening any audio file.
 #[tauri::command]
-pub fn playlists_paths(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<Vec<String>, String> {
+pub fn playlists_queue(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<QueueDto, String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| {
-        store.items(pid).map(|items| items.into_iter().map(|item| item.path).collect()).map_err(|e| e.to_string())
-    })
-}
-
-/// Return per-track loop counts in playlist order without opening any audio files.
-#[tauri::command]
-pub fn playlists_loops(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<Vec<u32>, String> {
-    let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| {
-        store
-            .items_with_loops(pid)
-            .map(|items| items.into_iter().map(|(_, loops)| loops).collect())
-            .map_err(|e| e.to_string())
-    })
+    let rows = with_store(&app, &state, |store| store.rows(pid).map_err(|e| e.to_string()))?;
+    Ok(queue_of(&rows))
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddResult {
-    first_index: Option<usize>,
+    /// Row of the first requested path (new or already present), to open it.
+    first_row_id: Option<i64>,
     added: usize,
 }
 
 fn append_paths(store: &mut Playlists, pid: i64, paths: &[String]) -> Result<AddResult, String> {
     let existing = store.items(pid).map_err(|e| e.to_string())?;
-    let first_index = paths.first().map(|path| {
-        existing.iter().position(|t| t.subtrack.is_none() && t.path == *path).unwrap_or(existing.len())
-    });
     let items = dedup_new_items(&existing, paths);
     if !items.is_empty() {
         store.add_items(pid, &items).map_err(|e| e.to_string())?;
     }
-    Ok(AddResult { first_index, added: items.len() })
+    let first_row_id = match paths.first() {
+        Some(first) => store
+            .rows(pid)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|row| row.track.subtrack.is_none() && row.track.path == *first)
+            .map(|row| row.item_id),
+        None => None,
+    };
+    Ok(AddResult { first_row_id, added: items.len() })
 }
 
-/// Set how many times (`1..=99`) an item in a playlist plays before advancing.
+/// Set how many times (`1..=99`) a row plays before advancing. Returns `false`
+/// when the row no longer exists (the webview then reloads the list).
 #[tauri::command]
 pub fn playlists_set_loop(
     app: AppHandle,
     state: State<'_, LibraryState>,
     id: String,
-    index: usize,
+    row_id: i64,
     loop_count: u32,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| store.set_item_loop(pid, index, loop_count).map_err(|e| e.to_string()))
+    with_store(&app, &state, |store| store.set_row_loop(pid, row_id, loop_count).map_err(|e| e.to_string()))
 }
 
 /// Append local file paths to a playlist (each becomes a whole-file item).
@@ -452,25 +501,34 @@ fn dedup_new_items(existing: &[TrackRef], paths: &[String]) -> Vec<TrackRef> {
     items
 }
 
-/// Remove items at the given indices from a playlist.
+/// Remove the rows with these ids. Returns how many were removed; rows that no
+/// longer exist are ignored.
 #[tauri::command]
-pub fn playlists_remove(app: AppHandle, state: State<'_, LibraryState>, id: String, indices: Vec<usize>) -> Result<(), String> {
+pub fn playlists_remove(app: AppHandle, state: State<'_, LibraryState>, id: String, row_ids: Vec<i64>) -> Result<usize, String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| store.remove_items(pid, &indices).map_err(|e| e.to_string()))
+    with_store(&app, &state, |store| store.remove_rows(pid, &row_ids).map_err(|e| e.to_string()))
 }
 
-/// Move the item at `from` to index `to` (drag-to-reorder in the playlist card).
+/// Move a row in front of `before_row_id`, or to the end when it is `None`
+/// (drag-to-reorder). Returns `false` when either row no longer exists.
 #[tauri::command]
-pub fn playlists_reorder(app: AppHandle, state: State<'_, LibraryState>, id: String, from: usize, to: usize) -> Result<(), String> {
+pub fn playlists_reorder(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    id: String,
+    row_id: i64,
+    before_row_id: Option<i64>,
+) -> Result<bool, String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| store.reorder(pid, from, to).map_err(|e| e.to_string()))
+    with_store(&app, &state, |store| store.move_row(pid, row_id, before_row_id).map_err(|e| e.to_string()))
 }
 
-/// Reorder a playlist's items by `order` (sort by title/artist/duration).
+/// Put the rows in this order (sort by title/artist/duration). Returns `false`
+/// without changes when the list changed meanwhile.
 #[tauri::command]
-pub fn playlists_reorder_list(app: AppHandle, state: State<'_, LibraryState>, id: String, order: Vec<usize>) -> Result<(), String> {
+pub fn playlists_reorder_list(app: AppHandle, state: State<'_, LibraryState>, id: String, row_ids: Vec<i64>) -> Result<bool, String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| store.reorder_order(pid, &order).map_err(|e| e.to_string()))
+    with_store(&app, &state, |store| store.sort_rows(pid, &row_ids).map_err(|e| e.to_string()))
 }
 
 /// Delete a whole playlist (its items go with it). The scratch "Default Playlist"
@@ -536,13 +594,17 @@ pub async fn playlists_export_m3u(
     Ok(true)
 }
 
-/// Read tags for a batch of files. Files that cannot be read are skipped (they
+/// Read tags for a batch of files. Files that cannot be read, and paths outside
+/// the local-file rule (network, device and stream locations), are skipped (they
 /// never fail the whole batch), so the result may be shorter than `paths`.
 #[tauri::command]
 pub fn tags_read(paths: Vec<String>) -> Vec<TagsDto> {
     paths
         .into_iter()
         .filter_map(|path| {
+            if !is_local_entry(Path::new(&path)) {
+                return None;
+            }
             let meta = read_tags(Path::new(&path)).ok()?;
             let tags = meta.tags.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
             Some(TagsDto { path, tags })
@@ -551,12 +613,102 @@ pub fn tags_read(paths: Vec<String>) -> Vec<TagsDto> {
 }
 
 /// Read embedded (or folder) cover art for a file, returned as a base64
-/// `data:` URL, or `None` when there is no art or the file cannot be read.
+/// `data:` URL, or `None` when there is no art, the file cannot be read or the
+/// path is outside the local-file rule.
 #[tauri::command]
 pub fn artwork_read(path: String) -> Option<String> {
+    if !is_local_entry(Path::new(&path)) {
+        return None;
+    }
     let art = artwork(Path::new(&path)).ok()??;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&art.data);
     Some(format!("data:{};base64,{b64}", art.mime))
+}
+
+#[cfg(test)]
+mod row_tests {
+    use super::*;
+    use lyra_library::playlists::PlaylistRow;
+
+    /// A one-second, 8 kHz, 16-bit mono PCM WAV of silence.
+    fn write_wav(path: &Path) {
+        const DATA: u32 = 16_000;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + DATA).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&8_000u32.to_le_bytes()); // sample rate
+        wav.extend_from_slice(&16_000u32.to_le_bytes()); // byte rate
+        wav.extend_from_slice(&2u16.to_le_bytes()); // block align
+        wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&DATA.to_le_bytes());
+        wav.resize(wav.len() + DATA as usize, 0);
+        std::fs::write(path, wav).unwrap();
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lyra_rows_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn row(item_id: i64, path: &str, loop_count: u32, available: bool) -> PlaylistRow {
+        PlaylistRow { item_id, track: TrackRef::file(path), loop_count, available }
+    }
+
+    #[test]
+    fn unavailable_rows_are_listed_by_file_name_without_opening_them() {
+        let dir = temp_dir("listing");
+        let file = dir.join("song.wav");
+        write_wav(&file);
+        let path = file.to_string_lossy().into_owned();
+
+        let open = track_dto(&row(7, &path, 2, true), None);
+        assert!(open.length > 0.5, "an available row is read: {}", open.length);
+        assert_eq!((open.key.as_str(), open.row_id, open.available), (path.as_str(), 7, true));
+
+        let closed = track_dto(&row(7, &path, 2, false), None);
+        assert_eq!(closed.title, "song.wav");
+        assert_eq!(closed.length, 0.0, "an unavailable row is never opened");
+        assert_eq!(closed.key, "", "the webview gets no path to open");
+        assert_eq!((closed.row_id, closed.available, closed.loop_count), (7, false, 2));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_play_queue_holds_available_rows_with_their_ids() {
+        let rows = [
+            row(1, r"C:\a.flac", 1, true),
+            row(2, r"Z:\b.flac", 3, false),
+            row(3, r"C:\c.flac", 5, true),
+        ];
+        let queue = queue_of(&rows);
+        assert_eq!(queue.row_ids, [1, 3]);
+        assert_eq!(queue.paths, [r"C:\a.flac", r"C:\c.flac"]);
+        assert_eq!(queue.loops, [1, 5]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tag_and_artwork_readers_skip_paths_outside_the_local_rule() {
+        let dir = temp_dir("readers");
+        let file = dir.join("song.wav");
+        write_wav(&file);
+        std::fs::write(dir.join("cover.png"), b"\x89PNG\r\n\x1a\nnot-really-a-png").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let verbatim = format!(r"\\?\{path}");
+
+        assert_eq!(tags_read(vec![path.clone()]).len(), 1, "control: a local path is read");
+        assert!(artwork_read(path).is_some(), "control: folder art is found");
+        assert!(tags_read(vec![verbatim.clone()]).is_empty());
+        assert!(artwork_read(verbatim).is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 #[cfg(test)]
@@ -568,12 +720,13 @@ mod dedup_tests {
         let mut store = Playlists::open(Path::new(":memory:")).unwrap();
         let (id, _) = store.ensure_default().unwrap();
         let first = append_paths(&mut store, id, &["a".into(), "b".into()]).unwrap();
-        assert_eq!((first.first_index, first.added), (Some(0), 2));
+        let ids: Vec<i64> = store.rows(id).unwrap().iter().map(|r| r.item_id).collect();
+        assert_eq!((first.first_row_id, first.added), (Some(ids[0]), 2));
         let duplicate = append_paths(&mut store, id, &["b".into()]).unwrap();
-        assert_eq!((duplicate.first_index, duplicate.added), (Some(1), 0));
+        assert_eq!((duplicate.first_row_id, duplicate.added), (Some(ids[1]), 0));
         let mixed = append_paths(&mut store, id, &["b".into(), "c".into()]).unwrap();
-        assert_eq!((mixed.first_index, mixed.added), (Some(1), 1));
-        assert_eq!(append_paths(&mut store, id, &[]).unwrap().first_index, None);
+        assert_eq!((mixed.first_row_id, mixed.added), (Some(ids[1]), 1));
+        assert_eq!(append_paths(&mut store, id, &[]).unwrap().first_row_id, None);
     }
 
     #[test]

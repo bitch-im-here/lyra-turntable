@@ -16,7 +16,7 @@ asio = ["dep:asio-sys"]
 [dependencies]
 applog = { workspace = true }
 lyra-core = { path = "../lyra-core" }
-rtrb = "0.3"
+rtrb = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.15"

@@ -129,3 +129,6 @@ mod tests {
         assert_eq!(out, (0x12_3456i32 << 8).to_le_bytes().to_vec());
     }
 }
+
+#[cfg(test)]
+mod more_tests;

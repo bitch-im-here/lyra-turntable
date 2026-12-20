@@ -152,7 +152,7 @@ mod tests {
             format!(r"{}\CON", dir.display()),
             format!(r"{}\..\{}", sub.display(), "music"),
         ] {
-            assert!(validate_share_folders(&[bad.clone()]).is_err(), "expected share refusal for {bad:?}");
+            assert!(validate_share_folders(std::slice::from_ref(&bad)).is_err(), "expected share refusal for {bad:?}");
         }
 
         let _ = fs::remove_dir_all(&dir);
@@ -250,6 +250,6 @@ mod tests {
     #[test]
     fn open_folder_refuses_non_local_even_if_in_known_list() {
         let unc = r"\\server\share\song.flac".to_string();
-        assert!(check_open_folder_target(&unc, &[], &[unc.clone()]).is_err());
+        assert!(check_open_folder_target(&unc, &[], std::slice::from_ref(&unc)).is_err());
     }
 }

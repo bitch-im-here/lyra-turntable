@@ -751,4 +751,25 @@ mod tests {
         assert!(!e1.contains("not scanned") && !e1.contains("refused"), "store-open error expected: {e1}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn unscanned_files_fall_back_to_tags_and_any_stored_value_counts_as_measured() {
+        let dir = temp("tags");
+        let wav = dir.join("plain.wav");
+        std::fs::write(&wav, make_wav(4_410, 5_000)).unwrap();
+        let state = ReplayGainState::default();
+        let db = dir.join("rg.sqlite");
+        let cfg = RgSettings { mode: "track".into(), ..Default::default() }.to_core();
+        // Not in the store: the local file's own tags are read (it has none), so the
+        // track resolves as untagged and unmeasured.
+        let p = wav.to_string_lossy().into_owned();
+        let (vals, r) = resolve_core_at(&db, &cfg, &state, &p, None, None).unwrap();
+        let dto = to_dto(&vals, &r);
+        assert!(!dto.measured);
+        assert_eq!(dto.basis, "untagged");
+        let only_peak = lyra_core::TrackGain { album_peak: Some(0.8), ..Default::default() };
+        let r = resolve_replaygain(&cfg, &only_peak, false, true);
+        assert!(to_dto(&only_peak, &r).measured, "an album peak alone is a measured value");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

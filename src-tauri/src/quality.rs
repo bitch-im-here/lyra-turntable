@@ -472,6 +472,34 @@ mod tests {
     }
 
     #[test]
+    fn scan_reports_an_undecodable_file_as_unknown_and_keeps_going() {
+        let dir = temp("bad");
+        let music = dir.join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::write(music.join("a_bad.flac"), b"not audio at all").unwrap();
+        std::fs::write(music.join("b_good.wav"), make_wav(4_410)).unwrap();
+        let state = QualityState::default();
+        let events = Mutex::new(Vec::<ScanProgress>::new());
+        run_scan_worker(
+            dir.join("analysis.sqlite"),
+            vec![music.to_string_lossy().into_owned()],
+            Arc::clone(&state.cancel),
+            Arc::clone(&state.scanning),
+            |ev| events.lock().unwrap().push(ev),
+            |_| {},
+        );
+        let events = events.into_inner().unwrap();
+        let verdict_of = |name: &str| events.iter().find(|e| e.path.ends_with(name)).map(|e| e.verdict.clone());
+        // The analyzer reports a file it cannot decode as "unknown" (not a scan error).
+        assert_eq!(verdict_of("a_bad.flac").as_deref(), Some("unknown"));
+        let good = verdict_of("b_good.wav").expect("the good file is still analyzed");
+        assert!(good != "unknown" && good != "error", "{good}");
+        let last = events.last().unwrap();
+        assert!(last.finished && last.done == 2 && last.total == 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn start_scan_refuses_while_flag_is_set() {
         let state = QualityState::default();
         state.scanning.store(true, Ordering::SeqCst);

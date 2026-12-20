@@ -415,21 +415,19 @@ pub fn soulseek_search(
     // REAL UI (which subscribes to the returned id) renders a huge result with no
     // network / slskd / credentials, for the renderer-memory benchmark.
     if std::env::var("LYRA_E2E").is_ok() {
-        if let Ok(files) = std::env::var("LYRA_SLSK_MEMTEST_FILES").map(|v| v.trim().parse::<usize>()) {
-            if let Ok(files) = files {
-                let ticks = std::env::var("LYRA_SLSK_MEMTEST_TICKS").ok()
-                    .and_then(|v| v.trim().parse::<usize>().ok())
-                    .unwrap_or(20);
-                use std::sync::atomic::AtomicU64;
-                static MEMTEST_SEQ: AtomicU64 = AtomicU64::new(0);
-                let id = format!("mem-test-{}", MEMTEST_SEQ.fetch_add(1, Ordering::SeqCst));
-                // Register a handle so the memory benchmark can toggle filters via
-                // `soulseek_set_search_filters` on this synthetic search too (mem-002).
-                let handle = SearchHandle::default();
-                state.inner.lock().unwrap().searches.insert(id.clone(), handle.clone());
-                spawn_fake_emitter(app, handle, id.clone(), files, ticks);
-                return Ok(id);
-            }
+        if let Ok(Ok(files)) = std::env::var("LYRA_SLSK_MEMTEST_FILES").map(|v| v.trim().parse::<usize>()) {
+            let ticks = std::env::var("LYRA_SLSK_MEMTEST_TICKS").ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .unwrap_or(20);
+            use std::sync::atomic::AtomicU64;
+            static MEMTEST_SEQ: AtomicU64 = AtomicU64::new(0);
+            let id = format!("mem-test-{}", MEMTEST_SEQ.fetch_add(1, Ordering::SeqCst));
+            // Register a handle so the memory benchmark can toggle filters via
+            // `soulseek_set_search_filters` on this synthetic search too (mem-002).
+            let handle = SearchHandle::default();
+            state.inner.lock().unwrap().searches.insert(id.clone(), handle.clone());
+            spawn_fake_emitter(app, handle, id.clone(), files, ticks);
+            return Ok(id);
         }
     }
     let filters = filters.unwrap_or_default();

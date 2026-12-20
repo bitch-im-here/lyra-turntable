@@ -111,7 +111,7 @@ pub(super) fn gen_fake_groups(target: usize) -> Vec<ResultGroup> {
         }
         groups.push(ResultGroup {
             username,
-            has_free_upload_slot: u % 2 == 0,
+            has_free_upload_slot: u.is_multiple_of(2),
             queue_length: (u % 5) as i64,
             upload_speed: 1_000_000 + (u % 9) as i64 * 500_000,
             folders,

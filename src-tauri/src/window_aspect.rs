@@ -65,7 +65,7 @@ pub(crate) fn adjust_sizing_rect(edge: u32, rc: &mut [i32; 4], ratio: f64, scale
         _ => rc[2] = rc[0] + w,
     }
     match edge {
-        3 | 4 | 5 => rc[1] = rc[3] - h,
+        3..=5 => rc[1] = rc[3] - h,
         _ => rc[3] = rc[1] + h,
     }
 }

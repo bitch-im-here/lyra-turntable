@@ -7,22 +7,10 @@ name: Build and release
 on:
   push:
     branches: [main]
+  # No path filter here: the build job is a required check on main, and a pull request that
+  # skipped this workflow would wait for that check forever.
   pull_request:
     branches: [main]
-    paths:
-      - ".github/**"
-      - "src/**"
-      - "src-tauri/**"
-      - "crates/**"
-      - "tools/**"
-      - "tests/**"
-      - "index.html"
-      - "package.json"
-      - "package-lock.json"
-      - "tsconfig.json"
-      - "vite.config.ts"
-      - "Cargo.toml"
-      - "Cargo.lock"
   workflow_dispatch:
 
 permissions:

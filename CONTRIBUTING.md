@@ -43,9 +43,9 @@ fail by chance; if it is the only failure, run it again before reporting it.
 
 **Rust**
 
-- Follow the default `rustfmt` style (there is no `rustfmt.toml` in the repo). Format only the code
-  you touch so pull requests stay small; do not reformat the whole workspace.
-- Keep code warning-free under `cargo clippy --workspace --locked -- -D warnings`.
+- Format Rust code with `cargo fmt --all` before you commit (default `rustfmt` style; there is no
+  `rustfmt.toml`). CI runs `cargo fmt --all -- --check` and fails on unformatted code.
+- Keep code warning-free under `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 - Keep pure audio, DSP, decoding and database logic in `crates/lyra-*`, and keep `src-tauri/src/`
   as the thin Tauri IPC shell (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 - Follow [docs/APPLOG.md](docs/APPLOG.md) for logging: use `applog!` with sequential numeric IDs,
@@ -64,8 +64,8 @@ fail by chance; if it is the only failure, run it again before reporting it.
 
 - CI ([`.github/workflows/release.yml`](.github/workflows/release.yml)) runs
   `npx tsc --noEmit` (covering `src/` only) and
-  `cargo clippy --workspace --locked -- -D warnings` (default features, lib/bin targets).
-- CI does **not** run `cargo fmt --check`, ESLint, Prettier or a check for `Signed-off-by` lines.
+  `cargo clippy --workspace --all-targets --locked -- -D warnings` (all targets, including tests).
+- CI also runs `cargo fmt --all -- --check`. It does **not** run ESLint, Prettier or a check for `Signed-off-by` lines.
 
 ## Pull requests
 

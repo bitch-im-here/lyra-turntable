@@ -70,6 +70,9 @@ jobs:
       - name: Build web UI (the Rust crate embeds dist/)
         run: npm run build
 
+      - name: Rust formatting (rustfmt)
+        run: cargo fmt --all -- --check
+
       - name: Static analysis (clippy)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 

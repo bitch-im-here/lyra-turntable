@@ -55,8 +55,16 @@ impl MockDevice {
         Self::new(
             "Mock Senary Speakers (48 kHz)",
             vec![
-                ExclusiveFormat { rate: 48_000, format: SampleFormat::S32, valid_bits: 24 },
-                ExclusiveFormat { rate: 48_000, format: SampleFormat::S32, valid_bits: 32 },
+                ExclusiveFormat {
+                    rate: 48_000,
+                    format: SampleFormat::S32,
+                    valid_bits: 24,
+                },
+                ExclusiveFormat {
+                    rate: 48_000,
+                    format: SampleFormat::S32,
+                    valid_bits: 32,
+                },
             ],
         )
     }
@@ -73,7 +81,9 @@ impl OutputDevice for MockDevice {
         let pcm = match spec {
             StreamSpec::Pcm(p) => p,
             StreamSpec::Dsd(_) => {
-                return Err(LyraError::UnsupportedFormat("mock device is PCM only".into()))
+                return Err(LyraError::UnsupportedFormat(
+                    "mock device is PCM only".into(),
+                ))
             }
         };
         match mode {
@@ -95,7 +105,8 @@ impl OutputDevice for MockDevice {
                 Ok(StreamSpec::Pcm(mix))
             }
             OutputMode::Asio { .. } => Err(LyraError::UnsupportedFormat(
-                "MockDevice is the WASAPI mock; use crate::asio_mock::AsioMockDevice for ASIO".into(),
+                "MockDevice is the WASAPI mock; use crate::asio_mock::AsioMockDevice for ASIO"
+                    .into(),
             )),
         }
     }
@@ -120,7 +131,9 @@ impl OutputDevice for MockDevice {
         let src = match frames.spec {
             StreamSpec::Pcm(p) => p,
             StreamSpec::Dsd(_) => {
-                return Err(LyraError::UnsupportedFormat("mock device is PCM only".into()))
+                return Err(LyraError::UnsupportedFormat(
+                    "mock device is PCM only".into(),
+                ))
             }
         };
         let in_bytes = &frames.data[..frames.frames * src.bytes_per_frame()];
@@ -154,14 +167,22 @@ mod tests {
     use super::*;
 
     fn pcm(rate: u32, bits: u8, format: SampleFormat) -> PcmSpec {
-        PcmSpec { rate, channels: 2, bits_valid: bits, format }
+        PcmSpec {
+            rate,
+            channels: 2,
+            bits_valid: bits,
+            format,
+        }
     }
 
     #[test]
     fn open_negotiates_and_reports_padded_container() {
         let mut dev = MockDevice::laptop_codec();
         let neg = dev
-            .open(StreamSpec::Pcm(pcm(48_000, 16, SampleFormat::S16)), OutputMode::WasapiExclusive)
+            .open(
+                StreamSpec::Pcm(pcm(48_000, 16, SampleFormat::S16)),
+                OutputMode::WasapiExclusive,
+            )
             .unwrap();
         match neg {
             StreamSpec::Pcm(p) => {
@@ -175,8 +196,11 @@ mod tests {
     #[test]
     fn write_captures_padded_device_bytes() {
         let mut dev = MockDevice::laptop_codec();
-        dev.open(StreamSpec::Pcm(pcm(48_000, 16, SampleFormat::S16)), OutputMode::WasapiExclusive)
-            .unwrap();
+        dev.open(
+            StreamSpec::Pcm(pcm(48_000, 16, SampleFormat::S16)),
+            OutputMode::WasapiExclusive,
+        )
+        .unwrap();
         dev.start().unwrap();
         // One stereo frame: L=0x1122, R=0x3344 (LE).
         let data = [0x22, 0x11, 0x44, 0x33];
@@ -188,21 +212,30 @@ mod tests {
         let n = dev.write(&frames).unwrap();
         assert_eq!(n, 1);
         // Each 16-bit sample MSB-aligned in 32 bits, LSBs zero.
-        assert_eq!(dev.captured, [0x00, 0x00, 0x22, 0x11, 0x00, 0x00, 0x44, 0x33]);
+        assert_eq!(
+            dev.captured,
+            [0x00, 0x00, 0x22, 0x11, 0x00, 0x00, 0x44, 0x33]
+        );
     }
 
     #[test]
     fn write_before_start_errors() {
         let mut dev = MockDevice::laptop_codec();
-        dev.open(StreamSpec::Pcm(pcm(48_000, 24, SampleFormat::S24)), OutputMode::WasapiExclusive)
-            .unwrap();
+        dev.open(
+            StreamSpec::Pcm(pcm(48_000, 24, SampleFormat::S24)),
+            OutputMode::WasapiExclusive,
+        )
+        .unwrap();
         let data = [0u8; 6];
         let frames = Frames {
             spec: StreamSpec::Pcm(pcm(48_000, 24, SampleFormat::S24)),
             data: &data,
             frames: 1,
         };
-        assert!(matches!(dev.write(&frames), Err(LyraError::InvalidState(_))));
+        assert!(matches!(
+            dev.write(&frames),
+            Err(LyraError::InvalidState(_))
+        ));
     }
 
     #[test]
@@ -210,8 +243,11 @@ mod tests {
         let mut dev = MockDevice::new("mock", vec![]);
         dev.mix = Some(pcm(48_000, 24, SampleFormat::S32));
         // Source is 44.1 kHz; shared mix is 48 kHz -> not bit-perfect.
-        dev.open(StreamSpec::Pcm(pcm(44_100, 16, SampleFormat::S16)), OutputMode::WasapiShared)
-            .unwrap();
+        dev.open(
+            StreamSpec::Pcm(pcm(44_100, 16, SampleFormat::S16)),
+            OutputMode::WasapiShared,
+        )
+        .unwrap();
         assert!(!dev.bit_perfect);
     }
 
@@ -247,25 +283,40 @@ mod tests {
         assert!(matches!(dev.start(), Err(LyraError::InvalidState(_))));
 
         dev.mix = Some(p);
-        dev.open(StreamSpec::Pcm(p), OutputMode::WasapiShared).unwrap();
+        dev.open(StreamSpec::Pcm(p), OutputMode::WasapiShared)
+            .unwrap();
         assert!(dev.bit_perfect);
         assert_eq!(dev.negotiated(), None);
         dev.start().unwrap();
         let data = [1u8, 2, 3, 4];
-        dev.write(&Frames { spec: StreamSpec::Pcm(p), data: &data, frames: 1 }).unwrap();
+        dev.write(&Frames {
+            spec: StreamSpec::Pcm(p),
+            data: &data,
+            frames: 1,
+        })
+        .unwrap();
         assert_eq!(dev.captured, data);
         assert!(matches!(
-            dev.write(&Frames { spec: dsd, data: &[0u8; 2], frames: 1 }),
+            dev.write(&Frames {
+                spec: dsd,
+                data: &[0u8; 2],
+                frames: 1
+            }),
             Err(LyraError::UnsupportedFormat(_))
         ));
         dev.stop().unwrap();
         assert!(matches!(
-            dev.write(&Frames { spec: StreamSpec::Pcm(p), data: &data, frames: 1 }),
+            dev.write(&Frames {
+                spec: StreamSpec::Pcm(p),
+                data: &data,
+                frames: 1
+            }),
             Err(LyraError::InvalidState(_))
         ));
 
         let mut excl = MockDevice::laptop_codec();
-        excl.open(StreamSpec::Pcm(p), OutputMode::WasapiExclusive).unwrap();
+        excl.open(StreamSpec::Pcm(p), OutputMode::WasapiExclusive)
+            .unwrap();
         assert!(excl.negotiated().is_some());
     }
 }

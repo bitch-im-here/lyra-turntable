@@ -121,22 +121,24 @@ pub(crate) fn offline_sink_factory(path: PathBuf) -> Result<SinkFactory> {
     let file = File::create(&path)
         .map_err(|e| LyraError::Io(format!("creating offline tap {}: {e}", path.display())))?;
     let writer = Arc::new(Mutex::new(BufWriter::new(file)));
-    Ok(Box::new(move |spec: &StreamSpec| -> Result<Box<dyn AudioSink>> {
-        let pcm = match spec {
-            StreamSpec::Pcm(p) => *p,
-            StreamSpec::Dsd(_) => {
-                return Err(LyraError::Device(
-                    "offline sink carries PCM/DoP frames, not a raw DSD spec".into(),
-                ))
-            }
-        };
-        Ok(Box::new(OfflineSink {
-            spec: *spec,
-            pcm,
-            writer: writer.clone(),
-            played: Arc::new(AtomicU64::new(0)),
-        }))
-    }))
+    Ok(Box::new(
+        move |spec: &StreamSpec| -> Result<Box<dyn AudioSink>> {
+            let pcm = match spec {
+                StreamSpec::Pcm(p) => *p,
+                StreamSpec::Dsd(_) => {
+                    return Err(LyraError::Device(
+                        "offline sink carries PCM/DoP frames, not a raw DSD spec".into(),
+                    ))
+                }
+            };
+            Ok(Box::new(OfflineSink {
+                spec: *spec,
+                pcm,
+                writer: writer.clone(),
+                played: Arc::new(AtomicU64::new(0)),
+            }))
+        },
+    ))
 }
 
 /// An [`AudioSink`] that writes device bytes to a shared file instead of a device.
@@ -168,7 +170,8 @@ impl AudioSink for OfflineSink {
             if w.write_all(&bytes[..whole]).is_err() {
                 return 0;
             }
-            self.played.fetch_add((whole / bpf) as u64, Ordering::Relaxed);
+            self.played
+                .fetch_add((whole / bpf) as u64, Ordering::Relaxed);
         }
         whole
     }

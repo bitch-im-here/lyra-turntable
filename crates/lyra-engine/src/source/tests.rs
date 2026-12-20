@@ -17,7 +17,8 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("lyra-engine-src-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lyra-engine-src-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -179,7 +180,11 @@ pub(crate) fn injected_source(dop: bool, dsp_active: bool) -> SourceBox {
     Box::new(s)
 }
 
-const DSD64: DsdSpec = DsdSpec { rate: DsdRate::Dsd64, channels: 2, msb_first: false };
+const DSD64: DsdSpec = DsdSpec {
+    rate: DsdRate::Dsd64,
+    channels: 2,
+    msb_first: false,
+};
 
 // --- path / extension helpers ---------------------------------------------------
 
@@ -210,14 +215,23 @@ fn dop_word_spec_is_dsd_rate_over_16_in_24_bit() {
     assert_eq!(w.channels, 2);
     assert_eq!(w.bits_valid, 24);
     assert_eq!(w.format, SampleFormat::S24);
-    let w = dop_word_spec(DsdSpec { rate: DsdRate::Dsd128, channels: 2, msb_first: true });
+    let w = dop_word_spec(DsdSpec {
+        rate: DsdRate::Dsd128,
+        channels: 2,
+        msb_first: true,
+    });
     assert_eq!(w.rate, 352_800);
 }
 
 #[test]
 fn track_info_prefers_explicit_metadata_over_tags_and_tries_tag_spellings() {
     let track = TrackRef::file("x.flac");
-    let spec = StreamSpec::Pcm(PcmSpec { rate: RATE, channels: 2, bits_valid: 16, format: SampleFormat::S16 });
+    let spec = StreamSpec::Pcm(PcmSpec {
+        rate: RATE,
+        channels: 2,
+        bits_valid: 16,
+        format: SampleFormat::S16,
+    });
     let mut tags = TagMap::new();
     tags.insert("Title", "Tag Title");
     tags.insert("artist", "Tag Artist");
@@ -229,7 +243,15 @@ fn track_info_prefers_explicit_metadata_over_tags_and_tries_tag_spellings() {
     assert_eq!(info.duration_frames, Some(10));
     assert_eq!(info.track, track);
 
-    let info = track_info(&track, &tags, spec, None, Some("Cue".into()), Some("CueA".into()), Some("CueAl".into()));
+    let info = track_info(
+        &track,
+        &tags,
+        spec,
+        None,
+        Some("Cue".into()),
+        Some("CueA".into()),
+        Some("CueAl".into()),
+    );
     assert_eq!(info.title.as_deref(), Some("Cue"));
     assert_eq!(info.artist.as_deref(), Some("CueA"));
     assert_eq!(info.album.as_deref(), Some("CueAl"));
@@ -250,7 +272,10 @@ fn resolve_plain_wav_reports_window_spec_and_is_unprocessed() {
     assert_eq!((r.virtual_start, r.virtual_end), (0, Some(1000)));
     assert_eq!(r.length(), Some(1000));
     let p = pcm(r.source_spec);
-    assert_eq!((p.rate, p.channels, p.bits_valid, p.format), (RATE, 2, 16, SampleFormat::S16));
+    assert_eq!(
+        (p.rate, p.channels, p.bits_valid, p.format),
+        (RATE, 2, 16, SampleFormat::S16)
+    );
     assert_eq!(r.device_spec, r.source_spec);
     assert!(!r.processed);
     assert_eq!(r.info.duration_frames, Some(1000));
@@ -261,7 +286,9 @@ fn resolve_plain_wav_reports_window_spec_and_is_unprocessed() {
 fn resolve_missing_or_garbage_file_is_an_error() {
     let dir = Scratch::new("bad");
     let mut s = source(caps(false), OutputMode::WasapiExclusive);
-    assert!(s.resolve(&TrackRef::file(dir.path("missing.wav").to_string_lossy())).is_err());
+    assert!(s
+        .resolve(&TrackRef::file(dir.path("missing.wav").to_string_lossy()))
+        .is_err());
     let junk = dir.write("junk.wav", b"this is not a wav file at all");
     assert!(s.resolve(&TrackRef::file(junk.to_string_lossy())).is_err());
     // A .cue path without a sub-track index is a whole file: not a decodable image.
@@ -345,7 +372,10 @@ fn cue_fixture(name: &str, cue: &str) -> (Scratch, PathBuf) {
 }
 
 fn cue_ref(cue: &Path, index: u32) -> TrackRef {
-    TrackRef { path: cue.to_string_lossy().into_owned(), subtrack: Some(index) }
+    TrackRef {
+        path: cue.to_string_lossy().into_owned(),
+        subtrack: Some(index),
+    }
 }
 
 #[test]
@@ -385,13 +415,18 @@ fn resolve_cue_sub_track_out_of_range_is_invalid_state() {
             assert!(m.contains("no sub-track 3"), "{m}");
             assert!(m.contains("(it has 3)"), "{m}");
         }
-        other => panic!("expected InvalidState, got {:?}", other.map(|r| r.virtual_start)),
+        other => panic!(
+            "expected InvalidState, got {:?}",
+            other.map(|r| r.virtual_start)
+        ),
     }
 }
 
 #[test]
 fn resolve_cue_clamps_index_past_end_of_image() {
-    let cue = CUE.replace("00:01:00", "00:10:00").replace("00:02:00", "00:11:00");
+    let cue = CUE
+        .replace("00:01:00", "00:10:00")
+        .replace("00:02:00", "00:11:00");
     let (_dir, path) = cue_fixture("cueclamp", &cue);
     let mut s = source(caps(false), OutputMode::WasapiExclusive);
     // Track 2 starts 10 s into a 3 s image: contributes an empty window at EOF.
@@ -408,7 +443,10 @@ fn resolve_cue_with_unreadable_image_reports_unknown_sample_rate() {
     let mut s = source(caps(false), OutputMode::WasapiExclusive);
     match s.resolve(&cue_ref(&cue, 0)) {
         Err(LyraError::InvalidState(m)) => assert!(m.contains("sample rate unknown"), "{m}"),
-        other => panic!("expected InvalidState, got {:?}", other.map(|r| r.virtual_start)),
+        other => panic!(
+            "expected InvalidState, got {:?}",
+            other.map(|r| r.virtual_start)
+        ),
     }
 }
 
@@ -416,11 +454,17 @@ fn resolve_cue_with_unreadable_image_reports_unknown_sample_rate() {
 fn resolve_cue_over_dsd_image_is_unsupported() {
     let dir = Scratch::new("cuedsd");
     dir.write("image.dsf", &dsf_bytes(4096));
-    let cue = dir.write("album.cue", CUE.replace("image.wav", "image.dsf").as_bytes());
+    let cue = dir.write(
+        "album.cue",
+        CUE.replace("image.wav", "image.dsf").as_bytes(),
+    );
     let mut s = source(caps(false), OutputMode::WasapiExclusive);
     match s.resolve(&cue_ref(&cue, 0)) {
         Err(LyraError::UnsupportedFormat(m)) => assert!(m.contains("DSD"), "{m}"),
-        other => panic!("expected UnsupportedFormat, got {:?}", other.map(|r| r.virtual_start)),
+        other => panic!(
+            "expected UnsupportedFormat, got {:?}",
+            other.map(|r| r.virtual_start)
+        ),
     }
 }
 
@@ -429,15 +473,27 @@ fn sibling_cue_is_bound_only_when_a_subtrack_is_given_and_the_sheet_exists() {
     let (dir, _cue) = cue_fixture("sibling", CUE);
     // album.cue is next to album.wav (same stem) => virtual track of that sheet.
     let album = dir.write("album.wav", &ramp_wav(10));
-    let with_sub = TrackRef { path: album.to_string_lossy().into_owned(), subtrack: Some(2) };
+    let with_sub = TrackRef {
+        path: album.to_string_lossy().into_owned(),
+        subtrack: Some(2),
+    };
     assert_eq!(cue_binding(&with_sub), Some((dir.path("album.cue"), 2)));
     // No sub-track: whole file.
     assert_eq!(cue_binding(&TrackRef::file(album.to_string_lossy())), None);
     // Sub-track but no sibling sheet: whole file.
     let lone = dir.write("lone.wav", &ramp_wav(10));
-    assert_eq!(cue_binding(&TrackRef { path: lone.to_string_lossy().into_owned(), subtrack: Some(0) }), None);
+    assert_eq!(
+        cue_binding(&TrackRef {
+            path: lone.to_string_lossy().into_owned(),
+            subtrack: Some(0)
+        }),
+        None
+    );
     // A .cue path without a sub-track is not bound either.
-    assert_eq!(cue_binding(&TrackRef::file(dir.path("album.cue").to_string_lossy())), None);
+    assert_eq!(
+        cue_binding(&TrackRef::file(dir.path("album.cue").to_string_lossy())),
+        None
+    );
 
     // Resolving the sibling reference uses the cue window (track 3 => 2 s..3 s).
     let mut s = source(caps(false), OutputMode::WasapiExclusive);
@@ -474,9 +530,14 @@ fn dsd_without_dop_decimates_to_176k_pcm_and_is_processed() {
     assert!(r.processed);
     assert_eq!(r.virtual_start, 0);
     assert_eq!(r.virtual_end, Some(4096 * 8));
-    assert!(matches!(r.source_spec, StreamSpec::Dsd(d) if d.rate == DsdRate::Dsd64 && !d.msb_first));
+    assert!(
+        matches!(r.source_spec, StreamSpec::Dsd(d) if d.rate == DsdRate::Dsd64 && !d.msb_first)
+    );
     let p = pcm(r.device_spec);
-    assert_eq!((p.rate, p.channels, p.bits_valid, p.format), (176_400, 2, 24, SampleFormat::S24));
+    assert_eq!(
+        (p.rate, p.channels, p.bits_valid, p.format),
+        (176_400, 2, 24, SampleFormat::S24)
+    );
 
     let mut o = s.open(&track, &r).unwrap();
     assert!(matches!(o.delivery, Delivery::DsdToPcm(_)));
@@ -493,10 +554,15 @@ fn dsd_on_dop_capable_device_is_packed_bit_exact() {
     let r = s.resolve(&track).unwrap();
     assert!(!r.processed, "DoP carries the DSD unaltered");
     let p = pcm(r.device_spec);
-    assert_eq!((p.rate, p.channels, p.bits_valid, p.format), (176_400, 2, 24, SampleFormat::S24));
+    assert_eq!(
+        (p.rate, p.channels, p.bits_valid, p.format),
+        (176_400, 2, 24, SampleFormat::S24)
+    );
 
     let o = s.open(&track, &r).unwrap();
-    let Delivery::Dop { word_spec, .. } = &o.delivery else { panic!("expected DoP delivery") };
+    let Delivery::Dop { word_spec, .. } = &o.delivery else {
+        panic!("expected DoP delivery")
+    };
     assert_eq!(*word_spec, p);
     assert_eq!(o.produced_pcm, Some(p));
 }
@@ -509,12 +575,18 @@ fn force_dop_overrides_missing_capability_and_force_pcm_beats_force_dop() {
     s.force_dop = true;
     let r = s.resolve(&track).unwrap();
     assert!(!r.processed, "forced DoP");
-    assert!(matches!(s.open(&track, &r).unwrap().delivery, Delivery::Dop { .. }));
+    assert!(matches!(
+        s.open(&track, &r).unwrap().delivery,
+        Delivery::Dop { .. }
+    ));
 
     s.force_pcm = true;
     let r = s.resolve(&track).unwrap();
     assert!(r.processed, "PCM wins when both are set");
-    assert!(matches!(s.open(&track, &r).unwrap().delivery, Delivery::DsdToPcm(_)));
+    assert!(matches!(
+        s.open(&track, &r).unwrap().delivery,
+        Delivery::DsdToPcm(_)
+    ));
 }
 
 #[test]
@@ -527,9 +599,15 @@ fn active_dsp_forces_dsd_to_pcm_even_on_a_dop_device() {
     let r = s.resolve(&track).unwrap();
     assert!(r.processed);
     assert_eq!(pcm(r.device_spec).rate, 176_400);
-    assert!(matches!(s.open(&track, &r).unwrap().delivery, Delivery::DsdToPcm(_)));
+    assert!(matches!(
+        s.open(&track, &r).unwrap().delivery,
+        Delivery::DsdToPcm(_)
+    ));
     s.set_dsp_active(false);
-    assert!(!s.resolve(&track).unwrap().processed, "DSP off => bit-exact DoP again");
+    assert!(
+        !s.resolve(&track).unwrap().processed,
+        "DSP off => bit-exact DoP again"
+    );
 }
 
 #[test]
@@ -540,12 +618,16 @@ fn native_dsd_is_reported_as_unsupported_in_resolve_and_open() {
     c.asio = true;
     c.native_dsd = true;
     let mut s = source(c, OutputMode::Asio { native_dsd: true });
-    assert!(matches!(s.resolve(&track), Err(LyraError::UnsupportedFormat(m)) if m.contains("native DSD")));
+    assert!(
+        matches!(s.resolve(&track), Err(LyraError::UnsupportedFormat(m)) if m.contains("native DSD"))
+    );
 
     // `open` needs a Resolved; build one from the PCM route, then ask for native.
     let mut pcm_route = source(caps(false), OutputMode::WasapiExclusive);
     let r = pcm_route.resolve(&track).unwrap();
-    assert!(matches!(s.open(&track, &r), Err(LyraError::UnsupportedFormat(m)) if m.contains("native DSD")));
+    assert!(
+        matches!(s.open(&track, &r), Err(LyraError::UnsupportedFormat(m)) if m.contains("native DSD"))
+    );
 }
 
 #[test]
@@ -566,24 +648,36 @@ fn corrupt_dsd_file_fails_to_resolve_and_open() {
 #[test]
 fn delivery_reset_clears_dop_marker_and_converter_history() {
     // DoP: after a reset the marker restarts, so identical input packs identically.
-    let mut dop = Delivery::Dop { packer: DopPacker::new(DSD64), word_spec: dop_word_spec(DSD64) };
+    let mut dop = Delivery::Dop {
+        packer: DopPacker::new(DSD64),
+        word_spec: dop_word_spec(DSD64),
+    };
     let input = [0x11u8, 0x22, 0x33, 0x44, 0x55];
-    let Delivery::Dop { packer, .. } = &mut dop else { unreachable!() };
+    let Delivery::Dop { packer, .. } = &mut dop else {
+        unreachable!()
+    };
     let mut first = Vec::new();
     packer.pack(&input, &mut first);
     let mut drifted = Vec::new();
     packer.pack(&input[..4], &mut drifted); // marker is now on the other phase
     dop.reset();
-    let Delivery::Dop { packer, .. } = &mut dop else { unreachable!() };
+    let Delivery::Dop { packer, .. } = &mut dop else {
+        unreachable!()
+    };
     let mut again = Vec::new();
     packer.pack(&input, &mut again);
-    assert_eq!(first, again, "reset restarts the 0x05/0xFA marker and drops the partial frame");
+    assert_eq!(
+        first, again,
+        "reset restarts the 0x05/0xFA marker and drops the partial frame"
+    );
 
     // DSD->PCM: the same chunk decimates to the same bytes after a reset.
     let mut conv = Delivery::DsdToPcm(DsdToPcm::new(DSD64, TargetRate::Pcm176_4).unwrap());
     let chunk: Vec<u8> = (0..8192u32).map(|i| (i * 31 + 3) as u8).collect();
     let run = |d: &mut Delivery| {
-        let Delivery::DsdToPcm(c) = d else { unreachable!() };
+        let Delivery::DsdToPcm(c) = d else {
+            unreachable!()
+        };
         let mut out = Vec::new();
         c.process(&chunk, &mut out);
         out
@@ -597,13 +691,27 @@ fn delivery_reset_clears_dop_marker_and_converter_history() {
 
 #[test]
 fn produced_pcm_matches_each_delivery() {
-    let pcm_spec = PcmSpec { rate: RATE, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
-    assert_eq!(produced_pcm(&Delivery::Pcm, StreamSpec::Pcm(pcm_spec)), Some(pcm_spec));
+    let pcm_spec = PcmSpec {
+        rate: RATE,
+        channels: 2,
+        bits_valid: 16,
+        format: SampleFormat::S16,
+    };
+    assert_eq!(
+        produced_pcm(&Delivery::Pcm, StreamSpec::Pcm(pcm_spec)),
+        Some(pcm_spec)
+    );
     assert_eq!(produced_pcm(&Delivery::Pcm, StreamSpec::Dsd(DSD64)), None);
     let conv = DsdToPcm::new(DSD64, TargetRate::Pcm176_4).unwrap();
     let out = conv.out_spec();
-    assert_eq!(produced_pcm(&Delivery::DsdToPcm(conv), StreamSpec::Dsd(DSD64)), Some(out));
+    assert_eq!(
+        produced_pcm(&Delivery::DsdToPcm(conv), StreamSpec::Dsd(DSD64)),
+        Some(out)
+    );
     let word = dop_word_spec(DSD64);
-    let dop = Delivery::Dop { packer: DopPacker::new(DSD64), word_spec: word };
+    let dop = Delivery::Dop {
+        packer: DopPacker::new(DSD64),
+        word_spec: word,
+    };
     assert_eq!(produced_pcm(&dop, StreamSpec::Dsd(DSD64)), Some(word));
 }

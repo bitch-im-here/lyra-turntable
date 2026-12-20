@@ -8,16 +8,27 @@ use lyra_core::{DsdRate, DsdSpec};
 use super::*;
 
 fn temp_file(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("lyra-engine-sink-{}-{name}.bin", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "lyra-engine-sink-{}-{name}.bin",
+        std::process::id()
+    ))
 }
 
 fn spec(format: SampleFormat, bits: u8, channels: u16) -> StreamSpec {
-    StreamSpec::Pcm(PcmSpec { rate: 48_000, channels, bits_valid: bits, format })
+    StreamSpec::Pcm(PcmSpec {
+        rate: 48_000,
+        channels,
+        bits_valid: bits,
+        format,
+    })
 }
 
 #[test]
 fn offline_factory_reports_io_error_when_the_file_cannot_be_created() {
-    let bad = std::env::temp_dir().join("lyra-engine-no-such-dir").join("x").join("tap.bin");
+    let bad = std::env::temp_dir()
+        .join("lyra-engine-no-such-dir")
+        .join("x")
+        .join("tap.bin");
     match offline_sink_factory(bad) {
         Err(LyraError::Io(m)) => assert!(m.contains("creating offline tap"), "{m}"),
         other => panic!("expected Io error, got ok={}", other.is_ok()),
@@ -28,7 +39,11 @@ fn offline_factory_reports_io_error_when_the_file_cannot_be_created() {
 fn offline_factory_rejects_raw_dsd_but_accepts_pcm() {
     let path = temp_file("dsd");
     let mut factory = offline_sink_factory(path.clone()).unwrap();
-    let dsd = StreamSpec::Dsd(DsdSpec { rate: DsdRate::Dsd64, channels: 2, msb_first: true });
+    let dsd = StreamSpec::Dsd(DsdSpec {
+        rate: DsdRate::Dsd64,
+        channels: 2,
+        msb_first: true,
+    });
     match factory(&dsd) {
         Err(LyraError::Device(m)) => assert!(m.contains("not a raw DSD spec"), "{m}"),
         other => panic!("expected Device error, got ok={}", other.is_ok()),
@@ -50,9 +65,16 @@ fn offline_sink_writes_whole_frames_only_and_counts_them() {
     assert_eq!(sink.frames_played(), 0);
 
     let accepted = sink.push(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    assert_eq!(accepted, 8, "the trailing 2 bytes do not make a frame and are returned");
+    assert_eq!(
+        accepted, 8,
+        "the trailing 2 bytes do not make a frame and are returned"
+    );
     assert_eq!(sink.frames_played(), 2);
-    assert_eq!(sink.push(&[0xAA, 0xBB, 0xCC]), 0, "less than one frame is not consumed");
+    assert_eq!(
+        sink.push(&[0xAA, 0xBB, 0xCC]),
+        0,
+        "less than one frame is not consumed"
+    );
     assert_eq!(sink.push(&[]), 0);
     assert_eq!(sink.frames_played(), 2);
     assert_eq!(sink.push(&[11, 12, 13, 14]), 4);
@@ -63,7 +85,10 @@ fn offline_sink_writes_whole_frames_only_and_counts_them() {
     assert!(!sink.device_lost());
     drop(sink);
     drop(factory);
-    assert_eq!(std::fs::read(&path).unwrap(), vec![1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14]);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14]
+    );
     let _ = std::fs::remove_file(path);
 }
 
@@ -79,7 +104,10 @@ fn offline_sinks_from_one_factory_share_one_continuous_file() {
     assert_eq!(b.push(&[5, 6, 7, 8, 9, 10, 11]), 6);
     assert_eq!((a.frames_played(), b.frames_played()), (2, 1));
     drop((a, b, factory));
-    assert_eq!(std::fs::read(&path).unwrap(), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    );
     let _ = std::fs::remove_file(path);
 }
 

@@ -26,7 +26,15 @@ struct Biquad {
 
 impl Biquad {
     fn new(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Self {
-        Self { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0, z1: 0.0, z2: 0.0 }
+        Self {
+            b0: b0 / a0,
+            b1: b1 / a0,
+            b2: b2 / a0,
+            a1: a1 / a0,
+            a2: a2 / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
     }
 
     #[inline]
@@ -101,7 +109,11 @@ impl TruePeak {
     const TAPS: usize = 12; // taps per phase
 
     fn new() -> Self {
-        Self { hist: vec![0.0; Self::TAPS], pos: 0, peak: 0.0 }
+        Self {
+            hist: vec![0.0; Self::TAPS],
+            pos: 0,
+            peak: 0.0,
+        }
     }
 
     /// Design the 4-phase polyphase coefficients (shared across channels).
@@ -113,7 +125,11 @@ impl TruePeak {
             // oversampled rate). Hann window.
             let m = n as f64 - (total as f64 - 1.0) / 2.0;
             let x = m / Self::PHASES as f64;
-            let sinc = if x.abs() < 1e-9 { 1.0 } else { (PI * x).sin() / (PI * x) };
+            let sinc = if x.abs() < 1e-9 {
+                1.0
+            } else {
+                (PI * x).sin() / (PI * x)
+            };
             let w = 0.5 - 0.5 * (2.0 * PI * n as f64 / (total as f64 - 1.0)).cos();
             let h = sinc * w;
             phases[n % Self::PHASES][n / Self::PHASES] = h;
@@ -285,17 +301,26 @@ fn block_loudness(p: f64) -> f64 {
 /// blocks of every track. Returns `None` when nothing survives the gate (silence).
 #[must_use]
 pub fn integrated_from_blocks(block_power: &[f64]) -> Option<f64> {
-    let gated1: Vec<f64> = block_power.iter().copied().filter(|&p| block_loudness(p) >= -70.0).collect();
+    let gated1: Vec<f64> = block_power
+        .iter()
+        .copied()
+        .filter(|&p| block_loudness(p) >= -70.0)
+        .collect();
     if gated1.is_empty() {
         return None;
     }
     let mean1 = gated1.iter().sum::<f64>() / gated1.len() as f64;
     let rel = block_loudness(mean1) - 10.0; // relative gate −10 LU
-    let gated2: Vec<f64> = gated1.into_iter().filter(|&p| block_loudness(p) >= rel).collect();
+    let gated2: Vec<f64> = gated1
+        .into_iter()
+        .filter(|&p| block_loudness(p) >= rel)
+        .collect();
     if gated2.is_empty() {
         None
     } else {
-        Some(block_loudness(gated2.iter().sum::<f64>() / gated2.len() as f64))
+        Some(block_loudness(
+            gated2.iter().sum::<f64>() / gated2.len() as f64,
+        ))
     }
 }
 
@@ -314,7 +339,9 @@ mod tests {
 
     fn sine(rate: u32, freq: f64, secs: f64, amp: f64) -> Vec<f64> {
         let n = (rate as f64 * secs) as usize;
-        (0..n).map(|i| amp * (2.0 * PI * freq * i as f64 / rate as f64).sin()).collect()
+        (0..n)
+            .map(|i| amp * (2.0 * PI * freq * i as f64 / rate as f64).sin())
+            .collect()
     }
 
     #[test]
@@ -342,7 +369,10 @@ mod tests {
             l.push(&[ch.to_vec()]);
         }
         let r = l.finish();
-        assert!(r.true_peak_dbtp >= r.sample_peak_dbfs - 0.1, "true peak ≥ sample peak");
+        assert!(
+            r.true_peak_dbtp >= r.sample_peak_dbfs - 0.1,
+            "true peak ≥ sample peak"
+        );
         assert!(r.sample_peak_dbfs < 0.0 && r.sample_peak_dbfs > -2.0);
     }
 

@@ -24,7 +24,10 @@ impl Fft {
     /// Build a plan for a power-of-two `size` (panics in debug if not a power of two).
     #[must_use]
     pub fn new(size: usize) -> Self {
-        debug_assert!(size.is_power_of_two() && size >= 2, "FFT size must be a power of two ≥ 2");
+        debug_assert!(
+            size.is_power_of_two() && size >= 2,
+            "FFT size must be a power of two ≥ 2"
+        );
         let bits = size.trailing_zeros();
         let rev = (0..size).map(|i| reverse_bits(i, bits)).collect();
         let tw = (0..size / 2)
@@ -42,7 +45,12 @@ impl Fft {
         for w in &mut window {
             *w *= norm;
         }
-        Self { size, rev, tw, window }
+        Self {
+            size,
+            rev,
+            tw,
+            window,
+        }
     }
 
     /// The unit-RMS Hann window (used by the test cross-checks).
@@ -125,7 +133,9 @@ mod tests {
     fn matches_naive_dft_without_window() {
         // Use a rectangular "window" by transforming directly.
         let n = 64;
-        let x: Vec<f64> = (0..n).map(|i| (i as f64 * 0.37).sin() + 0.2 * (i as f64 * 1.1).cos()).collect();
+        let x: Vec<f64> = (0..n)
+            .map(|i| (i as f64 * 0.37).sin() + 0.2 * (i as f64 * 1.1).cos())
+            .collect();
         let fft = Fft::new(n);
         let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
         // Bit-reverse load without window.
@@ -154,12 +164,17 @@ mod tests {
         let n = 1024;
         let fft = Fft::new(n);
         let bin = 8.0;
-        let x: Vec<f64> = (0..n).map(|i| (2.0 * PI * bin * i as f64 / n as f64).sin()).collect();
+        let x: Vec<f64> = (0..n)
+            .map(|i| (2.0 * PI * bin * i as f64 / n as f64).sin())
+            .collect();
         let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
         fft.forward_windowed(&x, &mut re, &mut im);
         let power = |k: usize| re[k] * re[k] + im[k] * im[k];
         let peak = power(8);
         // Neighbouring bins carry Hann leakage but the centre must dominate.
-        assert!(peak > power(6) * 4.0 && peak > power(10) * 4.0, "bin 8 should dominate");
+        assert!(
+            peak > power(6) * 4.0 && peak > power(10) * 4.0,
+            "bin 8 should dominate"
+        );
     }
 }

@@ -146,7 +146,10 @@ impl Queue {
         assert!(cap_pow2.is_power_of_two());
         let mut v = Vec::with_capacity(cap_pow2);
         for i in 0..cap_pow2 {
-            v.push(Cell { seq: AtomicUsize::new(i), rec: UnsafeCell::new(Rec::zeroed()) });
+            v.push(Cell {
+                seq: AtomicUsize::new(i),
+                rec: UnsafeCell::new(Rec::zeroed()),
+            });
         }
         Queue {
             buf: v.into_boxed_slice(),
@@ -540,9 +543,20 @@ mod tests {
         }
         std::env::remove_var("LYRA_DIAG");
         let _ = std::fs::remove_file(&path);
-        assert!(content.starts_with("t_us,kind,intent,ring_bytes,avail_fr,frames,from_ring,underrun,suppressed,grace,a,b"));
-        assert!(content.contains(",INTENT,playing,0,0,0,0,0,0,0,0,0"), "got:\n{content}");
-        assert!(content.contains(",OPEN,playing,0,0,0,0,0,0,0,10,480"), "got:\n{content}");
-        assert!(content.contains(",ITER,playing,256,480,240,128,1,0,3,7,0"), "got:\n{content}");
+        assert!(content.starts_with(
+            "t_us,kind,intent,ring_bytes,avail_fr,frames,from_ring,underrun,suppressed,grace,a,b"
+        ));
+        assert!(
+            content.contains(",INTENT,playing,0,0,0,0,0,0,0,0,0"),
+            "got:\n{content}"
+        );
+        assert!(
+            content.contains(",OPEN,playing,0,0,0,0,0,0,0,10,480"),
+            "got:\n{content}"
+        );
+        assert!(
+            content.contains(",ITER,playing,256,480,240,128,1,0,3,7,0"),
+            "got:\n{content}"
+        );
     }
 }

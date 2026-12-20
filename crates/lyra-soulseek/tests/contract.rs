@@ -61,12 +61,25 @@ fn search_create_and_incremental_poll() {
     let id = "11111111-1111-1111-1111-111111111111";
     mock.on("POST", "/api/v0/searches", 200, search_created(id));
     // Two queued responses for the same GET → incremental.
-    mock.on("GET", &format!("/api/v0/searches/{id}"), 200, search_poll1(id));
-    mock.on("GET", &format!("/api/v0/searches/{id}"), 200, search_poll2(id));
+    mock.on(
+        "GET",
+        &format!("/api/v0/searches/{id}"),
+        200,
+        search_poll1(id),
+    );
+    mock.on(
+        "GET",
+        &format!("/api/v0/searches/{id}"),
+        200,
+        search_poll2(id),
+    );
 
     let c = client(&mock);
     let created = c
-        .create_search(&SearchRequest { search_text: "daft punk flac".into(), ..Default::default() })
+        .create_search(&SearchRequest {
+            search_text: "daft punk flac".into(),
+            ..Default::default()
+        })
         .unwrap();
     assert_eq!(created.id, id);
     assert!(!created.completed());
@@ -84,21 +97,35 @@ fn search_create_and_incremental_poll() {
     // The POST carried the query in a camelCase body.
     let reqs = mock.requests();
     let post = reqs.iter().find(|r| r.method == "POST").unwrap();
-    assert!(post.body.contains("\"searchText\":\"daft punk flac\""), "body was {}", post.body);
+    assert!(
+        post.body.contains("\"searchText\":\"daft punk flac\""),
+        "body was {}",
+        post.body
+    );
     // includeResponses flowed through as a query param.
-    assert!(reqs.iter().any(|r| r.query.contains("includeResponses=true")));
+    assert!(reqs
+        .iter()
+        .any(|r| r.query.contains("includeResponses=true")));
 }
 
 #[test]
 fn filters_and_grouping() {
     let mock = MockSlskd::start();
     let id = "22222222-2222-2222-2222-222222222222";
-    mock.on("GET", &format!("/api/v0/searches/{id}"), 200, search_poll2(id));
+    mock.on(
+        "GET",
+        &format!("/api/v0/searches/{id}"),
+        200,
+        search_poll2(id),
+    );
     let c = client(&mock);
     let search = c.get_search(id, true).unwrap();
 
     // FLAC-only: drops the mp3; keeps alice's one flac + bob's flac.
-    let flac = SearchFilters { formats: vec!["flac".into()], ..Default::default() };
+    let flac = SearchFilters {
+        formats: vec!["flac".into()],
+        ..Default::default()
+    };
     let groups = group_results(&search, &flac);
     assert_eq!(groups.len(), 2);
     let alice = groups.iter().find(|g| g.username == "alice").unwrap();
@@ -110,7 +137,12 @@ fn filters_and_grouping() {
     assert!(!bob.has_free_upload_slot);
 
     // Min 24-bit, 96 kHz: only bob's hi-res FLAC survives.
-    let hires = SearchFilters { lossless_only: true, min_bit_depth: Some(24), min_sample_rate: Some(96000), ..Default::default() };
+    let hires = SearchFilters {
+        lossless_only: true,
+        min_bit_depth: Some(24),
+        min_sample_rate: Some(96000),
+        ..Default::default()
+    };
     let groups = group_results(&search, &hires);
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].username, "bob");
@@ -138,7 +170,12 @@ fn enqueue_and_poll_download_to_completion() {
     let mock = MockSlskd::start();
     let user = "alice";
     let tid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-    mock.on("POST", &format!("/api/v0/transfers/downloads/{user}"), 201, "");
+    mock.on(
+        "POST",
+        &format!("/api/v0/transfers/downloads/{user}"),
+        201,
+        "",
+    );
     // downloads() progression: queued → in progress → completed.
     let queued = format!(
         r#"[{{"username":"{user}","directories":[{{"directory":"@alice\\Music","fileCount":1,"files":[
@@ -162,13 +199,25 @@ fn enqueue_and_poll_download_to_completion() {
     let c = client(&mock);
     c.enqueue_downloads(
         user,
-        &[QueueDownloadRequest { filename: "@alice\\Music\\track.flac".into(), size: 1000 }],
+        &[QueueDownloadRequest {
+            filename: "@alice\\Music\\track.flac".into(),
+            size: 1000,
+        }],
     )
     .unwrap();
 
     // The enqueue body is a JSON array of {filename,size}.
-    let post = mock.requests().into_iter().find(|r| r.method == "POST").unwrap();
-    assert!(post.body.contains("\"filename\":\"@alice\\\\Music\\\\track.flac\""), "body {}", post.body);
+    let post = mock
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "POST")
+        .unwrap();
+    assert!(
+        post.body
+            .contains("\"filename\":\"@alice\\\\Music\\\\track.flac\""),
+        "body {}",
+        post.body
+    );
     assert!(post.body.contains("\"size\":1000"));
 
     // Poll to completion.
@@ -180,7 +229,11 @@ fn enqueue_and_poll_download_to_completion() {
     assert_eq!(t2[0].percent_complete, 50.0);
 
     let t3 = UserDownloads::flatten(&c.downloads().unwrap());
-    assert!(t3[0].succeeded(), "state '{}' should be succeeded", t3[0].state);
+    assert!(
+        t3[0].succeeded(),
+        "state '{}' should be succeeded",
+        t3[0].state
+    );
     assert!(!t3[0].failed());
 }
 
@@ -194,7 +247,12 @@ fn download_error_state_is_failure() {
           {{"id":"{tid}","username":"{user}","filename":"x\\y.flac","size":10,"state":"Completed, Errored","direction":"Download","exception":"peer offline"}}
         ]}}]}}"#
     );
-    mock.on("GET", &format!("/api/v0/transfers/downloads/{user}"), 200, errored);
+    mock.on(
+        "GET",
+        &format!("/api/v0/transfers/downloads/{user}"),
+        200,
+        errored,
+    );
     let c = client(&mock);
     let ud = c.downloads_for(user).unwrap();
     let t = &ud.directories[0].files[0];
@@ -209,11 +267,24 @@ fn cancel_download_sends_remove_flag() {
     let mock = MockSlskd::start();
     let user = "dave";
     let tid = "dddddddd-dddd-dddd-dddd-dddddddddddd";
-    mock.on("DELETE", &format!("/api/v0/transfers/downloads/{user}/{tid}"), 204, "");
+    mock.on(
+        "DELETE",
+        &format!("/api/v0/transfers/downloads/{user}/{tid}"),
+        204,
+        "",
+    );
     let c = client(&mock);
     c.cancel_download(user, tid, true).unwrap();
-    let req = mock.requests().into_iter().find(|r| r.method == "DELETE").unwrap();
-    assert!(req.query.contains("remove=true"), "query was '{}'", req.query);
+    let req = mock
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "DELETE")
+        .unwrap();
+    assert!(
+        req.query.contains("remove=true"),
+        "query was '{}'",
+        req.query
+    );
 }
 
 #[test]
@@ -221,10 +292,19 @@ fn remove_completed_downloads_hits_the_all_completed_route() {
     // "Clear finished" removes every completed record so cleared rows do not
     // reappear on the next snapshot (design-007 backend gap).
     let mock = MockSlskd::start();
-    mock.on("DELETE", "/api/v0/transfers/downloads/all/completed", 204, "");
+    mock.on(
+        "DELETE",
+        "/api/v0/transfers/downloads/all/completed",
+        204,
+        "",
+    );
     let c = client(&mock);
     c.remove_completed_downloads().unwrap();
-    let req = mock.requests().into_iter().find(|r| r.method == "DELETE").unwrap();
+    let req = mock
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "DELETE")
+        .unwrap();
     assert_eq!(req.path, "/api/v0/transfers/downloads/all/completed");
 }
 
@@ -234,7 +314,12 @@ fn remove_completed_downloads_hits_the_all_completed_route() {
 fn unauthorized_maps_to_error() {
     let mock = MockSlskd::start();
     mock.require_key(KEY);
-    mock.on("GET", "/api/v0/application", 200, r#"{"server":{"state":"Connected"}}"#);
+    mock.on(
+        "GET",
+        "/api/v0/application",
+        200,
+        r#"{"server":{"state":"Connected"}}"#,
+    );
     // A client with the WRONG key must get Unauthorized.
     let bad = SlskdClient::new(mock.origin(), "wrong-key-value").unwrap();
     match bad.application() {
@@ -249,9 +334,17 @@ fn unauthorized_maps_to_error() {
 #[test]
 fn search_conflict_429_surfaces_http_error() {
     let mock = MockSlskd::start();
-    mock.on("POST", "/api/v0/searches", 429, "\"Only one concurrent operation is permitted\"");
+    mock.on(
+        "POST",
+        "/api/v0/searches",
+        429,
+        "\"Only one concurrent operation is permitted\"",
+    );
     let c = client(&mock);
-    match c.create_search(&SearchRequest { search_text: "x".into(), ..Default::default() }) {
+    match c.create_search(&SearchRequest {
+        search_text: "x".into(),
+        ..Default::default()
+    }) {
         Err(Error::Http { status: 429, .. }) => {}
         other => panic!("expected HTTP 429, got {other:?}"),
     }
@@ -261,7 +354,12 @@ fn search_conflict_429_surfaces_http_error() {
 fn not_found_404_surfaces() {
     let mock = MockSlskd::start();
     let id = "99999999-9999-9999-9999-999999999999";
-    mock.on("GET", &format!("/api/v0/searches/{id}"), 404, "\"not found\"");
+    mock.on(
+        "GET",
+        &format!("/api/v0/searches/{id}"),
+        404,
+        "\"not found\"",
+    );
     let c = client(&mock);
     match c.get_search(id, false) {
         Err(Error::Http { status: 404, .. }) => {}

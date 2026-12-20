@@ -37,7 +37,8 @@ impl TapWriter {
     pub fn push(&mut self, bytes: &[u8]) {
         let (_written, remainder) = self.ring.push_partial_slice(bytes);
         if !remainder.is_empty() {
-            self.dropped.fetch_add(remainder.len() as u64, Ordering::Relaxed);
+            self.dropped
+                .fetch_add(remainder.len() as u64, Ordering::Relaxed);
         }
     }
 
@@ -110,8 +111,15 @@ pub fn make_tap(path: &Path, capacity_bytes: usize) -> io::Result<(TapWriter, Ta
     let (producer, consumer) = rtrb::RingBuffer::<u8>::new(capacity_bytes.max(1));
     let dropped = Arc::new(AtomicU64::new(0));
     let file = BufWriter::new(File::create(path)?);
-    let writer = TapWriter { ring: producer, dropped };
-    let drain = TapDrain { ring: consumer, file, scratch: vec![0u8; 64 * 1024] };
+    let writer = TapWriter {
+        ring: producer,
+        dropped,
+    };
+    let drain = TapDrain {
+        ring: consumer,
+        file,
+        scratch: vec![0u8; 64 * 1024],
+    };
     Ok((writer, drain))
 }
 

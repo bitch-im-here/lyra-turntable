@@ -127,10 +127,23 @@ impl AnalysisCache {
             return Ok(a);
         }
         let a = crate::analyze(path, opts, cancel).inspect_err(|e| {
-            applog::applog!(warn, CRT_ANA, 1, "analysis failed", P2("path", path.display().to_string()), P2("error", e.to_string()));
+            applog::applog!(
+                warn,
+                CRT_ANA,
+                1,
+                "analysis failed",
+                P2("path", path.display().to_string()),
+                P2("error", e.to_string())
+            );
         })?;
         self.put(&a)?;
-        applog::applog!(debug, CRT_ANA, 2, "analysis done", P2("path", path.display().to_string()));
+        applog::applog!(
+            debug,
+            CRT_ANA,
+            2,
+            "analysis done",
+            P2("path", path.display().to_string())
+        );
         Ok(a)
     }
 
@@ -193,7 +206,11 @@ impl AnalysisCache {
             .map_err(|e| db_err("list+reason prepare", &e))?;
         let rows = stmt
             .query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
             })
             .map_err(|e| db_err("list+reason query", &e))?;
         let mut out = Vec::new();
@@ -209,7 +226,8 @@ fn abs_key(path: &Path) -> PathBuf {
 }
 
 fn stat(path: &Path) -> Result<(i64, i64)> {
-    let md = std::fs::metadata(path).map_err(|e| LyraError::Io(format!("stat {}: {e}", path.display())))?;
+    let md = std::fs::metadata(path)
+        .map_err(|e| LyraError::Io(format!("stat {}: {e}", path.display())))?;
     let size = md.len() as i64;
     let mtime = md
         .modified()
@@ -271,7 +289,13 @@ mod tests {
             if matches!(rate, 8_000 | 768_000) {
                 assert_eq!(result.unwrap().sample_rate, rate);
             } else {
-                assert!(result.unwrap_err().to_string().contains("unsupported analysis rate"), "rate {rate}");
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("unsupported analysis rate"),
+                    "rate {rate}"
+                );
             }
         }
         std::fs::remove_dir_all(d).unwrap();
@@ -291,7 +315,12 @@ mod tests {
             assert!(cache.is_empty().unwrap());
         }
         std::fs::write(&path, wav(44_100)).unwrap();
-        assert!(cache.get_or_analyze(&path, AnalyzeOptions::full(), None).unwrap().full_track);
+        assert!(
+            cache
+                .get_or_analyze(&path, AnalyzeOptions::full(), None)
+                .unwrap()
+                .full_track
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -300,25 +329,44 @@ mod tests {
         let d = tmp("continue");
         let p = d.join("track.wav");
         let cache = std::sync::Mutex::new(AnalysisCache::open(Path::new(":memory:")).unwrap());
-        let analyze = |path: &Path| cache.lock().unwrap().get_or_analyze(path, AnalyzeOptions::fast(), None);
+        let analyze = |path: &Path| {
+            cache
+                .lock()
+                .unwrap()
+                .get_or_analyze(path, AnalyzeOptions::fast(), None)
+        };
         for audio in [wav(0), mono_wav(4096, 0, 1, 16)] {
             std::fs::write(&p, audio).unwrap();
             assert!(analyze(&p).is_err());
         }
         let mut wide = mono_wav(4096, 44_100, 3, 64);
-        wide.last_chunk_mut::<8>().unwrap().copy_from_slice(&f64::NAN.to_le_bytes());
+        wide.last_chunk_mut::<8>()
+            .unwrap()
+            .copy_from_slice(&f64::NAN.to_le_bytes());
         std::fs::write(&p, wide).unwrap();
-        assert!(analyze(&p).unwrap_err().to_string().contains("invalid floating-point sample"));
+        assert!(analyze(&p)
+            .unwrap_err()
+            .to_string()
+            .contains("invalid floating-point sample"));
 
         let mut audio = mono_wav(32_000, 8_000, 3, 32);
         for sample in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            audio.last_chunk_mut::<4>().unwrap().copy_from_slice(&sample.to_le_bytes());
+            audio
+                .last_chunk_mut::<4>()
+                .unwrap()
+                .copy_from_slice(&sample.to_le_bytes());
             std::fs::write(&p, &audio).unwrap();
-            assert!(analyze(&p).unwrap_err().to_string().contains("invalid floating-point sample"));
+            assert!(analyze(&p)
+                .unwrap_err()
+                .to_string()
+                .contains("invalid floating-point sample"));
         }
         assert!(cache.lock().unwrap().is_empty().unwrap());
         let next = d.join("next.wav");
-        audio.last_chunk_mut::<4>().unwrap().copy_from_slice(&0.5f32.to_le_bytes());
+        audio
+            .last_chunk_mut::<4>()
+            .unwrap()
+            .copy_from_slice(&0.5f32.to_le_bytes());
         std::fs::write(&next, audio).unwrap();
         let result = analyze(&next).unwrap();
         assert_eq!(result.analyzed_seconds, 4.0);

@@ -49,14 +49,24 @@ mod tests {
     use super::*;
 
     fn spec(format: SampleFormat, bits_valid: u8) -> PcmSpec {
-        PcmSpec { rate: 48_000, channels: 2, bits_valid, format }
+        PcmSpec {
+            rate: 48_000,
+            channels: 2,
+            bits_valid,
+            format,
+        }
     }
 
     #[test]
     fn identity_when_same_width() {
         let input = [0x11, 0x22, 0x33, 0x44];
         let mut out = Vec::new();
-        pad_frames(spec(SampleFormat::S16, 16), SampleFormat::S16, &input, &mut out);
+        pad_frames(
+            spec(SampleFormat::S16, 16),
+            SampleFormat::S16,
+            &input,
+            &mut out,
+        );
         assert_eq!(out, input);
     }
 
@@ -65,7 +75,12 @@ mod tests {
         // One sample, LE value 0x2211. Expected 32-bit LE: 0x00 0x00 0x11 0x22.
         let input = [0x11, 0x22];
         let mut out = Vec::new();
-        pad_frames(spec(SampleFormat::S16, 16), SampleFormat::S32, &input, &mut out);
+        pad_frames(
+            spec(SampleFormat::S16, 16),
+            SampleFormat::S32,
+            &input,
+            &mut out,
+        );
         assert_eq!(out, [0x00, 0x00, 0x11, 0x22]);
     }
 
@@ -74,7 +89,12 @@ mod tests {
         // Packed 24-bit LE sample 0x332211 -> 0x00 0x11 0x22 0x33.
         let input = [0x11, 0x22, 0x33];
         let mut out = Vec::new();
-        pad_frames(spec(SampleFormat::S24, 24), SampleFormat::S32, &input, &mut out);
+        pad_frames(
+            spec(SampleFormat::S24, 24),
+            SampleFormat::S32,
+            &input,
+            &mut out,
+        );
         assert_eq!(out, [0x00, 0x11, 0x22, 0x33]);
     }
 
@@ -82,7 +102,12 @@ mod tests {
     fn s16_into_s24_low_byte_zero() {
         let input = [0x11, 0x22];
         let mut out = Vec::new();
-        pad_frames(spec(SampleFormat::S16, 16), SampleFormat::S24, &input, &mut out);
+        pad_frames(
+            spec(SampleFormat::S16, 16),
+            SampleFormat::S24,
+            &input,
+            &mut out,
+        );
         assert_eq!(out, [0x00, 0x11, 0x22]);
     }
 
@@ -91,7 +116,12 @@ mod tests {
         // Two samples (L, R).
         let input = [0x01, 0x02, 0x03, 0x04];
         let mut out = Vec::new();
-        pad_frames(spec(SampleFormat::S16, 16), SampleFormat::S32, &input, &mut out);
+        pad_frames(
+            spec(SampleFormat::S16, 16),
+            SampleFormat::S32,
+            &input,
+            &mut out,
+        );
         assert_eq!(out, [0x00, 0x00, 0x01, 0x02, 0x00, 0x00, 0x03, 0x04]);
     }
 }

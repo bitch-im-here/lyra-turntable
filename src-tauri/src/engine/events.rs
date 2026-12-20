@@ -134,7 +134,11 @@ pub enum UiCommand {
 // struct-variant fields (duration_seconds, bit_perfect, source_desc, ...) into the
 // camelCase names the webview reads. Without it the track length was never shown
 // and seeking stayed disabled (2026-11-27).
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum EnginePayload {
     /// Transport state changed. `state` is `"playing" | "paused" | "stopped"`.
     State {
@@ -363,10 +367,15 @@ pub(super) fn to_payload(ev: EngineEvent, shared: &Shared) -> (EnginePayload, bo
         EngineEvent::Position { frame } => {
             let rate = shared.source_rate.load(Ordering::Relaxed);
             let seconds = frames_to_seconds(frame, rate);
-            shared.last_position_ms.store((seconds * 1000.0) as u64, Ordering::Relaxed);
+            shared
+                .last_position_ms
+                .store((seconds * 1000.0) as u64, Ordering::Relaxed);
             EnginePayload::Position { frame, seconds }
         }
-        EngineEvent::DeviceOpened { device_id, device_name } => {
+        EngineEvent::DeviceOpened {
+            device_id,
+            device_name,
+        } => {
             // Record + show the endpoint audio ACTUALLY plays on (A1). Update the signal
             // path's device label so "Playing on …" tells the truth after any fallback.
             *shared.open_device_id.lock().unwrap() = device_id.clone();
@@ -374,9 +383,19 @@ pub(super) fn to_payload(ev: EngineEvent, shared: &Shared) -> (EnginePayload, bo
                 *shared.device_name.lock().unwrap() = device_name.clone();
             }
             signal_path_changed = true;
-            EnginePayload::DeviceOpened { device_id, device_name }
+            EnginePayload::DeviceOpened {
+                device_id,
+                device_name,
+            }
         }
-        EngineEvent::Track(TrackInfo { track, title, artist, album, duration_frames, spec }) => {
+        EngineEvent::Track(TrackInfo {
+            track,
+            title,
+            artist,
+            album,
+            duration_frames,
+            spec,
+        }) => {
             let rate = spec_rate(&spec);
             shared.source_rate.store(rate, Ordering::Relaxed);
             let source = ext_codec(&track.path);
@@ -394,11 +413,24 @@ pub(super) fn to_payload(ev: EngineEvent, shared: &Shared) -> (EnginePayload, bo
         EngineEvent::LoopPass { index, pass, total } => {
             EnginePayload::LoopPass { index, pass, total }
         }
-        EngineEvent::Format { source, device, bit_perfect } => {
-            shared.source_rate.store(spec_rate(&source), Ordering::Relaxed);
+        EngineEvent::Format {
+            source,
+            device,
+            bit_perfect,
+        } => {
+            shared
+                .source_rate
+                .store(spec_rate(&source), Ordering::Relaxed);
             let source_desc = spec_desc(&source);
             let device_desc = spec_desc(&device);
-            let badge = eq_badge(&source, &device, &source_desc, &device_desc, bit_perfect, shared);
+            let badge = eq_badge(
+                &source,
+                &device,
+                &source_desc,
+                &device_desc,
+                bit_perfect,
+                shared,
+            );
             *shared.last_format.lock().unwrap() = Some(FormatSnapshot {
                 source_desc: source_desc.clone(),
                 device_desc: device_desc.clone(),
@@ -407,16 +439,26 @@ pub(super) fn to_payload(ev: EngineEvent, shared: &Shared) -> (EnginePayload, bo
                 bit_perfect,
             });
             signal_path_changed = true;
-            EnginePayload::Format { source_desc, device_desc, bit_perfect, badge }
+            EnginePayload::Format {
+                source_desc,
+                device_desc,
+                bit_perfect,
+                badge,
+            }
         }
         // The UI shows the honest, audible-glitch count (idle pause/stop silence does
         // not reach here — the engine fires this only when `counted` rises, ADR-017).
         EngineEvent::Underrun { counted, .. } => EnginePayload::Underrun { count: counted },
-        EngineEvent::Meter { peak, rms } => {
-            EnginePayload::Meter { peak_l: peak[0], peak_r: peak[1], rms_l: rms[0], rms_r: rms[1] }
-        }
+        EngineEvent::Meter { peak, rms } => EnginePayload::Meter {
+            peak_l: peak[0],
+            peak_r: peak[1],
+            rms_l: rms[0],
+            rms_r: rms[1],
+        },
         // Keep the friendly, id-free device-error text (fix-ux-001) on main's tuple-returning to_payload.
-        EngineEvent::Error(e) => EnginePayload::Error { message: friendly_error(&e.to_string()) },
+        EngineEvent::Error(e) => EnginePayload::Error {
+            message: friendly_error(&e.to_string()),
+        },
     };
     (payload, signal_path_changed)
 }
@@ -436,7 +478,11 @@ fn refresh_signal_path(shared: &Shared) -> Option<crate::signalpath::SignalPathD
     let snap = snap?;
     let crossfeed = shared.crossfeed_label.lock().unwrap().clone();
     let rg_source = shared.rg_source.lock().unwrap().clone();
-    let rg_source = if rg_source.is_empty() { "none".to_string() } else { rg_source };
+    let rg_source = if rg_source.is_empty() {
+        "none".to_string()
+    } else {
+        rg_source
+    };
     let rg_db = *shared.rg_db.lock().unwrap();
     let mode_label = shared.output_mode_label.lock().unwrap().clone();
     let device_name = shared.device_name.lock().unwrap().clone();
@@ -468,7 +514,10 @@ fn friendly_error(raw: &str) -> String {
     let lower = raw.to_lowercase();
     if lower.contains("endpoint with id") || lower.contains("no render endpoint") {
         "The selected audio device is no longer available.".to_string()
-    } else if lower.contains("access is denied") || lower.contains("(os error 5)") || lower.contains("permission denied") {
+    } else if lower.contains("access is denied")
+        || lower.contains("(os error 5)")
+        || lower.contains("permission denied")
+    {
         "This file can’t be opened (access denied) — skipping to the next track.".to_string()
     } else if lower.contains("is a directory") || lower.contains("(os error 21)") {
         // Defence-in-depth: a folder should never reach playback (fix-ux-003 B4), but if
@@ -516,7 +565,12 @@ mod payload_field_names {
         assert_eq!(j["durationFrames"], 994_049_280u64);
         assert!(j.get("duration_seconds").is_none());
 
-        let fmt = EnginePayload::Format { source_desc: "DSD64".into(), device_desc: "24/176.4".into(), bit_perfect: false, badge: "b".into() };
+        let fmt = EnginePayload::Format {
+            source_desc: "DSD64".into(),
+            device_desc: "24/176.4".into(),
+            bit_perfect: false,
+            badge: "b".into(),
+        };
         let j = serde_json::to_value(&fmt).unwrap();
         assert_eq!(j["bitPerfect"], false);
         assert_eq!(j["sourceDesc"], "DSD64");
@@ -526,13 +580,28 @@ mod payload_field_names {
     fn restart_keeps_eq_and_uses_destination_device_preferences() {
         let mut saved = crate::settings::AppSettings::default();
         saved.eq.enabled = true;
-        saved.crossfeed_devices.entry("dac".into()).or_default().enabled = true;
-        saved.dsd_devices.insert("dac".into(), crate::settings::DsdDevicePref {
-            delivery: "dop".into(), dop_tested: true, signature: "tested".into(),
-        });
-        let config = restart_settings(saved, EngineConfigDto {
-            device_id: "dac".into(), mode: "exclusive".into(), dsd_mode: "auto".into(),
-        }).to_engine_config();
+        saved
+            .crossfeed_devices
+            .entry("dac".into())
+            .or_default()
+            .enabled = true;
+        saved.dsd_devices.insert(
+            "dac".into(),
+            crate::settings::DsdDevicePref {
+                delivery: "dop".into(),
+                dop_tested: true,
+                signature: "tested".into(),
+            },
+        );
+        let config = restart_settings(
+            saved,
+            EngineConfigDto {
+                device_id: "dac".into(),
+                mode: "exclusive".into(),
+                dsd_mode: "auto".into(),
+            },
+        )
+        .to_engine_config();
         assert!(config.eq.enabled && config.crossfeed.enabled);
         assert!(config.force_dop && !config.force_pcm);
     }
@@ -559,9 +628,15 @@ mod payload_field_names {
         // The exact shape Hoai saw in the toast must be scrubbed to friendly text.
         let raw = "device error: no Render endpoint with id {0.0.0.00000000}.{f9acaf4a-1234}";
         let friendly = friendly_error(raw);
-        assert!(!friendly.contains("0.0.0"), "endpoint id leaked: {friendly}");
+        assert!(
+            !friendly.contains("0.0.0"),
+            "endpoint id leaked: {friendly}"
+        );
         assert!(!friendly.contains('{'), "raw id braces leaked: {friendly}");
-        assert_eq!(friendly, "The selected audio device is no longer available.");
+        assert_eq!(
+            friendly,
+            "The selected audio device is no longer available."
+        );
     }
 
     #[test]
@@ -575,23 +650,40 @@ mod payload_field_names {
         // The exact shape Hoai saw for the folder item (fix-ux-003 B5).
         let raw = "i/o error: Access is denied. (os error 5)";
         let friendly = friendly_error(raw);
-        assert!(!friendly.contains("os error"), "raw OS error leaked: {friendly}");
-        assert!(!friendly.to_lowercase().contains("i/o"), "raw i/o text leaked: {friendly}");
-        assert!(friendly.to_lowercase().contains("skip"), "tells the user it skips: {friendly}");
+        assert!(
+            !friendly.contains("os error"),
+            "raw OS error leaked: {friendly}"
+        );
+        assert!(
+            !friendly.to_lowercase().contains("i/o"),
+            "raw i/o text leaked: {friendly}"
+        );
+        assert!(
+            friendly.to_lowercase().contains("skip"),
+            "tells the user it skips: {friendly}"
+        );
 
         // A missing file is humanised too.
-        let missing = friendly_error("i/o error: The system cannot find the file specified. (os error 2)");
+        let missing =
+            friendly_error("i/o error: The system cannot find the file specified. (os error 2)");
         assert!(!missing.contains("os error"), "leaked: {missing}");
-        assert!(missing.to_lowercase().contains("missing") || missing.to_lowercase().contains("moved"));
+        assert!(
+            missing.to_lowercase().contains("missing") || missing.to_lowercase().contains("moved")
+        );
 
         // A generic decode/IO error still gets a human message, no raw tail.
         let generic = friendly_error("i/o error: unexpected end of stream");
-        assert!(!generic.to_lowercase().starts_with("i/o"), "leaked raw prefix: {generic}");
+        assert!(
+            !generic.to_lowercase().starts_with("i/o"),
+            "leaked raw prefix: {generic}"
+        );
     }
 
     #[test]
     fn fallback_payload_tag_is_camel_case() {
-        let p = EnginePayload::DeviceFallback { message: "x isn’t connected — playing on y.".into() };
+        let p = EnginePayload::DeviceFallback {
+            message: "x isn’t connected — playing on y.".into(),
+        };
         let j = serde_json::to_value(&p).unwrap();
         assert_eq!(j["kind"], "deviceFallback");
         assert_eq!(j["message"], "x isn’t connected — playing on y.");
@@ -600,16 +692,24 @@ mod payload_field_names {
     #[test]
     fn device_lost_payload_tag_is_camel_case() {
         // ux-005 #4: the pause-on-unplug event the webview listens for as `deviceLost`.
-        let p = EnginePayload::DeviceLost { message: "Sony Audio was disconnected — playback paused.".into() };
+        let p = EnginePayload::DeviceLost {
+            message: "Sony Audio was disconnected — playback paused.".into(),
+        };
         let j = serde_json::to_value(&p).unwrap();
         assert_eq!(j["kind"], "deviceLost");
-        assert_eq!(j["message"], "Sony Audio was disconnected — playback paused.");
+        assert_eq!(
+            j["message"],
+            "Sony Audio was disconnected — playback paused."
+        );
     }
 
     #[test]
     fn to_payload_and_format_helpers_cover_all_variants() {
         use super::{dsd_label, format_name, frames_to_seconds, khz, to_payload, Shared};
-        use lyra_core::{DsdRate, DsdSpec, EngineEvent, LyraError, PcmSpec, PlayState, SampleFormat, StreamSpec, TrackInfo, TrackRef};
+        use lyra_core::{
+            DsdRate, DsdSpec, EngineEvent, LyraError, PcmSpec, PlayState, SampleFormat, StreamSpec,
+            TrackInfo, TrackRef,
+        };
         use std::sync::atomic::Ordering;
 
         assert_eq!(khz(44_100), "44.1");
@@ -632,8 +732,17 @@ mod payload_field_names {
         let _ = to_payload(EngineEvent::State(PlayState::Paused), &shared);
         assert_eq!(*shared.last_state.lock().unwrap(), "paused");
 
-        let pcm = StreamSpec::Pcm(PcmSpec { rate: 96_000, channels: 2, bits_valid: 24, format: SampleFormat::S24 });
-        let dsd = StreamSpec::Dsd(DsdSpec { rate: DsdRate::Dsd64, channels: 2, msb_first: false });
+        let pcm = StreamSpec::Pcm(PcmSpec {
+            rate: 96_000,
+            channels: 2,
+            bits_valid: 24,
+            format: SampleFormat::S24,
+        });
+        let dsd = StreamSpec::Dsd(DsdSpec {
+            rate: DsdRate::Dsd64,
+            channels: 2,
+            msb_first: false,
+        });
 
         let (tr, changed) = to_payload(
             EngineEvent::Track(TrackInfo {
@@ -647,47 +756,136 @@ mod payload_field_names {
             &shared,
         );
         assert!(!changed);
-        assert!(matches!(tr, EnginePayload::Track { duration_seconds: Some(s), source: Some(ref src), .. } if (s - 2.0).abs() < 1e-9 && src == "FLAC"));
+        assert!(
+            matches!(tr, EnginePayload::Track { duration_seconds: Some(s), source: Some(ref src), .. } if (s - 2.0).abs() < 1e-9 && src == "FLAC")
+        );
 
         let (pos, _) = to_payload(EngineEvent::Position { frame: 96_000 }, &shared);
-        assert!(matches!(pos, EnginePayload::Position { frame: 96_000, seconds } if (seconds - 1.0).abs() < 1e-9));
+        assert!(
+            matches!(pos, EnginePayload::Position { frame: 96_000, seconds } if (seconds - 1.0).abs() < 1e-9)
+        );
         assert_eq!(shared.last_position_ms.load(Ordering::Relaxed), 1000);
 
         let (opened, changed) = to_payload(
-            EngineEvent::DeviceOpened { device_id: "ep-1".into(), device_name: "USB DAC".into() },
+            EngineEvent::DeviceOpened {
+                device_id: "ep-1".into(),
+                device_name: "USB DAC".into(),
+            },
             &shared,
         );
         assert!(changed);
-        assert!(matches!(opened, EnginePayload::DeviceOpened { ref device_id, ref device_name } if device_id == "ep-1" && device_name == "USB DAC"));
+        assert!(
+            matches!(opened, EnginePayload::DeviceOpened { ref device_id, ref device_name } if device_id == "ep-1" && device_name == "USB DAC")
+        );
         assert_eq!(*shared.device_name.lock().unwrap(), "USB DAC");
 
-        let (lp, _) = to_payload(EngineEvent::LoopPass { index: 1, pass: 2, total: 3 }, &shared);
-        assert!(matches!(lp, EnginePayload::LoopPass { index: 1, pass: 2, total: 3 }));
+        let (lp, _) = to_payload(
+            EngineEvent::LoopPass {
+                index: 1,
+                pass: 2,
+                total: 3,
+            },
+            &shared,
+        );
+        assert!(matches!(
+            lp,
+            EnginePayload::LoopPass {
+                index: 1,
+                pass: 2,
+                total: 3
+            }
+        ));
 
         // Format badge: EQ off with ext, EQ off without ext, EQ on PCM, EQ on DSD->PCM.
-        let (f1, changed) = to_payload(EngineEvent::Format { source: pcm, device: pcm, bit_perfect: true }, &shared);
+        let (f1, changed) = to_payload(
+            EngineEvent::Format {
+                source: pcm,
+                device: pcm,
+                bit_perfect: true,
+            },
+            &shared,
+        );
         assert!(changed);
-        assert!(matches!(f1, EnginePayload::Format { ref badge, bit_perfect: true, .. } if badge == "FLAC 24/96 → 24/96 ✓"));
+        assert!(
+            matches!(f1, EnginePayload::Format { ref badge, bit_perfect: true, .. } if badge == "FLAC 24/96 → 24/96 ✓")
+        );
 
         *shared.track_ext.lock().unwrap() = None;
-        let (f2, _) = to_payload(EngineEvent::Format { source: pcm, device: pcm, bit_perfect: false }, &shared);
-        assert!(matches!(f2, EnginePayload::Format { ref badge, bit_perfect: false, .. } if badge == "24/96 → 24/96 ✗"));
+        let (f2, _) = to_payload(
+            EngineEvent::Format {
+                source: pcm,
+                device: pcm,
+                bit_perfect: false,
+            },
+            &shared,
+        );
+        assert!(
+            matches!(f2, EnginePayload::Format { ref badge, bit_perfect: false, .. } if badge == "24/96 → 24/96 ✗")
+        );
 
         shared.eq_enabled.store(true, Ordering::Relaxed);
-        let (f3, _) = to_payload(EngineEvent::Format { source: pcm, device: pcm, bit_perfect: false }, &shared);
-        assert!(matches!(f3, EnginePayload::Format { ref badge, .. } if badge == "Processed · EQ (64-bit float)"));
+        let (f3, _) = to_payload(
+            EngineEvent::Format {
+                source: pcm,
+                device: pcm,
+                bit_perfect: false,
+            },
+            &shared,
+        );
+        assert!(
+            matches!(f3, EnginePayload::Format { ref badge, .. } if badge == "Processed · EQ (64-bit float)")
+        );
 
-        let pcm_dop = StreamSpec::Pcm(PcmSpec { rate: 176_400, channels: 2, bits_valid: 24, format: SampleFormat::S32 });
-        let (f4, _) = to_payload(EngineEvent::Format { source: dsd, device: pcm_dop, bit_perfect: false }, &shared);
-        assert!(matches!(f4, EnginePayload::Format { ref badge, .. } if badge == "Processed · EQ · DSD64 → PCM 176.4 kHz"));
-        let (f5, _) = to_payload(EngineEvent::Format { source: dsd, device: dsd, bit_perfect: false }, &shared);
+        let pcm_dop = StreamSpec::Pcm(PcmSpec {
+            rate: 176_400,
+            channels: 2,
+            bits_valid: 24,
+            format: SampleFormat::S32,
+        });
+        let (f4, _) = to_payload(
+            EngineEvent::Format {
+                source: dsd,
+                device: pcm_dop,
+                bit_perfect: false,
+            },
+            &shared,
+        );
+        assert!(
+            matches!(f4, EnginePayload::Format { ref badge, .. } if badge == "Processed · EQ · DSD64 → PCM 176.4 kHz")
+        );
+        let (f5, _) = to_payload(
+            EngineEvent::Format {
+                source: dsd,
+                device: dsd,
+                bit_perfect: false,
+            },
+            &shared,
+        );
         assert!(matches!(f5, EnginePayload::Format { ref badge, .. } if badge.contains("DSD64")));
 
-        let (ur, _) = to_payload(EngineEvent::Underrun { raw: 5, counted: 2, suppressed: 3 }, &shared);
+        let (ur, _) = to_payload(
+            EngineEvent::Underrun {
+                raw: 5,
+                counted: 2,
+                suppressed: 3,
+            },
+            &shared,
+        );
         assert!(matches!(ur, EnginePayload::Underrun { count: 2 }));
-        let (mt, _) = to_payload(EngineEvent::Meter { peak: [0.5, 0.25], rms: [0.1, 0.2] }, &shared);
-        assert!(matches!(mt, EnginePayload::Meter { peak_l, peak_r, rms_l, rms_r } if peak_l == 0.5 && peak_r == 0.25 && rms_l == 0.1 && rms_r == 0.2));
-        let (er, _) = to_payload(EngineEvent::Error(LyraError::Io("is a directory (os error 21)".into())), &shared);
+        let (mt, _) = to_payload(
+            EngineEvent::Meter {
+                peak: [0.5, 0.25],
+                rms: [0.1, 0.2],
+            },
+            &shared,
+        );
+        assert!(
+            matches!(mt, EnginePayload::Meter { peak_l, peak_r, rms_l, rms_r } if peak_l == 0.5 && peak_r == 0.25 && rms_l == 0.1 && rms_r == 0.2)
+        );
+        let (er, _) = to_payload(
+            EngineEvent::Error(LyraError::Io("is a directory (os error 21)".into())),
+            &shared,
+        );
         assert!(matches!(er, EnginePayload::Error { ref message } if message.contains("folder")));
 
         let _ = to_payload(EngineEvent::State(PlayState::Stopped), &shared);
@@ -703,7 +901,10 @@ mod payload_field_names {
         use super::{refresh_signal_path, FormatSnapshot, Shared};
         use std::sync::atomic::Ordering;
         let shared = Shared::default();
-        assert!(refresh_signal_path(&shared).is_none(), "no format yet: nothing to build");
+        assert!(
+            refresh_signal_path(&shared).is_none(),
+            "no format yet: nothing to build"
+        );
         assert!(shared.signal_path.lock().unwrap().is_none());
 
         *shared.last_format.lock().unwrap() = Some(FormatSnapshot {
@@ -717,14 +918,31 @@ mod payload_field_names {
         *shared.output_mode_label.lock().unwrap() = "WASAPI exclusive".into();
         let clean = refresh_signal_path(&shared).unwrap();
         assert!(clean.bit_perfect);
-        assert!(clean.stages.iter().any(|s| s.detail.as_deref() == Some("Desk DAC")));
-        assert_eq!(shared.signal_path.lock().unwrap().as_ref().map(|p| p.bit_perfect), Some(true));
+        assert!(clean
+            .stages
+            .iter()
+            .any(|s| s.detail.as_deref() == Some("Desk DAC")));
+        assert_eq!(
+            shared
+                .signal_path
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|p| p.bit_perfect),
+            Some(true)
+        );
 
         let detail = |p: &crate::signalpath::SignalPathDto, name: &str| {
-            p.stages.iter().find(|s| s.name == name).and_then(|s| s.detail.clone())
+            p.stages
+                .iter()
+                .find(|s| s.name == name)
+                .and_then(|s| s.detail.clone())
         };
         assert_eq!(detail(&clean, "EQ").as_deref(), Some("off"));
-        assert_eq!(detail(&clean, "Output").as_deref(), Some("WASAPI exclusive · no dither"));
+        assert_eq!(
+            detail(&clean, "Output").as_deref(),
+            Some("WASAPI exclusive · no dither")
+        );
 
         // Live DSP state is read from `shared` on every refresh.
         shared.eq_enabled.store(true, Ordering::Relaxed);
@@ -735,7 +953,18 @@ mod payload_field_names {
         *shared.output_mode_label.lock().unwrap() = "WASAPI shared".into();
         let mixed = refresh_signal_path(&shared).unwrap();
         assert!(!mixed.bit_perfect);
-        assert_eq!(detail(&mixed, "Output").as_deref(), Some("WASAPI shared · Windows mixer"));
-        assert_eq!(shared.signal_path.lock().unwrap().as_ref().map(|p| p.bit_perfect), Some(false));
+        assert_eq!(
+            detail(&mixed, "Output").as_deref(),
+            Some("WASAPI shared · Windows mixer")
+        );
+        assert_eq!(
+            shared
+                .signal_path
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|p| p.bit_perfect),
+            Some(false)
+        );
     }
 }

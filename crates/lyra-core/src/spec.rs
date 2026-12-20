@@ -155,21 +155,46 @@ mod tests {
 
     #[test]
     fn bytes_per_frame_by_spec() {
-        let stereo16 = PcmSpec { rate: 44_100, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
+        let stereo16 = PcmSpec {
+            rate: 44_100,
+            channels: 2,
+            bits_valid: 16,
+            format: SampleFormat::S16,
+        };
         assert_eq!(stereo16.bytes_per_frame(), 4);
 
         // 24-bit source padded into a 32-bit container, stereo.
-        let stereo24in32 = PcmSpec { rate: 96_000, channels: 2, bits_valid: 24, format: SampleFormat::S32 };
+        let stereo24in32 = PcmSpec {
+            rate: 96_000,
+            channels: 2,
+            bits_valid: 24,
+            format: SampleFormat::S32,
+        };
         assert_eq!(stereo24in32.bytes_per_frame(), 8);
 
         // Packed 24-bit, stereo.
-        let stereo24 = PcmSpec { rate: 96_000, channels: 2, bits_valid: 24, format: SampleFormat::S24 };
+        let stereo24 = PcmSpec {
+            rate: 96_000,
+            channels: 2,
+            bits_valid: 24,
+            format: SampleFormat::S24,
+        };
         assert_eq!(stereo24.bytes_per_frame(), 6);
 
-        let mono_f32 = PcmSpec { rate: 48_000, channels: 1, bits_valid: 32, format: SampleFormat::F32 };
+        let mono_f32 = PcmSpec {
+            rate: 48_000,
+            channels: 1,
+            bits_valid: 32,
+            format: SampleFormat::F32,
+        };
         assert_eq!(mono_f32.bytes_per_frame(), 4);
 
-        let surround32 = PcmSpec { rate: 192_000, channels: 6, bits_valid: 32, format: SampleFormat::S32 };
+        let surround32 = PcmSpec {
+            rate: 192_000,
+            channels: 6,
+            bits_valid: 32,
+            format: SampleFormat::S32,
+        };
         assert_eq!(surround32.bytes_per_frame(), 24);
     }
 
@@ -192,8 +217,17 @@ mod tests {
 
     #[test]
     fn stream_channels() {
-        let pcm = StreamSpec::Pcm(PcmSpec { rate: 44_100, channels: 2, bits_valid: 16, format: SampleFormat::S16 });
-        let dsd = StreamSpec::Dsd(DsdSpec { rate: DsdRate::Dsd64, channels: 1, msb_first: true });
+        let pcm = StreamSpec::Pcm(PcmSpec {
+            rate: 44_100,
+            channels: 2,
+            bits_valid: 16,
+            format: SampleFormat::S16,
+        });
+        let dsd = StreamSpec::Dsd(DsdSpec {
+            rate: DsdRate::Dsd64,
+            channels: 1,
+            msb_first: true,
+        });
         assert_eq!(pcm.channels(), 2);
         assert_eq!(dsd.channels(), 1);
     }

@@ -87,7 +87,10 @@ fn khz(hz: f64) -> f64 {
 }
 
 fn is_lossless_container(codec: &str) -> bool {
-    matches!(codec, "flac" | "wav" | "alac" | "aiff" | "pcm" | "ape" | "wavpack")
+    matches!(
+        codec,
+        "flac" | "wav" | "alac" | "aiff" | "pcm" | "ape" | "wavpack"
+    )
 }
 
 /// Classify from the measured features.
@@ -109,12 +112,16 @@ pub fn classify(f: &Features) -> Classification {
 
     // Lossless container that decoded as float (e.g. 32-bit float WAV): can't inspect
     // integer bit depth, but bandwidth checks still apply.
-    let near_lower = STD_LOWER_NYQ.iter().any(|n| (f.cutoff_hz - n).abs() <= n * NEAR_FRAC);
+    let near_lower = STD_LOWER_NYQ
+        .iter()
+        .any(|n| (f.cutoff_hz - n).abs() <= n * NEAR_FRAC);
     let up_headroom = f.nyquist_hz > UPSAMPLE_MIN_NYQ;
     let upsampled = up_headroom && f.cutoff_hz < f.nyquist_hz * 0.75 && near_lower;
 
     let bit_padded = match f.effective_bits {
-        Some(eff) => eff <= BITPAD_MAX_EFFECTIVE && f.declared_bits.saturating_sub(eff) >= BITPAD_MIN_GAP,
+        Some(eff) => {
+            eff <= BITPAD_MAX_EFFECTIVE && f.declared_bits.saturating_sub(eff) >= BITPAD_MIN_GAP
+        }
         None => false,
     };
 
@@ -128,10 +135,17 @@ pub fn classify(f: &Features) -> Classification {
         );
         if bit_padded {
             if let Some(eff) = f.effective_bits {
-                reason.push_str(&format!(" Also bit-padded: ~{eff} effective bits of {} declared.", f.declared_bits));
+                reason.push_str(&format!(
+                    " Also bit-padded: ~{eff} effective bits of {} declared.",
+                    f.declared_bits
+                ));
             }
         }
-        return Classification { verdict: Verdict::Upsampled, reason, confidence: 0.6 + 0.35 * f.cutoff_confidence };
+        return Classification {
+            verdict: Verdict::Upsampled,
+            reason,
+            confidence: 0.6 + 0.35 * f.cutoff_confidence,
+        };
     }
 
     if f.lossy_detected {
@@ -225,7 +239,13 @@ mod tests {
 
     #[test]
     fn upsampled_96k() {
-        let f = Features { cutoff_hz: 22_000.0, nyquist_hz: 48_000.0, declared_bits: 24, effective_bits: Some(24), ..base() };
+        let f = Features {
+            cutoff_hz: 22_000.0,
+            nyquist_hz: 48_000.0,
+            declared_bits: 24,
+            effective_bits: Some(24),
+            ..base()
+        };
         assert_eq!(classify(&f).verdict, Verdict::Upsampled);
     }
 
@@ -244,13 +264,21 @@ mod tests {
 
     #[test]
     fn bit_padded_24() {
-        let f = Features { declared_bits: 24, effective_bits: Some(16), ..base() };
+        let f = Features {
+            declared_bits: 24,
+            effective_bits: Some(16),
+            ..base()
+        };
         assert_eq!(classify(&f).verdict, Verdict::BitPadded);
     }
 
     #[test]
     fn native_mp3_is_genuine_lossy() {
-        let f = Features { codec: "mp3", cutoff_hz: 20_000.0, ..base() };
+        let f = Features {
+            codec: "mp3",
+            cutoff_hz: 20_000.0,
+            ..base()
+        };
         assert_eq!(classify(&f).verdict, Verdict::Genuine);
     }
 
@@ -270,14 +298,25 @@ mod tests {
         };
         let c = classify(&f);
         assert_eq!(c.verdict, Verdict::Unknown);
-        assert!(c.confidence <= 0.5, "band-limited verdict must be low-confidence, got {}", c.confidence);
-        assert!(!c.reason.to_lowercase().contains("full-bandwidth"), "reason must not claim full bandwidth: {}", c.reason);
+        assert!(
+            c.confidence <= 0.5,
+            "band-limited verdict must be low-confidence, got {}",
+            c.confidence
+        );
+        assert!(
+            !c.reason.to_lowercase().contains("full-bandwidth"),
+            "reason must not claim full bandwidth: {}",
+            c.reason
+        );
     }
 
     #[test]
     fn genuine_cd_with_normal_rolloff_stays_genuine() {
         // A real CD rolling off at ~18 kHz (above the band-limited floor) is still genuine.
-        let f = Features { cutoff_hz: 18_000.0, ..base() };
+        let f = Features {
+            cutoff_hz: 18_000.0,
+            ..base()
+        };
         assert_eq!(classify(&f).verdict, Verdict::Genuine);
     }
 
@@ -311,7 +350,12 @@ mod tests {
         };
         let c = classify(&f);
         assert_eq!(c.verdict, Verdict::Upsampled);
-        assert!(c.reason.contains("Also bit-padded: ~16 effective bits of 24 declared."), "{}", c.reason);
+        assert!(
+            c.reason
+                .contains("Also bit-padded: ~16 effective bits of 24 declared."),
+            "{}",
+            c.reason
+        );
     }
 }
 
@@ -321,8 +365,23 @@ mod label_tests {
 
     #[test]
     fn labels_are_the_stable_ui_keys() {
-        let all = [Verdict::Genuine, Verdict::Upsampled, Verdict::BitPadded, Verdict::LossyTranscode, Verdict::Unknown];
+        let all = [
+            Verdict::Genuine,
+            Verdict::Upsampled,
+            Verdict::BitPadded,
+            Verdict::LossyTranscode,
+            Verdict::Unknown,
+        ];
         let labels: Vec<&str> = all.iter().map(|v| v.label()).collect();
-        assert_eq!(labels, ["genuine", "upsampled", "bitPadded", "lossyTranscode", "unknown"]);
+        assert_eq!(
+            labels,
+            [
+                "genuine",
+                "upsampled",
+                "bitPadded",
+                "lossyTranscode",
+                "unknown"
+            ]
+        );
     }
 }

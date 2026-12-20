@@ -39,7 +39,9 @@ fn spawn_http_server(
     let handle = std::thread::spawn(move || {
         let mut seen = Vec::new();
         for (status, ctype, body) in responses {
-            let Ok((mut stream, _)) = listener.accept() else { break };
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
             let mut buf = [0u8; 4096];
             let n = stream.read(&mut buf).unwrap_or(0);
@@ -86,7 +88,10 @@ struct FakeSpawner {
 }
 impl FakeSpawner {
     fn new() -> Arc<Self> {
-        Arc::new(Self { spawns: AtomicU32::new(0), last_alive: Mutex::new(None) })
+        Arc::new(Self {
+            spawns: AtomicU32::new(0),
+            last_alive: Mutex::new(None),
+        })
     }
 }
 impl Spawner for FakeSpawner {
@@ -94,19 +99,31 @@ impl Spawner for FakeSpawner {
         let n = self.spawns.fetch_add(1, Ordering::SeqCst);
         let alive = Arc::new(AtomicBool::new(true));
         *self.last_alive.lock().unwrap() = Some(Arc::clone(&alive));
-        Ok(Box::new(FakeChild { alive, pid: 2000 + n }))
+        Ok(Box::new(FakeChild {
+            alive,
+            pid: 2000 + n,
+        }))
     }
 }
 
 #[test]
 fn error_display_and_from_conversions_cover_all_variants() {
     let cases = [
-        (Error::Http { status: 500, message: "boom".into() }, "slskd HTTP 500: boom"),
+        (
+            Error::Http {
+                status: 500,
+                message: "boom".into(),
+            },
+            "slskd HTTP 500: boom",
+        ),
         (Error::Unauthorized, "401/403"),
         (Error::Transport("refused".into()), "not reachable: refused"),
         (Error::Decode("bad json".into()), "could not parse"),
         (
-            Error::HashMismatch { expected: "aaa".into(), actual: "bbb".into() },
+            Error::HashMismatch {
+                expected: "aaa".into(),
+                actual: "bbb".into(),
+            },
             "expected aaa, got bbb",
         ),
         (Error::PortInUse(5030), "5030 is already in use"),
@@ -117,11 +134,16 @@ fn error_display_and_from_conversions_cover_all_variants() {
         (Error::Invalid("missing exe".into()), "missing exe"),
     ];
     for (err, needle) in cases {
-        assert!(err.to_string().contains(needle), "missing {needle:?} in {err}");
+        assert!(
+            err.to_string().contains(needle),
+            "missing {needle:?} in {err}"
+        );
     }
     let io_err: Error = std::io::Error::other("nope").into();
     assert!(matches!(io_err, Error::Io(m) if m.contains("nope")));
-    let json_err: Error = serde_json::from_str::<serde_json::Value>("{").unwrap_err().into();
+    let json_err: Error = serde_json::from_str::<serde_json::Value>("{")
+        .unwrap_err()
+        .into();
     assert!(matches!(json_err, Error::Decode(_)));
 }
 
@@ -131,7 +153,10 @@ fn api_key_or_create_regenerates_when_stored_value_is_empty() {
     store.set(TARGET_API_KEY, "").unwrap();
     let key = store.api_key_or_create().unwrap();
     assert_eq!(key.len(), 48);
-    assert_eq!(store.get(TARGET_API_KEY).unwrap().as_deref(), Some(key.as_str()));
+    assert_eq!(
+        store.get(TARGET_API_KEY).unwrap().as_deref(),
+        Some(key.as_str())
+    );
 }
 
 #[test]
@@ -159,11 +184,20 @@ fn client_handles_loopback_endpoints_auth_errors_and_redacts_key() {
     let dl = client.download("bob", "d1").unwrap();
     assert_eq!(dl.id, "d1");
     assert!(client
-        .enqueue_downloads("bob", &[QueueDownloadRequest { filename: "a.flac".into(), size: 123 }])
+        .enqueue_downloads(
+            "bob",
+            &[QueueDownloadRequest {
+                filename: "a.flac".into(),
+                size: 123
+            }]
+        )
         .is_ok());
     assert!(matches!(client.application(), Err(Error::Unauthorized)));
     match client.application() {
-        Err(Error::Http { status: 500, message }) => {
+        Err(Error::Http {
+            status: 500,
+            message,
+        }) => {
             assert!(!message.contains(key), "API key leaked: {message}");
             assert!(message.contains("[REDACTED]"));
         }
@@ -172,7 +206,10 @@ fn client_handles_loopback_endpoints_auth_errors_and_redacts_key() {
     let reqs = server.join().unwrap();
     assert_eq!(reqs.len(), 8);
     assert!(reqs[0].contains("GET /api/v0/application/version"));
-    assert!(reqs[0].contains(&format!("x-api-key: {key}")) || reqs[0].contains(&format!("X-API-Key: {key}")));
+    assert!(
+        reqs[0].contains(&format!("x-api-key: {key}"))
+            || reqs[0].contains(&format!("X-API-Key: {key}"))
+    );
 
     // Short keys are not scrubbed, and a closed port surfaces a Transport error.
     let dead_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -181,7 +218,10 @@ fn client_handles_loopback_endpoints_auth_errors_and_redacts_key() {
     let dead = SlskdClient::loopback(dead_port, "ab").unwrap();
     assert!(!dead.is_ready());
     assert!(matches!(
-        dead.create_search(&SearchRequest { search_text: "test".into(), ..Default::default() }),
+        dead.create_search(&SearchRequest {
+            search_text: "test".into(),
+            ..Default::default()
+        }),
         Err(Error::Transport(_))
     ));
 }
@@ -204,11 +244,20 @@ fn http_download_streams_from_loopback_and_reports_progress_and_http_error() {
     .unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), payload);
     let ticks = progress.into_inner().unwrap();
-    assert_eq!(ticks.first().copied(), Some((0, Some(payload.len() as u64))));
-    assert_eq!(ticks.last().copied(), Some((payload.len() as u64, Some(payload.len() as u64))));
+    assert_eq!(
+        ticks.first().copied(),
+        Some((0, Some(payload.len() as u64)))
+    );
+    assert_eq!(
+        ticks.last().copied(),
+        Some((payload.len() as u64, Some(payload.len() as u64)))
+    );
 
-    let err = http_download(&format!("http://127.0.0.1:{port}/missing.zip"), &dir.join("no.bin"))
-        .unwrap_err();
+    let err = http_download(
+        &format!("http://127.0.0.1:{port}/missing.zip"),
+        &dir.join("no.bin"),
+    )
+    .unwrap_err();
     assert!(matches!(err, Error::Http { status: 404, .. }));
     server.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -238,7 +287,13 @@ fn supervisor_lifecycle_restart_accessors_and_wait_ready() {
     let cfg = SlskdConfig::with_data_dir(&dir);
     let spawner = FakeSpawner::new();
     let api_key = "test-api-key-012345".to_string();
-    let mut sup = Supervisor::new(cfg, PathBuf::from("slskd.exe"), api_key.clone(), None, spawner.clone());
+    let mut sup = Supervisor::new(
+        cfg,
+        PathBuf::from("slskd.exe"),
+        api_key.clone(),
+        None,
+        spawner.clone(),
+    );
 
     assert_eq!(sup.api_key(), api_key);
     assert!(sup.log_path().ends_with("slskd.log"));
@@ -289,22 +344,46 @@ fn supervisor_lifecycle_restart_accessors_and_wait_ready() {
                 }
             });
             *self.handle.lock().unwrap() = Some(handle);
-            Ok(Box::new(FakeChild { alive: Arc::new(AtomicBool::new(true)), pid: 3000 }))
+            Ok(Box::new(FakeChild {
+                alive: Arc::new(AtomicBool::new(true)),
+                pid: 3000,
+            }))
         }
     }
-    let ready_spawner = Arc::new(ReadySpawner { handle: Mutex::new(None) });
+    let ready_spawner = Arc::new(ReadySpawner {
+        handle: Mutex::new(None),
+    });
     let ready_cfg = SlskdConfig::with_data_dir(&dir.join("ready"));
-    let mut ready_sup = Supervisor::new(ready_cfg, PathBuf::from("slskd.exe"), api_key.clone(), None, ready_spawner.clone());
+    let mut ready_sup = Supervisor::new(
+        ready_cfg,
+        PathBuf::from("slskd.exe"),
+        api_key.clone(),
+        None,
+        ready_spawner.clone(),
+    );
     ready_sup.start().unwrap();
-    ready_sup.wait_ready(Duration::from_secs(2), &|| false).unwrap();
+    ready_sup
+        .wait_ready(Duration::from_secs(2), &|| false)
+        .unwrap();
     ready_sup.stop().unwrap();
-    ready_spawner.handle.lock().unwrap().take().unwrap().join().unwrap();
+    ready_spawner
+        .handle
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .join()
+        .unwrap();
 
     // wait_ready with zero timeout against a running child whose API is unreachable fails with Transport.
     let dead_cfg = SlskdConfig::with_data_dir(&dir.join("dead"));
-    let mut dead_sup = Supervisor::new(dead_cfg, PathBuf::from("slskd.exe"), api_key, None, spawner);
+    let mut dead_sup =
+        Supervisor::new(dead_cfg, PathBuf::from("slskd.exe"), api_key, None, spawner);
     dead_sup.start().unwrap();
-    assert!(matches!(dead_sup.wait_ready(Duration::ZERO, &|| false), Err(Error::Transport(_))));
+    assert!(matches!(
+        dead_sup.wait_ready(Duration::ZERO, &|| false),
+        Err(Error::Transport(_))
+    ));
     dead_sup.stop().unwrap();
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -318,7 +397,10 @@ fn os_spawner_redacts_secrets_and_kills_child() {
     let secret = "ULTRA_SECRET_TOKEN_XYZ";
     let spec = SpawnSpec {
         program: std::env::var_os("COMSPEC").unwrap().into(), // the spawner needs a full path
-        args: vec!["/C".into(), format!("echo line-{secret}-end & ping -n 10 127.0.0.1 >nul")],
+        args: vec![
+            "/C".into(),
+            format!("echo line-{secret}-end & ping -n 10 127.0.0.1 >nul"),
+        ],
         envs: vec![("LYRA_TEST_SECRET".into(), secret.into())],
         cwd: dir.clone(),
         log_path: log_path.clone(),
@@ -341,9 +423,18 @@ fn os_spawner_redacts_secrets_and_kills_child() {
     }
     child.kill().unwrap();
     assert!(!child.is_alive());
-    assert!(logged.contains("line-"), "expected stdout in log, got:\n{logged}");
-    assert!(!logged.contains(secret), "secret leaked into log:\n{logged}");
-    assert!(logged.contains("[REDACTED]"), "expected redaction marker in log:\n{logged}");
+    assert!(
+        logged.contains("line-"),
+        "expected stdout in log, got:\n{logged}"
+    );
+    assert!(
+        !logged.contains(secret),
+        "secret leaked into log:\n{logged}"
+    );
+    assert!(
+        logged.contains("[REDACTED]"),
+        "expected redaction marker in log:\n{logged}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -11,13 +11,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lyra_soulseek::{config::SLSKD_VERSION, install, OsSpawner, SlskdClient, SlskdConfig, Supervisor};
+use lyra_soulseek::{
+    config::SLSKD_VERSION, install, OsSpawner, SlskdClient, SlskdConfig, Supervisor,
+};
 
 fn tmp_root() -> PathBuf {
     // crates/lyra-soulseek/ -> <repo>/target/soulseek-tmp, with NO ".." segments
     // (slskd rejects configured paths containing '.' or '..').
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let repo = manifest.parent().and_then(|p| p.parent()).expect("repo root");
+    let repo = manifest
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("repo root");
     repo.join("target").join("soulseek-tmp")
 }
 
@@ -29,7 +34,10 @@ fn slskd_boots_and_answers_on_loopback() {
     let install_dir = root.join("bin");
 
     // 1. Download + verify the pinned release (idempotent once extracted).
-    eprintln!("[smoke] ensuring slskd {SLSKD_VERSION} under {}", install_dir.display());
+    eprintln!(
+        "[smoke] ensuring slskd {SLSKD_VERSION} under {}",
+        install_dir.display()
+    );
     let exe = install::ensure_slskd(&install_dir, install::http_download)
         .expect("download + verify slskd");
     assert!(exe.is_file(), "slskd.exe should exist at {}", exe.display());
@@ -54,14 +62,23 @@ fn slskd_boots_and_answers_on_loopback() {
     eprintln!("[smoke] slskd starting (pid {:?}) at {origin}", sup.pid());
 
     let result = (|| {
-        sup.wait_ready(Duration::from_secs(40), &|| false).map_err(|e| format!("not ready: {e}"))?;
-        let client = SlskdClient::new(origin.clone(), api_key.clone()).map_err(|e| e.to_string())?;
+        sup.wait_ready(Duration::from_secs(40), &|| false)
+            .map_err(|e| format!("not ready: {e}"))?;
+        let client =
+            SlskdClient::new(origin.clone(), api_key.clone()).map_err(|e| e.to_string())?;
 
         // Anonymous liveness.
-        let _ = client.session_enabled().map_err(|e| format!("session/enabled: {e}"))?;
+        let _ = client
+            .session_enabled()
+            .map_err(|e| format!("session/enabled: {e}"))?;
         // Authenticated application state.
-        let app = client.application().map_err(|e| format!("application: {e}"))?;
-        eprintln!("[smoke] application.server.state = {:?}", app.get("server").and_then(|s| s.get("state")));
+        let app = client
+            .application()
+            .map_err(|e| format!("application: {e}"))?;
+        eprintln!(
+            "[smoke] application.server.state = {:?}",
+            app.get("server").and_then(|s| s.get("state"))
+        );
         // Version endpoint.
         let ver = client.version().map_err(|e| format!("version: {e}"))?;
         eprintln!("[smoke] version = {ver}");
@@ -72,6 +89,9 @@ fn slskd_boots_and_answers_on_loopback() {
     drop(_g); // stop now so we can assert it stopped
 
     result.expect("slskd smoke checks");
-    assert!(!sup.is_running(), "slskd must be stopped after the smoke test");
+    assert!(
+        !sup.is_running(),
+        "slskd must be stopped after the smoke test"
+    );
     eprintln!("[smoke] OK: slskd booted, answered on loopback, and was stopped");
 }

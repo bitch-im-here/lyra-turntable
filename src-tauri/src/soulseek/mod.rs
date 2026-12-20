@@ -43,12 +43,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use lifecycle::Lifecycle;
 use models::{
-    build_update, classify_enable_error, collapse_roots, decide_downloads_dir, describe_filters, dir_has_files,
-    emit_file_cap, music_base, parent_dir_of, ImportItem, SearchHandle, TransferSnapshot,
+    build_update, classify_enable_error, collapse_roots, decide_downloads_dir, describe_filters,
+    dir_has_files, emit_file_cap, music_base, parent_dir_of, ImportItem, SearchHandle,
+    TransferSnapshot,
 };
-use pollers::{
-    import_key, resolve_and_cache_import, spawn_fake_emitter, spawn_search_poller,
-};
+use pollers::{import_key, resolve_and_cache_import, spawn_fake_emitter, spawn_search_poller};
 
 pub use models::{EnableConfig, EnableProgress, SoulseekStatus};
 
@@ -163,13 +162,22 @@ fn status_of(state: &SoulseekState) -> SoulseekStatus {
     // The username is safe to surface (never the password); empty = treat as unset.
     let username = creds.map(|c| c.username).filter(|s| !s.is_empty());
     let enabled = inner.supervisor.is_some();
-    let downloads_dir = inner.config.as_ref().map(|c| c.downloads_dir.to_string_lossy().into_owned());
+    let downloads_dir = inner
+        .config
+        .as_ref()
+        .map(|c| c.downloads_dir.to_string_lossy().into_owned());
     let pid = inner.supervisor.as_ref().and_then(|s| s.pid());
 
     // Readiness + server state via the client (best-effort; never blocks long).
     let (running, server_state) = match &inner.client {
         Some(c) => match c.application() {
-            Ok(v) => (true, v.get("server").and_then(|s| s.get("state")).and_then(|s| s.as_str()).map(ToString::to_string)),
+            Ok(v) => (
+                true,
+                v.get("server")
+                    .and_then(|s| s.get("state"))
+                    .and_then(|s| s.as_str())
+                    .map(ToString::to_string),
+            ),
             Err(_) => (false, None),
         },
         None => (false, None),
@@ -199,20 +207,28 @@ fn status_of(state: &SoulseekState) -> SoulseekStatus {
 /// # Errors
 /// Any install / spawn / readiness failure, as a string (rejected promise).
 #[tauri::command]
-pub async fn soulseek_enable(app: AppHandle, cfg: Option<EnableConfig>) -> Result<SoulseekStatus, String> {
+pub async fn soulseek_enable(
+    app: AppHandle,
+    cfg: Option<EnableConfig>,
+) -> Result<SoulseekStatus, String> {
     off_main_thread(app, move |app| {
         let state = app.state::<SoulseekState>();
         // Run the enable steps, emitting `soulseek://enable` phase events as we go, and
         // turning any failure into a classified `error` event before it rejects the
         // promise (so the setup strip can swap to the right message without re-polling).
-        state.enable_manually(|| {
-            let status = enable_inner(app, &state, cfg.unwrap_or_default(), &|| false)?;
-            let _ = crate::settings::set_soulseek_enabled(app, true);
-            let _ = app.emit("soulseek://enable", &EnableProgress::phase("ready"));
-            Ok(status)
-        }).inspect_err(|e| {
-            let _ = app.emit("soulseek://enable", &EnableProgress::error(classify_enable_error(e), e.clone()));
-        })
+        state
+            .enable_manually(|| {
+                let status = enable_inner(app, &state, cfg.unwrap_or_default(), &|| false)?;
+                let _ = crate::settings::set_soulseek_enabled(app, true);
+                let _ = app.emit("soulseek://enable", &EnableProgress::phase("ready"));
+                Ok(status)
+            })
+            .inspect_err(|e| {
+                let _ = app.emit(
+                    "soulseek://enable",
+                    &EnableProgress::error(classify_enable_error(e), e.clone()),
+                );
+            })
     })
     .await
 }
@@ -231,7 +247,10 @@ fn enable_inner(
     let app_dl = app.clone();
     let downloader = move |url: &str, dest: &std::path::Path| {
         install::http_download_with_progress(url, dest, &|bytes, total| {
-            let _ = app_dl.emit("soulseek://enable", &EnableProgress::downloading(bytes, total));
+            let _ = app_dl.emit(
+                "soulseek://enable",
+                &EnableProgress::downloading(bytes, total),
+            );
         })
     };
     let app_phase = app.clone();
@@ -273,7 +292,12 @@ fn enable_inner(
         crate::settings::set_soulseek_downloads_dir(app, &resolved.to_string_lossy());
         config.downloads_dir = resolved;
     }
-    if let Some(explicit) = cfg.downloads_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(explicit) = cfg
+        .downloads_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         path_rules::validate_downloads_dir(explicit)?;
     }
     if let Some(shares) = &cfg.shares {
@@ -338,7 +362,11 @@ pub fn autostart(app: &AppHandle) {
 /// # Errors
 /// On a credential-store or restart failure.
 #[tauri::command]
-pub async fn soulseek_set_credentials(app: AppHandle, username: String, password: String) -> Result<(), String> {
+pub async fn soulseek_set_credentials(
+    app: AppHandle,
+    username: String,
+    password: String,
+) -> Result<(), String> {
     if username.trim().is_empty() {
         return Err("username is required".into());
     }
@@ -390,8 +418,11 @@ pub fn soulseek_search(
     // REAL UI (which subscribes to the returned id) renders a huge result with no
     // network / slskd / credentials, for the renderer-memory benchmark.
     if std::env::var("LYRA_E2E").is_ok() {
-        if let Ok(Ok(files)) = std::env::var("LYRA_SLSK_MEMTEST_FILES").map(|v| v.trim().parse::<usize>()) {
-            let ticks = std::env::var("LYRA_SLSK_MEMTEST_TICKS").ok()
+        if let Ok(Ok(files)) =
+            std::env::var("LYRA_SLSK_MEMTEST_FILES").map(|v| v.trim().parse::<usize>())
+        {
+            let ticks = std::env::var("LYRA_SLSK_MEMTEST_TICKS")
+                .ok()
                 .and_then(|v| v.trim().parse::<usize>().ok())
                 .unwrap_or(20);
             use std::sync::atomic::AtomicU64;
@@ -400,7 +431,12 @@ pub fn soulseek_search(
             // Register a handle so the memory benchmark can toggle filters via
             // `soulseek_set_search_filters` on this synthetic search too (mem-002).
             let handle = SearchHandle::default();
-            state.inner.lock().unwrap().searches.insert(id.clone(), handle.clone());
+            state
+                .inner
+                .lock()
+                .unwrap()
+                .searches
+                .insert(id.clone(), handle.clone());
             spawn_fake_emitter(app, handle, id.clone(), files, ticks);
             return Ok(id);
         }
@@ -410,20 +446,42 @@ pub fn soulseek_search(
 
     let query_len = query.chars().count();
     let created = client
-        .create_search(&lyra_soulseek::SearchRequest { search_text: query, ..Default::default() })
+        .create_search(&lyra_soulseek::SearchRequest {
+            search_text: query,
+            ..Default::default()
+        })
         .map_err(|e| {
-            applog::applog!(error, APP_SLSK, 4, "search request failed", P2("query_len", query_len), P2("error", e.to_string()));
+            applog::applog!(
+                error,
+                APP_SLSK,
+                4,
+                "search request failed",
+                P2("query_len", query_len),
+                P2("error", e.to_string())
+            );
             e.to_string()
         })?;
     let id = created.id.clone();
-    applog::applog!(info, APP_SLSK, 3, "search started",
-        P2("search", &id), P2("query_len", query_len), P2("filters", describe_filters(&filters)));
+    applog::applog!(
+        info,
+        APP_SLSK,
+        3,
+        "search started",
+        P2("search", &id),
+        P2("query_len", query_len),
+        P2("filters", describe_filters(&filters))
+    );
 
     // Seed the handle with the initial filters (usually none — the UI filters by
     // toggling chips, which call `soulseek_set_search_filters`).
     let handle = SearchHandle::default();
     *handle.filters.lock().unwrap() = filters;
-    state.inner.lock().unwrap().searches.insert(id.clone(), handle.clone());
+    state
+        .inner
+        .lock()
+        .unwrap()
+        .searches
+        .insert(id.clone(), handle.clone());
     spawn_search_poller(app, client, id.clone(), handle);
     Ok(id)
 }
@@ -447,7 +505,9 @@ pub fn soulseek_set_search_filters(
     id: String,
     filters: Option<SearchFilters>,
 ) -> Result<(), String> {
-    set_filters_in(&state, &id, filters, |channel, update| app.emit(channel, update).map_err(|e| e.to_string()))
+    set_filters_in(&state, &id, filters, |channel, update| {
+        app.emit(channel, update).map_err(|e| e.to_string())
+    })
 }
 
 /// Body of [`soulseek_set_search_filters`] with the event emit passed in.
@@ -463,13 +523,26 @@ fn set_filters_in(
     let handle = state.inner.lock().unwrap().searches.get(id).cloned();
     let Some(handle) = handle else {
         // Returns Ok today, so the webview sees nothing: this is the only trace.
-        applog::applog!(warn, APP_SLSK, 5, "set filters for an unknown search", P2("search", id));
+        applog::applog!(
+            warn,
+            APP_SLSK,
+            5,
+            "set filters for an unknown search",
+            P2("search", id)
+        );
         return Ok(());
     };
 
     *handle.filters.lock().unwrap() = filters.clone();
-    applog::applog!(info, APP_SLSK, 6, "search filters changed",
-        P2("search", id), P2("filters", describe_filters(&filters)), P2("has_results", handle.latest.lock().unwrap().is_some()));
+    applog::applog!(
+        info,
+        APP_SLSK,
+        6,
+        "search filters changed",
+        P2("search", id),
+        P2("filters", describe_filters(&filters)),
+        P2("has_results", handle.latest.lock().unwrap().is_some())
+    );
 
     // Re-emit immediately from the latest full result, if we have one yet.
     let full = handle.latest.lock().unwrap().clone();
@@ -478,7 +551,14 @@ fn set_filters_in(
         let cap = emit_file_cap();
         let (update, _sig) = build_update(id, &meta, &full, &filters, cap);
         if let Err(e) = emit(&format!("soulseek://search/{id}"), &update) {
-            applog::applog!(error, APP_SLSK, 7, "emit after filter change failed", P2("search", id), P2("error", e));
+            applog::applog!(
+                error,
+                APP_SLSK,
+                7,
+                "emit after filter change failed",
+                P2("search", id),
+                P2("error", e)
+            );
         }
     }
     Ok(())
@@ -504,7 +584,12 @@ pub fn soulseek_test_emit_search(
     }
     let id = "mem-test".to_string();
     let handle = SearchHandle::default();
-    state.inner.lock().unwrap().searches.insert(id.clone(), handle.clone());
+    state
+        .inner
+        .lock()
+        .unwrap()
+        .searches
+        .insert(id.clone(), handle.clone());
     spawn_fake_emitter(app, handle, id.clone(), files, ticks);
     Ok(id)
 }
@@ -525,7 +610,11 @@ pub fn soulseek_download(
 }
 
 /// Body of [`soulseek_download`].
-fn download_in(state: &SoulseekState, user: String, files: Vec<QueueDownloadRequest>) -> Result<Vec<String>, String> {
+fn download_in(
+    state: &SoulseekState,
+    user: String,
+    files: Vec<QueueDownloadRequest>,
+) -> Result<Vec<String>, String> {
     if user.trim().is_empty() {
         return Err("username is required".into());
     }
@@ -533,7 +622,9 @@ fn download_in(state: &SoulseekState, user: String, files: Vec<QueueDownloadRequ
         return Err("no files to download".into());
     }
     let client = client_of(state)?;
-    client.enqueue_downloads(&user, &files).map_err(|e| e.to_string())?;
+    client
+        .enqueue_downloads(&user, &files)
+        .map_err(|e| e.to_string())?;
 
     // Read back the created transfers' ids for the files we just queued.
     let wanted: HashSet<&str> = files.iter().map(|f| f.filename.as_str()).collect();
@@ -572,7 +663,9 @@ fn cancel_in(state: &SoulseekState, id: String) -> Result<(), String> {
         .find(|t| t.id == id)
         .map(|t| t.username.clone());
     match owner {
-        Some(user) => client.cancel_download(&user, &id, true).map_err(|e| e.to_string()),
+        Some(user) => client
+            .cancel_download(&user, &id, true)
+            .map_err(|e| e.to_string()),
         None => Err(format!("no active download with id {id}")),
     }
 }
@@ -590,7 +683,9 @@ pub fn soulseek_transfers(state: State<'_, SoulseekState>) -> Result<TransferSna
 fn transfers_in(state: &SoulseekState) -> Result<TransferSnapshot, String> {
     let client = client_of(state)?;
     let users = client.downloads().map_err(|e| e.to_string())?;
-    Ok(TransferSnapshot { transfers: lyra_soulseek::UserDownloads::flatten(&users) })
+    Ok(TransferSnapshot {
+        transfers: lyra_soulseek::UserDownloads::flatten(&users),
+    })
 }
 
 /// All resolved local paths for completed Soulseek downloads, actively
@@ -643,7 +738,13 @@ pub fn soulseek_open_folder(
             .map(|c| c.downloads_dir.clone())
             .into_iter()
             .collect();
-        let imports: Vec<String> = inner.imports.lock().unwrap().values().map(|i| i.path.clone()).collect();
+        let imports: Vec<String> = inner
+            .imports
+            .lock()
+            .unwrap()
+            .values()
+            .map(|i| i.path.clone())
+            .collect();
         (dirs, imports)
     };
     if let Some(stored) = crate::settings::load(&app).soulseek_downloads_dir {
@@ -694,7 +795,11 @@ fn open_in_file_manager(target: &std::path::Path) -> Result<(), String> {
     } else {
         return Err(format!("Folder does not exist: {}", target.display()));
     };
-    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let cmd = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
     std::process::Command::new(cmd)
         .arg(&dir)
         .spawn()
@@ -723,7 +828,9 @@ fn clear_finished_in(state: &SoulseekState) -> Result<usize, String> {
     let completed: Vec<&lyra_soulseek::models::Transfer> =
         flat.iter().filter(|t| t.is_complete()).collect();
     let removed = completed.len();
-    client.remove_completed_downloads().map_err(|e| e.to_string())?;
+    client
+        .remove_completed_downloads()
+        .map_err(|e| e.to_string())?;
     let imports = Arc::clone(&state.inner.lock().unwrap().imports);
     let mut map = imports.lock().unwrap();
     for t in completed {
@@ -805,9 +912,20 @@ mod tests {
     #[test]
     fn commands_need_valid_input_and_an_enabled_plugin() {
         let state = SoulseekState::default();
-        let file = || vec![QueueDownloadRequest { filename: "@@u\\a.flac".into(), size: 1 }];
-        assert_eq!(download_in(&state, " ".into(), file()).unwrap_err(), "username is required");
-        assert_eq!(download_in(&state, "u".into(), vec![]).unwrap_err(), "no files to download");
+        let file = || {
+            vec![QueueDownloadRequest {
+                filename: "@@u\\a.flac".into(),
+                size: 1,
+            }]
+        };
+        assert_eq!(
+            download_in(&state, " ".into(), file()).unwrap_err(),
+            "username is required"
+        );
+        assert_eq!(
+            download_in(&state, "u".into(), vec![]).unwrap_err(),
+            "no files to download"
+        );
         let off = "Soulseek plugin is not enabled";
         assert_eq!(download_in(&state, "u".into(), file()).unwrap_err(), off);
         assert_eq!(cancel_in(&state, "t1".into()).unwrap_err(), off);
@@ -822,25 +940,51 @@ mod tests {
         let imports = Arc::clone(&state.inner.lock().unwrap().imports);
         imports.lock().unwrap().insert(
             import_key("u", "f.flac"),
-            ImportItem { path: "C:\\dl\\f.flac".into(), username: "u".into(), filename: "f.flac".into() },
+            ImportItem {
+                path: "C:\\dl\\f.flac".into(),
+                username: "u".into(),
+                filename: "f.flac".into(),
+            },
         );
         let got = imports_of(&state);
         assert_eq!(got.len(), 1);
-        assert_eq!((got[0].path.as_str(), got[0].username.as_str()), ("C:\\dl\\f.flac", "u"));
+        assert_eq!(
+            (got[0].path.as_str(), got[0].username.as_str()),
+            ("C:\\dl\\f.flac", "u")
+        );
     }
 
     #[test]
     fn filter_change_re_emits_from_the_cached_full_result() {
         // emit_file_cap() reads LYRA_SLSK_EMIT_CAP, which another test sets briefly.
-        let _env = crate::paths::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let state = SoulseekState::default();
-        set_filters_in(&state, "nope", None, |_, _| panic!("an unknown id must not emit")).unwrap();
+        set_filters_in(&state, "nope", None, |_, _| {
+            panic!("an unknown id must not emit")
+        })
+        .unwrap();
 
         let handle = SearchHandle::default();
-        state.inner.lock().unwrap().searches.insert("s1".into(), handle.clone());
-        let flac = SearchFilters { formats: vec!["flac".into()], ..Default::default() };
-        set_filters_in(&state, "s1", Some(flac.clone()), |_, _| panic!("no results yet: nothing to emit")).unwrap();
-        assert_eq!(handle.filters.lock().unwrap().formats, vec!["flac".to_string()]);
+        state
+            .inner
+            .lock()
+            .unwrap()
+            .searches
+            .insert("s1".into(), handle.clone());
+        let flac = SearchFilters {
+            formats: vec!["flac".into()],
+            ..Default::default()
+        };
+        set_filters_in(&state, "s1", Some(flac.clone()), |_, _| {
+            panic!("no results yet: nothing to emit")
+        })
+        .unwrap();
+        assert_eq!(
+            handle.filters.lock().unwrap().formats,
+            vec!["flac".to_string()]
+        );
 
         *handle.latest.lock().unwrap() = Some(pollers::gen_fake_groups(30));
         let mut seen = Vec::new();
@@ -850,7 +994,10 @@ mod tests {
         })
         .unwrap();
         // A failed emit (webview gone) is logged, not returned.
-        let dsf = SearchFilters { formats: vec!["dsf".into()], ..Default::default() };
+        let dsf = SearchFilters {
+            formats: vec!["dsf".into()],
+            ..Default::default()
+        };
         set_filters_in(&state, "s1", Some(dsf), |ch, u| {
             seen.push((ch.to_string(), u.match_count));
             Err("closed".into())
@@ -867,13 +1014,24 @@ mod tests {
         shutdown_on_exit(&busy);
         drop(guard);
         assert!(busy.autostart_yield.load(Ordering::SeqCst));
-        assert!(busy.begin_change().is_ok(), "a busy lifecycle is left alone");
+        assert!(
+            busy.begin_change().is_ok(),
+            "a busy lifecycle is left alone"
+        );
 
         let state = SoulseekState::default();
         let handle = SearchHandle::default();
-        state.inner.lock().unwrap().searches.insert("s".into(), handle.clone());
+        state
+            .inner
+            .lock()
+            .unwrap()
+            .searches
+            .insert("s".into(), handle.clone());
         shutdown_on_exit(&state);
-        assert!(handle.cancel.load(Ordering::SeqCst), "running searches are cancelled");
+        assert!(
+            handle.cancel.load(Ordering::SeqCst),
+            "running searches are cancelled"
+        );
         match state.begin_change() {
             Err(e) => assert_eq!(e, "Soulseek is shutting down"),
             Ok(_) => panic!("no change may start after exit"),

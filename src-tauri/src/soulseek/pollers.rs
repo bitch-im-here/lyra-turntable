@@ -8,7 +8,9 @@ use lyra_soulseek::models::{group_results, ResultGroup, SearchFilters};
 use lyra_soulseek::SlskdClient;
 use tauri::{AppHandle, Emitter};
 
-use super::models::{build_update, emit_file_cap, ImportItem, SearchHandle, SearchMeta, TransferSnapshot};
+use super::models::{
+    build_update, emit_file_cap, ImportItem, SearchHandle, SearchMeta, TransferSnapshot,
+};
 
 /// How long a search poll thread runs before giving up (slskd stops collecting
 /// after ~15 s; we allow a margin).
@@ -66,7 +68,11 @@ fn run_fake_emitter(
         let n = (((all.len() as f64) * frac).ceil() as usize).clamp(1, all.len());
         let slice: Vec<ResultGroup> = all[..n].to_vec();
         let finished = t == ticks;
-        let fc = if finished { total_files } else { ((total_files as f64) * frac) as i32 };
+        let fc = if finished {
+            total_files
+        } else {
+            ((total_files as f64) * frac) as i32
+        };
         let meta = SearchMeta {
             state: if finished { "Completed" } else { "InProgress" }.into(),
             is_complete: finished,
@@ -114,7 +120,10 @@ pub(super) fn gen_fake_groups(target: usize) -> Vec<ResultGroup> {
                 if files >= target {
                     break;
                 }
-                let name = format!("{:02} - A Reasonably Long Track Title That People Use {u}.{i}.flac", i + 1);
+                let name = format!(
+                    "{:02} - A Reasonably Long Track Title That People Use {u}.{i}.flac",
+                    i + 1
+                );
                 ff.push(ResultFile {
                     filename: format!("{folder}\\{name}"),
                     name,
@@ -191,25 +200,50 @@ fn run_search_poller(
     let mut last_sig: Option<(usize, usize)> = None;
     loop {
         if handle.cancel.load(Ordering::SeqCst) {
-            applog::applog!(info, APP_SLSK, 9, "search poller cancelled", P2("search", id));
+            applog::applog!(
+                info,
+                APP_SLSK,
+                9,
+                "search poller cancelled",
+                P2("search", id)
+            );
             break;
         }
         match poll_and_emit_once(id, handle, cap, false, &mut last_sig, &mut fetch, &mut emit) {
             Ok(true) => {
-                applog::applog!(info, APP_SLSK, 10, "search completed", P2("search", id), P2("elapsed_ms", start.elapsed().as_millis() as u64));
+                applog::applog!(
+                    info,
+                    APP_SLSK,
+                    10,
+                    "search completed",
+                    P2("search", id),
+                    P2("elapsed_ms", start.elapsed().as_millis() as u64)
+                );
                 break;
             }
-            Ok(false) => errors = 0,   // still running
+            Ok(false) => errors = 0, // still running
             Err(()) => {
                 errors += 1;
                 if errors >= 5 {
-                    applog::applog!(error, APP_SLSK, 11, "search poller gave up after repeated errors", P2("search", id));
+                    applog::applog!(
+                        error,
+                        APP_SLSK,
+                        11,
+                        "search poller gave up after repeated errors",
+                        P2("search", id)
+                    );
                     break;
                 }
             }
         }
         if start.elapsed() > budget {
-            applog::applog!(warn, APP_SLSK, 12, "search poll budget elapsed", P2("search", id));
+            applog::applog!(
+                warn,
+                APP_SLSK,
+                12,
+                "search poll budget elapsed",
+                P2("search", id)
+            );
             // Emit a final snapshot marked finished so the UI stops spinning.
             let _ = poll_and_emit_once(id, handle, cap, true, &mut last_sig, &mut fetch, &mut emit);
             break;
@@ -254,13 +288,27 @@ fn poll_and_emit_once(
             if finished || *last_sig != Some(sig) {
                 *last_sig = Some(sig);
                 if let Err(e) = emit(&update) {
-                    applog::applog!(error, APP_SLSK, 13, "search emit failed", P2("search", id), P2("error", e));
+                    applog::applog!(
+                        error,
+                        APP_SLSK,
+                        13,
+                        "search emit failed",
+                        P2("search", id),
+                        P2("error", e)
+                    );
                 }
             }
             Ok(finished)
         }
         Err(e) => {
-            applog::applog!(warn, APP_SLSK, 14, "slskd poll failed", P2("search", id), P2("error", e));
+            applog::applog!(
+                warn,
+                APP_SLSK,
+                14,
+                "slskd poll failed",
+                P2("search", id),
+                P2("error", e)
+            );
             Err(())
         }
     }
@@ -334,7 +382,9 @@ fn run_transfer_monitor(
     while run.load(Ordering::SeqCst) {
         if let Some(users) = fetch() {
             let transfers = lyra_soulseek::UserDownloads::flatten(&users);
-            emit_transfer(&TransferSnapshot { transfers: transfers.clone() });
+            emit_transfer(&TransferSnapshot {
+                transfers: transfers.clone(),
+            });
 
             for t in &transfers {
                 if !t.succeeded() || emitted.contains(&t.id) {
@@ -394,9 +444,21 @@ mod tests {
         let handle = SearchHandle::default();
         let mut updates = Vec::new();
         let mut sleeps = 0;
-        run_fake_emitter(&handle, "mem-1", 40, 4, 1, |u| updates.push(u.clone()), || sleeps += 1);
+        run_fake_emitter(
+            &handle,
+            "mem-1",
+            40,
+            4,
+            1,
+            |u| updates.push(u.clone()),
+            || sleeps += 1,
+        );
         assert_eq!(sleeps, 4);
-        assert!(updates.len() <= 2, "cap=1 makes intermediate ticks coalesce: {}", updates.len());
+        assert!(
+            updates.len() <= 2,
+            "cap=1 makes intermediate ticks coalesce: {}",
+            updates.len()
+        );
         assert!(updates.last().unwrap().finished);
         assert_eq!(updates.last().unwrap().file_count, 40);
         assert!(handle.latest.lock().unwrap().is_some());
@@ -415,12 +477,20 @@ mod tests {
             err(),
             err(),
             err(),
-            Ok(sample_search("InProgress", false, &["@@u1\\a\\1.flac", "@@u1\\a\\2.flac"])),
+            Ok(sample_search(
+                "InProgress",
+                false,
+                &["@@u1\\a\\1.flac", "@@u1\\a\\2.flac"],
+            )),
             err(),
             err(),
             err(),
             err(),
-            Ok(sample_search("Completed, Succeeded", true, &["@@u1\\a\\1.flac", "@@u1\\a\\2.flac"])),
+            Ok(sample_search(
+                "Completed, Succeeded",
+                true,
+                &["@@u1\\a\\1.flac", "@@u1\\a\\2.flac"],
+            )),
         ]
         .into_iter();
         let mut emitted = Vec::new();
@@ -445,19 +515,35 @@ mod tests {
         let cancelled = SearchHandle::default();
         cancelled.cancel.store(true, Ordering::SeqCst);
         let mut calls = 0;
-        run_search_poller("sc", &cancelled, 10, Duration::from_secs(10), || {
-            calls += 1;
-            Err("should not run".into())
-        }, |_| Ok(()), || {});
+        run_search_poller(
+            "sc",
+            &cancelled,
+            10,
+            Duration::from_secs(10),
+            || {
+                calls += 1;
+                Err("should not run".into())
+            },
+            |_| Ok(()),
+            || {},
+        );
         assert_eq!(calls, 0);
 
         // Five consecutive errors terminate polling.
         let err_handle = SearchHandle::default();
         let mut err_calls = 0;
-        run_search_poller("se", &err_handle, 10, Duration::from_secs(10), || {
-            err_calls += 1;
-            Err("offline".into())
-        }, |_| Ok(()), || {});
+        run_search_poller(
+            "se",
+            &err_handle,
+            10,
+            Duration::from_secs(10),
+            || {
+                err_calls += 1;
+                Err("offline".into())
+            },
+            |_| Ok(()),
+            || {},
+        );
         assert_eq!(err_calls, 5);
 
         // Zero budget emits a forced terminal snapshot even when search is still InProgress.
@@ -535,7 +621,11 @@ mod tests {
             || {},
         );
         assert_eq!(snapshots, 28);
-        assert_eq!(imported, vec![(26, file)], "one import, at the first retry after the back-off");
+        assert_eq!(
+            imported,
+            vec![(26, file)],
+            "one import, at the first retry after the back-off"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

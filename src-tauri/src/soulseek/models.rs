@@ -94,21 +94,45 @@ pub(super) fn build_update(
     let (filtered, match_count) = filter_result_groups(full_groups, filters);
     let (groups, kept, truncated) = cap_groups(filtered, cap);
     let total: usize = full_groups.iter().map(|g| g.file_count).sum();
-    if filters.is_active() && match_count == 0 && total > 0 && first_zero_report(id, filters, total) {
+    if filters.is_active() && match_count == 0 && total > 0 && first_zero_report(id, filters, total)
+    {
         // The reported symptom: a filter that removes every file. A file with no reported
         // bit depth / sample rate is dropped when the matching minimum is set.
-        let files = full_groups.iter().flat_map(|g| &g.folders).flat_map(|f| &f.files);
+        let files = full_groups
+            .iter()
+            .flat_map(|g| &g.folders)
+            .flat_map(|f| &f.files);
         let (no_depth, no_rate) = files.fold((0usize, 0usize), |(d, r), f| {
-            (d + usize::from(f.bit_depth.is_none()), r + usize::from(f.sample_rate.is_none()))
+            (
+                d + usize::from(f.bit_depth.is_none()),
+                r + usize::from(f.sample_rate.is_none()),
+            )
         });
-        applog::applog!(warn, APP_SLSK, 1, "filter left no results",
-            P2("search", id), P2("filters", describe_filters(filters)), P2("total_files", total),
-            P2("files_without_bit_depth", no_depth), P2("files_without_sample_rate", no_rate));
+        applog::applog!(
+            warn,
+            APP_SLSK,
+            1,
+            "filter left no results",
+            P2("search", id),
+            P2("filters", describe_filters(filters)),
+            P2("total_files", total),
+            P2("files_without_bit_depth", no_depth),
+            P2("files_without_sample_rate", no_rate)
+        );
     }
-    applog::applog!(debug, APP_SLSK, 2, "search update built",
-        P2("search", id), P2("filters", describe_filters(filters)), P2("total_files", total),
-        P2("matching_files", match_count), P2("emitted_files", kept), P2("emitted_groups", groups.len()),
-        P2("truncated", truncated));
+    applog::applog!(
+        debug,
+        APP_SLSK,
+        2,
+        "search update built",
+        P2("search", id),
+        P2("filters", describe_filters(filters)),
+        P2("total_files", total),
+        P2("matching_files", match_count),
+        P2("emitted_files", kept),
+        P2("emitted_groups", groups.len()),
+        P2("truncated", truncated)
+    );
     let sig = (kept, groups.len());
     let update = SearchUpdate {
         id: id.to_string(),
@@ -282,24 +306,47 @@ pub struct EnableProgress {
 
 impl EnableProgress {
     pub(super) fn phase(phase: &str) -> Self {
-        Self { phase: phase.into(), bytes: None, total: None, kind: None, message: None }
+        Self {
+            phase: phase.into(),
+            bytes: None,
+            total: None,
+            kind: None,
+            message: None,
+        }
     }
     pub(super) fn downloading(bytes: u64, total: Option<u64>) -> Self {
-        Self { phase: "downloading".into(), bytes: Some(bytes), total, kind: None, message: None }
+        Self {
+            phase: "downloading".into(),
+            bytes: Some(bytes),
+            total,
+            kind: None,
+            message: None,
+        }
     }
     pub(super) fn error(kind: &str, message: String) -> Self {
-        Self { phase: "error".into(), bytes: None, total: None, kind: Some(kind.into()), message: Some(message) }
+        Self {
+            phase: "error".into(),
+            bytes: None,
+            total: None,
+            kind: Some(kind.into()),
+            message: Some(message),
+        }
     }
 }
 
 /// Classify an enable failure message into a coarse kind the UI maps to copy.
 pub(super) fn classify_enable_error(msg: &str) -> &'static str {
     let m = msg.to_ascii_lowercase();
-    if m.contains("download") || m.contains("hash") || m.contains("transport") || m.contains("http") {
+    if m.contains("download") || m.contains("hash") || m.contains("transport") || m.contains("http")
+    {
         "download"
     } else if m.contains("port") || m.contains("address") || m.contains("bind") {
         "port"
-    } else if m.contains("unauthor") || m.contains("password") || m.contains("credential") || m.contains("login") {
+    } else if m.contains("unauthor")
+        || m.contains("password")
+        || m.contains("credential")
+        || m.contains("login")
+    {
         "auth"
     } else {
         "other"
@@ -380,7 +427,9 @@ pub(super) fn decide_downloads_dir(
     music_default: &std::path::Path,
     old_default_has_files: bool,
 ) -> PathBuf {
-    let same = |a: &std::path::Path, b: &std::path::Path| norm_segments(&a.to_string_lossy()) == norm_segments(&b.to_string_lossy());
+    let same = |a: &std::path::Path, b: &std::path::Path| {
+        norm_segments(&a.to_string_lossy()) == norm_segments(&b.to_string_lossy())
+    };
     if let Some(e) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
         return PathBuf::from(e);
     }
@@ -403,7 +452,9 @@ pub(super) fn decide_downloads_dir(
 /// the real Music folder; `None` if neither the override nor the OS known folder is
 /// available (the caller then keeps the AppData default).
 pub(super) fn music_base(app: &AppHandle) -> Option<PathBuf> {
-    music_base_from(std::env::var_os("LYRA_SLSK_MUSIC_DIR"), || app.path().audio_dir().ok())
+    music_base_from(std::env::var_os("LYRA_SLSK_MUSIC_DIR"), || {
+        app.path().audio_dir().ok()
+    })
 }
 
 /// Body of [`music_base`] with the override value and the OS Music folder passed in.
@@ -421,7 +472,9 @@ fn music_base_from(
 
 /// True if `dir` exists and contains at least one entry (file or subfolder).
 pub(super) fn dir_has_files(dir: &std::path::Path) -> bool {
-    std::fs::read_dir(dir).map(|mut it| it.next().is_some()).unwrap_or(false)
+    std::fs::read_dir(dir)
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -431,12 +484,24 @@ mod tests {
 
     #[test]
     fn classify_enable_error_buckets_messages() {
-        assert_eq!(classify_enable_error("download failed for https://…"), "download");
-        assert_eq!(classify_enable_error("HashMismatch: expected .. actual .."), "download");
-        assert_eq!(classify_enable_error("address already in use (port 5030)"), "port");
+        assert_eq!(
+            classify_enable_error("download failed for https://…"),
+            "download"
+        );
+        assert_eq!(
+            classify_enable_error("HashMismatch: expected .. actual .."),
+            "download"
+        );
+        assert_eq!(
+            classify_enable_error("address already in use (port 5030)"),
+            "port"
+        );
         assert_eq!(classify_enable_error("could not bind listen port"), "port");
         assert_eq!(classify_enable_error("Unauthorized"), "auth");
-        assert_eq!(classify_enable_error("bad password / login refused"), "auth");
+        assert_eq!(
+            classify_enable_error("bad password / login refused"),
+            "auth"
+        );
         assert_eq!(classify_enable_error("something else entirely"), "other");
     }
 
@@ -463,14 +528,26 @@ mod tests {
         assert!(total >= 5000);
 
         let (capped, kept, truncated) = cap_groups(all.clone(), 2000);
-        assert!(truncated, "a 5000-file set capped at 2000 must report truncated");
+        assert!(
+            truncated,
+            "a 5000-file set capped at 2000 must report truncated"
+        );
         assert!(kept <= 2000, "kept {kept} must not exceed the cap");
         assert!(kept >= 2000 - 24, "kept {kept} should be close to the cap");
-        let emitted: usize = capped.iter().map(|g| g.folders.iter().map(|f| f.files.len()).sum::<usize>()).sum();
-        assert_eq!(emitted, kept, "per-group file_count sum must match the kept count");
+        let emitted: usize = capped
+            .iter()
+            .map(|g| g.folders.iter().map(|f| f.files.len()).sum::<usize>())
+            .sum();
+        assert_eq!(
+            emitted, kept,
+            "per-group file_count sum must match the kept count"
+        );
         for g in &capped {
             let g_files: usize = g.folders.iter().map(|f| f.files.len()).sum();
-            assert_eq!(g.file_count, g_files, "group.file_count must equal its emitted files");
+            assert_eq!(
+                g.file_count, g_files,
+                "group.file_count must equal its emitted files"
+            );
             assert!(g_files > 0, "empty groups must be dropped");
         }
 
@@ -500,7 +577,14 @@ mod tests {
             "C:\\Hi-Res\\".into(),       // trailing sep normalized
             "C:\\Hi-Res".into(),         // duplicate of the above → dropped
         ]);
-        assert_eq!(got, vec!["D:\\Music".to_string(), "D:\\MusicVideos".to_string(), "C:\\Hi-Res".to_string()]);
+        assert_eq!(
+            got,
+            vec![
+                "D:\\Music".to_string(),
+                "D:\\MusicVideos".to_string(),
+                "C:\\Hi-Res".to_string()
+            ]
+        );
     }
 
     #[test]
@@ -512,12 +596,18 @@ mod tests {
             "C:\\Music\\Jazz\\Evans".into(),
             "E:\\Lossless".into(),
         ]);
-        assert_eq!(got, vec!["C:\\Music".to_string(), "E:\\Lossless".to_string()]);
+        assert_eq!(
+            got,
+            vec!["C:\\Music".to_string(), "E:\\Lossless".to_string()]
+        );
     }
 
     #[test]
     fn parent_dir_of_skips_urls_and_returns_folder() {
-        assert_eq!(parent_dir_of("C:\\Music\\Album\\01.flac").as_deref(), Some("C:\\Music\\Album"));
+        assert_eq!(
+            parent_dir_of("C:\\Music\\Album\\01.flac").as_deref(),
+            Some("C:\\Music\\Album")
+        );
         assert_eq!(parent_dir_of("https://radio.example/stream"), None);
         assert_eq!(parent_dir_of("http://host/x.mp3"), None);
     }
@@ -533,17 +623,35 @@ mod tests {
             PathBuf::from("E:\\MyDownloads"),
         );
         // First enable, old default empty/missing → Music default.
-        assert_eq!(decide_downloads_dir(None, None, old, music, false), music.to_path_buf());
+        assert_eq!(
+            decide_downloads_dir(None, None, old, music, false),
+            music.to_path_buf()
+        );
         // First enable, old default already has files → keep them in place.
-        assert_eq!(decide_downloads_dir(None, None, old, music, true), old.to_path_buf());
+        assert_eq!(
+            decide_downloads_dir(None, None, old, music, true),
+            old.to_path_buf()
+        );
         // Stored = empty old default → migrate to Music.
         assert_eq!(
-            decide_downloads_dir(None, Some("C:\\AppData\\soulseek\\downloads"), old, music, false),
+            decide_downloads_dir(
+                None,
+                Some("C:\\AppData\\soulseek\\downloads"),
+                old,
+                music,
+                false
+            ),
             music.to_path_buf(),
         );
         // Stored = old default WITH files → keep it (don't abandon downloads).
         assert_eq!(
-            decide_downloads_dir(None, Some("C:\\AppData\\soulseek\\downloads"), old, music, true),
+            decide_downloads_dir(
+                None,
+                Some("C:\\AppData\\soulseek\\downloads"),
+                old,
+                music,
+                true
+            ),
             old.to_path_buf(),
         );
         // Stored = a real user choice → keep it.
@@ -555,19 +663,42 @@ mod tests {
 
     #[test]
     fn zero_result_warning_repeats_only_when_something_changes() {
-        let f = SearchFilters { formats: vec!["dsf".into()], ..Default::default() };
+        let f = SearchFilters {
+            formats: vec!["dsf".into()],
+            ..Default::default()
+        };
         assert!(first_zero_report("s-warn", &f, 100));
-        assert!(!first_zero_report("s-warn", &f, 100), "same search, filters and total: silent");
-        assert!(first_zero_report("s-warn", &f, 120), "more results arrived: report again");
-        let g = SearchFilters { formats: vec!["dff".into()], ..Default::default() };
-        assert!(first_zero_report("s-warn", &g, 120), "filters changed: report again");
+        assert!(
+            !first_zero_report("s-warn", &f, 100),
+            "same search, filters and total: silent"
+        );
+        assert!(
+            first_zero_report("s-warn", &f, 120),
+            "more results arrived: report again"
+        );
+        let g = SearchFilters {
+            formats: vec!["dff".into()],
+            ..Default::default()
+        };
+        assert!(
+            first_zero_report("s-warn", &g, 120),
+            "filters changed: report again"
+        );
     }
 
     #[test]
     fn describe_filters_lists_active_values() {
-        let f = SearchFilters { formats: vec!["flac".into()], lossless_only: true, min_bit_depth: Some(24), min_sample_rate: None };
+        let f = SearchFilters {
+            formats: vec!["flac".into()],
+            lossless_only: true,
+            min_bit_depth: Some(24),
+            min_sample_rate: None,
+        };
         let d = describe_filters(&f);
-        assert!(d.contains("flac") && d.contains("lossless_only=true") && d.contains("Some(24)"), "{d}");
+        assert!(
+            d.contains("flac") && d.contains("lossless_only=true") && d.contains("Some(24)"),
+            "{d}"
+        );
     }
 
     #[test]
@@ -580,7 +711,13 @@ mod tests {
         let (cap_prefix, _, _) = cap_groups(prefix, 2000);
         let (cap_full, _, _) = cap_groups(full, 2000);
         let files_of = |gs: &[ResultGroup]| -> Vec<String> {
-            gs.iter().flat_map(|g| g.folders.iter().flat_map(|f| f.files.iter().map(|x| x.filename.clone()))).collect()
+            gs.iter()
+                .flat_map(|g| {
+                    g.folders
+                        .iter()
+                        .flat_map(|f| f.files.iter().map(|x| x.filename.clone()))
+                })
+                .collect()
         };
         // Both halves contain >2000 files, so both capped sets are the same first 2000.
         assert_eq!(files_of(&cap_prefix), files_of(&cap_full));
@@ -592,7 +729,9 @@ mod tests {
         assert_eq!(parse_emit_cap(Some("0")), usize::MAX);
         assert_eq!(parse_emit_cap(Some(" 250 ")), 250);
         assert_eq!(parse_emit_cap(Some("nope")), EMIT_FILE_CAP);
-        let _g = crate::paths::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let prev = std::env::var_os("LYRA_SLSK_EMIT_CAP");
         std::env::set_var("LYRA_SLSK_EMIT_CAP", "123");
         let got = emit_file_cap();
@@ -616,7 +755,10 @@ mod tests {
             file_count: 40,
             finished: false,
         };
-        let flac = SearchFilters { formats: vec!["flac".into()], ..Default::default() };
+        let flac = SearchFilters {
+            formats: vec!["flac".into()],
+            ..Default::default()
+        };
         let (u, sig) = build_update("s-bu-1", &meta, &full, &flac, 5);
         assert_eq!(u.id, "s-bu-1");
         assert!(u.truncated);
@@ -624,7 +766,10 @@ mod tests {
         assert_eq!(sig.0, 5);
         assert_eq!(u.groups.len(), sig.1);
 
-        let none = SearchFilters { formats: vec!["dsf".into()], ..Default::default() };
+        let none = SearchFilters {
+            formats: vec!["dsf".into()],
+            ..Default::default()
+        };
         let (u0, sig0) = build_update("s-bu-zero", &meta, &full, &none, 10);
         assert_eq!(u0.match_count, 0);
         assert_eq!(sig0, (0, 0));
@@ -640,7 +785,12 @@ mod tests {
         assert_eq!(capped.len(), 1);
         assert_eq!(capped[0].folders.len(), 1);
 
-        let roots = collapse_roots(vec!["".into(), "   ".into(), "///".into(), "C:\\Music".into()]);
+        let roots = collapse_roots(vec![
+            "".into(),
+            "   ".into(),
+            "///".into(),
+            "C:\\Music".into(),
+        ]);
         assert_eq!(roots, vec!["C:\\Music"]);
     }
 
@@ -648,10 +798,15 @@ mod tests {
     fn music_base_prefers_a_non_empty_override() {
         let os = PathBuf::from(r"C:\Users\x\Music");
         assert_eq!(
-            music_base_from(Some(r"D:\Test Music".into()), || panic!("OS folder must not be asked")),
+            music_base_from(Some(r"D:\Test Music".into()), || panic!(
+                "OS folder must not be asked"
+            )),
             Some(PathBuf::from(r"D:\Test Music"))
         );
-        assert_eq!(music_base_from(Some(std::ffi::OsString::new()), || Some(os.clone())), Some(os.clone()));
+        assert_eq!(
+            music_base_from(Some(std::ffi::OsString::new()), || Some(os.clone())),
+            Some(os.clone())
+        );
         assert_eq!(music_base_from(None, || Some(os.clone())), Some(os));
         assert_eq!(music_base_from(None, || None), None);
     }

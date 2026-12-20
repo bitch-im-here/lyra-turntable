@@ -33,7 +33,13 @@ pub struct EqFilterDto {
 
 impl Default for EqFilterDto {
     fn default() -> Self {
-        Self { kind: "peak".into(), freq: 1000.0, gain_db: 0.0, q: 1.0, enabled: true }
+        Self {
+            kind: "peak".into(),
+            freq: 1000.0,
+            gain_db: 0.0,
+            q: 1.0,
+            enabled: true,
+        }
     }
 }
 
@@ -46,7 +52,13 @@ impl EqFilterDto {
             "highPass" => FilterType::HighPass,
             _ => FilterType::Peak,
         };
-        EqFilter { kind, freq: self.freq, gain_db: self.gain_db, q: self.q.max(1e-4), enabled: self.enabled }
+        EqFilter {
+            kind,
+            freq: self.freq,
+            gain_db: self.gain_db,
+            q: self.q.max(1e-4),
+            enabled: self.enabled,
+        }
     }
 }
 
@@ -103,10 +115,18 @@ impl EqSettings {
             return Err("EQ graphic gains must be finite".into());
         }
         for f in &self.filters {
-            if !matches!(f.kind.as_str(), "peak" | "lowShelf" | "highShelf" | "lowPass" | "highPass") {
+            if !matches!(
+                f.kind.as_str(),
+                "peak" | "lowShelf" | "highShelf" | "lowPass" | "highPass"
+            ) {
                 return Err(format!("invalid EQ filter kind: {}", f.kind));
             }
-            if !f.freq.is_finite() || f.freq <= 0.0 || !f.gain_db.is_finite() || !f.q.is_finite() || f.q <= 0.0 {
+            if !f.freq.is_finite()
+                || f.freq <= 0.0
+                || !f.gain_db.is_finite()
+                || !f.q.is_finite()
+                || f.q <= 0.0
+            {
                 return Err("EQ filter parameters must be finite with positive freq and q".into());
             }
         }
@@ -121,12 +141,20 @@ impl EqSettings {
         for (slot, g) in gains.iter_mut().zip(self.graphic_gains_db.iter()) {
             *slot = *g;
         }
-        let mode = if self.mode == "parametric" { EqMode::Parametric } else { EqMode::Graphic };
+        let mode = if self.mode == "parametric" {
+            EqMode::Parametric
+        } else {
+            EqMode::Graphic
+        };
         EqConfig {
             enabled: self.enabled,
             mode,
             graphic_gains_db: gains,
-            graphic_q: if self.graphic_q > 0.0 { self.graphic_q } else { lyra_core::DEFAULT_GRAPHIC_Q },
+            graphic_q: if self.graphic_q > 0.0 {
+                self.graphic_q
+            } else {
+                lyra_core::DEFAULT_GRAPHIC_Q
+            },
             filters: self.filters.iter().map(EqFilterDto::to_core).collect(),
             preamp_db: self.preamp_db,
             auto_headroom: self.auto_headroom,
@@ -143,7 +171,10 @@ pub fn eq_get(app: AppHandle) -> EqSettings {
 /// Return the chosen AutoEQ text, or None when the user cancels.
 #[tauri::command]
 pub async fn eq_read_text(window: tauri::Window) -> Result<Option<String>, String> {
-    let Some(path) = crate::file_dialog::FileDialog::ImportAutoEq.select(window).await? else {
+    let Some(path) = crate::file_dialog::FileDialog::ImportAutoEq
+        .select(window)
+        .await?
+    else {
         return Ok(None);
     };
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -166,7 +197,11 @@ fn read_autoeq(file: impl Read) -> Result<String, String> {
 /// relative to audio I/O: the engine swaps its filter bank off the render thread.
 #[tauri::command]
 pub fn eq_set(app: AppHandle, state: State<'_, EngineState>, eq: EqSettings) -> Result<(), String> {
-    set_with(eq, |edit| settings::update(&app, edit), |enabled, cfg| crate::engine::apply_eq(&state, enabled, cfg))
+    set_with(
+        eq,
+        |edit| settings::update(&app, edit),
+        |enabled, cfg| crate::engine::apply_eq(&state, enabled, cfg),
+    )
 }
 
 /// Body of [`eq_set`] with the settings update and the live apply passed in.
@@ -191,16 +226,60 @@ mod tests {
     #[test]
     fn eq_settings_validation_rejects_bad_mode_kind_and_non_finite() {
         assert!(EqSettings::default().validate().is_ok());
-        assert!(EqSettings { mode: "bad".into(), ..Default::default() }.validate().is_err());
-        assert!(EqSettings { preamp_db: f64::NAN, ..Default::default() }.validate().is_err());
-        assert!(EqSettings { graphic_q: 0.0, ..Default::default() }.validate().is_err());
-        assert!(EqSettings { graphic_gains_db: vec![f64::INFINITY], ..Default::default() }.validate().is_err());
-        let bad_filter = EqFilterDto { kind: "notch".into(), ..Default::default() };
-        assert!(EqSettings { filters: vec![bad_filter], ..Default::default() }.validate().is_err());
-        let bad_freq = EqFilterDto { freq: -10.0, ..Default::default() };
-        assert!(EqSettings { filters: vec![bad_freq], ..Default::default() }.validate().is_err());
-        let bad_q = EqFilterDto { q: f64::NAN, ..Default::default() };
-        assert!(EqSettings { filters: vec![bad_q], ..Default::default() }.validate().is_err());
+        assert!(EqSettings {
+            mode: "bad".into(),
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(EqSettings {
+            preamp_db: f64::NAN,
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(EqSettings {
+            graphic_q: 0.0,
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(EqSettings {
+            graphic_gains_db: vec![f64::INFINITY],
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        let bad_filter = EqFilterDto {
+            kind: "notch".into(),
+            ..Default::default()
+        };
+        assert!(EqSettings {
+            filters: vec![bad_filter],
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        let bad_freq = EqFilterDto {
+            freq: -10.0,
+            ..Default::default()
+        };
+        assert!(EqSettings {
+            filters: vec![bad_freq],
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        let bad_q = EqFilterDto {
+            q: f64::NAN,
+            ..Default::default()
+        };
+        assert!(EqSettings {
+            filters: vec![bad_q],
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]
@@ -233,8 +312,20 @@ mod tests {
             enabled: true,
             mode: "parametric".into(),
             filters: vec![
-                EqFilterDto { kind: "lowShelf".into(), freq: 100.0, gain_db: 3.0, q: 0.7, enabled: true },
-                EqFilterDto { kind: "highPass".into(), freq: 30.0, gain_db: 0.0, q: 0.7, enabled: true },
+                EqFilterDto {
+                    kind: "lowShelf".into(),
+                    freq: 100.0,
+                    gain_db: 3.0,
+                    q: 0.7,
+                    enabled: true,
+                },
+                EqFilterDto {
+                    kind: "highPass".into(),
+                    freq: 30.0,
+                    gain_db: 0.0,
+                    q: 0.7,
+                    enabled: true,
+                },
             ],
             ..Default::default()
         };
@@ -246,7 +337,10 @@ mod tests {
 
     #[test]
     fn short_gain_array_is_padded_not_dropped() {
-        let s = EqSettings { graphic_gains_db: vec![5.0, -3.0], ..Default::default() };
+        let s = EqSettings {
+            graphic_gains_db: vec![5.0, -3.0],
+            ..Default::default()
+        };
         let c = s.to_core();
         assert_eq!(c.graphic_gains_db[0], 5.0);
         assert_eq!(c.graphic_gains_db[1], -3.0);
@@ -255,7 +349,11 @@ mod tests {
 
     #[test]
     fn round_trips_through_json() {
-        let s = EqSettings { enabled: true, preamp_db: -2.5, ..Default::default() };
+        let s = EqSettings {
+            enabled: true,
+            preamp_db: -2.5,
+            ..Default::default()
+        };
         let j = serde_json::to_string(&s).unwrap();
         assert!(j.contains("\"preampDb\":-2.5"));
         assert!(j.contains("\"autoHeadroom\":true"));
@@ -266,10 +364,17 @@ mod tests {
 
     #[test]
     fn set_persists_before_applying_and_maps_every_filter_kind() {
-        let mut eq = EqSettings { enabled: true, mode: "parametric".into(), ..Default::default() };
+        let mut eq = EqSettings {
+            enabled: true,
+            mode: "parametric".into(),
+            ..Default::default()
+        };
         eq.filters = ["highShelf", "lowPass", "highPass", "lowShelf", "peak"]
             .iter()
-            .map(|k| EqFilterDto { kind: (*k).into(), ..Default::default() })
+            .map(|k| EqFilterDto {
+                kind: (*k).into(),
+                ..Default::default()
+            })
             .collect();
         let order = std::cell::RefCell::new(Vec::new());
         set_with(
@@ -277,7 +382,10 @@ mod tests {
             |edit| {
                 let mut s = settings::AppSettings::default();
                 edit(&mut s);
-                assert!(s.eq.enabled && s.eq.filters.len() == 5, "the edit stores the new EQ");
+                assert!(
+                    s.eq.enabled && s.eq.filters.len() == 5,
+                    "the edit stores the new EQ"
+                );
                 order.borrow_mut().push("persist");
                 Ok(s)
             },
@@ -286,7 +394,13 @@ mod tests {
                 let kinds: Vec<FilterType> = cfg.filters.iter().map(|f| f.kind).collect();
                 assert_eq!(
                     kinds,
-                    [FilterType::HighShelf, FilterType::LowPass, FilterType::HighPass, FilterType::LowShelf, FilterType::Peak]
+                    [
+                        FilterType::HighShelf,
+                        FilterType::LowPass,
+                        FilterType::HighPass,
+                        FilterType::LowShelf,
+                        FilterType::Peak
+                    ]
                 );
                 order.borrow_mut().push("apply");
             },
@@ -295,10 +409,34 @@ mod tests {
         assert_eq!(*order.borrow(), ["persist", "apply"]);
 
         // A failed save is returned and the engine is left alone; invalid input never saves.
-        assert_eq!(set_with(eq, |_| Err("disk full".into()), |_, _| panic!("must not apply")).unwrap_err(), "disk full");
-        let bad = EqSettings { mode: "spline".into(), ..Default::default() };
-        assert!(set_with(bad, |_| panic!("must not persist"), |_, _| panic!("must not apply")).is_err());
+        assert_eq!(
+            set_with(
+                eq,
+                |_| Err("disk full".into()),
+                |_, _| panic!("must not apply")
+            )
+            .unwrap_err(),
+            "disk full"
+        );
+        let bad = EqSettings {
+            mode: "spline".into(),
+            ..Default::default()
+        };
+        assert!(set_with(
+            bad,
+            |_| panic!("must not persist"),
+            |_, _| panic!("must not apply")
+        )
+        .is_err());
         // An unknown kind maps to Peak in the engine config.
-        assert_eq!(EqFilterDto { kind: "notch".into(), ..Default::default() }.to_core().kind, FilterType::Peak);
+        assert_eq!(
+            EqFilterDto {
+                kind: "notch".into(),
+                ..Default::default()
+            }
+            .to_core()
+            .kind,
+            FilterType::Peak
+        );
     }
 }

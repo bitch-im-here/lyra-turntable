@@ -59,7 +59,13 @@ pub struct CompareResult {
 /// # Panics
 /// Panics if `channels == 0`.
 #[must_use]
-pub fn compare_pcm(a: &[i32], b: &[i32], channels: usize, bits: u32, tolerance: i64) -> CompareResult {
+pub fn compare_pcm(
+    a: &[i32],
+    b: &[i32],
+    channels: usize,
+    bits: u32,
+    tolerance: i64,
+) -> CompareResult {
     assert!(channels > 0, "channels must be non-zero");
     let n = a.len().min(b.len());
     let length_mismatch = a.len() != b.len();

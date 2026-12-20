@@ -10,7 +10,9 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 
-use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{
+    SetHandleInformation, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::Threading::*;
 
@@ -254,7 +256,11 @@ mod tests {
             .unwrap();
         let pid = child.id();
         let process: OwnedHandle = child.into();
-        let mut stuck = OsChild { job: create_job().unwrap(), process, pid };
+        let mut stuck = OsChild {
+            job: create_job().unwrap(),
+            process,
+            pid,
+        };
 
         let started = Instant::now();
         let result = stuck.kill_within(200);
@@ -265,7 +271,10 @@ mod tests {
             TerminateProcess(stuck.process.as_raw_handle(), 1);
             WaitForSingleObject(stuck.process.as_raw_handle(), 5_000);
         }
-        assert!(result.is_err(), "kill must report a process that did not stop");
+        assert!(
+            result.is_err(),
+            "kill must report a process that did not stop"
+        );
         assert!(waited < Duration::from_secs(3), "waited {waited:?}");
         assert!(alive);
     }

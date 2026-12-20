@@ -98,7 +98,14 @@ pub struct ProbeInfo {
 /// file, or a stream with no decodable audio track.
 pub fn open(path: &Path, opts: &OpenOptions) -> Result<Box<dyn Decoder>> {
     let dec = backend::open(path, opts).inspect_err(|e| {
-        applog::applog!(error, CRT_DEC, 1, "cannot open audio file", P2("path", path.display().to_string()), P2("error", e.to_string()));
+        applog::applog!(
+            error,
+            CRT_DEC,
+            1,
+            "cannot open audio file",
+            P2("path", path.display().to_string()),
+            P2("error", e.to_string())
+        );
     })?;
     Ok(Box::new(dec))
 }
@@ -121,7 +128,14 @@ pub fn open_for_analysis(path: &Path) -> Result<(Box<dyn Decoder>, ProbeInfo)> {
 /// Same conditions as [`open`].
 pub fn probe(path: &Path) -> Result<ProbeInfo> {
     let dec = backend::open(path, &OpenOptions::default()).inspect_err(|e| {
-        applog::applog!(warn, CRT_DEC, 2, "cannot probe audio file", P2("path", path.display().to_string()), P2("error", e.to_string()));
+        applog::applog!(
+            warn,
+            CRT_DEC,
+            2,
+            "cannot probe audio file",
+            P2("path", path.display().to_string()),
+            P2("error", e.to_string())
+        );
     })?;
     Ok(dec.probe_info())
 }

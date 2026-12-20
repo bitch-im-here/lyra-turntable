@@ -58,13 +58,17 @@ fn read_container(bytes: &[u8], fmt: SampleFormat, off: usize) -> Result<i32> {
         }
         SampleFormat::S24 => {
             // 3-byte little-endian, sign-extend bit 23 into bits 24..31.
-            let raw =
-                (i32::from(bytes[off])) | (i32::from(bytes[off + 1]) << 8) | (i32::from(bytes[off + 2]) << 16);
+            let raw = (i32::from(bytes[off]))
+                | (i32::from(bytes[off + 1]) << 8)
+                | (i32::from(bytes[off + 2]) << 16);
             Ok((raw << 8) >> 8)
         }
-        SampleFormat::S32 => {
-            Ok(i32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]))
-        }
+        SampleFormat::S32 => Ok(i32::from_le_bytes([
+            bytes[off],
+            bytes[off + 1],
+            bytes[off + 2],
+            bytes[off + 3],
+        ])),
         SampleFormat::F32 => bail!(
             "F32 PCM is not supported by pcm::unpack: IEEE-754 float samples cannot be \
              reinterpreted as integer samples. Use a float-aware unpack path instead."
@@ -135,7 +139,7 @@ mod tests {
     fn adr004_24_in_32_matches_packed_24() {
         // ADR-004: a 24-bit value carried 24-in-32 is stored << 8.
         let value_24: i32 = 0x12_3456; // a 24-bit sample value
-        // packed 24-bit little-endian
+                                       // packed 24-bit little-endian
         let packed = [0x56u8, 0x34, 0x12];
         // 24-in-32: value << 8, little-endian
         let in32 = (value_24 << 8).to_le_bytes();
@@ -152,8 +156,8 @@ mod tests {
         // F32 carries IEEE-754 float samples; unpacking them as integers would
         // silently produce garbage, so it must be rejected with a clear error.
         let bytes = 1.0f32.to_le_bytes();
-        let err = unpack(&bytes, SampleFormat::F32, 32)
-            .expect_err("F32 must be rejected by unpack");
+        let err =
+            unpack(&bytes, SampleFormat::F32, 32).expect_err("F32 must be rejected by unpack");
         let msg = err.to_string();
         assert!(msg.contains("F32"), "error should name F32, got: {msg}");
     }

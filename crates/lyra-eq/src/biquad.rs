@@ -31,7 +31,13 @@ pub struct BiquadCoeffs {
 
 impl BiquadCoeffs {
     /// The identity (pass-through) biquad: `y = x`.
-    pub const IDENTITY: BiquadCoeffs = BiquadCoeffs { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+    pub const IDENTITY: BiquadCoeffs = BiquadCoeffs {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
 
     /// Design a biquad for one filter stage at `sample_rate` (Hz).
     ///
@@ -88,18 +94,38 @@ impl BiquadCoeffs {
             }
             FilterType::LowPass => {
                 let b1 = 1.0 - cos_w0;
-                (b1 / 2.0, b1, b1 / 2.0, 1.0 + alpha, -2.0 * cos_w0, 1.0 - alpha)
+                (
+                    b1 / 2.0,
+                    b1,
+                    b1 / 2.0,
+                    1.0 + alpha,
+                    -2.0 * cos_w0,
+                    1.0 - alpha,
+                )
             }
             FilterType::HighPass => {
                 let b1 = -(1.0 + cos_w0);
-                ((1.0 + cos_w0) / 2.0, b1, (1.0 + cos_w0) / 2.0, 1.0 + alpha, -2.0 * cos_w0, 1.0 - alpha)
+                (
+                    (1.0 + cos_w0) / 2.0,
+                    b1,
+                    (1.0 + cos_w0) / 2.0,
+                    1.0 + alpha,
+                    -2.0 * cos_w0,
+                    1.0 - alpha,
+                )
             }
         };
 
         if a0.abs() < f64::EPSILON {
             return Self::IDENTITY;
         }
-        BiquadCoeffs { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+        BiquadCoeffs {
+            b0: b0 / a0,
+            b1: b1 / a0,
+            b2: b2 / a0,
+            a1: a1 / a0,
+            a2: a2 / a0,
+        }
     }
 
     /// The analytic magnitude response in dB at `freq` (Hz), for `sample_rate`.
@@ -143,7 +169,11 @@ impl Biquad {
     /// A biquad with the given coefficients and zeroed state.
     #[must_use]
     pub fn new(coeffs: BiquadCoeffs) -> Self {
-        Self { coeffs, s1: 0.0, s2: 0.0 }
+        Self {
+            coeffs,
+            s1: 0.0,
+            s2: 0.0,
+        }
     }
 
     /// Replace the coefficients, keeping the state (for a live coefficient swap —

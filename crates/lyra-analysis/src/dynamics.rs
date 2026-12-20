@@ -90,12 +90,18 @@ impl Dr {
                 continue;
             }
             rms.sort_by(|a, b| b.total_cmp(a)); // desc
-            // Loudest 20 % of blocks (at least one).
-            let take = ((rms.len() as f64 * 0.2).round() as usize).max(1).min(rms.len());
+                                                // Loudest 20 % of blocks (at least one).
+            let take = ((rms.len() as f64 * 0.2).round() as usize)
+                .max(1)
+                .min(rms.len());
             let upper_ms: f64 = rms[..take].iter().map(|r| r * r).sum::<f64>() / take as f64;
             let upper_rms = upper_ms.sqrt();
             // Second-highest peak (per the TT algorithm); fall back to highest.
-            let peak = if self.peak2[c][1] > 0.0 { self.peak2[c][1] } else { self.peak2[c][0] };
+            let peak = if self.peak2[c][1] > 0.0 {
+                self.peak2[c][1]
+            } else {
+                self.peak2[c][0]
+            };
             if upper_rms > 1e-9 && peak > 1e-9 {
                 sum += 20.0 * (peak / upper_rms).log10();
                 counted += 1;
@@ -129,7 +135,12 @@ impl BitDepth {
     /// New accumulator for a `declared`-valid-bit integer source.
     #[must_use]
     pub fn new(declared: u8) -> Self {
-        Self { declared, or_acc: 0, saw_int: false, nonzero_samples: 0 }
+        Self {
+            declared,
+            or_acc: 0,
+            saw_int: false,
+            nonzero_samples: 0,
+        }
     }
 
     /// Feed one right-justified integer sample code (call only for integer sources).
@@ -164,7 +175,9 @@ mod tests {
     fn loud_square_has_low_dr() {
         // A near-full-scale square-ish wave: peak ≈ rms ⇒ DR small.
         let rate = 44_100;
-        let x: Vec<f64> = (0..rate * 4).map(|i| if (i / 50) % 2 == 0 { 0.9 } else { -0.9 }).collect();
+        let x: Vec<f64> = (0..rate * 4)
+            .map(|i| if (i / 50) % 2 == 0 { 0.9 } else { -0.9 })
+            .collect();
         let mut dr = Dr::new(rate, 1);
         dr.push(&[x]);
         let v = dr.finish().unwrap();
@@ -177,7 +190,11 @@ mod tests {
         let rate = 44_100;
         let mut x = vec![0.0; rate as usize * 9];
         for (i, xi) in x.iter_mut().enumerate() {
-            let env = if (i / (rate as usize)).is_multiple_of(3) { 0.9 } else { 0.02 };
+            let env = if (i / (rate as usize)).is_multiple_of(3) {
+                0.9
+            } else {
+                0.02
+            };
             *xi = env * (2.0 * PI * 200.0 * i as f64 / rate as f64).sin();
         }
         let mut dr = Dr::new(rate, 1);

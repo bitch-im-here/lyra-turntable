@@ -31,7 +31,11 @@ const BLOCK: u64 = 4096;
 /// [`LyraError`] on any write failure.
 pub fn write_silent_dsf(output: &Path, rate: DsdRate, seconds: f64) -> Result<()> {
     const CHANNELS: u16 = 2;
-    let spec = DsdSpec { rate, channels: CHANNELS, msb_first: false };
+    let spec = DsdSpec {
+        rate,
+        channels: CHANNELS,
+        msb_first: false,
+    };
     let hz = u64::from(rate.hz());
     // Whole bytes per channel (8 DSD frames per byte).
     let total_frames = ((hz as f64 * seconds.max(0.0)) as u64 / 8) * 8;
@@ -47,7 +51,8 @@ pub fn write_silent_dsf(output: &Path, rate: DsdRate, seconds: f64) -> Result<()
         *b = if i % 2 == 0 { 0x69 } else { 0x96 };
     }
     for _ in 0..(groups * u64::from(CHANNELS)) {
-        w.write_all(&blk).map_err(|e| LyraError::Io(e.to_string()))?;
+        w.write_all(&blk)
+            .map_err(|e| LyraError::Io(e.to_string()))?;
     }
     w.flush().map_err(|e| LyraError::Io(e.to_string()))?;
     Ok(())
@@ -108,7 +113,9 @@ pub fn write_dsf<W: Write>(mut dec: Box<dyn Decoder>, w: &mut W) -> Result<()> {
         let n = dec.read(&mut pending)?;
         if n == 0 {
             if pending.len() != before {
-                return Err(LyraError::Decode("decoder returned 0 with bytes".to_string()));
+                return Err(LyraError::Decode(
+                    "decoder returned 0 with bytes".to_string(),
+                ));
             }
             break;
         }
@@ -141,7 +148,8 @@ fn write_group<W: Write>(
             let byte = interleaved[j * channels + ch];
             blk[j] = if flip { byte.reverse_bits() } else { byte };
         }
-        w.write_all(&blk).map_err(|e| LyraError::Io(e.to_string()))?;
+        w.write_all(&blk)
+            .map_err(|e| LyraError::Io(e.to_string()))?;
     }
     Ok(())
 }
@@ -163,7 +171,7 @@ fn write_header<W: Write>(
     h.extend_from_slice(&28u64.to_le_bytes());
     h.extend_from_slice(&total_file_size.to_le_bytes());
     h.extend_from_slice(&0u64.to_le_bytes()); // no metadata pointer
-    // fmt chunk (52 bytes total: 12 header + 40 body).
+                                              // fmt chunk (52 bytes total: 12 header + 40 body).
     h.extend_from_slice(b"fmt ");
     h.extend_from_slice(&52u64.to_le_bytes());
     h.extend_from_slice(&1u32.to_le_bytes()); // format version
@@ -175,7 +183,7 @@ fn write_header<W: Write>(
     h.extend_from_slice(&total_frames.to_le_bytes()); // sample count (per channel)
     h.extend_from_slice(&(BLOCK as u32).to_le_bytes()); // block size per channel
     h.extend_from_slice(&0u32.to_le_bytes()); // reserved
-    // data chunk header (12 bytes).
+                                              // data chunk header (12 bytes).
     h.extend_from_slice(b"data");
     h.extend_from_slice(&data_chunk_size.to_le_bytes());
 

@@ -282,8 +282,14 @@ impl TagCache {
             match self.get_or_read(&path) {
                 Ok(_) => out.push(path),
                 Err(e) => {
-                    applog::applog!(warn, CRT_LIB_CACHE, 1, "skipping file during scan",
-                        P2("path", path.display().to_string()), P2("error", e.to_string()));
+                    applog::applog!(
+                        warn,
+                        CRT_LIB_CACHE,
+                        1,
+                        "skipping file during scan",
+                        P2("path", path.display().to_string()),
+                        P2("error", e.to_string())
+                    );
                 }
             }
         }
@@ -297,8 +303,8 @@ impl TagCache {
 /// cover image and `.cue` as audio. Whether a file truly parses is still decided by
 /// [`crate::read_tags`]; a `.flac` with garbage inside is simply skipped.
 const AUDIO_EXTENSIONS: &[&str] = &[
-    "flac", "wav", "wave", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "aif",
-    "aiff", "ape", "wv", "mpc", "dsf", "dff",
+    "flac", "wav", "wave", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "aif", "aiff", "ape",
+    "wv", "mpc", "dsf", "dff",
 ];
 
 /// Whether `path` has an audio-like extension (case-insensitive).
@@ -450,12 +456,13 @@ pub mod watcher {
         where
             F: Fn(Vec<PathBuf>) + Send + 'static,
         {
-            let mut inner = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                if let Ok(event) = res {
-                    on_change(event.paths);
-                }
-            })
-            .map_err(|e| LyraError::Io(format!("creating folder watcher: {e}")))?;
+            let mut inner =
+                notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                    if let Ok(event) = res {
+                        on_change(event.paths);
+                    }
+                })
+                .map_err(|e| LyraError::Io(format!("creating folder watcher: {e}")))?;
 
             let mode = if recursive {
                 RecursiveMode::Recursive
@@ -578,7 +585,11 @@ mod tests {
         let fresh = cache.get_or_read(&p).unwrap();
         // The size mismatch forced a real re-read, overwriting the poisoned title.
         assert_eq!(fresh.title, None);
-        assert_eq!(cache.len().unwrap(), 1, "stale row overwritten, not duplicated");
+        assert_eq!(
+            cache.len().unwrap(),
+            1,
+            "stale row overwritten, not duplicated"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }

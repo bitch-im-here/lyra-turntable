@@ -38,8 +38,8 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dff> {
         ));
     }
     let form_size = be_u64(&head, 4)?; // data size: form type (4) + nested chunks
-    // Form data begins at offset 12; the 4-byte form type ("DSD ") was already
-    // read in `head[12..16]`, so nested chunks span [16, 12 + form_size).
+                                       // Form data begins at offset 12; the 4-byte form type ("DSD ") was already
+                                       // read in `head[12..16]`, so nested chunks span [16, 12 + form_size).
     let inner_end = form_size.saturating_add(12).min(file_len);
 
     let mut rate_hz: Option<u32> = None;
@@ -65,7 +65,9 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dff> {
         // size that would run past the enclosing form / file so the advance math
         // below cannot overflow (B1) and no offset points outside the file.
         let data_end = data_at.checked_add(size).ok_or_else(|| {
-            LyraError::Decode(format!("DFF chunk at {pos}: size {size} overflows file offset"))
+            LyraError::Decode(format!(
+                "DFF chunk at {pos}: size {size} overflows file offset"
+            ))
         })?;
         if data_end > inner_end {
             return Err(LyraError::Decode(format!(
@@ -88,13 +90,25 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dff> {
                 ))
             }
             b"COMT" if metadata.is_none() => {
-                metadata = Some(MetadataRegion { offset: data_at, len: size, kind: MetadataKind::DffComment });
+                metadata = Some(MetadataRegion {
+                    offset: data_at,
+                    len: size,
+                    kind: MetadataKind::DffComment,
+                });
             }
             b"DIIN" if metadata.is_none() => {
-                metadata = Some(MetadataRegion { offset: data_at, len: size, kind: MetadataKind::DffDiin });
+                metadata = Some(MetadataRegion {
+                    offset: data_at,
+                    len: size,
+                    kind: MetadataKind::DffDiin,
+                });
             }
             b"ID3 " if metadata.is_none() => {
-                metadata = Some(MetadataRegion { offset: data_at, len: size, kind: MetadataKind::Id3v2 });
+                metadata = Some(MetadataRegion {
+                    offset: data_at,
+                    len: size,
+                    kind: MetadataKind::Id3v2,
+                });
             }
             _ => {}
         }
@@ -135,7 +149,11 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dff> {
     let total_frames = bytes_per_channel * 8;
 
     Ok(Dff {
-        spec: DsdSpec { rate, channels, msb_first: true },
+        spec: DsdSpec {
+            rate,
+            channels,
+            msb_first: true,
+        },
         total_frames,
         data_start,
         bytes_per_channel,
@@ -151,7 +169,9 @@ fn parse_prop(
     compressed: &mut bool,
 ) -> Result<()> {
     if prop.len() < 4 || &prop[0..4] != b"SND " {
-        return Err(LyraError::Decode("DFF PROP is not of type SND ".to_string()));
+        return Err(LyraError::Decode(
+            "DFF PROP is not of type SND ".to_string(),
+        ));
     }
     let mut p = 4usize;
     while p + 12 <= prop.len() {
@@ -186,7 +206,10 @@ fn parse_prop(
 /// Open a DFF file as a decoder.
 pub(crate) fn open(path: &Path) -> Result<DsdDecoder> {
     let mut file = File::open(path).map_err(|e| LyraError::Io(e.to_string()))?;
-    let file_len = file.metadata().map_err(|e| LyraError::Io(e.to_string()))?.len();
+    let file_len = file
+        .metadata()
+        .map_err(|e| LyraError::Io(e.to_string()))?
+        .len();
     let dff = parse(&mut file, file_len)?;
     let parsed = Parsed {
         spec: dff.spec,
@@ -201,7 +224,10 @@ pub(crate) fn open(path: &Path) -> Result<DsdDecoder> {
 /// Probe a DFF file without reading audio.
 pub(crate) fn probe(path: &Path) -> Result<DsdInfo> {
     let mut file = File::open(path).map_err(|e| LyraError::Io(e.to_string()))?;
-    let file_len = file.metadata().map_err(|e| LyraError::Io(e.to_string()))?.len();
+    let file_len = file
+        .metadata()
+        .map_err(|e| LyraError::Io(e.to_string()))?
+        .len();
     let dff = parse(&mut file, file_len)?;
     Ok(DsdInfo {
         spec: dff.spec,

@@ -122,7 +122,8 @@ fn with_store_at<T>(
 
 /// Parse a webview playlist id string back into the store's integer key.
 fn parse_id(id: &str) -> Result<i64, String> {
-    id.parse::<i64>().map_err(|_| format!("invalid playlist id: {id}"))
+    id.parse::<i64>()
+        .map_err(|_| format!("invalid playlist id: {id}"))
 }
 
 /// Final path component, used as a title fallback when a file has no tags. A path
@@ -233,13 +234,22 @@ pub fn migrate_foobar_once(app: &AppHandle) {
     let state = app.state::<LibraryState>();
     migrate_foobar_from(
         &profile,
-        |profile| with_store(app, &state, |store| store.migrate_foobar_playlists(profile).map_err(|e| e.to_string())),
+        |profile| {
+            with_store(app, &state, |store| {
+                store
+                    .migrate_foobar_playlists(profile)
+                    .map_err(|e| e.to_string())
+            })
+        },
         || crate::settings::update(app, |s| s.foobar_migrated = true).map(|_| ()),
     );
 }
 
 /// One `(title, result)` per foobar2000 playlist, as returned by the store.
-type FoobarReport = Vec<(String, std::result::Result<lyra_library::playlists::ImportSummary, lyra_core::LyraError>)>;
+type FoobarReport = Vec<(
+    String,
+    std::result::Result<lyra_library::playlists::ImportSummary, lyra_core::LyraError>,
+)>;
 
 /// Body of [`migrate_foobar_once`] for a profile dir, with the store import and the
 /// guard write passed in. The profile is only read.
@@ -256,25 +266,55 @@ fn migrate_foobar_from(
         Ok(report) => {
             for (title, result) in &report {
                 match result {
-                    Ok(s) => applog::applog!(info, APP_LIB, 1, "foobar playlist migrated", P2("title", title), P2("imported", s.imported), P2("skipped", s.skipped)),
-                    Err(e) => applog::applog!(warn, APP_LIB, 2, "foobar playlist skipped", P2("title", title), P2("error", e.to_string())),
+                    Ok(s) => applog::applog!(
+                        info,
+                        APP_LIB,
+                        1,
+                        "foobar playlist migrated",
+                        P2("title", title),
+                        P2("imported", s.imported),
+                        P2("skipped", s.skipped)
+                    ),
+                    Err(e) => applog::applog!(
+                        warn,
+                        APP_LIB,
+                        2,
+                        "foobar playlist skipped",
+                        P2("title", title),
+                        P2("error", e.to_string())
+                    ),
                 }
             }
             // Mark done even if individual playlists failed: we attempted the
             // migration against a real profile, so it must not run again.
             if let Err(e) = mark_done() {
-                applog::applog!(error, APP_LIB, 3, "foobar migrate: could not persist guard, may retry next start", P2("error", e));
+                applog::applog!(
+                    error,
+                    APP_LIB,
+                    3,
+                    "foobar migrate: could not persist guard, may retry next start",
+                    P2("error", e)
+                );
             }
         }
         // Could not even read the index: leave the guard unset so a transient
         // failure (e.g. a locked profile) can retry on a later start.
-        Err(e) => applog::applog!(error, APP_LIB, 4, "foobar migrate aborted, will retry next start", P2("error", e.to_string())),
+        Err(e) => applog::applog!(
+            error,
+            APP_LIB,
+            4,
+            "foobar migrate aborted, will retry next start",
+            P2("error", e.to_string())
+        ),
     }
 }
 
 /// List all playlists with their item counts.
 #[tauri::command]
-pub fn playlists_list(app: AppHandle, state: State<'_, LibraryState>) -> Result<Vec<PlaylistDto>, String> {
+pub fn playlists_list(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+) -> Result<Vec<PlaylistDto>, String> {
     with_store(&app, &state, list_dtos)
 }
 
@@ -298,11 +338,34 @@ fn list_dtos(store: &mut Playlists) -> Result<Vec<PlaylistDto>, String> {
 /// the webview owns the "selected playlist" notion (native adds target an
 /// explicit id, so no persisted current is needed).
 #[tauri::command]
-pub fn playlists_create(app: AppHandle, state: State<'_, LibraryState>, title: String) -> Result<String, String> {
-    let r = with_store(&app, &state, |store| store.create(&title, false).map(|id| id.to_string()).map_err(|e| e.to_string()));
+pub fn playlists_create(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    title: String,
+) -> Result<String, String> {
+    let r = with_store(&app, &state, |store| {
+        store
+            .create(&title, false)
+            .map(|id| id.to_string())
+            .map_err(|e| e.to_string())
+    });
     match &r {
-        Ok(id) => applog::applog!(info, APP_LIB, 5, "playlist created", P2("id", id), P2("title", &title)),
-        Err(e) => applog::applog!(error, APP_LIB, 6, "playlist create failed", P2("title", &title), P2("error", e)),
+        Ok(id) => applog::applog!(
+            info,
+            APP_LIB,
+            5,
+            "playlist created",
+            P2("id", id),
+            P2("title", &title)
+        ),
+        Err(e) => applog::applog!(
+            error,
+            APP_LIB,
+            6,
+            "playlist create failed",
+            P2("title", &title),
+            P2("error", e)
+        ),
     }
     r
 }
@@ -311,19 +374,34 @@ pub fn playlists_create(app: AppHandle, state: State<'_, LibraryState>, title: S
 /// unavailable rows (missing drive, network location) show their file name and are
 /// never opened.
 #[tauri::command]
-pub fn playlists_items(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<Vec<TrackDto>, String> {
+pub fn playlists_items(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    id: String,
+) -> Result<Vec<TrackDto>, String> {
     let pid = parse_id(&id)?;
-    let rows = with_store(&app, &state, |store| store.rows(pid).map_err(|e| e.to_string()))?;
+    let rows = with_store(&app, &state, |store| {
+        store.rows(pid).map_err(|e| e.to_string())
+    })?;
     let mut cache = TagCache::open(&crate::paths::config_dir(&app)?.join("tags.sqlite")).ok();
-    Ok(rows.iter().map(|row| track_dto(row, cache.as_mut())).collect())
+    Ok(rows
+        .iter()
+        .map(|row| track_dto(row, cache.as_mut()))
+        .collect())
 }
 
 /// The engine play queue (available rows, their ids and loop counts) from one
 /// read of the store, without opening any audio file.
 #[tauri::command]
-pub fn playlists_queue(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<QueueDto, String> {
+pub fn playlists_queue(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    id: String,
+) -> Result<QueueDto, String> {
     let pid = parse_id(&id)?;
-    let rows = with_store(&app, &state, |store| store.rows(pid).map_err(|e| e.to_string()))?;
+    let rows = with_store(&app, &state, |store| {
+        store.rows(pid).map_err(|e| e.to_string())
+    })?;
     Ok(queue_of(&rows))
 }
 
@@ -350,7 +428,10 @@ fn append_paths(store: &mut Playlists, pid: i64, paths: &[String]) -> Result<Add
             .map(|row| row.item_id),
         None => None,
     };
-    Ok(AddResult { first_row_id, added: items.len() })
+    Ok(AddResult {
+        first_row_id,
+        added: items.len(),
+    })
 }
 
 /// Set how many times (`1..=99`) a row plays before advancing. Returns `false`
@@ -364,7 +445,11 @@ pub fn playlists_set_loop(
     loop_count: u32,
 ) -> Result<bool, String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| store.set_row_loop(pid, row_id, loop_count).map_err(|e| e.to_string()))
+    with_store(&app, &state, |store| {
+        store
+            .set_row_loop(pid, row_id, loop_count)
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// Append local file paths to a playlist (each becomes a whole-file item).
@@ -379,7 +464,12 @@ pub fn playlists_set_loop(
 /// this batch (including across expanded folders), is skipped so adding the same track
 /// never creates a duplicate row.
 #[tauri::command]
-pub fn playlists_add(app: AppHandle, state: State<'_, LibraryState>, id: String, paths: Vec<String>) -> Result<AddResult, String> {
+pub fn playlists_add(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    id: String,
+    paths: Vec<String>,
+) -> Result<AddResult, String> {
     let pid = parse_id(&id)?;
     let expanded = expand_paths(&paths);
     with_store(&app, &state, |store| append_paths(store, pid, &expanded))
@@ -389,8 +479,8 @@ pub fn playlists_add(app: AppHandle, state: State<'_, LibraryState>, id: String,
 /// a case-insensitive match is done in [`is_audio_file`]. Kept in step with the
 /// formats the engine/decoder supports; non-audio files in a folder are skipped.
 const AUDIO_EXTENSIONS: &[&str] = &[
-    "flac", "wav", "wave", "aif", "aiff", "aifc", "mp3", "m4a", "m4b", "mp4", "aac", "alac",
-    "ogg", "oga", "opus", "ape", "wv", "mpc", "dsf", "dff", "wma",
+    "flac", "wav", "wave", "aif", "aiff", "aifc", "mp3", "m4a", "m4b", "mp4", "aac", "alac", "ogg",
+    "oga", "opus", "ape", "wv", "mpc", "dsf", "dff", "wma",
 ];
 
 /// `true` if `path` has an audio-file extension we expand folders into.
@@ -458,7 +548,10 @@ fn collect_audio_files(root: &Path, out: &mut Vec<PathBuf>) {
 
 /// Final path component as a string (for natural-sort keys).
 fn name_of(p: &Path) -> String {
-    p.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string()
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Compare two strings the way a person reads filenames: runs of ASCII digits compare
@@ -520,8 +613,10 @@ fn take_while_digits(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Strin
 /// New whole-file items for `paths`, skipping any already present in `existing`
 /// and any repeated within `paths` (feat-ui-002 de-dup). Order is preserved.
 fn dedup_new_items(existing: &[TrackRef], paths: &[String]) -> Vec<TrackRef> {
-    let mut seen: std::collections::HashSet<(String, Option<u32>)> =
-        existing.iter().map(|t| (t.path.clone(), t.subtrack)).collect();
+    let mut seen: std::collections::HashSet<(String, Option<u32>)> = existing
+        .iter()
+        .map(|t| (t.path.clone(), t.subtrack))
+        .collect();
     let mut items: Vec<TrackRef> = Vec::with_capacity(paths.len());
     for p in paths {
         let tr = TrackRef::file(p.clone());
@@ -535,9 +630,16 @@ fn dedup_new_items(existing: &[TrackRef], paths: &[String]) -> Vec<TrackRef> {
 /// Remove the rows with these ids. Returns how many were removed; rows that no
 /// longer exist are ignored.
 #[tauri::command]
-pub fn playlists_remove(app: AppHandle, state: State<'_, LibraryState>, id: String, row_ids: Vec<i64>) -> Result<usize, String> {
+pub fn playlists_remove(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    id: String,
+    row_ids: Vec<i64>,
+) -> Result<usize, String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| store.remove_rows(pid, &row_ids).map_err(|e| e.to_string()))
+    with_store(&app, &state, |store| {
+        store.remove_rows(pid, &row_ids).map_err(|e| e.to_string())
+    })
 }
 
 /// Move a row in front of `before_row_id`, or to the end when it is `None`
@@ -551,21 +653,36 @@ pub fn playlists_reorder(
     before_row_id: Option<i64>,
 ) -> Result<bool, String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| store.move_row(pid, row_id, before_row_id).map_err(|e| e.to_string()))
+    with_store(&app, &state, |store| {
+        store
+            .move_row(pid, row_id, before_row_id)
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// Put the rows in this order (sort by title/artist/duration). Returns `false`
 /// without changes when the list changed meanwhile.
 #[tauri::command]
-pub fn playlists_reorder_list(app: AppHandle, state: State<'_, LibraryState>, id: String, row_ids: Vec<i64>) -> Result<bool, String> {
+pub fn playlists_reorder_list(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    id: String,
+    row_ids: Vec<i64>,
+) -> Result<bool, String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| store.sort_rows(pid, &row_ids).map_err(|e| e.to_string()))
+    with_store(&app, &state, |store| {
+        store.sort_rows(pid, &row_ids).map_err(|e| e.to_string())
+    })
 }
 
 /// Delete a whole playlist (its items go with it). The scratch "Default Playlist"
 /// cannot be deleted - it is recreated on every start anyway.
 #[tauri::command]
-pub fn playlists_delete(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<(), String> {
+pub fn playlists_delete(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    id: String,
+) -> Result<(), String> {
     applog::applog!(info, APP_LIB, 7, "playlist delete requested", P2("id", &id));
     let pid = parse_id(&id)?;
     with_store(&app, &state, |store| delete_playlist(store, pid))
@@ -586,9 +703,15 @@ fn delete_playlist(store: &mut Playlists, pid: i64) -> Result<(), String> {
 
 /// Clear all items from a playlist.
 #[tauri::command]
-pub fn playlists_clear(app: AppHandle, state: State<'_, LibraryState>, id: String) -> Result<(), String> {
+pub fn playlists_clear(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    id: String,
+) -> Result<(), String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| store.clear(pid).map_err(|e| e.to_string()))
+    with_store(&app, &state, |store| {
+        store.clear(pid).map_err(|e| e.to_string())
+    })
 }
 
 /// Import the selected playlist, returning its new id or None on cancellation.
@@ -598,16 +721,36 @@ pub async fn playlists_import_m3u(
     app: AppHandle,
     state: State<'_, LibraryState>,
 ) -> Result<Option<String>, String> {
-    let Some(path) = crate::file_dialog::FileDialog::ImportPlaylist.select(window).await? else {
+    let Some(path) = crate::file_dialog::FileDialog::ImportPlaylist
+        .select(window)
+        .await?
+    else {
         return Ok(None);
     };
     let r = with_store(&app, &state, |store| {
-        store.import_m3u(&path).map(|id| id.to_string()).map_err(|e| e.to_string())
+        store
+            .import_m3u(&path)
+            .map(|id| id.to_string())
+            .map_err(|e| e.to_string())
     });
     let path = path.display().to_string();
     match &r {
-        Ok(id) => applog::applog!(info, APP_LIB, 8, "m3u imported", P2("id", id), P2("path", &path)),
-        Err(e) => applog::applog!(error, APP_LIB, 9, "m3u import failed", P2("path", &path), P2("error", e)),
+        Ok(id) => applog::applog!(
+            info,
+            APP_LIB,
+            8,
+            "m3u imported",
+            P2("id", id),
+            P2("path", &path)
+        ),
+        Err(e) => applog::applog!(
+            error,
+            APP_LIB,
+            9,
+            "m3u import failed",
+            P2("path", &path),
+            P2("error", e)
+        ),
     }
     r.map(Some)
 }
@@ -621,10 +764,15 @@ pub async fn playlists_export_m3u(
     id: String,
 ) -> Result<bool, String> {
     let pid = parse_id(&id)?;
-    let Some(path) = crate::file_dialog::FileDialog::ExportPlaylist.select(window).await? else {
+    let Some(path) = crate::file_dialog::FileDialog::ExportPlaylist
+        .select(window)
+        .await?
+    else {
         return Ok(false);
     };
-    with_store(&app, &state, |store| store.export_m3u(pid, &path).map_err(|e| e.to_string()))?;
+    with_store(&app, &state, |store| {
+        store.export_m3u(pid, &path).map_err(|e| e.to_string())
+    })?;
     Ok(true)
 }
 
@@ -640,7 +788,11 @@ pub fn tags_read(paths: Vec<String>) -> Vec<TagsDto> {
                 return None;
             }
             let meta = read_tags(Path::new(&path)).ok()?;
-            let tags = meta.tags.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let tags = meta
+                .tags
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
             Some(TagsDto { path, tags })
         })
         .collect()
@@ -692,7 +844,12 @@ mod row_tests {
     }
 
     fn row(item_id: i64, path: &str, loop_count: u32, available: bool) -> PlaylistRow {
-        PlaylistRow { item_id, track: TrackRef::file(path), loop_count, available }
+        PlaylistRow {
+            item_id,
+            track: TrackRef::file(path),
+            loop_count,
+            available,
+        }
     }
 
     #[test]
@@ -703,14 +860,24 @@ mod row_tests {
         let path = file.to_string_lossy().into_owned();
 
         let open = track_dto(&row(7, &path, 2, true), None);
-        assert!(open.length > 0.5, "an available row is read: {}", open.length);
-        assert_eq!((open.key.as_str(), open.row_id, open.available), (path.as_str(), 7, true));
+        assert!(
+            open.length > 0.5,
+            "an available row is read: {}",
+            open.length
+        );
+        assert_eq!(
+            (open.key.as_str(), open.row_id, open.available),
+            (path.as_str(), 7, true)
+        );
 
         let closed = track_dto(&row(7, &path, 2, false), None);
         assert_eq!(closed.title, "song.wav");
         assert_eq!(closed.length, 0.0, "an unavailable row is never opened");
         assert_eq!(closed.key, "", "the webview gets no path to open");
-        assert_eq!((closed.row_id, closed.available, closed.loop_count), (7, false, 2));
+        assert_eq!(
+            (closed.row_id, closed.available, closed.loop_count),
+            (7, false, 2)
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -718,7 +885,10 @@ mod row_tests {
     fn a_row_title_is_never_a_whole_path() {
         let share_root = track_dto(&row(1, r"\\example.invalid\share", 1, false), None);
         assert_eq!(share_root.title, "share");
-        let named = track_dto(&row(2, r"\\example.invalid\share\song.flac", 1, false), None);
+        let named = track_dto(
+            &row(2, r"\\example.invalid\share\song.flac", 1, false),
+            None,
+        );
         assert_eq!(named.title, "song.flac");
     }
 
@@ -745,7 +915,11 @@ mod row_tests {
         let path = file.to_string_lossy().into_owned();
         let verbatim = format!(r"\\?\{path}");
 
-        assert_eq!(tags_read(vec![path.clone()]).len(), 1, "control: a local path is read");
+        assert_eq!(
+            tags_read(vec![path.clone()]).len(),
+            1,
+            "control: a local path is read"
+        );
         assert!(artwork_read(path).is_some(), "control: folder art is found");
         assert!(tags_read(vec![verbatim.clone()]).is_empty());
         assert!(artwork_read(verbatim).is_none());
@@ -768,7 +942,10 @@ mod dedup_tests {
         assert_eq!((duplicate.first_row_id, duplicate.added), (Some(ids[1]), 0));
         let mixed = append_paths(&mut store, id, &["b".into(), "c".into()]).unwrap();
         assert_eq!((mixed.first_row_id, mixed.added), (Some(ids[1]), 1));
-        assert_eq!(append_paths(&mut store, id, &[]).unwrap().first_row_id, None);
+        assert_eq!(
+            append_paths(&mut store, id, &[]).unwrap().first_row_id,
+            None
+        );
     }
 
     #[test]
@@ -776,15 +953,26 @@ mod dedup_tests {
         let existing = vec![TrackRef::file("a.flac"), TrackRef::file("b.flac")];
         let add = vec!["b.flac".to_string(), "c.flac".to_string()];
         let got = dedup_new_items(&existing, &add);
-        assert_eq!(got, vec![TrackRef::file("c.flac")], "b.flac already present is skipped");
+        assert_eq!(
+            got,
+            vec![TrackRef::file("c.flac")],
+            "b.flac already present is skipped"
+        );
     }
 
     #[test]
     fn de_dups_within_the_incoming_batch() {
         let existing: Vec<TrackRef> = vec![];
-        let add = vec!["x.flac".to_string(), "x.flac".to_string(), "y.flac".to_string()];
+        let add = vec![
+            "x.flac".to_string(),
+            "x.flac".to_string(),
+            "y.flac".to_string(),
+        ];
         let got = dedup_new_items(&existing, &add);
-        assert_eq!(got, vec![TrackRef::file("x.flac"), TrackRef::file("y.flac")]);
+        assert_eq!(
+            got,
+            vec![TrackRef::file("x.flac"), TrackRef::file("y.flac")]
+        );
     }
 
     #[test]
@@ -792,7 +980,10 @@ mod dedup_tests {
         let existing = vec![TrackRef::file("a.flac")];
         let add = vec!["b.flac".to_string(), "c.flac".to_string()];
         let got = dedup_new_items(&existing, &add);
-        assert_eq!(got, vec![TrackRef::file("b.flac"), TrackRef::file("c.flac")]);
+        assert_eq!(
+            got,
+            vec![TrackRef::file("b.flac"), TrackRef::file("c.flac")]
+        );
     }
 }
 
@@ -812,7 +1003,10 @@ mod expand_tests {
     fn natural_cmp_orders_track_numbers_like_a_human() {
         use std::cmp::Ordering;
         assert_eq!(natural_cmp("track2.flac", "track10.flac"), Ordering::Less);
-        assert_eq!(natural_cmp("track10.flac", "track2.flac"), Ordering::Greater);
+        assert_eq!(
+            natural_cmp("track10.flac", "track2.flac"),
+            Ordering::Greater
+        );
         assert_eq!(natural_cmp("09 - a.flac", "10 - a.flac"), Ordering::Less);
         assert_eq!(natural_cmp("Album.flac", "album.flac"), Ordering::Equal);
         assert_eq!(natural_cmp("a.flac", "a.flac"), Ordering::Equal);
@@ -832,11 +1026,20 @@ mod expand_tests {
 
         let got = expand_paths(&[d.to_string_lossy().into_owned()]);
         // Only audio files, natural-sorted by full path (disc2 sorts after the root files).
-        assert_eq!(got.len(), 3, "2 root audio files + 1 nested, no jpg/txt: {got:?}");
-        assert!(got[0].ends_with("track2.flac"), "track2 before track10: {got:?}");
+        assert_eq!(
+            got.len(),
+            3,
+            "2 root audio files + 1 nested, no jpg/txt: {got:?}"
+        );
+        assert!(
+            got[0].ends_with("track2.flac"),
+            "track2 before track10: {got:?}"
+        );
         assert!(got[1].ends_with("track10.flac"));
         assert!(got[2].ends_with("track1.mp3"));
-        assert!(!got.iter().any(|p| p.ends_with(".jpg") || p.ends_with(".txt")));
+        assert!(!got
+            .iter()
+            .any(|p| p.ends_with(".jpg") || p.ends_with(".txt")));
         fs::remove_dir_all(&d).ok();
     }
 
@@ -847,7 +1050,10 @@ mod expand_tests {
         fs::write(d.join("a.flac"), b"x").unwrap();
         let folder = d.to_string_lossy().into_owned();
         let got = expand_paths(std::slice::from_ref(&folder));
-        assert!(!got.contains(&folder), "the directory path is never an item: {got:?}");
+        assert!(
+            !got.contains(&folder),
+            "the directory path is never an item: {got:?}"
+        );
         assert!(got.iter().all(|p| Path::new(p).is_file()));
         fs::remove_dir_all(&d).ok();
     }
@@ -864,7 +1070,10 @@ mod expand_tests {
             single.to_string_lossy().into_owned(),
             d.to_string_lossy().into_owned(),
         ]);
-        assert!(got[0].ends_with("single.wav"), "explicit file kept first: {got:?}");
+        assert!(
+            got[0].ends_with("single.wav"),
+            "explicit file kept first: {got:?}"
+        );
         // Folder contents (including single.wav again) follow; dedup happens later in playlists_add.
         assert!(got.iter().any(|p| p.ends_with("1.flac")));
         assert!(got.iter().any(|p| p.ends_with("2.flac")));
@@ -908,7 +1117,10 @@ mod store_tests {
         let d = tmp("open");
         let state = LibraryState::default();
         // A failing path resolver leaves the store closed.
-        assert_eq!(with_store_at(|| Err("no config".into()), &state, |_| Ok(())).unwrap_err(), "no config");
+        assert_eq!(
+            with_store_at(|| Err("no config".into()), &state, |_| Ok(())).unwrap_err(),
+            "no config"
+        );
         // A path that cannot be a database file fails to open.
         let blocker = d.join("blocker");
         std::fs::write(&blocker, b"x").unwrap();
@@ -916,10 +1128,17 @@ mod store_tests {
         assert!(state.0.lock().unwrap().is_none());
 
         let db = d.join("playlists.sqlite");
-        let id = with_store_at(|| Ok(db.clone()), &state, |s| s.create("Mix", false).map_err(|e| e.to_string())).unwrap();
+        let id = with_store_at(
+            || Ok(db.clone()),
+            &state,
+            |s| s.create("Mix", false).map_err(|e| e.to_string()),
+        )
+        .unwrap();
         // Second call reuses the open store: the resolver is not asked again.
         let titles = with_store_at(|| panic!("store already open"), &state, list_dtos).unwrap();
-        assert!(titles.iter().any(|p| p.id == id.to_string() && p.title == "Mix" && p.item_count == 0));
+        assert!(titles
+            .iter()
+            .any(|p| p.id == id.to_string() && p.title == "Mix" && p.item_count == 0));
         drop(state);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -935,18 +1154,34 @@ mod store_tests {
         let a_s = a.to_string_lossy().into_owned();
         let missing = d.join("gone.wav").to_string_lossy().into_owned();
         // The store refuses network paths outright.
-        assert!(append_paths(&mut store, mix, &[r"\\example.invalid\share\remote.flac".to_string()]).is_err());
-        append_paths(&mut store, mix, &[a_s.clone(), missing.clone(), a_s.clone()]).unwrap();
+        assert!(append_paths(
+            &mut store,
+            mix,
+            &[r"\\example.invalid\share\remote.flac".to_string()]
+        )
+        .is_err());
+        append_paths(
+            &mut store,
+            mix,
+            &[a_s.clone(), missing.clone(), a_s.clone()],
+        )
+        .unwrap();
 
         let dtos = list_dtos(&mut store).unwrap();
         let mix_dto = dtos.iter().find(|p| p.id == mix.to_string()).unwrap();
         assert_eq!(mix_dto.item_count, 2, "the repeated path is de-duplicated");
-        let def_dto = dtos.iter().find(|p| p.id == default_id.to_string()).unwrap();
+        let def_dto = dtos
+            .iter()
+            .find(|p| p.id == default_id.to_string())
+            .unwrap();
         assert_eq!(def_dto.item_count, 0);
         // Every local-drive row, in item order (a missing file on a local drive stays listed).
         assert_eq!(playlist_paths(&mut store).unwrap(), vec![a_s, missing]);
 
-        assert_eq!(delete_playlist(&mut store, default_id).unwrap_err(), "the Default Playlist cannot be deleted");
+        assert_eq!(
+            delete_playlist(&mut store, default_id).unwrap_err(),
+            "the Default Playlist cannot be deleted"
+        );
         delete_playlist(&mut store, mix).unwrap();
         let left: Vec<i64> = store.list().unwrap().iter().map(|p| p.id).collect();
         assert_eq!(left, vec![default_id]);
@@ -963,11 +1198,19 @@ mod store_tests {
         let mut marks = 0;
 
         // No index.txt: nothing is imported and the guard stays unset.
-        migrate_foobar_from(&profile, |_| panic!("no profile: nothing to import"), || panic!("guard must stay unset"));
+        migrate_foobar_from(
+            &profile,
+            |_| panic!("no profile: nothing to import"),
+            || panic!("guard must stay unset"),
+        );
 
         std::fs::create_dir_all(&pl_dir).unwrap();
         std::fs::write(pl_dir.join("index.txt"), "G1:Road Trip\nG2:Gone\n").unwrap();
-        std::fs::write(pl_dir.join("playlist-G1.fplite"), "file://C:\\Music\\a.flac\n").unwrap();
+        std::fs::write(
+            pl_dir.join("playlist-G1.fplite"),
+            "file://C:\\Music\\a.flac\n",
+        )
+        .unwrap();
         migrate_foobar_from(
             &profile,
             |p| store.migrate_foobar_playlists(p).map_err(|e| e.to_string()),
@@ -977,11 +1220,20 @@ mod store_tests {
             },
         );
         assert_eq!(marks, 1, "a partly failed migration still sets the guard");
-        let road = store.list().unwrap().into_iter().find(|p| p.title == "Road Trip").expect("imported");
+        let road = store
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.title == "Road Trip")
+            .expect("imported");
         assert_eq!(store.items(road.id).unwrap()[0].path, "C:\\Music\\a.flac");
 
         // An unreadable index leaves the guard unset so a later start retries.
-        migrate_foobar_from(&profile, |_| Err("locked".into()), || panic!("guard must stay unset"));
+        migrate_foobar_from(
+            &profile,
+            |_| Err("locked".into()),
+            || panic!("guard must stay unset"),
+        );
         // A failed guard write is logged, not fatal.
         migrate_foobar_from(&profile, |_| Ok(Vec::new()), || Err("disk full".into()));
         drop(store);
@@ -998,12 +1250,19 @@ mod store_tests {
     fn natural_cmp_prefix_and_leading_zero_edges() {
         assert_eq!(natural_cmp("track", "track 1"), Ordering::Less);
         assert_eq!(natural_cmp("track 1", "track"), Ordering::Greater);
-        assert_eq!(natural_cmp("01", "1"), Ordering::Greater, "same value: fewer leading zeros first");
+        assert_eq!(
+            natural_cmp("01", "1"),
+            Ordering::Greater,
+            "same value: fewer leading zeros first"
+        );
         assert_eq!(natural_cmp("1", "01"), Ordering::Less);
         assert_eq!(natural_cmp("a01b", "a1c"), Ordering::Greater);
         assert_eq!(natural_cmp("Disc 2", "disc 2"), Ordering::Equal);
         let mut out = Vec::new();
-        collect_audio_files(&std::env::temp_dir().join(format!("lyra-no-such-dir-{}", std::process::id())), &mut out);
+        collect_audio_files(
+            &std::env::temp_dir().join(format!("lyra-no-such-dir-{}", std::process::id())),
+            &mut out,
+        );
         assert!(out.is_empty());
     }
 
@@ -1012,10 +1271,18 @@ mod store_tests {
         let d = tmp("vanish");
         let mut cache = TagCache::open(&d.join("tags.sqlite")).unwrap();
         let p = d.join("Song Name.flac").to_string_lossy().into_owned();
-        let row = PlaylistRow { item_id: 7, track: TrackRef::file(p.clone()), loop_count: 0, available: true };
+        let row = PlaylistRow {
+            item_id: 7,
+            track: TrackRef::file(p.clone()),
+            loop_count: 0,
+            available: true,
+        };
         for dto in [track_dto(&row, Some(&mut cache)), track_dto(&row, None)] {
             assert_eq!(dto.title, "Song Name.flac");
-            assert_eq!((dto.artist.as_str(), dto.length, dto.loop_count, dto.row_id), ("", 0.0, 1, 7));
+            assert_eq!(
+                (dto.artist.as_str(), dto.length, dto.loop_count, dto.row_id),
+                ("", 0.0, 1, 7)
+            );
             assert!(dto.available);
             assert_eq!(dto.key, p);
         }

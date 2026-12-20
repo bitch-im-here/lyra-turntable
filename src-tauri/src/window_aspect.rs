@@ -27,8 +27,16 @@ pub fn window_set_aspect(ratio: f64) {
 /// so content below the titlebar stays strictly proportional (`width / (height - titlebar) == ratio`).
 #[cfg(any(windows, test))]
 pub(crate) fn adjust_sizing_rect(edge: u32, rc: &mut [i32; 4], ratio: f64, scale_factor: f64) {
-    let sf = if scale_factor.is_finite() && scale_factor > 0.0 { scale_factor } else { 1.0 };
-    let r = if ratio.is_finite() && ratio > 0.2 { ratio } else { DEFAULT_ASPECT };
+    let sf = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let r = if ratio.is_finite() && ratio > 0.2 {
+        ratio
+    } else {
+        DEFAULT_ASPECT
+    };
     let titlebar = (TITLEBAR_LOGICAL * sf).round();
     let min_h = (MIN_H_LOGICAL * sf).round();
     let min_w = ((min_h - titlebar) * r).round();
@@ -87,7 +95,13 @@ pub fn install(app: &AppHandle) {
     });
     if let Ok(hwnd) = win.hwnd() {
         // SAFETY: subclass runs on the window's own thread; prev wndproc is invoked for unhandled msgs.
-        let prev = unsafe { SetWindowLongPtrW(hwnd.0 as _, GWLP_WNDPROC, aspect_wndproc as *const () as isize) };
+        let prev = unsafe {
+            SetWindowLongPtrW(
+                hwnd.0 as _,
+                GWLP_WNDPROC,
+                aspect_wndproc as *const () as isize,
+            )
+        };
         if prev != 0 {
             PREV_WNDPROC.store(prev, Ordering::SeqCst);
         }

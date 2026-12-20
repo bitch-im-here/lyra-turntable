@@ -34,8 +34,10 @@ fn main() {
         rows.push((base.join(f), v.to_string()));
     }
 
-    println!("{:<34} {:>7} {:>7} {:>5} {:>6} {:>7} {:>6} {:>5}  {:<14} {:<14}",
-        "file", "cut kHz", "nyq kHz", "eff", "DR", "LUFS", "dBTP", "ms", "expected", "detected");
+    println!(
+        "{:<34} {:>7} {:>7} {:>5} {:>6} {:>7} {:>6} {:>5}  {:<14} {:<14}",
+        "file", "cut kHz", "nyq kHz", "eff", "DR", "LUFS", "dBTP", "ms", "expected", "detected"
+    );
     println!("{}", "-".repeat(150));
 
     let mut correct = 0usize;
@@ -58,9 +60,17 @@ fn main() {
         if &det == expected {
             correct += 1;
         } else {
-            misses.push(format!("{}: expected {expected}, got {det} — {}", short(path), a.reason));
+            misses.push(format!(
+                "{}: expected {expected}, got {det} — {}",
+                short(path),
+                a.reason
+            ));
         }
-        *confusion.entry(expected.clone()).or_default().entry(det.clone()).or_default() += 1;
+        *confusion
+            .entry(expected.clone())
+            .or_default()
+            .entry(det.clone())
+            .or_default() += 1;
         print_row(&short(path), &a, expected, &det);
         if std::env::var("LYRA_DUMP").is_ok() {
             let s = &a.avg_spectrum;
@@ -89,7 +99,13 @@ fn main() {
 
     println!("\nElapsed {:.1}s", t0.elapsed().as_secs_f64());
     println!("\nConfusion matrix (rows = expected, cols = detected):");
-    let labels = ["genuine", "upsampled", "bitPadded", "lossyTranscode", "unknown"];
+    let labels = [
+        "genuine",
+        "upsampled",
+        "bitPadded",
+        "lossyTranscode",
+        "unknown",
+    ];
     print!("{:<16}", "");
     for l in labels {
         print!("{l:>15}");
@@ -111,15 +127,25 @@ fn main() {
             println!("  - {m}");
         }
     }
-    let pct = if total > 0 { 100.0 * correct as f64 / total as f64 } else { 0.0 };
+    let pct = if total > 0 {
+        100.0 * correct as f64 / total as f64
+    } else {
+        0.0
+    };
     println!("\nAccuracy: {correct}/{total} = {pct:.1}%");
 }
 
 fn print_row(name: &str, a: &lyra_analysis::Analysis, expected: &str, detected: &str) {
     let eff = a.effective_bits.map_or("-".to_string(), |b| b.to_string());
     let dr = a.dr.map_or("-".to_string(), |d| format!("{d:.1}"));
-    let lufs = a.integrated_lufs.map_or("-".to_string(), |l| format!("{l:.1}"));
-    let flag = if expected != "?" && expected != detected { " <<<" } else { "" };
+    let lufs = a
+        .integrated_lufs
+        .map_or("-".to_string(), |l| format!("{l:.1}"));
+    let flag = if expected != "?" && expected != detected {
+        " <<<"
+    } else {
+        ""
+    };
     println!(
         "{:<34} {:>7.1} {:>7.1} {:>5} {:>6} {:>7} {:>6.1} {:>5}  {:<14} {:<14}{}",
         name,
@@ -137,5 +163,7 @@ fn print_row(name: &str, a: &lyra_analysis::Analysis, expected: &str, detected: 
 }
 
 fn short(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }

@@ -57,7 +57,11 @@ impl DeviceWatchSeam {
 /// Tauri command behind the test seam: inject a synthetic device event so real-app
 /// tests can simulate unplug / replug / default-change without any real device change.
 #[tauri::command]
-pub fn devicewatch_inject(state: tauri::State<'_, DeviceWatchSeam>, action: String, id: String) -> bool {
+pub fn devicewatch_inject(
+    state: tauri::State<'_, DeviceWatchSeam>,
+    action: String,
+    id: String,
+) -> bool {
     state.inject(&action, &id)
 }
 
@@ -100,7 +104,12 @@ pub struct WatchNotice {
 ///   new default live. Individual endpoint add/remove events are the OS's job to
 ///   reflect in "the default", so they are ignored here.
 #[must_use]
-pub fn decide(saved_id: &str, saved_name: &str, running: bool, ev: &DeviceEvent) -> Option<WatchNotice> {
+pub fn decide(
+    saved_id: &str,
+    saved_name: &str,
+    running: bool,
+    ev: &DeviceEvent,
+) -> Option<WatchNotice> {
     if !running {
         return None;
     }
@@ -114,10 +123,20 @@ pub fn decide(saved_id: &str, saved_name: &str, running: bool, ev: &DeviceEvent)
             _ => None,
         };
     }
-    let name = if saved_name.is_empty() { "The selected audio device".to_string() } else { saved_name.to_string() };
+    let name = if saved_name.is_empty() {
+        "The selected audio device".to_string()
+    } else {
+        saved_name.to_string()
+    };
     match ev {
-        DeviceEvent::Gone(id) if id == saved_id => Some(WatchNotice { kind: "lost", message: format!("{name} was disconnected — playback paused.") }),
-        DeviceEvent::Active(id) if id == saved_id => Some(WatchNotice { kind: "returned", message: format!("{name} is back — switching to it.") }),
+        DeviceEvent::Gone(id) if id == saved_id => Some(WatchNotice {
+            kind: "lost",
+            message: format!("{name} was disconnected — playback paused."),
+        }),
+        DeviceEvent::Active(id) if id == saved_id => Some(WatchNotice {
+            kind: "returned",
+            message: format!("{name} is back — switching to it."),
+        }),
         _ => None,
     }
 }
@@ -136,13 +155,15 @@ mod win {
     use crate::settings;
     use std::sync::mpsc::{channel, Sender};
     use tauri::{AppHandle, Emitter, Manager};
-    use windows::core::{implement, PCWSTR, Result as WinResult};
+    use windows::core::{implement, Result as WinResult, PCWSTR};
     use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
     use windows::Win32::Media::Audio::{
         eConsole, eRender, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient,
         IMMNotificationClient_Impl, MMDeviceEnumerator, DEVICE_STATE, DEVICE_STATE_ACTIVE,
     };
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
     use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 
     /// COM sink: forwards each endpoint change as a cheap [`DeviceEvent`] to the worker
@@ -163,9 +184,17 @@ mod win {
     }
 
     impl IMMNotificationClient_Impl for NotificationClient {
-        fn OnDeviceStateChanged(&self, pwstrdeviceid: &PCWSTR, dwnewstate: DEVICE_STATE) -> WinResult<()> {
+        fn OnDeviceStateChanged(
+            &self,
+            pwstrdeviceid: &PCWSTR,
+            dwnewstate: DEVICE_STATE,
+        ) -> WinResult<()> {
             if let Some(id) = NotificationClient::id_of(pwstrdeviceid) {
-                let ev = if dwnewstate == DEVICE_STATE_ACTIVE { DeviceEvent::Active(id) } else { DeviceEvent::Gone(id) };
+                let ev = if dwnewstate == DEVICE_STATE_ACTIVE {
+                    DeviceEvent::Active(id)
+                } else {
+                    DeviceEvent::Gone(id)
+                };
                 let _ = self.tx.send(ev);
             }
             Ok(())
@@ -182,7 +211,12 @@ mod win {
             }
             Ok(())
         }
-        fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _id: &PCWSTR) -> WinResult<()> {
+        fn OnDefaultDeviceChanged(
+            &self,
+            flow: EDataFlow,
+            role: ERole,
+            _id: &PCWSTR,
+        ) -> WinResult<()> {
             // Windows fires this once per (flow, role). Keep ONE event per real change:
             // only the render endpoint for the console role (what media playback uses),
             // so a single plug/unplug does not restart the engine three times.
@@ -191,7 +225,11 @@ mod win {
             }
             Ok(())
         }
-        fn OnPropertyValueChanged(&self, _pwstrdeviceid: &PCWSTR, _key: &PROPERTYKEY) -> WinResult<()> {
+        fn OnPropertyValueChanged(
+            &self,
+            _pwstrdeviceid: &PCWSTR,
+            _key: &PROPERTYKEY,
+        ) -> WinResult<()> {
             Ok(())
         }
     }
@@ -219,11 +257,24 @@ mod win {
                         .try_state::<EngineState>()
                         .map(|st| st.is_running())
                         .unwrap_or(false);
-                    applog::applog!(info, APP_DEV, 1, "device event",
-                        P2("event", format!("{ev:?}")), P2("saved_device_id", &s.device_id), P2("engine_running", running));
+                    applog::applog!(
+                        info,
+                        APP_DEV,
+                        1,
+                        "device event",
+                        P2("event", format!("{ev:?}")),
+                        P2("saved_device_id", &s.device_id),
+                        P2("engine_running", running)
+                    );
                     let decided = decide(&s.device_id, &s.device_name, running, &ev);
                     match &decided {
-                        Some(n) => applog::applog!(info, APP_DEV, 2, "device event acted on", P2("kind", n.kind)),
+                        Some(n) => applog::applog!(
+                            info,
+                            APP_DEV,
+                            2,
+                            "device event acted on",
+                            P2("kind", n.kind)
+                        ),
                         None => applog::applog!(debug, APP_DEV, 3, "device event ignored"),
                     }
                     if let Some(notice) = decided {
@@ -231,11 +282,16 @@ mod win {
                         // (the followed default moved) both re-open the stream on the
                         // right endpoint; "lost" PAUSES keeping position (ux-005 #4 case 1,
                         // a distinct DeviceLost so the UI knows to pause, not keep playing).
-                        let payload = if notice.kind == "returned" || notice.kind == "defaultchanged" {
-                            EnginePayload::DeviceReturned { message: notice.message }
-                        } else {
-                            EnginePayload::DeviceLost { message: notice.message }
-                        };
+                        let payload =
+                            if notice.kind == "returned" || notice.kind == "defaultchanged" {
+                                EnginePayload::DeviceReturned {
+                                    message: notice.message,
+                                }
+                            } else {
+                                EnginePayload::DeviceLost {
+                                    message: notice.message,
+                                }
+                            };
                         let _ = worker_app.emit(EVENT_CHANNEL, payload);
                     }
                 }
@@ -250,16 +306,24 @@ mod win {
                 // SAFETY: standard MTA init on this dedicated thread.
                 let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 if hr.is_err() && hr != RPC_E_CHANGED_MODE {
-                    applog::applog!(error, APP_DEV, 4, "devicewatch CoInitializeEx failed", P2("hr", format!("{hr:?}")));
+                    applog::applog!(
+                        error,
+                        APP_DEV,
+                        4,
+                        "devicewatch CoInitializeEx failed",
+                        P2("hr", format!("{hr:?}"))
+                    );
                     return;
                 }
                 // SAFETY: COM is initialised on this thread; objects live until the thread ends.
                 let res: WinResult<(IMMDeviceEnumerator, IMMNotificationClient)> = (|| unsafe {
-                    let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                    let en: IMMDeviceEnumerator =
+                        CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
                     let client: IMMNotificationClient = NotificationClient { tx }.into();
                     en.RegisterEndpointNotificationCallback(&client)?;
                     Ok((en, client))
-                })();
+                })(
+                );
                 match res {
                     Ok((_en, _client)) => {
                         // Park forever; `_en`/`_client` stay alive so callbacks keep firing.
@@ -267,7 +331,13 @@ mod win {
                             std::thread::sleep(std::time::Duration::from_secs(3600));
                         }
                     }
-                    Err(e) => applog::applog!(error, APP_DEV, 5, "devicewatch register failed", P2("error", e.to_string())),
+                    Err(e) => applog::applog!(
+                        error,
+                        APP_DEV,
+                        5,
+                        "devicewatch register failed",
+                        P2("error", e.to_string())
+                    ),
                 }
             })
             .ok();
@@ -286,12 +356,22 @@ mod tests {
         assert_eq!(n.kind, "lost");
         assert!(n.message.contains("Sony Audio"));
         assert!(n.message.to_lowercase().contains("paused"));
-        assert!(!n.message.contains("0.0.0"), "no raw id in the message: {}", n.message);
+        assert!(
+            !n.message.contains("0.0.0"),
+            "no raw id in the message: {}",
+            n.message
+        );
     }
 
     #[test]
     fn saved_device_returns_switches_back() {
-        let n = decide(SAVED, "Sony Audio", true, &DeviceEvent::Active(SAVED.into())).unwrap();
+        let n = decide(
+            SAVED,
+            "Sony Audio",
+            true,
+            &DeviceEvent::Active(SAVED.into()),
+        )
+        .unwrap();
         assert_eq!(n.kind, "returned");
         assert!(n.message.contains("Sony Audio"));
         assert!(!n.message.contains("0.0.0"));
@@ -303,16 +383,40 @@ mod tests {
         // headphones/device is plugged in → switch to it and keep playing. The policy is the
         // same "returned" as case 4 regardless of WHICH device is currently open — the
         // frontend's `deviceReturned` handler re-opens on the saved device either way.
-        let n = decide(SAVED, "Headphones", true, &DeviceEvent::Active(SAVED.into())).unwrap();
-        assert_eq!(n.kind, "returned", "the chosen device appearing always says 'returned'");
-        assert!(n.message.to_lowercase().contains("switching") || n.message.to_lowercase().contains("back"));
+        let n = decide(
+            SAVED,
+            "Headphones",
+            true,
+            &DeviceEvent::Active(SAVED.into()),
+        )
+        .unwrap();
+        assert_eq!(
+            n.kind, "returned",
+            "the chosen device appearing always says 'returned'"
+        );
+        assert!(
+            n.message.to_lowercase().contains("switching")
+                || n.message.to_lowercase().contains("back")
+        );
         assert!(n.message.contains("Headphones"));
     }
 
     #[test]
     fn other_devices_are_ignored() {
-        assert!(decide(SAVED, "Sony Audio", true, &DeviceEvent::Gone("{other}".into())).is_none());
-        assert!(decide(SAVED, "Sony Audio", true, &DeviceEvent::Active("{other}".into())).is_none());
+        assert!(decide(
+            SAVED,
+            "Sony Audio",
+            true,
+            &DeviceEvent::Gone("{other}".into())
+        )
+        .is_none());
+        assert!(decide(
+            SAVED,
+            "Sony Audio",
+            true,
+            &DeviceEvent::Active("{other}".into())
+        )
+        .is_none());
     }
 
     #[test]

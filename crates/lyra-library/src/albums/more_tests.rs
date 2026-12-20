@@ -12,7 +12,10 @@ use crate::albums::{
 };
 use crate::cue::parse_cue;
 use crate::playlists::Playlists;
-use crate::replaygain::{format_gain_db, format_peak, parse_gain_db, parse_peak, read_tag_values, write_tags, ReplayGainStore};
+use crate::replaygain::{
+    format_gain_db, format_peak, parse_gain_db, parse_peak, read_tag_values, write_tags,
+    ReplayGainStore,
+};
 use crate::tags::TrackMeta;
 
 fn tmp_dir(tag: &str) -> PathBuf {
@@ -103,7 +106,10 @@ fn format_tier_labels_from_meta_sorts_and_cover_cache() {
         AlbumSort::YearDesc,
         AlbumSort::TrackCount,
     ] {
-        let p = idx.query(&AlbumQuery { sort, ..Default::default() });
+        let p = idx.query(&AlbumQuery {
+            sort,
+            ..Default::default()
+        });
         assert_eq!(p.total, 2);
     }
     assert!(idx.detail("nonexistent").is_none());
@@ -117,12 +123,19 @@ fn format_tier_labels_from_meta_sorts_and_cover_cache() {
     std::fs::write(&track, b"not-a-real-flac").unwrap();
     let png = vec![0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
     std::fs::write(music.join("cover.png"), &png).unwrap();
-    let cached = cache_album_cover(&track, &cache, "abc123").unwrap().unwrap();
+    let cached = cache_album_cover(&track, &cache, "abc123")
+        .unwrap()
+        .unwrap();
     assert!(cached.starts_with(&cache));
     assert_eq!(cached.extension().and_then(|e| e.to_str()), Some("png"));
     assert_eq!(std::fs::read(&cached).unwrap(), png);
     // Second call reuses existing cache file.
-    assert_eq!(cache_album_cover(&track, &cache, "abc123").unwrap().unwrap(), cached);
+    assert_eq!(
+        cache_album_cover(&track, &cache, "abc123")
+            .unwrap()
+            .unwrap(),
+        cached
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -144,7 +157,9 @@ fn replaygain_parsers_store_empty_and_missing_file_errors() {
     assert!(store.is_empty().unwrap());
     assert_eq!(store.len().unwrap(), 0);
     assert!(store.get(Path::new("does-not-exist.wav")).is_err());
-    assert!(store.store(Path::new("does-not-exist.wav"), &TrackGain::default()).is_err());
+    assert!(store
+        .store(Path::new("does-not-exist.wav"), &TrackGain::default())
+        .is_err());
     assert!(write_tags(Path::new("does-not-exist.flac"), &TrackGain::default()).is_err());
 }
 

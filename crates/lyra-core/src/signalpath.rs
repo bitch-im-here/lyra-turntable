@@ -63,7 +63,12 @@ impl SignalStage {
         detail: Option<String>,
         quality: StageQuality,
     ) -> Self {
-        Self { name: Cow::Borrowed(name), format, detail, quality }
+        Self {
+            name: Cow::Borrowed(name),
+            format,
+            detail,
+            quality,
+        }
     }
 }
 
@@ -83,7 +88,10 @@ impl SignalPath {
     #[must_use]
     pub fn from_stages(stages: Vec<SignalStage>) -> Self {
         let bit_perfect = stages.iter().all(|s| s.quality != StageQuality::Processed);
-        Self { stages, bit_perfect }
+        Self {
+            stages,
+            bit_perfect,
+        }
     }
 }
 
@@ -94,9 +102,19 @@ mod tests {
     #[test]
     fn bit_perfect_when_no_processed_stage() {
         let p = SignalPath::from_stages(vec![
-            SignalStage::new("Source", Some("FLAC 24/96".into()), None, StageQuality::BitPerfect),
+            SignalStage::new(
+                "Source",
+                Some("FLAC 24/96".into()),
+                None,
+                StageQuality::BitPerfect,
+            ),
             SignalStage::new("EQ", None, Some("off".into()), StageQuality::Off),
-            SignalStage::new("Device", Some("24/96".into()), Some("WASAPI exclusive".into()), StageQuality::BitPerfect),
+            SignalStage::new(
+                "Device",
+                Some("24/96".into()),
+                Some("WASAPI exclusive".into()),
+                StageQuality::BitPerfect,
+            ),
         ]);
         assert!(p.bit_perfect);
     }
@@ -104,9 +122,19 @@ mod tests {
     #[test]
     fn not_bit_perfect_with_a_processed_stage() {
         let p = SignalPath::from_stages(vec![
-            SignalStage::new("Source", Some("FLAC 24/96".into()), None, StageQuality::BitPerfect),
+            SignalStage::new(
+                "Source",
+                Some("FLAC 24/96".into()),
+                None,
+                StageQuality::BitPerfect,
+            ),
             SignalStage::new("EQ", None, Some("graphic".into()), StageQuality::Processed),
-            SignalStage::new("Device", Some("24/96".into()), None, StageQuality::BitPerfect),
+            SignalStage::new(
+                "Device",
+                Some("24/96".into()),
+                None,
+                StageQuality::BitPerfect,
+            ),
         ]);
         assert!(!p.bit_perfect);
     }

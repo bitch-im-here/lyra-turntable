@@ -65,7 +65,11 @@ mod tests {
         // A file in the way makes create_dir_all fail; the error is returned, not a panic.
         let blocker = base.join("file");
         std::fs::write(&blocker, b"x").unwrap();
-        assert!(resolve_config_dir(Some(blocker.join("sub").into_os_string()), || unreachable!()).is_err());
+        assert!(resolve_config_dir(
+            Some(blocker.join("sub").into_os_string()),
+            || unreachable!()
+        )
+        .is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

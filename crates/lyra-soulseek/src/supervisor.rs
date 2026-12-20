@@ -65,7 +65,11 @@ pub struct BackoffPolicy {
 
 impl Default for BackoffPolicy {
     fn default() -> Self {
-        Self { base: Duration::from_millis(500), max: Duration::from_secs(30), max_restarts: 5 }
+        Self {
+            base: Duration::from_millis(500),
+            max: Duration::from_secs(30),
+            max_restarts: 5,
+        }
     }
 }
 
@@ -185,9 +189,15 @@ impl Supervisor {
         std::fs::write(&self.config_path, self.config.to_yaml())?;
 
         let mut envs = vec![
-            ("SLSKD_API_KEY".to_string(), api_key_env_value(&self.api_key)),
+            (
+                "SLSKD_API_KEY".to_string(),
+                api_key_env_value(&self.api_key),
+            ),
             ("SLSKD_NO_AUTH".to_string(), "false".to_string()),
-            ("SLSKD_SLSK_LISTEN_PORT".to_string(), self.config.listen_port.to_string()),
+            (
+                "SLSKD_SLSK_LISTEN_PORT".to_string(),
+                self.config.listen_port.to_string(),
+            ),
             // Belt-and-suspenders: force the loopback bind via env too.
             ("SLSKD_HTTP_IP_ADDRESS".to_string(), "127.0.0.1".to_string()),
         ];
@@ -241,9 +251,22 @@ impl Supervisor {
 
         let spec = self.build_spec()?;
         let child = self.spawner.spawn(&spec).inspect_err(|e| {
-            applog::applog!(error, CRT_SLSK, 6, "slskd failed to spawn", P2("error", e.to_string()));
+            applog::applog!(
+                error,
+                CRT_SLSK,
+                6,
+                "slskd failed to spawn",
+                P2("error", e.to_string())
+            );
         })?;
-        applog::applog!(info, CRT_SLSK, 4, "slskd started", P2("pid", child.pid()), P2("port", port));
+        applog::applog!(
+            info,
+            CRT_SLSK,
+            4,
+            "slskd started",
+            P2("pid", child.pid()),
+            P2("port", port)
+        );
         self.child = Some(child);
         self.died_at = None;
         Ok(())
@@ -371,8 +394,14 @@ impl Supervisor {
             }
             // Check before probing: a refused loopback connect can itself take ~1 s.
             if !self.is_running() {
-                applog::applog!(warn, CRT_SLSK, 11, "slskd exited while starting",
-                    P2("listen_port", self.config.listen_port), P2("log", self.log_path.display().to_string()));
+                applog::applog!(
+                    warn,
+                    CRT_SLSK,
+                    11,
+                    "slskd exited while starting",
+                    P2("listen_port", self.config.listen_port),
+                    P2("log", self.log_path.display().to_string())
+                );
                 return Err(Error::Exited);
             }
             let last = match probe() {
@@ -410,8 +439,13 @@ impl Supervisor {
         match self.wait_until(timeout, cancel, &mut probe) {
             Err(Error::Exited) if !cancel() => {
                 let old = self.config.listen_port;
-                applog::applog!(warn, CRT_SLSK, 12, "retrying the slskd start on a new listen port",
-                    P2("listen_port", old));
+                applog::applog!(
+                    warn,
+                    CRT_SLSK,
+                    12,
+                    "retrying the slskd start on a new listen port",
+                    P2("listen_port", old)
+                );
                 self.config.listen_port = std::iter::repeat_with(random_listen_port)
                     .find(|&port| port != old)
                     .unwrap_or(old);
@@ -426,17 +460,35 @@ impl Supervisor {
     /// Pick the loopback web port and the Soulseek listen port for the next child.
     fn claim_ports(&mut self) -> Result<u16> {
         let port = claim_port(self.config.web_port).ok_or_else(|| {
-            applog::applog!(error, CRT_SLSK, 5, "no free port for slskd", P2("preferred", self.config.web_port));
+            applog::applog!(
+                error,
+                CRT_SLSK,
+                5,
+                "no free port for slskd",
+                P2("preferred", self.config.web_port)
+            );
             Error::PortInUse(self.config.web_port)
         })?;
         self.config.web_port = port;
         let listen = claim_listen_port(self.config.listen_port).ok_or_else(|| {
-            applog::applog!(error, CRT_SLSK, 13, "no free listen port for slskd", P2("preferred", self.config.listen_port));
+            applog::applog!(
+                error,
+                CRT_SLSK,
+                13,
+                "no free listen port for slskd",
+                P2("preferred", self.config.listen_port)
+            );
             Error::PortInUse(self.config.listen_port)
         })?;
         if listen != self.config.listen_port {
-            applog::applog!(info, CRT_SLSK, 14, "slskd listen port was reserved or busy, using another",
-                P2("preferred", self.config.listen_port), P2("used", listen));
+            applog::applog!(
+                info,
+                CRT_SLSK,
+                14,
+                "slskd listen port was reserved or busy, using another",
+                P2("preferred", self.config.listen_port),
+                P2("used", listen)
+            );
         }
         self.config.listen_port = listen;
         Ok(port)
@@ -469,7 +521,9 @@ fn listen_port_free(port: u16) -> bool {
     let Ok(socket) = Socket::new(Domain::IPV4, Type::STREAM, None) else {
         return false;
     };
-    socket.bind(&std::net::SocketAddr::from(([0, 0, 0, 0], port)).into()).is_ok()
+    socket
+        .bind(&std::net::SocketAddr::from(([0, 0, 0, 0], port)).into())
+        .is_ok()
 }
 
 /// Return `preferred` if it is free on loopback, otherwise the next free port
@@ -484,7 +538,10 @@ pub fn claim_port(preferred: u16) -> Option<u16> {
         }
     }
     // Fall back to an OS-assigned ephemeral port.
-    TcpListener::bind(("127.0.0.1", 0)).ok().and_then(|l| l.local_addr().ok()).map(|a| a.port())
+    TcpListener::bind(("127.0.0.1", 0))
+        .ok()
+        .and_then(|l| l.local_addr().ok())
+        .map(|a| a.port())
 }
 
 // --- Real OS spawner --------------------------------------------------------
@@ -535,7 +592,10 @@ impl Spawner for OsSpawner {
         }
         let log = Arc::new(Mutex::new(open_log(&spec.log_path)?));
         let child = OsChild::spawn(spec, &log).map_err(|e| {
-            Error::Io(format!("failed to start slskd ({}): {e}", spec.program.display()))
+            Error::Io(format!(
+                "failed to start slskd ({}): {e}",
+                spec.program.display()
+            ))
         })?;
         if let Ok(mut g) = log.lock() {
             let _ = writeln!(g, "--- slskd started (pid {}) ---", child.pid());
@@ -558,7 +618,9 @@ impl OsChild {
         for (k, v) in &spec.envs {
             cmd.env(k, v);
         }
-        let mut owned = Self { child: cmd.spawn()? };
+        let mut owned = Self {
+            child: cmd.spawn()?,
+        };
         if let Some(out) = owned.child.stdout.take() {
             pump(out, Arc::clone(log), spec.secrets.clone());
         }
@@ -637,7 +699,11 @@ mod tests {
             Arc::new(Self::default())
         }
         fn alive(&self) -> bool {
-            self.last_alive.lock().unwrap().as_ref().is_some_and(|a| a.load(Ordering::SeqCst))
+            self.last_alive
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|a| a.load(Ordering::SeqCst))
         }
     }
     impl Spawner for FakeSpawner {
@@ -648,7 +714,11 @@ mod tests {
                     return Err(Error::Io("spawn refused".into()));
                 }
             }
-            if let Some((_, port)) = spec.envs.iter().find(|(k, _)| k == "SLSKD_SLSK_LISTEN_PORT") {
+            if let Some((_, port)) = spec
+                .envs
+                .iter()
+                .find(|(k, _)| k == "SLSKD_SLSK_LISTEN_PORT")
+            {
                 self.listen_ports.lock().unwrap().push(port.clone());
             }
             let dead = self.born_dead.load(Ordering::SeqCst) > 0;
@@ -657,12 +727,16 @@ mod tests {
             }
             let alive = Arc::new(AtomicBool::new(!dead));
             *self.last_alive.lock().unwrap() = Some(Arc::clone(&alive));
-            Ok(Box::new(FakeChild { alive, pid: 1000 + n }))
+            Ok(Box::new(FakeChild {
+                alive,
+                pid: 1000 + n,
+            }))
         }
     }
 
     fn test_config() -> SlskdConfig {
-        let dir = std::env::temp_dir().join(format!("lyra-sup-{}-{}", std::process::id(), rand_suffix()));
+        let dir =
+            std::env::temp_dir().join(format!("lyra-sup-{}-{}", std::process::id(), rand_suffix()));
         SlskdConfig::with_data_dir(&dir)
     }
 
@@ -673,7 +747,11 @@ mod tests {
     }
 
     fn fast_policy() -> BackoffPolicy {
-        BackoffPolicy { base: Duration::from_millis(10), max: Duration::from_millis(40), max_restarts: 3 }
+        BackoffPolicy {
+            base: Duration::from_millis(10),
+            max: Duration::from_millis(40),
+            max_restarts: 3,
+        }
     }
 
     #[test]
@@ -683,14 +761,22 @@ mod tests {
         let dir = cfg.app_dir.parent().unwrap().to_owned();
         std::fs::create_dir(&dir).unwrap();
         let path = cfg.app_dir.join("lyra-slskd.yml");
-        let make = |config| Supervisor::new(
-            config, "slskd.exe".into(), "k".repeat(16), None, spawner.clone(),
-        );
+        let make = |config| {
+            Supervisor::new(
+                config,
+                "slskd.exe".into(),
+                "k".repeat(16),
+                None,
+                spawner.clone(),
+            )
+        };
         cfg.shares.push("first-folder".into());
         let mut current = make(cfg.clone());
         current.start().unwrap();
         let first = spawner.last_alive.lock().unwrap().clone().unwrap();
-        assert!(std::fs::read_to_string(&path).unwrap().contains("first-folder"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("first-folder"));
 
         cfg.shares.clear();
         current = make(cfg);
@@ -738,13 +824,27 @@ mod tests {
         assert_eq!(sup.supervise_once_at(t0).unwrap(), Supervise::Running);
 
         // Simulate a crash.
-        spawner.last_alive.lock().unwrap().as_ref().unwrap().store(false, Ordering::SeqCst);
+        spawner
+            .last_alive
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .store(false, Ordering::SeqCst);
         // First tick after death: records died_at, within backoff → Waiting.
         assert_eq!(sup.supervise_once_at(t0).unwrap(), Supervise::Waiting);
         // Still within backoff.
-        assert_eq!(sup.supervise_once_at(t0 + Duration::from_millis(5)).unwrap(), Supervise::Waiting);
+        assert_eq!(
+            sup.supervise_once_at(t0 + Duration::from_millis(5))
+                .unwrap(),
+            Supervise::Waiting
+        );
         // After the backoff window: restart.
-        assert_eq!(sup.supervise_once_at(t0 + Duration::from_millis(20)).unwrap(), Supervise::Restarted);
+        assert_eq!(
+            sup.supervise_once_at(t0 + Duration::from_millis(20))
+                .unwrap(),
+            Supervise::Restarted
+        );
         assert_eq!(spawner.spawns.load(Ordering::SeqCst), 2);
         assert!(sup.is_running());
     }
@@ -759,7 +859,11 @@ mod tests {
             None,
             spawner.clone(),
         )
-        .with_policy(BackoffPolicy { base: Duration::from_millis(1), max: Duration::from_millis(2), max_restarts: 2 });
+        .with_policy(BackoffPolicy {
+            base: Duration::from_millis(1),
+            max: Duration::from_millis(2),
+            max_restarts: 2,
+        });
         sup.start().unwrap();
         let mut now = Instant::now();
         // Repeatedly kill the newest child and advance time; expect 2 restarts then GaveUp.
@@ -782,7 +886,11 @@ mod tests {
 
     #[test]
     fn backoff_schedule_is_exponential_and_capped() {
-        let p = BackoffPolicy { base: Duration::from_millis(100), max: Duration::from_millis(1000), max_restarts: 10 };
+        let p = BackoffPolicy {
+            base: Duration::from_millis(100),
+            max: Duration::from_millis(1000),
+            max_restarts: 10,
+        };
         assert_eq!(p.delay(0), Duration::from_millis(100));
         assert_eq!(p.delay(1), Duration::from_millis(200));
         assert_eq!(p.delay(2), Duration::from_millis(400));
@@ -801,7 +909,13 @@ mod tests {
     }
 
     fn sup_with(spawner: &Arc<FakeSpawner>) -> Supervisor {
-        Supervisor::new(test_config(), PathBuf::from("slskd.exe"), "k".repeat(16), None, spawner.clone())
+        Supervisor::new(
+            test_config(),
+            PathBuf::from("slskd.exe"),
+            "k".repeat(16),
+            None,
+            spawner.clone(),
+        )
     }
 
     fn never() -> bool {
@@ -809,12 +923,18 @@ mod tests {
     }
 
     /// Answers like slskd's API only while the fake child is alive.
-    fn probe_of(spawner: &Arc<FakeSpawner>) -> impl Fn(&Supervisor) -> Result<Box<dyn FnMut() -> Result<()>>> {
+    fn probe_of(
+        spawner: &Arc<FakeSpawner>,
+    ) -> impl Fn(&Supervisor) -> Result<Box<dyn FnMut() -> Result<()>>> {
         let spawner = spawner.clone();
         move |_| {
             let spawner = spawner.clone();
             Ok(Box::new(move || {
-                if spawner.alive() { Ok(()) } else { Err(Error::Transport("refused".into())) }
+                if spawner.alive() {
+                    Ok(())
+                } else {
+                    Err(Error::Transport("refused".into()))
+                }
             }))
         }
     }
@@ -824,13 +944,28 @@ mod tests {
         let spawner = FakeSpawner::new();
         let mut sup = sup_with(&spawner);
         sup.start().unwrap();
-        spawner.last_alive.lock().unwrap().as_ref().unwrap().store(false, Ordering::SeqCst);
+        spawner
+            .last_alive
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .store(false, Ordering::SeqCst);
         let started = Instant::now();
         let mut probe = || Err(Error::Transport("refused".into()));
-        let err = sup.wait_until(Duration::from_secs(10), &never, &mut probe).unwrap_err();
+        let err = sup
+            .wait_until(Duration::from_secs(10), &never, &mut probe)
+            .unwrap_err();
         assert!(matches!(err, Error::Exited), "got {err:?}");
-        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
-        assert!(err.to_string().contains("slskd.log"), "the error says where to look: {err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(
+            err.to_string().contains("slskd.log"),
+            "the error says where to look: {err}"
+        );
         cleanup(&sup);
     }
 
@@ -841,7 +976,9 @@ mod tests {
         sup.start().unwrap();
         let mut probe = || Err(Error::Transport("refused".into()));
         let started = Instant::now();
-        let err = sup.wait_until(Duration::from_secs(10), &|| true, &mut probe).unwrap_err();
+        let err = sup
+            .wait_until(Duration::from_secs(10), &|| true, &mut probe)
+            .unwrap_err();
         assert!(matches!(err, Error::Cancelled), "got {err:?}");
         assert!(started.elapsed() < Duration::from_secs(2));
         cleanup(&sup);
@@ -852,7 +989,8 @@ mod tests {
         let spawner = FakeSpawner::new();
         spawner.born_dead.store(1, Ordering::SeqCst);
         let mut sup = sup_with(&spawner);
-        sup.start_ready_with(Duration::from_secs(10), &never, probe_of(&spawner)).unwrap();
+        sup.start_ready_with(Duration::from_secs(10), &never, probe_of(&spawner))
+            .unwrap();
         assert_eq!(spawner.spawns.load(Ordering::SeqCst), 2);
         let ports = spawner.listen_ports.lock().unwrap().clone();
         assert_eq!(ports.len(), 2);
@@ -865,7 +1003,9 @@ mod tests {
     fn a_cancelled_start_does_not_spawn_slskd() {
         let spawner = FakeSpawner::new();
         let mut sup = sup_with(&spawner);
-        let err = sup.start_ready_with(Duration::from_secs(10), &|| true, probe_of(&spawner)).unwrap_err();
+        let err = sup
+            .start_ready_with(Duration::from_secs(10), &|| true, probe_of(&spawner))
+            .unwrap_err();
         assert!(matches!(err, Error::Cancelled), "got {err:?}");
         assert_eq!(spawner.spawns.load(Ordering::SeqCst), 0);
         cleanup(&sup);
@@ -878,11 +1018,21 @@ mod tests {
         let silent = TcpListener::bind(("127.0.0.1", 0)).unwrap(); // loopback: no firewall prompt
         let mut cfg = test_config();
         cfg.web_port = silent.local_addr().unwrap().port();
-        let sup = Supervisor::new(cfg, "slskd.exe".into(), "k".repeat(16), None, FakeSpawner::new());
+        let sup = Supervisor::new(
+            cfg,
+            "slskd.exe".into(),
+            "k".repeat(16),
+            None,
+            FakeSpawner::new(),
+        );
         let mut probe = sup.http_probe().unwrap();
         let started = Instant::now();
         assert!(probe().is_err());
-        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
         drop(silent);
     }
 
@@ -909,16 +1059,23 @@ mod tests {
     fn listen_port_skips_ports_that_cannot_be_bound() {
         let blocked = [50_100, 50_200];
         let mut picks = [50_200, 50_300].into_iter();
-        let port = claim_listen_port_with(50_100, |p| !blocked.contains(&p), || picks.next().unwrap());
+        let port =
+            claim_listen_port_with(50_100, |p| !blocked.contains(&p), || picks.next().unwrap());
         assert_eq!(port, Some(50_300));
-        assert_eq!(claim_listen_port_with(50_400, |_| true, || unreachable!()), Some(50_400));
+        assert_eq!(
+            claim_listen_port_with(50_400, |_| true, || unreachable!()),
+            Some(50_400)
+        );
         assert_eq!(claim_listen_port_with(50_400, |_| false, || 50_500), None);
     }
 
     /// Holds 0.0.0.0:port with a bound, not listening, socket (no firewall prompt).
     fn hold_any_port() -> (socket2::Socket, u16) {
-        let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
-        socket.bind(&std::net::SocketAddr::from(([0, 0, 0, 0], 0)).into()).unwrap();
+        let socket =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        socket
+            .bind(&std::net::SocketAddr::from(([0, 0, 0, 0], 0)).into())
+            .unwrap();
         let port = socket.local_addr().unwrap().as_socket().unwrap().port();
         (socket, port)
     }
@@ -935,11 +1092,19 @@ mod tests {
         let spawner = FakeSpawner::new();
         let mut cfg = test_config();
         cfg.listen_port = port;
-        let mut sup = Supervisor::new(cfg, "slskd.exe".into(), "k".repeat(16), None, spawner.clone());
+        let mut sup = Supervisor::new(
+            cfg,
+            "slskd.exe".into(),
+            "k".repeat(16),
+            None,
+            spawner.clone(),
+        );
         sup.start().unwrap();
         let used = spawner.listen_ports.lock().unwrap()[0].clone();
         assert_ne!(used, port.to_string());
-        assert!(std::fs::read_to_string(&sup.config_path).unwrap().contains(&format!("listen_port: {used}")));
+        assert!(std::fs::read_to_string(&sup.config_path)
+            .unwrap()
+            .contains(&format!("listen_port: {used}")));
         sup.stop().unwrap();
         let _ = std::fs::remove_dir_all(sup.config.app_dir.parent().unwrap());
     }
@@ -955,10 +1120,16 @@ mod tests {
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
         // "Administered" ranges (marked `*`) do not block a bind; skip them.
-        let reserved = text.lines().filter(|line| !line.contains('*')).find_map(|line| {
-            let nums: Vec<u16> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
-            (nums.len() == 2 && nums[0] >= 49_152).then(|| nums[0])
-        });
+        let reserved = text
+            .lines()
+            .filter(|line| !line.contains('*'))
+            .find_map(|line| {
+                let nums: Vec<u16> = line
+                    .split_whitespace()
+                    .filter_map(|w| w.parse().ok())
+                    .collect();
+                (nums.len() == 2 && nums[0] >= 49_152).then(|| nums[0])
+            });
         let Some(port) = reserved else {
             eprintln!("skipped: no reserved TCP port range in the dynamic range");
             return;
@@ -968,7 +1139,10 @@ mod tests {
 
     #[test]
     fn spawn_failure_propagates() {
-        let spawner = Arc::new(FakeSpawner { fail_after: Some(0), ..FakeSpawner::default() });
+        let spawner = Arc::new(FakeSpawner {
+            fail_after: Some(0),
+            ..FakeSpawner::default()
+        });
         let mut sup = Supervisor::new(
             test_config(),
             PathBuf::from("slskd.exe"),
@@ -993,7 +1167,11 @@ mod tests {
         let dir = cfg.app_dir.parent().unwrap().to_owned();
         std::fs::create_dir(&dir).unwrap();
         let mut sup = Supervisor::new(
-            cfg, "slskd.exe".into(), "k".repeat(48), None, FakeSpawner::new(),
+            cfg,
+            "slskd.exe".into(),
+            "k".repeat(48),
+            None,
+            FakeSpawner::new(),
         );
         let first = sup.build_spec().unwrap();
         let second = sup.build_spec().unwrap();
@@ -1035,8 +1213,14 @@ mod tests {
         );
         sup.start().unwrap();
         let written = std::fs::read_to_string(&cfg_path).unwrap();
-        assert!(!written.contains("supersecretapikey0000"), "api key must not be in the config file");
-        assert!(!written.contains("hunter2password"), "password must not be in the config file");
+        assert!(
+            !written.contains("supersecretapikey0000"),
+            "api key must not be in the config file"
+        );
+        assert!(
+            !written.contains("hunter2password"),
+            "password must not be in the config file"
+        );
         assert!(written.contains("ip_address: 127.0.0.1"));
         sup.stop().unwrap();
         let _ = std::fs::remove_dir_all(sup.config.app_dir.parent().unwrap());

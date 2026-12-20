@@ -84,7 +84,11 @@ pub fn probe(input: &Path) -> Result<ProbeInfo> {
         })
         .unwrap_or(16);
 
-    Ok(ProbeInfo { rate, channels, bits })
+    Ok(ProbeInfo {
+        rate,
+        channels,
+        bits,
+    })
 }
 
 fn bits_from_sample_fmt(fmt: &str) -> u32 {
@@ -136,7 +140,10 @@ pub fn decode_raw(input: &Path) -> Result<Decoded> {
         bits_valid: u8::try_from(info.bits).unwrap_or(32),
         format,
     };
-    Ok(Decoded { spec, pcm: out.stdout })
+    Ok(Decoded {
+        spec,
+        pcm: out.stdout,
+    })
 }
 
 /// Build a canonical 44-byte WAV header for the given spec and payload length.

@@ -52,7 +52,9 @@ pub struct AnalyzeOptions {
 
 impl Default for AnalyzeOptions {
     fn default() -> Self {
-        Self { max_seconds: Some(30.0) }
+        Self {
+            max_seconds: Some(30.0),
+        }
     }
 }
 
@@ -60,7 +62,9 @@ impl AnalyzeOptions {
     /// The fast first-30-seconds pass (the default).
     #[must_use]
     pub fn fast() -> Self {
-        Self { max_seconds: Some(30.0) }
+        Self {
+            max_seconds: Some(30.0),
+        }
     }
     /// The full-track pass.
     #[must_use]
@@ -151,7 +155,11 @@ pub fn analyze(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>) -
         .map_err(|_| LyraError::Decode("could not analyze track".into()))?
 }
 
-fn analyze_track(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>) -> Result<Analysis> {
+fn analyze_track(
+    path: &Path,
+    opts: AnalyzeOptions,
+    cancel: Option<&AtomicBool>,
+) -> Result<Analysis> {
     let start = Instant::now();
     let (file_size, mtime) = stat(path);
     let container_ext = path
@@ -164,14 +172,22 @@ fn analyze_track(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>)
         Ok(s) => s,
         Err(LyraError::UnsupportedFormat(_)) => {
             // DSD / unsupported: honest Unknown, no crash.
-            return Ok(unknown_analysis(path, file_size, mtime, &container_ext, start));
+            return Ok(unknown_analysis(
+                path,
+                file_size,
+                mtime,
+                &container_ext,
+                start,
+            ));
         }
         Err(e) => return Err(e),
     };
 
     let rate = src.rate();
     if !(8_000..=768_000).contains(&rate) {
-        return Err(LyraError::Decode(format!("unsupported analysis rate: {rate} Hz")));
+        return Err(LyraError::Decode(format!(
+            "unsupported analysis rate: {rate} Hz"
+        )));
     }
     let nch = src.channels();
     let fmt = src.format();
@@ -179,7 +195,9 @@ fn analyze_track(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>)
     let bytes_per_sample = fmt.bytes_per_sample();
     let is_float = fmt == SampleFormat::F32;
 
-    let max_frames = opts.max_seconds.map(|s| (s * f64::from(rate)).ceil() as u64);
+    let max_frames = opts
+        .max_seconds
+        .map(|s| (s * f64::from(rate)).ceil() as u64);
 
     let mut spectral = spectral::Spectral::new(rate);
     let mut loud = loudness::Loudness::new(rate, nch, if is_float { 0 } else { bits });
@@ -216,7 +234,9 @@ fn analyze_track(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>)
                 let base = f * nch * bytes_per_sample;
                 for c in 0..nch {
                     let off = base + c * bytes_per_sample;
-                    if let Some(code) = sample::read_int_rj(fmt, bits, &raw[off..off + bytes_per_sample]) {
+                    if let Some(code) =
+                        sample::read_int_rj(fmt, bits, &raw[off..off + bytes_per_sample])
+                    {
                         bd.push_int(code);
                     }
                 }
@@ -240,7 +260,9 @@ fn analyze_track(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>)
         && total_frames.is_some_and(|total| frames_done < total)
         && max_frames.is_none_or(|limit| frames_done < limit)
     {
-        return Err(LyraError::Decode("audio ended before the requested measurement".into()));
+        return Err(LyraError::Decode(
+            "audio ended before the requested measurement".into(),
+        ));
     }
     spectral.finish_tail();
     let spec = spectral.finish();
@@ -260,7 +282,9 @@ fn analyze_track(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>)
         effective_bits: bd_r.effective,
     });
 
-    let duration_seconds = total_frames.map_or(frames_done as f64 / f64::from(rate), |t| t as f64 / f64::from(rate));
+    let duration_seconds = total_frames.map_or(frames_done as f64 / f64::from(rate), |t| {
+        t as f64 / f64::from(rate)
+    });
     let analyzed_seconds = frames_done as f64 / f64::from(rate);
     let full_track = max_frames.is_none() || total_frames.is_some_and(|t| frames_done >= t);
 
@@ -297,7 +321,13 @@ fn analyze_track(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>)
 }
 
 /// Build the `Unknown` result for a DSD/unsupported container (no crash, no guess).
-fn unknown_analysis(path: &Path, file_size: u64, mtime: i64, ext: &str, start: Instant) -> Analysis {
+fn unknown_analysis(
+    path: &Path,
+    file_size: u64,
+    mtime: i64,
+    ext: &str,
+    start: Instant,
+) -> Analysis {
     let reason = if matches!(ext, "dsf" | "dff") {
         "DSD (1-bit) source — natively high-resolution; PCM-domain quality analysis is not applied."
     } else {
@@ -316,13 +346,27 @@ fn unknown_analysis(path: &Path, file_size: u64, mtime: i64, ext: &str, start: I
         duration_seconds: 0.0,
         analyzed_seconds: 0.0,
         full_track: false,
-        spectrogram: Spectrogram { times_sec: vec![], freqs_hz: vec![], db: vec![], db_min: -120.0, db_max: 0.0 },
-        avg_spectrum: AvgSpectrum { freqs_hz: vec![], db: vec![] },
+        spectrogram: Spectrogram {
+            times_sec: vec![],
+            freqs_hz: vec![],
+            db: vec![],
+            db_min: -120.0,
+            db_max: 0.0,
+        },
+        avg_spectrum: AvgSpectrum {
+            freqs_hz: vec![],
+            db: vec![],
+        },
         cutoff_hz: 0.0,
         cutoff_confidence: 0.0,
         nyquist_hz: 0.0,
         rolloff_db_per_khz: 0.0,
-        lossy: LossyFingerprint { detected: false, shelf_hz: None, kind: None, score: 0.0 },
+        lossy: LossyFingerprint {
+            detected: false,
+            shelf_hz: None,
+            kind: None,
+            score: 0.0,
+        },
         dr: None,
         integrated_lufs: None,
         true_peak_dbtp: -120.0,
@@ -352,7 +396,10 @@ fn stat(path: &Path) -> (u64, i64) {
 
 /// Absolute path as a string (falls back to the input on error).
 fn abs_string(path: &Path) -> String {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned()
+    std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(test)]
@@ -368,7 +415,11 @@ mod tests {
     #[test]
     fn unknown_for_missing_file() {
         // A nonexistent .flac: decode fails with an I/O error (not Unsupported).
-        let err = analyze(Path::new("C:/no/such/file.flac"), AnalyzeOptions::fast(), None);
+        let err = analyze(
+            Path::new("C:/no/such/file.flac"),
+            AnalyzeOptions::fast(),
+            None,
+        );
         assert!(err.is_err());
     }
 }

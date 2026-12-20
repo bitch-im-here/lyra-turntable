@@ -49,7 +49,9 @@ pub struct Quantizer {
 
 impl Default for Quantizer {
     fn default() -> Self {
-        Self { rng: 0x9E37_79B9_7F4A_7C15 }
+        Self {
+            rng: 0x9E37_79B9_7F4A_7C15,
+        }
     }
 }
 
@@ -65,7 +67,13 @@ impl Quantizer {
     ///
     /// Integer targets get TPDF dither; `F32` is written directly (float carries far
     /// more than audio resolution, so no dither is applied or needed).
-    pub fn write_sample(&mut self, x: f64, format: SampleFormat, bits_valid: u8, out: &mut Vec<u8>) {
+    pub fn write_sample(
+        &mut self,
+        x: f64,
+        format: SampleFormat,
+        bits_valid: u8,
+        out: &mut Vec<u8>,
+    ) {
         match format {
             SampleFormat::F32 => {
                 let v = x.clamp(-1.0, 1.0) as f32;
@@ -131,14 +139,19 @@ mod tests {
             let mut out = Vec::new();
             q.write_sample(x, SampleFormat::S16, 16, &mut out);
             let back = i16::from_le_bytes([out[0], out[1]]);
-            assert!((i32::from(back) - i32::from(raw)).abs() <= 1, "{raw} -> {back}");
+            assert!(
+                (i32::from(back) - i32::from(raw)).abs() <= 1,
+                "{raw} -> {back}"
+            );
         }
     }
 
     #[test]
     fn read_s24_sign_extends() {
         // 0xFFFFFF packed = -1 in 24-bit.
-        assert!((read_sample(SampleFormat::S24, &[0xFF, 0xFF, 0xFF]) + 1.0 / 8_388_608.0).abs() < 1e-12);
+        assert!(
+            (read_sample(SampleFormat::S24, &[0xFF, 0xFF, 0xFF]) + 1.0 / 8_388_608.0).abs() < 1e-12
+        );
         // 0x7FFFFF = +full scale.
         assert!(read_sample(SampleFormat::S24, &[0xFF, 0xFF, 0x7F]) > 0.999);
     }

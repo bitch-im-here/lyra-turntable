@@ -18,7 +18,9 @@ pub fn read_f64(format: SampleFormat, b: &[u8]) -> f64 {
             let v = (raw << 8) >> 8; // sign-extend bit 23
             f64::from(v) / 8_388_608.0
         }
-        SampleFormat::S32 => f64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])) / 2_147_483_648.0,
+        SampleFormat::S32 => {
+            f64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])) / 2_147_483_648.0
+        }
         SampleFormat::F32 => f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
     }
 }
@@ -62,16 +64,25 @@ mod tests {
 
     #[test]
     fn s16_roundtrip() {
-        assert_eq!(read_int_rj(SampleFormat::S16, 16, &(-1234i16).to_le_bytes()), Some(-1234));
+        assert_eq!(
+            read_int_rj(SampleFormat::S16, 16, &(-1234i16).to_le_bytes()),
+            Some(-1234)
+        );
         assert!((read_f64(SampleFormat::S16, &16_384i16.to_le_bytes()) - 0.5).abs() < 1e-9);
     }
 
     #[test]
     fn s24_packed_rj() {
         // 0x000100 packed = 256.
-        assert_eq!(read_int_rj(SampleFormat::S24, 24, &[0x00, 0x01, 0x00]), Some(256));
+        assert_eq!(
+            read_int_rj(SampleFormat::S24, 24, &[0x00, 0x01, 0x00]),
+            Some(256)
+        );
         // -1 packed.
-        assert_eq!(read_int_rj(SampleFormat::S24, 24, &[0xFF, 0xFF, 0xFF]), Some(-1));
+        assert_eq!(
+            read_int_rj(SampleFormat::S24, 24, &[0xFF, 0xFF, 0xFF]),
+            Some(-1)
+        );
     }
 
     #[test]
@@ -85,14 +96,26 @@ mod tests {
     fn read_f64_normalises_s24_s32_and_passes_f32_through() {
         assert_eq!(read_f64(SampleFormat::S24, &[0x00, 0x00, 0x80]), -1.0);
         assert_eq!(read_f64(SampleFormat::S24, &[0x00, 0x00, 0x40]), 0.5);
-        assert_eq!(read_f64(SampleFormat::S24, &[0xFF, 0xFF, 0xFF]), -1.0 / 8_388_608.0);
+        assert_eq!(
+            read_f64(SampleFormat::S24, &[0xFF, 0xFF, 0xFF]),
+            -1.0 / 8_388_608.0
+        );
         assert_eq!(read_f64(SampleFormat::S32, &i32::MIN.to_le_bytes()), -1.0);
-        assert_eq!(read_f64(SampleFormat::S32, &(1i32 << 29).to_le_bytes()), 0.25);
-        assert_eq!(read_f64(SampleFormat::F32, &(-0.375f32).to_le_bytes()), -0.375);
+        assert_eq!(
+            read_f64(SampleFormat::S32, &(1i32 << 29).to_le_bytes()),
+            0.25
+        );
+        assert_eq!(
+            read_f64(SampleFormat::F32, &(-0.375f32).to_le_bytes()),
+            -0.375
+        );
     }
 
     #[test]
     fn float_has_no_integer_code() {
-        assert_eq!(read_int_rj(SampleFormat::F32, 32, &0.5f32.to_le_bytes()), None);
+        assert_eq!(
+            read_int_rj(SampleFormat::F32, 32, &0.5f32.to_le_bytes()),
+            None
+        );
     }
 }

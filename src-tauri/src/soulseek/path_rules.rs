@@ -17,11 +17,15 @@ fn check_local_abs_path(raw: &str, label: &str) -> Result<PathBuf, String> {
         return Err(format!("{label} path is empty"));
     }
     if trimmed.contains('"') {
-        return Err(format!("Refused {label}: path contains invalid quote character"));
+        return Err(format!(
+            "Refused {label}: path contains invalid quote character"
+        ));
     }
     let path = PathBuf::from(trimmed);
     if !path.is_absolute() || !is_local_entry(&path) || has_parent_dir(&path) {
-        return Err(format!("Refused {label}: must be an absolute local folder or file path without '..'"));
+        return Err(format!(
+            "Refused {label}: must be an absolute local folder or file path without '..'"
+        ));
     }
     Ok(path)
 }
@@ -64,7 +68,10 @@ pub(super) fn validate_share_folders(shares: &[String]) -> Result<Vec<PathBuf>, 
     for raw in shares {
         let path = check_local_abs_path(raw, "share folder")?;
         if !path.is_dir() {
-            return Err(format!("Refused share folder: folder does not exist ({})", path.display()));
+            return Err(format!(
+                "Refused share folder: folder does not exist ({})",
+                path.display()
+            ));
         }
         out.push(path);
     }
@@ -76,7 +83,10 @@ pub(super) fn validate_share_folders(shares: &[String]) -> Result<Vec<PathBuf>, 
 pub(super) fn validate_downloads_dir(raw: &str) -> Result<PathBuf, String> {
     let path = check_local_abs_path(raw, "downloads folder")?;
     if path.exists() && !path.is_dir() {
-        return Err(format!("Refused downloads folder: path is not a folder ({})", path.display()));
+        return Err(format!(
+            "Refused downloads folder: path is not a folder ({})",
+            path.display()
+        ));
     }
     Ok(path)
 }
@@ -94,7 +104,10 @@ pub(super) fn check_open_folder_target(
     }
     let target = check_local_abs_path(trimmed, "folder target")?;
     let in_downloads = downloads_dirs.iter().any(|dir| {
-        dir.is_absolute() && is_local_entry(dir) && !has_parent_dir(dir) && is_same_or_inside(&target, dir)
+        dir.is_absolute()
+            && is_local_entry(dir)
+            && !has_parent_dir(dir)
+            && is_same_or_inside(&target, dir)
     });
     if in_downloads {
         return Ok(target);
@@ -152,7 +165,10 @@ mod tests {
             format!(r"{}\CON", dir.display()),
             format!(r"{}\..\{}", sub.display(), "music"),
         ] {
-            assert!(validate_share_folders(std::slice::from_ref(&bad)).is_err(), "expected share refusal for {bad:?}");
+            assert!(
+                validate_share_folders(std::slice::from_ref(&bad)).is_err(),
+                "expected share refusal for {bad:?}"
+            );
         }
 
         let _ = fs::remove_dir_all(&dir);
@@ -180,7 +196,10 @@ mod tests {
             r"C:\dl\NUL",
             r"C:\dl\..\escape",
         ] {
-            assert!(validate_downloads_dir(bad).is_err(), "expected downloads refusal for {bad:?}");
+            assert!(
+                validate_downloads_dir(bad).is_err(),
+                "expected downloads refusal for {bad:?}"
+            );
         }
         assert!(validate_downloads_dir(&file.to_string_lossy()).is_err());
 

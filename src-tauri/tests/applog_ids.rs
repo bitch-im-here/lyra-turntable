@@ -12,7 +12,10 @@ fn realtime_files_have_no_applog() {
     for f in ["ring.rs", "pad.rs", "stats.rs"] {
         let path = format!("../crates/lyra-output/src/{f}");
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        assert!(!text.contains("applog!"), "{path} is on the real-time path and must not log");
+        assert!(
+            !text.contains("applog!"),
+            "{path} is on the real-time path and must not log"
+        );
     }
 }
 

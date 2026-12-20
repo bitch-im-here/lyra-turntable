@@ -33,13 +33,21 @@ pub struct CrossfeedSettings {
 impl Default for CrossfeedSettings {
     fn default() -> Self {
         // Default OFF with Natural pre-selected (design-004 / ROADMAP 2026-12-13).
-        Self { enabled: false, preset: "natural".into(), cut_freq_hz: 700.0, feed_db: -4.0 }
+        Self {
+            enabled: false,
+            preset: "natural".into(),
+            cut_freq_hz: 700.0,
+            feed_db: -4.0,
+        }
     }
 }
 
 impl CrossfeedSettings {
     fn validate(&self) -> Result<(), String> {
-        if !matches!(self.preset.as_str(), "natural" | "classic" | "strong" | "custom") {
+        if !matches!(
+            self.preset.as_str(),
+            "natural" | "classic" | "strong" | "custom"
+        ) {
             return Err(format!("invalid crossfeed preset: {}", self.preset));
         }
         if !self.cut_freq_hz.is_finite() || self.cut_freq_hz <= 0.0 || !self.feed_db.is_finite() {
@@ -57,7 +65,12 @@ impl CrossfeedSettings {
             "custom" => CrossfeedPreset::Custom,
             _ => CrossfeedPreset::Natural,
         };
-        CrossfeedConfig { enabled: self.enabled, preset, cut_freq_hz: self.cut_freq_hz, feed_db: self.feed_db }
+        CrossfeedConfig {
+            enabled: self.enabled,
+            preset,
+            cut_freq_hz: self.cut_freq_hz,
+            feed_db: self.feed_db,
+        }
     }
 }
 
@@ -119,9 +132,24 @@ mod tests {
     #[test]
     fn crossfeed_validation_rejects_unknown_preset_and_non_finite() {
         assert!(CrossfeedSettings::default().validate().is_ok());
-        assert!(CrossfeedSettings { preset: "other".into(), ..Default::default() }.validate().is_err());
-        assert!(CrossfeedSettings { cut_freq_hz: f64::NAN, ..Default::default() }.validate().is_err());
-        assert!(CrossfeedSettings { feed_db: f64::NEG_INFINITY, ..Default::default() }.validate().is_err());
+        assert!(CrossfeedSettings {
+            preset: "other".into(),
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(CrossfeedSettings {
+            cut_freq_hz: f64::NAN,
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(CrossfeedSettings {
+            feed_db: f64::NEG_INFINITY,
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]
@@ -133,23 +161,40 @@ mod tests {
 
     #[test]
     fn maps_presets() {
-        let s = CrossfeedSettings { enabled: true, preset: "strong".into(), ..Default::default() };
+        let s = CrossfeedSettings {
+            enabled: true,
+            preset: "strong".into(),
+            ..Default::default()
+        };
         assert_eq!(s.to_core().preset, CrossfeedPreset::Strong);
         assert_eq!(s.to_core().effective_params(), (500.0, -2.0));
     }
 
     #[test]
     fn custom_uses_fields() {
-        let s = CrossfeedSettings { enabled: true, preset: "custom".into(), cut_freq_hz: 600.0, feed_db: -5.0 };
+        let s = CrossfeedSettings {
+            enabled: true,
+            preset: "custom".into(),
+            cut_freq_hz: 600.0,
+            feed_db: -5.0,
+        };
         let c = s.to_core();
         assert_eq!(c.effective_params(), (600.0, -5.0));
     }
 
     #[test]
     fn maps_classic_and_unknown_to_natural() {
-        let classic = CrossfeedSettings { enabled: true, preset: "classic".into(), ..Default::default() };
+        let classic = CrossfeedSettings {
+            enabled: true,
+            preset: "classic".into(),
+            ..Default::default()
+        };
         assert_eq!(classic.to_core().preset, CrossfeedPreset::Classic);
-        let fallback = CrossfeedSettings { enabled: true, preset: "other".into(), ..Default::default() };
+        let fallback = CrossfeedSettings {
+            enabled: true,
+            preset: "other".into(),
+            ..Default::default()
+        };
         assert_eq!(fallback.to_core().preset, CrossfeedPreset::Natural);
     }
 
@@ -158,15 +203,25 @@ mod tests {
         // A fake settings store whose active output is "{hp}".
         let saved = std::cell::RefCell::new(None::<settings::AppSettings>);
         let store = |edit: &dyn Fn(&mut settings::AppSettings)| {
-            let mut s = settings::AppSettings { device_id: "{hp}".into(), ..Default::default() };
+            let mut s = settings::AppSettings {
+                device_id: "{hp}".into(),
+                ..Default::default()
+            };
             edit(&mut s);
             *saved.borrow_mut() = Some(s.clone());
             Ok::<_, String>(s)
         };
-        let strong = CrossfeedSettings { enabled: true, preset: "strong".into(), ..Default::default() };
+        let strong = CrossfeedSettings {
+            enabled: true,
+            preset: "strong".into(),
+            ..Default::default()
+        };
 
         let mut applied = Vec::new();
-        set_with(Some("{hp}".into()), strong.clone(), store, |c| applied.push(c.preset)).unwrap();
+        set_with(Some("{hp}".into()), strong.clone(), store, |c| {
+            applied.push(c.preset)
+        })
+        .unwrap();
         assert_eq!(applied, vec![CrossfeedPreset::Strong]);
         let s = saved.borrow().clone().unwrap();
         assert_eq!(for_device(&s, Some("{hp}".into())).preset, "strong");
@@ -175,12 +230,36 @@ mod tests {
         assert!(!other.enabled && other.preset == "natural");
 
         // Editing a device that is not playing persists but does not touch the engine.
-        set_with(Some("{spk}".into()), strong.clone(), store, |_| panic!("not the active output")).unwrap();
-        assert_eq!(for_device(&saved.borrow().clone().unwrap(), Some("{spk}".into())).preset, "strong");
+        set_with(Some("{spk}".into()), strong.clone(), store, |_| {
+            panic!("not the active output")
+        })
+        .unwrap();
+        assert_eq!(
+            for_device(&saved.borrow().clone().unwrap(), Some("{spk}".into())).preset,
+            "strong"
+        );
 
         // Invalid settings never reach the store; a store error is returned.
-        let bad = CrossfeedSettings { cut_freq_hz: 0.0, ..Default::default() };
-        assert!(set_with(None, bad, |_| panic!("must not persist"), |_| panic!("must not apply")).is_err());
-        assert_eq!(set_with(None, strong, |_| Err("disk full".into()), |_| panic!("must not apply")).unwrap_err(), "disk full");
+        let bad = CrossfeedSettings {
+            cut_freq_hz: 0.0,
+            ..Default::default()
+        };
+        assert!(set_with(
+            None,
+            bad,
+            |_| panic!("must not persist"),
+            |_| panic!("must not apply")
+        )
+        .is_err());
+        assert_eq!(
+            set_with(
+                None,
+                strong,
+                |_| Err("disk full".into()),
+                |_| panic!("must not apply")
+            )
+            .unwrap_err(),
+            "disk full"
+        );
     }
 }

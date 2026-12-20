@@ -174,7 +174,10 @@ mod tests {
     fn yaml_has_loopback_and_no_secrets() {
         let cfg = SlskdConfig::with_data_dir(Path::new("C:/lyra/soulseek"));
         let yaml = cfg.to_yaml();
-        assert!(yaml.contains("ip_address: 127.0.0.1"), "must bind loopback only:\n{yaml}");
+        assert!(
+            yaml.contains("ip_address: 127.0.0.1"),
+            "must bind loopback only:\n{yaml}"
+        );
         assert!(yaml.contains("disabled: true"), "https disabled");
         assert!(yaml.contains("directories: []"), "no shares by default");
         // No secret keys/passwords present.
@@ -187,7 +190,10 @@ mod tests {
         let mut cfg = SlskdConfig::with_data_dir(Path::new("C:/lyra"));
         cfg.downloads_dir = PathBuf::from("C:\\Lyra Data\\dl");
         let yaml = cfg.to_yaml();
-        assert!(yaml.contains("downloads: \"C:\\\\Lyra Data\\\\dl\""), "{yaml}");
+        assert!(
+            yaml.contains("downloads: \"C:\\\\Lyra Data\\\\dl\""),
+            "{yaml}"
+        );
     }
 
     #[test]

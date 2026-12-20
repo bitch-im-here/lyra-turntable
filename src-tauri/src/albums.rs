@@ -45,7 +45,11 @@ pub struct AlbumsState(Mutex<Option<AlbumIndex>>);
 /// Returns an error only if the caches cannot be opened; unreadable individual files
 /// are skipped.
 #[tauri::command]
-pub fn albums_build(app: AppHandle, state: State<'_, AlbumsState>, roots: Vec<String>) -> Result<usize, String> {
+pub fn albums_build(
+    app: AppHandle,
+    state: State<'_, AlbumsState>,
+    roots: Vec<String>,
+) -> Result<usize, String> {
     albums_build_in(&config_dir(&app)?, &state, roots)
 }
 
@@ -64,9 +68,14 @@ fn albums_build_in(dir: &Path, state: &AlbumsState, roots: Vec<String>) -> Resul
 
     let mut tracks: Vec<LibraryTrack> = Vec::with_capacity(files.len());
     for f in &files {
-        let Ok(meta) = tags.get_or_read(f) else { continue };
+        let Ok(meta) = tags.get_or_read(f) else {
+            continue;
+        };
         let added = mtime_secs(f);
-        let verdict = analysis.as_ref().and_then(|c| c.get(f, false).ok().flatten()).map(|a| a.verdict);
+        let verdict = analysis
+            .as_ref()
+            .and_then(|c| c.get(f, false).ok().flatten())
+            .map(|a| a.verdict);
         tracks.push(LibraryTrack::from_meta(&meta, added, verdict));
     }
 
@@ -87,7 +96,12 @@ fn albums_query_state(state: &AlbumsState, query: AlbumQuery) -> AlbumPage {
     let guard = state.0.lock().unwrap();
     match guard.as_ref() {
         Some(idx) => idx.query(&query),
-        None => AlbumPage { albums: Vec::new(), total: 0, page: query.page, page_size: query.page_size },
+        None => AlbumPage {
+            albums: Vec::new(),
+            total: 0,
+            page: query.page,
+            page_size: query.page_size,
+        },
     }
 }
 
@@ -117,22 +131,39 @@ pub fn albums_detail(state: State<'_, AlbumsState>, id: String) -> Option<AlbumD
 }
 
 fn albums_detail_state(state: &AlbumsState, id: &str) -> Option<AlbumDetail> {
-    state.0.lock().unwrap().as_ref().and_then(|idx| idx.detail(id))
+    state
+        .0
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|idx| idx.detail(id))
 }
 
 /// Return an album's cover art as a base64 `data:` URL, or `null` if none. Extracts
 /// into the app cache dir only (never the music folder).
 #[tauri::command]
-pub fn album_cover(app: AppHandle, state: State<'_, AlbumsState>, id: String) -> Result<Option<String>, String> {
+pub fn album_cover(
+    app: AppHandle,
+    state: State<'_, AlbumsState>,
+    id: String,
+) -> Result<Option<String>, String> {
     album_cover_in(&config_dir(&app)?, &state, &id)
 }
 
-fn album_cover_in(config_dir: &Path, state: &AlbumsState, id: &str) -> Result<Option<String>, String> {
+fn album_cover_in(
+    config_dir: &Path,
+    state: &AlbumsState,
+    id: &str,
+) -> Result<Option<String>, String> {
     // Find the representative track for this album.
     let rep = {
         let guard = state.0.lock().unwrap();
-        let Some(idx) = guard.as_ref() else { return Ok(None) };
-        let Some(detail) = idx.detail(id) else { return Ok(None) };
+        let Some(idx) = guard.as_ref() else {
+            return Ok(None);
+        };
+        let Some(detail) = idx.detail(id) else {
+            return Ok(None);
+        };
         detail.summary.rep_path
     };
     if rep.is_empty() {
@@ -186,7 +217,8 @@ mod tests {
 
     #[test]
     fn albums_build_skips_non_local_roots() {
-        let dir = std::env::temp_dir().join(format!("lyra-tauri-albums-nonlocal-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lyra-tauri-albums-nonlocal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cfg = dir.join("cfg");
         let music = dir.join("music");
@@ -196,7 +228,8 @@ mod tests {
 
         let state = AlbumsState::default();
         let verbatim = format!(r"\\?\{}", music.display());
-        let count = albums_build_in(&cfg, &state, vec![verbatim, r"\\server\share\music".into()]).unwrap();
+        let count =
+            albums_build_in(&cfg, &state, vec![verbatim, r"\\server\share\music".into()]).unwrap();
         assert_eq!(count, 0, "non-local roots must be skipped");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -220,7 +253,8 @@ mod tests {
         let png = vec![0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
         std::fs::write(music.join("cover.png"), &png).unwrap();
 
-        let count = albums_build_in(&cfg, &state, vec![music.to_string_lossy().into_owned()]).unwrap();
+        let count =
+            albums_build_in(&cfg, &state, vec![music.to_string_lossy().into_owned()]).unwrap();
         assert_eq!(count, 1);
         let page = albums_query_state(&state, AlbumQuery::default());
         assert_eq!(page.total, 1);

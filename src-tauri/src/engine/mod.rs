@@ -70,12 +70,23 @@ pub(super) fn apply_resolved_device(config: &mut lyra_engine::EngineConfig, devi
     }
 }
 
-fn start_resolved(app: &AppHandle, state: &EngineState, mut config: lyra_engine::EngineConfig, saved_name: &str) -> Result<(), String> {
+fn start_resolved(
+    app: &AppHandle,
+    state: &EngineState,
+    mut config: lyra_engine::EngineConfig,
+    saved_name: &str,
+) -> Result<(), String> {
     let (device, notice) = resolve_device(&config.device, saved_name);
     apply_resolved_device(&mut config, device);
     start(app, state, config)?;
     if let Some(message) = notice {
-        applog::applog!(warn, APP_ENG, 13, "device fell back to the default", P2("message", &message));
+        applog::applog!(
+            warn,
+            APP_ENG,
+            13,
+            "device fell back to the default",
+            P2("message", &message)
+        );
         let _ = app.emit(EVENT_CHANNEL, EnginePayload::DeviceFallback { message });
     }
     Ok(())
@@ -86,19 +97,37 @@ fn start_resolved(app: &AppHandle, state: &EngineState, mut config: lyra_engine:
 /// Start (or restart) the engine with these output options and begin forwarding
 /// its events to the webview. Restarting first tears down any running engine, so
 /// two engines never produce sound at once.
-fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig) -> Result<(), String> {
+fn start(
+    app: &AppHandle,
+    state: &EngineState,
+    config: lyra_engine::EngineConfig,
+) -> Result<(), String> {
     let eq_enabled = config.eq.enabled;
     let crossfeed_label = crossfeed_preset_label(&config.crossfeed);
     let mode_label = output_mode_label(config.mode).to_string();
     let output_shared = matches!(config.mode, lyra_core::OutputMode::WasapiShared);
     let device_name = device_label(&config.device);
-    applog::applog!(info, APP_ENG, 1, "engine start requested",
-        P2("device", &device_name), P2("mode", &mode_label), P2("was_running", state.0.lock().unwrap().is_some()));
+    applog::applog!(
+        info,
+        APP_ENG,
+        1,
+        "engine start requested",
+        P2("device", &device_name),
+        P2("mode", &mode_label),
+        P2("was_running", state.0.lock().unwrap().is_some())
+    );
     // Tear down an existing engine before opening another device.
     stop(state);
 
     let (handle, rx) = Engine::new(config).map_err(|e| {
-        applog::applog!(error, APP_ENG, 2, "engine create failed", P2("device", &device_name), P2("error", e.to_string()));
+        applog::applog!(
+            error,
+            APP_ENG,
+            2,
+            "engine create failed",
+            P2("device", &device_name),
+            P2("error", e.to_string())
+        );
         e.to_string()
     })?;
     let shared = Arc::new(Shared::default());
@@ -123,19 +152,39 @@ fn start(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig
             }
         })
         .map_err(|e| {
-            applog::applog!(error, APP_ENG, 3, "engine event thread failed to start", P2("error", e.to_string()));
+            applog::applog!(
+                error,
+                APP_ENG,
+                3,
+                "engine event thread failed to start",
+                P2("error", e.to_string())
+            );
             e.to_string()
         })?;
 
-    *state.0.lock().unwrap() = Some(EngineRuntime { handle: Some(handle), event_thread: Some(event_thread), shared });
-    applog::applog!(info, APP_ENG, 4, "engine started", P2("device", &device_name));
+    *state.0.lock().unwrap() = Some(EngineRuntime {
+        handle: Some(handle),
+        event_thread: Some(event_thread),
+        shared,
+    });
+    applog::applog!(
+        info,
+        APP_ENG,
+        4,
+        "engine started",
+        P2("device", &device_name)
+    );
     Ok(())
 }
 
 /// Start (or restart) the engine with an explicit [`EngineConfig`]. Used by the
 /// Test DoP flow (feat-ui-002) to bring the engine up with `force_dop` on the
 /// device under test, without going through persisted settings.
-pub(crate) fn start_config(app: &AppHandle, state: &EngineState, config: lyra_engine::EngineConfig) -> Result<(), String> {
+pub(crate) fn start_config(
+    app: &AppHandle,
+    state: &EngineState,
+    config: lyra_engine::EngineConfig,
+) -> Result<(), String> {
     start(app, state, config)
 }
 
@@ -163,7 +212,13 @@ fn stop(state: &EngineState) {
                 applog::applog!(error, APP_ENG, 6, "engine event thread panicked");
             }
         }
-        applog::applog!(info, APP_ENG, 7, "engine stopped", P2("elapsed_ms", t0.elapsed().as_millis() as u64));
+        applog::applog!(
+            info,
+            APP_ENG,
+            7,
+            "engine stopped",
+            P2("elapsed_ms", t0.elapsed().as_millis() as u64)
+        );
     }
 }
 
@@ -178,7 +233,10 @@ fn ensure_started(app: &AppHandle, state: &EngineState) -> Result<bool, String> 
 }
 
 /// Body of [`ensure_started`]: run `start` only when no engine is running.
-fn ensure_with(state: &EngineState, start: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
+fn ensure_with(
+    state: &EngineState,
+    start: impl FnOnce() -> Result<(), String>,
+) -> Result<bool, String> {
     if state.0.lock().unwrap().is_some() {
         return Ok(false);
     }
@@ -212,7 +270,10 @@ impl EngineConfigDto {
     }
 }
 
-pub(super) fn restart_settings(mut saved: settings::AppSettings, config: EngineConfigDto) -> settings::AppSettings {
+pub(super) fn restart_settings(
+    mut saved: settings::AppSettings,
+    config: EngineConfigDto,
+) -> settings::AppSettings {
     if saved.device_id != config.device_id {
         saved.device_name.clear();
     }
@@ -225,12 +286,23 @@ pub(super) fn restart_settings(mut saved: settings::AppSettings, config: EngineC
 /// Start (or restart) the engine with explicit output options. Non-blocking
 /// relative to decode/device I/O (the engine opens its device only on first play).
 #[tauri::command]
-pub fn engine_start(app: AppHandle, state: State<'_, EngineState>, config: EngineConfigDto) -> Result<(), String> {
+pub fn engine_start(
+    app: AppHandle,
+    state: State<'_, EngineState>,
+    config: EngineConfigDto,
+) -> Result<(), String> {
     config.validate()?;
     let s = restart_settings(settings::load(&app), config);
     // The webview swallows this Err, so it is logged here.
     start_resolved(&app, &state, s.to_engine_config(), &s.device_name).inspect_err(|e| {
-        applog::applog!(error, APP_ENG, 8, "engine_start failed", P2("device_id", &s.device_id), P2("error", e));
+        applog::applog!(
+            error,
+            APP_ENG,
+            8,
+            "engine_start failed",
+            P2("device_id", &s.device_id),
+            P2("error", e)
+        );
     })
 }
 
@@ -274,7 +346,9 @@ pub fn engine_status(state: State<'_, EngineState>) -> EngineStatusDto {
 
 fn status_of(state: &EngineState) -> EngineStatusDto {
     let guard = state.0.lock().unwrap();
-    let Some(rt) = guard.as_ref() else { return EngineStatusDto::default() };
+    let Some(rt) = guard.as_ref() else {
+        return EngineStatusDto::default();
+    };
     let s = &rt.shared;
     // Extract into locals first so the inner mutex guards drop before `guard` does.
     let open_device_id = s.open_device_id.lock().unwrap().clone();
@@ -284,7 +358,13 @@ fn status_of(state: &EngineState) -> EngineStatusDto {
         state = "stopped".to_string();
     }
     let position_ms = s.last_position_ms.load(Ordering::Relaxed);
-    EngineStatusDto { running: true, open_device_id, open_device_name, state, position_ms }
+    EngineStatusDto {
+        running: true,
+        open_device_id,
+        open_device_name,
+        state,
+        position_ms,
+    }
 }
 
 /// Short log description of a command: queue commands carry every file path, so only
@@ -300,7 +380,11 @@ fn cmd_label(cmd: &UiCommand) -> String {
 /// Send a transport command, lazily starting the engine from persisted settings
 /// on the first command. Never blocks on decode or device I/O.
 #[tauri::command]
-pub fn engine_send(app: AppHandle, state: State<'_, EngineState>, cmd: UiCommand) -> Result<bool, String> {
+pub fn engine_send(
+    app: AppHandle,
+    state: State<'_, EngineState>,
+    cmd: UiCommand,
+) -> Result<bool, String> {
     send_with(&state, cmd, || ensure_started(&app, &state))
 }
 
@@ -318,10 +402,22 @@ fn send_with(
     let editing = matches!(cmd, UiCommand::UpdateQueue { .. });
     let fresh = !editing
         && ensure().inspect_err(|e| {
-            applog::applog!(error, APP_ENG, 9, "engine_send could not start the engine", P2("error", e));
+            applog::applog!(
+                error,
+                APP_ENG,
+                9,
+                "engine_send could not start the engine",
+                P2("error", e)
+            );
         })?;
     if fresh {
-        applog::applog!(info, APP_ENG, 10, "engine started lazily by a command", P2("cmd", cmd_label(&cmd)));
+        applog::applog!(
+            info,
+            APP_ENG,
+            10,
+            "engine started lazily by a command",
+            P2("cmd", cmd_label(&cmd))
+        );
     }
     if fresh && matches!(cmd, UiCommand::Play | UiCommand::Next | UiCommand::Prev) {
         return Ok(true);
@@ -331,10 +427,22 @@ fn send_with(
         return Ok(false);
     }
     let runtime = guard.as_ref().ok_or_else(|| {
-        applog::applog!(error, APP_ENG, 11, "engine_send with no engine running", P2("cmd", cmd_label(&cmd)));
+        applog::applog!(
+            error,
+            APP_ENG,
+            11,
+            "engine_send with no engine running",
+            P2("cmd", cmd_label(&cmd))
+        );
         "engine not running"
     })?;
-    applog::applog!(debug, APP_ENG, 12, "engine command", P2("cmd", cmd_label(&cmd)));
+    applog::applog!(
+        debug,
+        APP_ENG,
+        12,
+        "engine command",
+        P2("cmd", cmd_label(&cmd))
+    );
     let engine_cmd = to_engine_command(cmd, &runtime.shared);
     if let Some(handle) = runtime.handle.as_ref() {
         handle.send(engine_cmd);
@@ -363,7 +471,11 @@ fn to_engine_command(cmd: UiCommand, shared: &Shared) -> EngineCommand {
         UiCommand::UpdateQueue { paths } => {
             EngineCommand::UpdateQueue(paths.into_iter().map(TrackRef::file).collect())
         }
-        UiCommand::SyncQueueOrder { paths, loops, current_index } => EngineCommand::SyncQueueOrder {
+        UiCommand::SyncQueueOrder {
+            paths,
+            loops,
+            current_index,
+        } => EngineCommand::SyncQueueOrder {
             queue: paths.into_iter().map(TrackRef::file).collect(),
             loops,
             current_index,
@@ -408,8 +520,16 @@ pub fn apply_crossfeed(state: &EngineState, config: lyra_core::CrossfeedConfig) 
 /// source/dB for the signal path, push the **digital** gain to the engine
 /// (`SetGain`; 0 dB for the device-volume / off paths), and refresh the signal path.
 /// No-op if the engine is not running.
-pub fn apply_replaygain(app: &AppHandle, state: &EngineState, source: &str, gain_db: f64, digital_db: f64) {
-    apply_replaygain_with(state, source, gain_db, digital_db, |shared| emit_signal_path(app, shared));
+pub fn apply_replaygain(
+    app: &AppHandle,
+    state: &EngineState,
+    source: &str,
+    gain_db: f64,
+    digital_db: f64,
+) {
+    apply_replaygain_with(state, source, gain_db, digital_db, |shared| {
+        emit_signal_path(app, shared)
+    });
 }
 
 /// Body of [`apply_replaygain`]; `refresh` rebuilds and emits the signal path.
@@ -437,7 +557,9 @@ fn apply_replaygain_with(
 #[must_use]
 pub fn current_signal_path(state: &EngineState) -> Option<crate::signalpath::SignalPathDto> {
     let guard = state.0.lock().unwrap();
-    guard.as_ref().and_then(|rt| rt.shared.signal_path.lock().unwrap().clone())
+    guard
+        .as_ref()
+        .and_then(|rt| rt.shared.signal_path.lock().unwrap().clone())
 }
 
 /// The crossfeed preset label for the signal path (`Some("Natural")` when on).
@@ -478,19 +600,53 @@ mod cmd_label_tests {
     #[test]
     fn engine_config_dto_rejects_unknown_modes() {
         use super::EngineConfigDto;
-        assert!(EngineConfigDto { device_id: String::new(), mode: "exclusive".into(), dsd_mode: "auto".into() }.validate().is_ok());
-        assert!(EngineConfigDto { device_id: "d".into(), mode: "shared".into(), dsd_mode: "pcm".into() }.validate().is_ok());
-        assert!(EngineConfigDto { device_id: String::new(), mode: "invalid".into(), dsd_mode: "auto".into() }.validate().is_err());
-        assert!(EngineConfigDto { device_id: String::new(), mode: "exclusive".into(), dsd_mode: "invalid".into() }.validate().is_err());
+        assert!(EngineConfigDto {
+            device_id: String::new(),
+            mode: "exclusive".into(),
+            dsd_mode: "auto".into()
+        }
+        .validate()
+        .is_ok());
+        assert!(EngineConfigDto {
+            device_id: "d".into(),
+            mode: "shared".into(),
+            dsd_mode: "pcm".into()
+        }
+        .validate()
+        .is_ok());
+        assert!(EngineConfigDto {
+            device_id: String::new(),
+            mode: "invalid".into(),
+            dsd_mode: "auto".into()
+        }
+        .validate()
+        .is_err());
+        assert!(EngineConfigDto {
+            device_id: String::new(),
+            mode: "exclusive".into(),
+            dsd_mode: "invalid".into()
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]
     fn queue_commands_log_only_their_length() {
-        let paths: Vec<String> = (0..1000).map(|i| format!(r"D:\music\album\track{i}.flac")).collect();
-        let label = cmd_label(&UiCommand::SetQueue { paths: paths.clone() });
+        let paths: Vec<String> = (0..1000)
+            .map(|i| format!(r"D:\music\album\track{i}.flac"))
+            .collect();
+        let label = cmd_label(&UiCommand::SetQueue {
+            paths: paths.clone(),
+        });
         assert_eq!(label, "SetQueue(1000 paths)");
-        assert_eq!(cmd_label(&UiCommand::UpdateQueue { paths }), "UpdateQueue(1000 paths)");
-        assert_eq!(cmd_label(&UiCommand::PlayAt { index: 3 }), "PlayAt { index: 3 }");
+        assert_eq!(
+            cmd_label(&UiCommand::UpdateQueue { paths }),
+            "UpdateQueue(1000 paths)"
+        );
+        assert_eq!(
+            cmd_label(&UiCommand::PlayAt { index: 3 }),
+            "PlayAt { index: 3 }"
+        );
     }
 
     #[test]
@@ -509,9 +665,15 @@ mod cmd_label_tests {
         apply_crossfeed(&state, CrossfeedConfig::default());
         stop(&state);
 
-        assert_eq!(output_mode_label(OutputMode::WasapiExclusive), "WASAPI exclusive");
+        assert_eq!(
+            output_mode_label(OutputMode::WasapiExclusive),
+            "WASAPI exclusive"
+        );
         assert_eq!(output_mode_label(OutputMode::WasapiShared), "WASAPI shared");
-        assert_eq!(output_mode_label(OutputMode::Asio { native_dsd: false }), "ASIO");
+        assert_eq!(
+            output_mode_label(OutputMode::Asio { native_dsd: false }),
+            "ASIO"
+        );
 
         assert_eq!(crossfeed_preset_label(&CrossfeedConfig::default()), None);
         for (preset, expected) in [
@@ -520,7 +682,11 @@ mod cmd_label_tests {
             (CrossfeedPreset::Strong, "Strong"),
             (CrossfeedPreset::Custom, "Custom"),
         ] {
-            let cfg = CrossfeedConfig { enabled: true, preset, ..Default::default() };
+            let cfg = CrossfeedConfig {
+                enabled: true,
+                preset,
+                ..Default::default()
+            };
             assert_eq!(crossfeed_preset_label(&cfg).as_deref(), Some(expected));
         }
     }
@@ -528,8 +694,8 @@ mod cmd_label_tests {
     #[test]
     fn engine_status_and_live_dsp_updates_work_with_offline_engine() {
         use super::{
-            apply_crossfeed, apply_eq, current_signal_path, send_to_engine, stop,
-            EngineRuntime, EngineState, Shared,
+            apply_crossfeed, apply_eq, current_signal_path, send_to_engine, stop, EngineRuntime,
+            EngineState, Shared,
         };
         use lyra_core::{CrossfeedConfig, CrossfeedPreset, EngineCommand, EqConfig};
         use std::sync::{atomic::Ordering, Arc};
@@ -537,14 +703,15 @@ mod cmd_label_tests {
         let dir = std::env::temp_dir().join(format!("lyra-tauri-eng-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let out_wav = dir.join("out.wav");
-        let cfg = lyra_engine::EngineConfig { offline: Some(out_wav), ..Default::default() };
+        let cfg = lyra_engine::EngineConfig {
+            offline: Some(out_wav),
+            ..Default::default()
+        };
         let (handle, rx) = lyra_engine::Engine::new(cfg).unwrap();
         let shared = Arc::new(Shared::default());
         *shared.open_device_id.lock().unwrap() = "offline".into();
         *shared.device_name.lock().unwrap() = "Offline Test".into();
-        let event_thread = std::thread::spawn(move || {
-            for _ in rx.iter() {}
-        });
+        let event_thread = std::thread::spawn(move || for _ in rx.iter() {});
         let state = EngineState::default();
         *state.0.lock().unwrap() = Some(EngineRuntime {
             handle: Some(handle),
@@ -554,13 +721,27 @@ mod cmd_label_tests {
         assert!(state.is_running());
         assert!(current_signal_path(&state).is_none());
 
-        apply_eq(&state, true, EqConfig { enabled: true, ..Default::default() });
+        apply_eq(
+            &state,
+            true,
+            EqConfig {
+                enabled: true,
+                ..Default::default()
+            },
+        );
         assert!(shared.eq_enabled.load(Ordering::Relaxed));
         apply_crossfeed(
             &state,
-            CrossfeedConfig { enabled: true, preset: CrossfeedPreset::Classic, ..Default::default() },
+            CrossfeedConfig {
+                enabled: true,
+                preset: CrossfeedPreset::Classic,
+                ..Default::default()
+            },
         );
-        assert_eq!(shared.crossfeed_label.lock().unwrap().as_deref(), Some("Classic"));
+        assert_eq!(
+            shared.crossfeed_label.lock().unwrap().as_deref(),
+            Some("Classic")
+        );
         send_to_engine(&state, EngineCommand::Stop);
 
         stop(&state);
@@ -576,8 +757,11 @@ mod send_tests {
     /// A running engine with no output handle: commands are mapped but not sent.
     fn running(shared: &Arc<Shared>) -> EngineState {
         let state = EngineState::default();
-        *state.0.lock().unwrap() =
-            Some(EngineRuntime { handle: None, event_thread: None, shared: Arc::clone(shared) });
+        *state.0.lock().unwrap() = Some(EngineRuntime {
+            handle: None,
+            event_thread: None,
+            shared: Arc::clone(shared),
+        });
         state
     }
 
@@ -593,18 +777,48 @@ mod send_tests {
             (UiCommand::Stop, EngineCommand::Stop),
             (UiCommand::Next, EngineCommand::Next),
             (UiCommand::Prev, EngineCommand::Prev),
-            (UiCommand::PlayAt { index: 3 }, EngineCommand::PlayAtPlaylistRow(3)),
-            (UiCommand::Seek { seconds: 1.5 }, EngineCommand::Seek(72_000)),
+            (
+                UiCommand::PlayAt { index: 3 },
+                EngineCommand::PlayAtPlaylistRow(3),
+            ),
+            (
+                UiCommand::Seek { seconds: 1.5 },
+                EngineCommand::Seek(72_000),
+            ),
             // Negative seconds clamp to the start.
             (UiCommand::Seek { seconds: -4.0 }, EngineCommand::Seek(0)),
-            (UiCommand::SetQueue { paths: s(&["a.flac", "b.flac"]) }, EngineCommand::SetQueue(t(&["a.flac", "b.flac"]))),
-            (UiCommand::UpdateQueue { paths: s(&["b.flac"]) }, EngineCommand::UpdateQueue(t(&["b.flac"]))),
             (
-                UiCommand::SyncQueueOrder { paths: s(&["b.flac", "a.flac"]), loops: vec![2, 1], current_index: Some(1) },
-                EngineCommand::SyncQueueOrder { queue: t(&["b.flac", "a.flac"]), loops: vec![2, 1], current_index: Some(1) },
+                UiCommand::SetQueue {
+                    paths: s(&["a.flac", "b.flac"]),
+                },
+                EngineCommand::SetQueue(t(&["a.flac", "b.flac"])),
             ),
-            (UiCommand::SetQueueLoops { loops: vec![1, 3] }, EngineCommand::SetQueueLoops(vec![1, 3])),
-            (UiCommand::SetTrackLoop { index: 2, loops: 5 }, EngineCommand::SetTrackLoop { index: 2, loops: 5 }),
+            (
+                UiCommand::UpdateQueue {
+                    paths: s(&["b.flac"]),
+                },
+                EngineCommand::UpdateQueue(t(&["b.flac"])),
+            ),
+            (
+                UiCommand::SyncQueueOrder {
+                    paths: s(&["b.flac", "a.flac"]),
+                    loops: vec![2, 1],
+                    current_index: Some(1),
+                },
+                EngineCommand::SyncQueueOrder {
+                    queue: t(&["b.flac", "a.flac"]),
+                    loops: vec![2, 1],
+                    current_index: Some(1),
+                },
+            ),
+            (
+                UiCommand::SetQueueLoops { loops: vec![1, 3] },
+                EngineCommand::SetQueueLoops(vec![1, 3]),
+            ),
+            (
+                UiCommand::SetTrackLoop { index: 2, loops: 5 },
+                EngineCommand::SetTrackLoop { index: 2, loops: 5 },
+            ),
         ];
         for (ui, want) in cases {
             let label = format!("{ui:?}");
@@ -612,7 +826,10 @@ mod send_tests {
         }
         // Rounds to the nearest frame at a 44.1 kHz source.
         shared.source_rate.store(44_100, Ordering::Relaxed);
-        assert_eq!(to_engine_command(UiCommand::Seek { seconds: 0.5 }, &shared), EngineCommand::Seek(22_050));
+        assert_eq!(
+            to_engine_command(UiCommand::Seek { seconds: 0.5 }, &shared),
+            EngineCommand::Seek(22_050)
+        );
     }
 
     #[test]
@@ -635,15 +852,33 @@ mod send_tests {
         }
 
         // Start failure is returned as the error.
-        assert_eq!(send_with(&idle, UiCommand::Stop, || Err("no device".into())), Err("no device".into()));
+        assert_eq!(
+            send_with(&idle, UiCommand::Stop, || Err("no device".into())),
+            Err("no device".into())
+        );
 
         // Nothing running and nothing started: an error, not a silent drop.
-        assert_eq!(send_with(&idle, UiCommand::Pause, || Ok(false)), Err("engine not running".into()));
+        assert_eq!(
+            send_with(&idle, UiCommand::Pause, || Ok(false)),
+            Err("engine not running".into())
+        );
 
         // Running engine: commands go through and report "not freshly started".
         let state = running(&shared);
-        assert_eq!(send_with(&state, UiCommand::Seek { seconds: 2.0 }, || Ok(false)), Ok(false));
-        assert_eq!(send_with(&state, UiCommand::UpdateQueue { paths: vec!["x.flac".into()] }, || unreachable!()), Ok(false));
+        assert_eq!(
+            send_with(&state, UiCommand::Seek { seconds: 2.0 }, || Ok(false)),
+            Ok(false)
+        );
+        assert_eq!(
+            send_with(
+                &state,
+                UiCommand::UpdateQueue {
+                    paths: vec!["x.flac".into()]
+                },
+                || unreachable!()
+            ),
+            Ok(false)
+        );
         // A fresh start with a non-transport command still forwards it and says "fresh".
         assert_eq!(send_with(&state, UiCommand::Stop, || Ok(true)), Ok(true));
     }
@@ -651,11 +886,23 @@ mod send_tests {
     #[test]
     fn ensure_with_starts_only_an_idle_engine() {
         let mut starts = 0;
-        assert_eq!(ensure_with(&EngineState::default(), || { starts += 1; Ok(()) }), Ok(true));
+        assert_eq!(
+            ensure_with(&EngineState::default(), || {
+                starts += 1;
+                Ok(())
+            }),
+            Ok(true)
+        );
         assert_eq!(starts, 1);
-        assert_eq!(ensure_with(&EngineState::default(), || Err("no device".into())), Err("no device".into()));
+        assert_eq!(
+            ensure_with(&EngineState::default(), || Err("no device".into())),
+            Err("no device".into())
+        );
         let state = running(&Arc::new(Shared::default()));
-        assert_eq!(ensure_with(&state, || panic!("already running: must not start again")), Ok(false));
+        assert_eq!(
+            ensure_with(&state, || panic!("already running: must not start again")),
+            Ok(false)
+        );
     }
 
     #[test]
@@ -676,7 +923,12 @@ mod send_tests {
         shared.last_position_ms.store(1234, Ordering::Relaxed);
         let s = status_of(&state);
         assert_eq!(
-            (s.open_device_id.as_str(), s.open_device_name.as_str(), s.state.as_str(), s.position_ms),
+            (
+                s.open_device_id.as_str(),
+                s.open_device_name.as_str(),
+                s.state.as_str(),
+                s.position_ms
+            ),
             ("{dev-1}", "DAC", "playing", 1234)
         );
     }
@@ -684,7 +936,9 @@ mod send_tests {
     #[test]
     fn apply_replaygain_records_source_and_refreshes_only_when_running() {
         let mut refreshed = 0;
-        apply_replaygain_with(&EngineState::default(), "digital", -6.0, -6.0, |_| refreshed += 1);
+        apply_replaygain_with(&EngineState::default(), "digital", -6.0, -6.0, |_| {
+            refreshed += 1
+        });
         assert_eq!(refreshed, 0);
 
         let shared = Arc::new(Shared::default());

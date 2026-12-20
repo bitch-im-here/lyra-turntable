@@ -73,7 +73,11 @@ impl TrackLoudness {
 /// # Errors
 /// Returns [`LyraError`] only if a readable PCM file fails mid-decode, or
 /// [`LyraError::InvalidState`] with [`CANCELLED_MSG`] if cancelled.
-pub fn measure_loudness(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>) -> Result<TrackLoudness> {
+pub fn measure_loudness(
+    path: &Path,
+    opts: AnalyzeOptions,
+    cancel: Option<&AtomicBool>,
+) -> Result<TrackLoudness> {
     let mut src = match decode::Source::open(path) {
         Ok(s) => s,
         Err(LyraError::UnsupportedFormat(_)) => return Ok(TrackLoudness::unmeasurable()),
@@ -85,7 +89,9 @@ pub fn measure_loudness(path: &Path, opts: AnalyzeOptions, cancel: Option<&Atomi
     let fmt = src.format();
     let bits = src.bits_valid();
     let is_float = fmt == SampleFormat::F32;
-    let max_frames = opts.max_seconds.map(|s| (s * f64::from(rate)).ceil() as u64);
+    let max_frames = opts
+        .max_seconds
+        .map(|s| (s * f64::from(rate)).ceil() as u64);
 
     let mut loud = Loudness::new(rate, nch, if is_float { 0 } else { bits });
     let mut raw: Vec<u8> = Vec::new();
@@ -148,7 +154,11 @@ mod tests {
 
     #[test]
     fn missing_file_errors() {
-        let err = measure_loudness(Path::new("C:/no/such/file.flac"), AnalyzeOptions::full(), None);
+        let err = measure_loudness(
+            Path::new("C:/no/such/file.flac"),
+            AnalyzeOptions::full(),
+            None,
+        );
         assert!(err.is_err());
     }
 
@@ -192,10 +202,25 @@ mod tests {
         let wav = dir.join("tone.wav");
         write_wav(&wav, 8_000); // 1 s
 
-        let preview = measure_loudness(&wav, AnalyzeOptions { max_seconds: Some(0.25) }, None).unwrap();
-        assert!((preview.analyzed_seconds - 0.25).abs() < 0.01, "{}", preview.analyzed_seconds);
+        let preview = measure_loudness(
+            &wav,
+            AnalyzeOptions {
+                max_seconds: Some(0.25),
+            },
+            None,
+        )
+        .unwrap();
+        assert!(
+            (preview.analyzed_seconds - 0.25).abs() < 0.01,
+            "{}",
+            preview.analyzed_seconds
+        );
         let full = measure_loudness(&wav, AnalyzeOptions::full(), None).unwrap();
-        assert!((full.analyzed_seconds - 1.0).abs() < 0.01, "{}", full.analyzed_seconds);
+        assert!(
+            (full.analyzed_seconds - 1.0).abs() < 0.01,
+            "{}",
+            full.analyzed_seconds
+        );
         assert!(!full.unmeasurable && full.sample_peak > 0.2);
 
         let cancel = AtomicBool::new(true);
@@ -213,7 +238,10 @@ mod tests {
 
     #[test]
     fn album_peak_is_the_loudest_track() {
-        let t = |peak: f64| TrackLoudness { sample_peak: peak, ..TrackLoudness::unmeasurable() };
+        let t = |peak: f64| TrackLoudness {
+            sample_peak: peak,
+            ..TrackLoudness::unmeasurable()
+        };
         let (_lufs, peak) = album_values(&[t(0.5), t(0.9), t(0.3)]);
         assert_eq!(peak, 0.9);
     }

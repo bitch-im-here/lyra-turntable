@@ -19,7 +19,10 @@ impl TrackRef {
     /// Create a reference to a whole file.
     #[must_use]
     pub fn file(path: impl Into<String>) -> Self {
-        Self { path: path.into(), subtrack: None }
+        Self {
+            path: path.into(),
+            subtrack: None,
+        }
     }
 }
 

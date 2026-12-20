@@ -33,7 +33,9 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dsf> {
     let head = util::read_at(file, 0, 92)?;
 
     if &head[0..4] != b"DSD " {
-        return Err(LyraError::UnsupportedFormat("not a DSF (DSD ) file".to_string()));
+        return Err(LyraError::UnsupportedFormat(
+            "not a DSF (DSD ) file".to_string(),
+        ));
     }
     // head[4..12]  = DSD chunk size (28)
     // head[12..20] = total file size
@@ -113,7 +115,11 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dsf> {
     };
 
     Ok(Dsf {
-        spec: DsdSpec { rate, channels, msb_first: false },
+        spec: DsdSpec {
+            rate,
+            channels,
+            msb_first: false,
+        },
         total_frames: sample_count,
         data_start,
         bytes_per_channel,
@@ -125,14 +131,19 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dsf> {
 /// Open a DSF file as a decoder.
 pub(crate) fn open(path: &Path) -> Result<DsdDecoder> {
     let mut file = File::open(path).map_err(|e| LyraError::Io(e.to_string()))?;
-    let file_len = file.metadata().map_err(|e| LyraError::Io(e.to_string()))?.len();
+    let file_len = file
+        .metadata()
+        .map_err(|e| LyraError::Io(e.to_string()))?
+        .len();
     let dsf = parse(&mut file, file_len)?;
     let parsed = Parsed {
         spec: dsf.spec,
         total_frames: dsf.total_frames,
         data_start: dsf.data_start,
         bytes_per_channel: dsf.bytes_per_channel,
-        layout: Layout::Dsf { block_size: dsf.block_size },
+        layout: Layout::Dsf {
+            block_size: dsf.block_size,
+        },
     };
     Ok(DsdDecoder::new(file, parsed, TagMap::new()))
 }
@@ -140,7 +151,10 @@ pub(crate) fn open(path: &Path) -> Result<DsdDecoder> {
 /// Probe a DSF file without reading audio.
 pub(crate) fn probe(path: &Path) -> Result<DsdInfo> {
     let mut file = File::open(path).map_err(|e| LyraError::Io(e.to_string()))?;
-    let file_len = file.metadata().map_err(|e| LyraError::Io(e.to_string()))?.len();
+    let file_len = file
+        .metadata()
+        .map_err(|e| LyraError::Io(e.to_string()))?
+        .len();
     let dsf = parse(&mut file, file_len)?;
     Ok(DsdInfo {
         spec: dsf.spec,

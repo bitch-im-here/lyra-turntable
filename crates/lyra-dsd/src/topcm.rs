@@ -165,7 +165,11 @@ impl DsdToPcm {
                     let s = if b == 1 { 1.0 } else { -1.0 };
                     self.hist[ch * self.taps + self.widx] = s;
                 }
-                self.widx = if self.widx + 1 == self.taps { 0 } else { self.widx + 1 };
+                self.widx = if self.widx + 1 == self.taps {
+                    0
+                } else {
+                    self.widx + 1
+                };
                 self.phase += 1;
                 if self.phase == self.decim {
                     self.phase = 0;
@@ -189,7 +193,11 @@ impl DsdToPcm {
     fn output_sample(&self, ch: usize) -> f64 {
         let base = ch * self.taps;
         // Newest sample sits just before `widx`; walk backwards through the ring.
-        let mut idx = if self.widx == 0 { self.taps - 1 } else { self.widx - 1 };
+        let mut idx = if self.widx == 0 {
+            self.taps - 1
+        } else {
+            self.widx - 1
+        };
         let mut acc = 0.0;
         for &c in &self.coeffs {
             acc += c * self.hist[base + idx];
@@ -249,7 +257,11 @@ fn design_lowpass(fs: f64, fp: f64, fstop: f64, atten_db: f64) -> Vec<f64> {
     let mut h = vec![0.0f64; n];
     for (k, hk) in h.iter_mut().enumerate() {
         let x = k as f64 - m / 2.0;
-        let sinc = if x.abs() < 1e-9 { wc / PI } else { (wc * x).sin() / (PI * x) };
+        let sinc = if x.abs() < 1e-9 {
+            wc / PI
+        } else {
+            (wc * x).sin() / (PI * x)
+        };
         let r = 2.0 * k as f64 / m - 1.0; // -1..=1
         let w = bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0_beta;
         *hk = sinc * w;

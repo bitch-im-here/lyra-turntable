@@ -42,9 +42,15 @@ impl Drive {
         }
         let drive = free.iter().find_map(|c| {
             let letter = format!("{c}:");
-            subst(&[&letter, &target]).then(|| Self { letter, target: target.clone() })
+            subst(&[&letter, &target]).then(|| Self {
+                letter,
+                target: target.clone(),
+            })
         });
-        assert!(drive.is_some(), "subst could not map any of the free letters {free:?}");
+        assert!(
+            drive.is_some(),
+            "subst could not map any of the free letters {free:?}"
+        );
         drive
     }
 
@@ -53,7 +59,11 @@ impl Drive {
     }
 
     fn plug(&self) {
-        assert!(subst(&[&self.letter, &self.target]), "restore {}", self.letter);
+        assert!(
+            subst(&[&self.letter, &self.target]),
+            "restore {}",
+            self.letter
+        );
     }
 }
 
@@ -68,7 +78,13 @@ fn names(store: &Playlists, id: i64) -> Vec<String> {
         .items(id)
         .unwrap()
         .iter()
-        .map(|t| Path::new(&t.path).file_name().unwrap().to_string_lossy().into_owned())
+        .map(|t| {
+            Path::new(&t.path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
         .collect()
 }
 
@@ -93,7 +109,14 @@ fn rows_keep_their_place_when_a_usb_drive_is_unplugged() {
     let b = root.join("b.flac").to_string_lossy().into_owned();
     let c = root.join("c.flac").to_string_lossy().into_owned();
     store
-        .add_items(id, &[TrackRef::file(a), TrackRef::file(b.clone()), TrackRef::file(c)])
+        .add_items(
+            id,
+            &[
+                TrackRef::file(a),
+                TrackRef::file(b.clone()),
+                TrackRef::file(c),
+            ],
+        )
         .unwrap();
     // What the user sees while the stick is plugged in.
     let seen = store.rows(id).unwrap();
@@ -112,7 +135,10 @@ fn rows_keep_their_place_when_a_usb_drive_is_unplugged() {
     // Play-at row 1 ("b.flac"): the queue holds the available rows only.
     let queue: Vec<_> = now.iter().filter(|r| r.available).collect();
     let played = queue.iter().find(|r| r.item_id == seen[1].item_id).unwrap();
-    assert_eq!(played.track.path, b, "play-at starts the row the user clicked");
+    assert_eq!(
+        played.track.path, b,
+        "play-at starts the row the user clicked"
+    );
 
     // Remove row 1 ("b.flac").
     assert_eq!(store.remove_rows(id, &[seen[1].item_id]).unwrap(), 1);

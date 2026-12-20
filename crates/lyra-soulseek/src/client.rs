@@ -114,24 +114,50 @@ impl SlskdClient {
         let t0 = std::time::Instant::now();
         let resp = req.send().map_err(|e| {
             let msg = scrub(e.to_string(), &self.api_key);
-            applog::applog!(warn, CRT_SLSK, 2, "slskd request failed",
-                P2("method", method_name), P2("path", path), P2("error", &msg));
+            applog::applog!(
+                warn,
+                CRT_SLSK,
+                2,
+                "slskd request failed",
+                P2("method", method_name),
+                P2("path", path),
+                P2("error", &msg)
+            );
             Error::Transport(msg)
         })?;
         let status = resp.status();
         let text = resp.text().unwrap_or_default();
         let elapsed_ms = t0.elapsed().as_millis() as u64;
         if status.is_success() {
-            applog::applog!(debug, CRT_SLSK, 1, "slskd request",
-                P2("method", method_name), P2("path", path), P2("status", status.as_u16()), P2("elapsed_ms", elapsed_ms));
+            applog::applog!(
+                debug,
+                CRT_SLSK,
+                1,
+                "slskd request",
+                P2("method", method_name),
+                P2("path", path),
+                P2("status", status.as_u16()),
+                P2("elapsed_ms", elapsed_ms)
+            );
             return Ok(text);
         }
-        applog::applog!(warn, CRT_SLSK, 3, "slskd request rejected",
-            P2("method", method_name), P2("path", path), P2("status", status.as_u16()), P2("elapsed_ms", elapsed_ms));
+        applog::applog!(
+            warn,
+            CRT_SLSK,
+            3,
+            "slskd request rejected",
+            P2("method", method_name),
+            P2("path", path),
+            P2("status", status.as_u16()),
+            P2("elapsed_ms", elapsed_ms)
+        );
         if status.as_u16() == 401 || status.as_u16() == 403 {
             return Err(Error::Unauthorized);
         }
-        Err(Error::Http { status: status.as_u16(), message: scrub(text, &self.api_key) })
+        Err(Error::Http {
+            status: status.as_u16(),
+            message: scrub(text, &self.api_key),
+        })
     }
 
     // --- Application / session -------------------------------------------------
@@ -197,7 +223,11 @@ impl SlskdClient {
     /// # Errors
     /// [`Error::Http`] 404 if the id is unknown.
     pub fn get_search_responses(&self, id: &str) -> Result<Vec<SearchResponse>> {
-        self.send(reqwest::Method::GET, &format!("/searches/{id}/responses"), None)
+        self.send(
+            reqwest::Method::GET,
+            &format!("/searches/{id}/responses"),
+            None,
+        )
     }
 
     /// `PUT /searches/{id}` — stop (but keep) an in-progress search.
@@ -205,7 +235,8 @@ impl SlskdClient {
     /// # Errors
     /// Transport/HTTP errors as [`Error`].
     pub fn stop_search(&self, id: &str) -> Result<()> {
-        self.send_raw(reqwest::Method::PUT, &format!("/searches/{id}"), None).map(|_| ())
+        self.send_raw(reqwest::Method::PUT, &format!("/searches/{id}"), None)
+            .map(|_| ())
     }
 
     /// `DELETE /searches/{id}` — delete a search and its responses.
@@ -213,7 +244,8 @@ impl SlskdClient {
     /// # Errors
     /// Transport/HTTP errors as [`Error`].
     pub fn delete_search(&self, id: &str) -> Result<()> {
-        self.send_raw(reqwest::Method::DELETE, &format!("/searches/{id}"), None).map(|_| ())
+        self.send_raw(reqwest::Method::DELETE, &format!("/searches/{id}"), None)
+            .map(|_| ())
     }
 
     // --- Transfers (downloads) -------------------------------------------------
@@ -274,7 +306,12 @@ impl SlskdClient {
     pub fn cancel_download(&self, username: &str, id: &str, remove: bool) -> Result<()> {
         self.send_raw(
             reqwest::Method::DELETE,
-            &format!("/transfers/downloads/{}/{}?remove={}", encode(username), id, remove),
+            &format!(
+                "/transfers/downloads/{}/{}?remove={}",
+                encode(username),
+                id,
+                remove
+            ),
             None,
         )
         .map(|_| ())
@@ -335,12 +372,18 @@ mod tests {
 
     #[test]
     fn scrub_removes_key() {
-        assert_eq!(scrub("key=supersecretvalue!".into(), "supersecretvalue"), "key=[REDACTED]!");
+        assert_eq!(
+            scrub("key=supersecretvalue!".into(), "supersecretvalue"),
+            "key=[REDACTED]!"
+        );
     }
 
     #[test]
     fn url_building() {
         let c = SlskdClient::loopback(5030, "k").unwrap();
-        assert_eq!(c.url("/application"), "http://127.0.0.1:5030/api/v0/application");
+        assert_eq!(
+            c.url("/application"),
+            "http://127.0.0.1:5030/api/v0/application"
+        );
     }
 }

@@ -17,7 +17,11 @@ pub struct FormatDto {
 
 impl From<&ExclusiveFormat> for FormatDto {
     fn from(f: &ExclusiveFormat) -> Self {
-        Self { rate: f.rate, format: format_name(f.format), valid_bits: f.valid_bits }
+        Self {
+            rate: f.rate,
+            format: format_name(f.format),
+            valid_bits: f.valid_bits,
+        }
     }
 }
 
@@ -68,7 +72,11 @@ fn resolve_against(
     match list {
         Some(list) if !list.iter().any(|d| &d.id == id) => {
             let def_name = list.iter().find(|d| d.is_default).map(|d| d.name.clone());
-            let saved = if saved_name.is_empty() { "The selected audio device".to_string() } else { saved_name.to_string() };
+            let saved = if saved_name.is_empty() {
+                "The selected audio device".to_string()
+            } else {
+                saved_name.to_string()
+            };
             let msg = match def_name {
                 Some(dn) => format!("{saved} isn’t connected — playing on {dn}."),
                 None => format!("{saved} isn’t connected — playing on the default device."),
@@ -156,28 +164,52 @@ mod device_fallback {
     }
 
     fn info(id: &str, name: &str, is_default: bool) -> lyra_output::DeviceInfo {
-        lyra_output::DeviceInfo { id: id.into(), name: name.into(), is_default }
+        lyra_output::DeviceInfo {
+            id: id.into(),
+            name: name.into(),
+            is_default,
+        }
     }
 
     #[test]
     fn missing_endpoint_falls_back_to_default_with_a_named_notice() {
         use super::resolve_against;
         let saved = DeviceId::Endpoint("ep-usb".into());
-        let present = vec![info("ep-usb", "USB DAC", false), info("ep-spk", "Speakers", true)];
+        let present = vec![
+            info("ep-usb", "USB DAC", false),
+            info("ep-spk", "Speakers", true),
+        ];
         let (dev, notice) = resolve_against(Some(present), &saved, "USB DAC");
         assert_eq!(dev, saved);
         assert!(notice.is_none());
 
-        let (dev, notice) = resolve_against(Some(vec![info("ep-spk", "Speakers", true)]), &saved, "USB DAC");
+        let (dev, notice) = resolve_against(
+            Some(vec![info("ep-spk", "Speakers", true)]),
+            &saved,
+            "USB DAC",
+        );
         assert_eq!(dev, DeviceId::Default);
-        assert_eq!(notice.as_deref(), Some("USB DAC isn’t connected — playing on Speakers."));
+        assert_eq!(
+            notice.as_deref(),
+            Some("USB DAC isn’t connected — playing on Speakers.")
+        );
 
-        let (_, notice) = resolve_against(Some(vec![info("ep-spk", "Speakers", false)]), &saved, "");
-        assert_eq!(notice.as_deref(), Some("The selected audio device isn’t connected — playing on the default device."));
+        let (_, notice) =
+            resolve_against(Some(vec![info("ep-spk", "Speakers", false)]), &saved, "");
+        assert_eq!(
+            notice.as_deref(),
+            Some("The selected audio device isn’t connected — playing on the default device.")
+        );
 
         // Enumeration failure: open the saved endpoint and let the open report.
-        assert_eq!(resolve_against(None, &saved, "USB DAC"), (saved.clone(), None));
-        assert_eq!(resolve_against(None, &DeviceId::Default, ""), (DeviceId::Default, None));
+        assert_eq!(
+            resolve_against(None, &saved, "USB DAC"),
+            (saved.clone(), None)
+        );
+        assert_eq!(
+            resolve_against(None, &DeviceId::Default, ""),
+            (DeviceId::Default, None)
+        );
     }
 
     #[test]
@@ -190,18 +222,33 @@ mod device_fallback {
             DeviceId::Endpoint(e) if e == "ep-a" => Some(DeviceProbe {
                 info: info("ep-a", "DAC", true),
                 shared_mix_rate: Some(48_000),
-                exclusive_formats: vec![ExclusiveFormat { rate: 44_100, format: SampleFormat::S24, valid_bits: 24 }],
+                exclusive_formats: vec![ExclusiveFormat {
+                    rate: 44_100,
+                    format: SampleFormat::S24,
+                    valid_bits: 24,
+                }],
                 dop_capable: true,
                 native_dsd_rates: vec![DsdRate::Dsd64],
             }),
             _ => None,
         });
         assert_eq!(dtos.len(), 2);
-        assert_eq!((dtos[0].id.as_str(), dtos[0].name.as_str(), dtos[0].is_default), ("ep-a", "DAC", true));
+        assert_eq!(
+            (
+                dtos[0].id.as_str(),
+                dtos[0].name.as_str(),
+                dtos[0].is_default
+            ),
+            ("ep-a", "DAC", true)
+        );
         assert_eq!(dtos[0].exclusive_formats.len(), 1);
         assert_eq!(dtos[0].exclusive_formats[0].rate, 44_100);
         assert!(dtos[0].dop_capable);
         assert_eq!(dtos[0].native_dsd_rates, vec!["DSD64"]);
-        assert!(dtos[1].exclusive_formats.is_empty() && !dtos[1].dop_capable && dtos[1].native_dsd_rates.is_empty());
+        assert!(
+            dtos[1].exclusive_formats.is_empty()
+                && !dtos[1].dop_capable
+                && dtos[1].native_dsd_rates.is_empty()
+        );
     }
 }

@@ -135,7 +135,8 @@ impl Spectral {
                     0
                 } else {
                     let t = (f / F_LO).ln() / (f_hi / F_LO).ln();
-                    ((t * FREQ_ROWS as f64).floor() as isize).clamp(0, FREQ_ROWS as isize - 1) as usize
+                    ((t * FREQ_ROWS as f64).floor() as isize).clamp(0, FREQ_ROWS as isize - 1)
+                        as usize
                 }
             })
             .collect();
@@ -152,7 +153,10 @@ impl Spectral {
             row_freqs,
             columns: Vec::new(),
             frames_per_col: 1,
-            cur: Column { sum: vec![0.0; FREQ_ROWS], count: 0 },
+            cur: Column {
+                sum: vec![0.0; FREQ_ROWS],
+                count: 0,
+            },
             hop: FFT_SIZE / 2,
         }
     }
@@ -189,7 +193,13 @@ impl Spectral {
             self.process_window(&frame);
         }
         if self.cur.count > 0 {
-            let col = std::mem::replace(&mut self.cur, Column { sum: vec![0.0; FREQ_ROWS], count: 0 });
+            let col = std::mem::replace(
+                &mut self.cur,
+                Column {
+                    sum: vec![0.0; FREQ_ROWS],
+                    count: 0,
+                },
+            );
             self.columns.push(col);
         }
     }
@@ -218,7 +228,13 @@ impl Spectral {
         self.cur.count += 1;
         self.frames += 1;
         if self.cur.count >= self.frames_per_col {
-            let col = std::mem::replace(&mut self.cur, Column { sum: vec![0.0; FREQ_ROWS], count: 0 });
+            let col = std::mem::replace(
+                &mut self.cur,
+                Column {
+                    sum: vec![0.0; FREQ_ROWS],
+                    count: 0,
+                },
+            );
             self.columns.push(col);
             if self.columns.len() >= MAX_COLS * 2 {
                 self.merge_columns();
@@ -256,8 +272,11 @@ impl Spectral {
 
         // --- Cutoff / bandwidth from the max-hold spectrum (brightest frames) ---
         let peak_hold = self.bin_peak.iter().cloned().fold(1e-30f64, f64::max);
-        let peak_db: Vec<f64> =
-            self.bin_peak.iter().map(|&p| 10.0 * (p / peak_hold).max(1e-12).log10()).collect();
+        let peak_db: Vec<f64> = self
+            .bin_peak
+            .iter()
+            .map(|&p| 10.0 * (p / peak_hold).max(1e-12).log10())
+            .collect();
         let (cutoff_hz, rolloff, confidence, body_db) = detect_cutoff(&peak_db, self.rate, nyq);
 
         // --- Lossy fingerprint ---
@@ -275,7 +294,10 @@ impl Spectral {
         let spectrogram = self.build_spectrogram(row_peak);
 
         SpectralResult {
-            avg_spectrum: AvgSpectrum { freqs_hz: self.row_freqs.clone(), db: avg_db },
+            avg_spectrum: AvgSpectrum {
+                freqs_hz: self.row_freqs.clone(),
+                db: avg_db,
+            },
             spectrogram,
             cutoff_hz,
             nyquist_hz: nyq,
@@ -352,12 +374,23 @@ impl Spectral {
         if !dbmin.is_finite() {
             dbmin = -120.0;
         }
-        Spectrogram { times_sec: times, freqs_hz: self.row_freqs.clone(), db, db_min: dbmin, db_max: 0.0 }
+        Spectrogram {
+            times_sec: times,
+            freqs_hz: self.row_freqs.clone(),
+            db,
+            db_min: dbmin,
+            db_max: 0.0,
+        }
     }
 }
 
 /// Classify a lossy origin from the cliff frequency.
-fn fingerprint(cutoff_hz: f64, rolloff_db_per_khz: f64, nyq: f64, body_db: f64) -> LossyFingerprint {
+fn fingerprint(
+    cutoff_hz: f64,
+    rolloff_db_per_khz: f64,
+    nyq: f64,
+    body_db: f64,
+) -> LossyFingerprint {
     // A lossy brick-wall sits clearly below Nyquist at a codec-typical frequency
     // (≤ ~20.7 kHz) with a real cliff. `body_db` guards against silent clips.
     let _ = body_db; // (reserved: a future silent-clip guard)
@@ -368,21 +401,32 @@ fn fingerprint(cutoff_hz: f64, rolloff_db_per_khz: f64, nyq: f64, body_db: f64) 
     let codec_band = (12_000.0..=21_600.0).contains(&cutoff_hz);
     let detected = steep && below_nyq && codec_band;
     let kind = if detected {
-        Some(match cutoff_hz {
-            c if c < 16_500.0 => "mp3 (low/mid bitrate)",
-            c if c < 18_500.0 => "aac/mp3 (~192 kbps)",
-            c if c < 19_800.0 => "aac/mp3 (~256 kbps)",
-            _ => "mp3 (~320 kbps)",
-        }
-        .to_string())
+        Some(
+            match cutoff_hz {
+                c if c < 16_500.0 => "mp3 (low/mid bitrate)",
+                c if c < 18_500.0 => "aac/mp3 (~192 kbps)",
+                c if c < 19_800.0 => "aac/mp3 (~256 kbps)",
+                _ => "mp3 (~320 kbps)",
+            }
+            .to_string(),
+        )
     } else {
         None
     };
     // Score: how steep and how far below Nyquist.
     let steep_s = (rolloff_db_per_khz / 40.0).clamp(0.0, 1.0);
     let below_s = ((nyq - cutoff_hz) / nyq).clamp(0.0, 1.0);
-    let score = if detected { (0.5 * steep_s + 0.5 * below_s).clamp(0.0, 1.0) } else { 0.0 };
-    LossyFingerprint { detected, shelf_hz: if detected { Some(cutoff_hz) } else { None }, kind, score }
+    let score = if detected {
+        (0.5 * steep_s + 0.5 * below_s).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    LossyFingerprint {
+        detected,
+        shelf_hz: if detected { Some(cutoff_hz) } else { None },
+        kind,
+        score,
+    }
 }
 
 /// Smooth a dB curve with a centred moving average of half-width `h` bins.
@@ -476,9 +520,17 @@ fn detect_cutoff(lin_db: &[f64], rate: u32, nyq: f64) -> (f64, f64, f64, f64) {
         (b as f64 * bin_hz).min(nyq)
     };
 
-    let rolloff = if found { (drop_at / (STEP_W / 1_000.0)).max(0.0) } else { 0.0 };
+    let rolloff = if found {
+        (drop_at / (STEP_W / 1_000.0)).max(0.0)
+    } else {
+        0.0
+    };
     let full_band = !found || cutoff_hz >= nyq * 0.97;
-    let confidence = if full_band { 0.85 } else { (0.45 + drop_at / 30.0).clamp(0.0, 0.95) };
+    let confidence = if full_band {
+        0.85
+    } else {
+        (0.45 + drop_at / 30.0).clamp(0.0, 0.95)
+    };
     (cutoff_hz, rolloff, confidence, body_db)
 }
 
@@ -504,7 +556,9 @@ mod tests {
         // Deterministic pseudo-random partials up to fc.
         let mut seed = 0x1234_5678u64;
         let mut rng = || {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (seed >> 33) as f64 / (1u64 << 31) as f64
         };
         let partials = 160;
@@ -525,7 +579,9 @@ mod tests {
         let mut seed = 0xDEAD_BEEFu64;
         (0..n)
             .map(|_| {
-                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 ((seed >> 40) as f64 / (1u64 << 23) as f64 - 1.0) * 0.3
             })
             .collect()
@@ -535,16 +591,30 @@ mod tests {
     fn full_band_44k_reads_near_nyquist() {
         let x = white_noise(44_100, 1.5);
         let r = run(&x, 44_100);
-        assert!(r.cutoff_hz > 21_000.0, "cutoff {} should be near Nyquist", r.cutoff_hz);
-        assert!(!r.lossy.detected, "full-band should not fingerprint as lossy");
+        assert!(
+            r.cutoff_hz > 21_000.0,
+            "cutoff {} should be near Nyquist",
+            r.cutoff_hz
+        );
+        assert!(
+            !r.lossy.detected,
+            "full-band should not fingerprint as lossy"
+        );
     }
 
     #[test]
     fn brickwall_16k_detected_as_lossy() {
         let x = band_limited_noise(44_100, 1.5, 16_000.0);
         let r = run(&x, 44_100);
-        assert!(r.cutoff_hz > 14_000.0 && r.cutoff_hz < 18_500.0, "cutoff {} near 16k", r.cutoff_hz);
-        assert!(r.lossy.detected, "steep 16k wall should fingerprint as lossy");
+        assert!(
+            r.cutoff_hz > 14_000.0 && r.cutoff_hz < 18_500.0,
+            "cutoff {} near 16k",
+            r.cutoff_hz
+        );
+        assert!(
+            r.lossy.detected,
+            "steep 16k wall should fingerprint as lossy"
+        );
     }
 
     #[test]
@@ -552,7 +622,11 @@ mod tests {
         // Content only to ~21.5 kHz but the file Nyquist is 48 kHz.
         let x = band_limited_noise(96_000, 1.5, 21_500.0);
         let r = run(&x, 96_000);
-        assert!(r.cutoff_hz < 30_000.0, "cutoff {} well below 48k Nyquist", r.cutoff_hz);
+        assert!(
+            r.cutoff_hz < 30_000.0,
+            "cutoff {} well below 48k Nyquist",
+            r.cutoff_hz
+        );
         assert!(r.cutoff_hz > 18_000.0, "cutoff {} near 22k", r.cutoff_hz);
     }
 
@@ -560,7 +634,11 @@ mod tests {
     fn genuine_hires_96k_reads_high_cutoff() {
         let x = band_limited_noise(96_000, 1.5, 44_000.0);
         let r = run(&x, 96_000);
-        assert!(r.cutoff_hz > 36_000.0, "cutoff {} should be high for genuine hi-res", r.cutoff_hz);
+        assert!(
+            r.cutoff_hz > 36_000.0,
+            "cutoff {} should be high for genuine hi-res",
+            r.cutoff_hz
+        );
     }
 
     #[test]
@@ -571,8 +649,15 @@ mod tests {
         // inconclusive "band-limited" branch rather than "genuine / full-bandwidth".
         let x = band_limited_noise(44_100, 1.5, 6_000.0);
         let r = run(&x, 44_100);
-        assert!(r.cutoff_hz < 9_000.0, "cutoff {} should be low (~6k)", r.cutoff_hz);
-        assert!(!r.lossy.detected, "a 6k edge is below the lossy codec band — not a lossy fingerprint");
+        assert!(
+            r.cutoff_hz < 9_000.0,
+            "cutoff {} should be low (~6k)",
+            r.cutoff_hz
+        );
+        assert!(
+            !r.lossy.detected,
+            "a 6k edge is below the lossy codec band — not a lossy fingerprint"
+        );
     }
 }
 

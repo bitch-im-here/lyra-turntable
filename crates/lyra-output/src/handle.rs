@@ -219,7 +219,10 @@ mod tests {
         let handle = handle_with(Arc::clone(&stats));
         let start = Instant::now();
         handle.flush(); // no feeder will ever ack; must not hang
-        assert!(start.elapsed() < Duration::from_millis(200), "flush must not block on a lost device");
+        assert!(
+            start.elapsed() < Duration::from_millis(200),
+            "flush must not block on a lost device"
+        );
         // A request was still recorded (the engine's seek still proceeds).
         assert_eq!(stats.flush_req.load(Ordering::Acquire), 1);
     }

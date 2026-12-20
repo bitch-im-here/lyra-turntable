@@ -33,7 +33,16 @@ struct DsfSpec {
 
 impl Default for DsfSpec {
     fn default() -> Self {
-        Self { version: 1, fmt_id: 0, ch: 2, freq: 2_822_400, bps: 1, samples: 64, block: 4096, meta_ptr: 0 }
+        Self {
+            version: 1,
+            fmt_id: 0,
+            ch: 2,
+            freq: 2_822_400,
+            bps: 1,
+            samples: 64,
+            block: 4096,
+            meta_ptr: 0,
+        }
     }
 }
 
@@ -62,7 +71,15 @@ fn valid_dsf(spec: DsfSpec) -> Vec<u8> {
     b
 }
 
-fn make_dff(prop_type: &[u8; 4], fs: Option<u32>, ch: Option<u16>, cmpr: Option<&[u8; 4]>, sound_id: &[u8; 4], sound_len: usize, extra_chunk: Option<&[u8; 4]>) -> Vec<u8> {
+fn make_dff(
+    prop_type: &[u8; 4],
+    fs: Option<u32>,
+    ch: Option<u16>,
+    cmpr: Option<&[u8; 4]>,
+    sound_id: &[u8; 4],
+    sound_len: usize,
+    extra_chunk: Option<&[u8; 4]>,
+) -> Vec<u8> {
     let mut prop = Vec::new();
     prop.extend_from_slice(prop_type);
     if let Some(r) = fs {
@@ -111,15 +128,30 @@ fn make_dff(prop_type: &[u8; 4], fs: Option<u32>, ch: Option<u16>, cmpr: Option<
 #[test]
 fn util_bounds_checks_and_rate_mapping() {
     assert!(matches!(util::be_u16(&[0], 0), Err(LyraError::Decode(_))));
-    assert!(matches!(util::be_u32(&[0; 3], 0), Err(LyraError::Decode(_))));
-    assert!(matches!(util::be_u64(&[0; 7], 0), Err(LyraError::Decode(_))));
-    assert!(matches!(util::le_u32(&[0; 3], 0), Err(LyraError::Decode(_))));
-    assert!(matches!(util::le_u64(&[0; 7], 0), Err(LyraError::Decode(_))));
+    assert!(matches!(
+        util::be_u32(&[0; 3], 0),
+        Err(LyraError::Decode(_))
+    ));
+    assert!(matches!(
+        util::be_u64(&[0; 7], 0),
+        Err(LyraError::Decode(_))
+    ));
+    assert!(matches!(
+        util::le_u32(&[0; 3], 0),
+        Err(LyraError::Decode(_))
+    ));
+    assert!(matches!(
+        util::le_u64(&[0; 7], 0),
+        Err(LyraError::Decode(_))
+    ));
     assert_eq!(util::rate_from_hz(2_822_400).unwrap(), DsdRate::Dsd64);
     assert_eq!(util::rate_from_hz(5_644_800).unwrap(), DsdRate::Dsd128);
     assert_eq!(util::rate_from_hz(11_289_600).unwrap(), DsdRate::Dsd256);
     assert_eq!(util::rate_from_hz(22_579_200).unwrap(), DsdRate::Dsd512);
-    assert!(matches!(util::rate_from_hz(48_000), Err(LyraError::UnsupportedFormat(_))));
+    assert!(matches!(
+        util::rate_from_hz(48_000),
+        Err(LyraError::UnsupportedFormat(_))
+    ));
 }
 
 #[test]
@@ -127,18 +159,68 @@ fn sniff_and_dsf_malformed_headers_rejected() {
     let dir = tmp_dir("dsf-bad");
     let bad_magic = dir.join("bad.bin");
     std::fs::write(&bad_magic, b"RIFF1234").unwrap();
-    assert!(matches!(probe(&bad_magic), Err(LyraError::UnsupportedFormat(_))));
-    assert!(matches!(open(&bad_magic), Err(LyraError::UnsupportedFormat(_))));
+    assert!(matches!(
+        probe(&bad_magic),
+        Err(LyraError::UnsupportedFormat(_))
+    ));
+    assert!(matches!(
+        open(&bad_magic),
+        Err(LyraError::UnsupportedFormat(_))
+    ));
 
     let cases: Vec<(&str, Vec<u8>)> = vec![
-        ("bad_fmt.dsf", { let mut v = valid_dsf(DsfSpec::default()); v[28..32].copy_from_slice(b"XXXX"); v }),
-        ("ver2.dsf", valid_dsf(DsfSpec { version: 2, ..DsfSpec::default() })),
-        ("fmt1.dsf", valid_dsf(DsfSpec { fmt_id: 1, ..DsfSpec::default() })),
-        ("bps2.dsf", valid_dsf(DsfSpec { bps: 2, ..DsfSpec::default() })),
-        ("ch0.dsf", valid_dsf(DsfSpec { ch: 0, ..DsfSpec::default() })),
-        ("blk0.dsf", valid_dsf(DsfSpec { block: 0, ..DsfSpec::default() })),
-        ("bad_data.dsf", { let mut v = valid_dsf(DsfSpec::default()); v[80..84].copy_from_slice(b"NOPE"); v }),
-        ("huge_count.dsf", valid_dsf(DsfSpec { samples: 10_000, ..DsfSpec::default() })),
+        ("bad_fmt.dsf", {
+            let mut v = valid_dsf(DsfSpec::default());
+            v[28..32].copy_from_slice(b"XXXX");
+            v
+        }),
+        (
+            "ver2.dsf",
+            valid_dsf(DsfSpec {
+                version: 2,
+                ..DsfSpec::default()
+            }),
+        ),
+        (
+            "fmt1.dsf",
+            valid_dsf(DsfSpec {
+                fmt_id: 1,
+                ..DsfSpec::default()
+            }),
+        ),
+        (
+            "bps2.dsf",
+            valid_dsf(DsfSpec {
+                bps: 2,
+                ..DsfSpec::default()
+            }),
+        ),
+        (
+            "ch0.dsf",
+            valid_dsf(DsfSpec {
+                ch: 0,
+                ..DsfSpec::default()
+            }),
+        ),
+        (
+            "blk0.dsf",
+            valid_dsf(DsfSpec {
+                block: 0,
+                ..DsfSpec::default()
+            }),
+        ),
+        ("bad_data.dsf", {
+            let mut v = valid_dsf(DsfSpec::default());
+            v[80..84].copy_from_slice(b"NOPE");
+            v
+        }),
+        (
+            "huge_count.dsf",
+            valid_dsf(DsfSpec {
+                samples: 10_000,
+                ..DsfSpec::default()
+            }),
+        ),
     ];
     for (name, bytes) in cases {
         let p = dir.join(name);
@@ -147,7 +229,10 @@ fn sniff_and_dsf_malformed_headers_rejected() {
     }
 
     // Valid DSF with ID3v2 pointer inside file sets metadata region.
-    let mut with_meta = valid_dsf(DsfSpec { meta_ptr: 156, ..DsfSpec::default() });
+    let mut with_meta = valid_dsf(DsfSpec {
+        meta_ptr: 156,
+        ..DsfSpec::default()
+    });
     with_meta.extend_from_slice(b"ID3\x04\x00\x00\x00\x00\x00\x00");
     let total = with_meta.len() as u64;
     with_meta[12..20].copy_from_slice(&total.to_le_bytes());
@@ -168,14 +253,46 @@ fn sniff_and_dsf_malformed_headers_rejected() {
 fn dff_metadata_and_error_paths() {
     let dir = tmp_dir("dff-bad");
     for (name, bytes) in [
-        ("bad_prop.dff", make_dff(b"XXXX", Some(2_822_400), Some(2), None, b"DSD ", 16, None)),
-        ("dst_chunk.dff", make_dff(b"SND ", Some(2_822_400), Some(2), None, b"DST ", 16, None)),
-        ("dst_cmpr.dff", make_dff(b"SND ", Some(2_822_400), Some(2), Some(b"DST "), b"DSD ", 16, None)),
-        ("no_fs.dff", make_dff(b"SND ", None, Some(2), None, b"DSD ", 16, None)),
-        ("no_chnl.dff", make_dff(b"SND ", Some(2_822_400), None, None, b"DSD ", 16, None)),
-        ("ch0.dff", make_dff(b"SND ", Some(2_822_400), Some(0), None, b"DSD ", 16, None)),
-        ("odd_sound.dff", make_dff(b"SND ", Some(2_822_400), Some(2), None, b"DSD ", 15, None)),
-        ("no_sound.dff", make_dff(b"SND ", Some(2_822_400), Some(2), None, b"XXXX", 16, None)),
+        (
+            "bad_prop.dff",
+            make_dff(b"XXXX", Some(2_822_400), Some(2), None, b"DSD ", 16, None),
+        ),
+        (
+            "dst_chunk.dff",
+            make_dff(b"SND ", Some(2_822_400), Some(2), None, b"DST ", 16, None),
+        ),
+        (
+            "dst_cmpr.dff",
+            make_dff(
+                b"SND ",
+                Some(2_822_400),
+                Some(2),
+                Some(b"DST "),
+                b"DSD ",
+                16,
+                None,
+            ),
+        ),
+        (
+            "no_fs.dff",
+            make_dff(b"SND ", None, Some(2), None, b"DSD ", 16, None),
+        ),
+        (
+            "no_chnl.dff",
+            make_dff(b"SND ", Some(2_822_400), None, None, b"DSD ", 16, None),
+        ),
+        (
+            "ch0.dff",
+            make_dff(b"SND ", Some(2_822_400), Some(0), None, b"DSD ", 16, None),
+        ),
+        (
+            "odd_sound.dff",
+            make_dff(b"SND ", Some(2_822_400), Some(2), None, b"DSD ", 15, None),
+        ),
+        (
+            "no_sound.dff",
+            make_dff(b"SND ", Some(2_822_400), Some(2), None, b"XXXX", 16, None),
+        ),
     ] {
         let p = dir.join(name);
         std::fs::write(&p, bytes).unwrap();
@@ -189,7 +306,19 @@ fn dff_metadata_and_error_paths() {
         (b"ID3 ", crate::MetadataKind::Id3v2),
     ] {
         let p = dir.join(format!("{}.dff", std::str::from_utf8(tag).unwrap().trim()));
-        std::fs::write(&p, make_dff(b"SND ", Some(2_822_400), Some(2), None, b"DSD ", 16, Some(tag))).unwrap();
+        std::fs::write(
+            &p,
+            make_dff(
+                b"SND ",
+                Some(2_822_400),
+                Some(2),
+                None,
+                b"DSD ",
+                16,
+                Some(tag),
+            ),
+        )
+        .unwrap();
         let info = probe(&p).unwrap();
         assert_eq!(info.metadata.unwrap().kind, expected);
     }

@@ -55,13 +55,23 @@ impl Target {
         } else {
             (SampleFormat::S32, 0)
         };
-        Target { format, bits_valid, store_shift, is_float: false }
+        Target {
+            format,
+            bits_valid,
+            store_shift,
+            is_float: false,
+        }
     }
 
     /// A float pass-through target (`F32`, carried verbatim).
     #[must_use]
     pub fn float32() -> Target {
-        Target { format: SampleFormat::F32, bits_valid: 32, store_shift: 0, is_float: true }
+        Target {
+            format: SampleFormat::F32,
+            bits_valid: 32,
+            store_shift: 0,
+            is_float: true,
+        }
     }
 }
 
@@ -90,11 +100,23 @@ mod tests {
 
     #[test]
     fn picks_narrowest_container() {
-        assert_eq!(Target::choose_int(16, Container24::Packed).format, SampleFormat::S16);
-        assert_eq!(Target::choose_int(8, Container24::Packed).format, SampleFormat::S16);
-        assert_eq!(Target::choose_int(24, Container24::Packed).format, SampleFormat::S24);
+        assert_eq!(
+            Target::choose_int(16, Container24::Packed).format,
+            SampleFormat::S16
+        );
+        assert_eq!(
+            Target::choose_int(8, Container24::Packed).format,
+            SampleFormat::S16
+        );
+        assert_eq!(
+            Target::choose_int(24, Container24::Packed).format,
+            SampleFormat::S24
+        );
         assert_eq!(Target::choose_int(24, Container24::Packed).store_shift, 0);
-        assert_eq!(Target::choose_int(32, Container24::Packed).format, SampleFormat::S32);
+        assert_eq!(
+            Target::choose_int(32, Container24::Packed).format,
+            SampleFormat::S32
+        );
     }
 
     #[test]
@@ -116,7 +138,11 @@ mod tests {
     fn packs_s24_le_three_bytes() {
         let mut out = Vec::new();
         // 0x123456 packed little-endian.
-        push_int(&mut out, 0x12_3456, Target::choose_int(24, Container24::Packed));
+        push_int(
+            &mut out,
+            0x12_3456,
+            Target::choose_int(24, Container24::Packed),
+        );
         assert_eq!(out, vec![0x56, 0x34, 0x12]);
     }
 

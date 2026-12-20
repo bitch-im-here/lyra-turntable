@@ -22,8 +22,8 @@ const FOOBAR: &str = r"C:\Program Files\foobar2000\foobar2000.exe";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const APP_NAME: &str = "Lyra Turntable";
 const AUDIO_EXT: &[&str] = &[
-    "flac", "wav", "mp3", "m4a", "aac", "alac", "aiff", "aif", "ape", "wv", "ogg", "opus",
-    "dsf", "dff", "cue", "m3u", "m3u8", "fpl",
+    "flac", "wav", "mp3", "m4a", "aac", "alac", "aiff", "aif", "ape", "wv", "ogg", "opus", "dsf",
+    "dff", "cue", "m3u", "m3u8", "fpl",
 ];
 
 static STARTED_BY_APP: AtomicBool = AtomicBool::new(false);
@@ -36,12 +36,19 @@ fn foobar_running() -> bool {
         .args(["/FI", "IMAGENAME eq foobar2000.exe", "/NH"])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("foobar2000.exe"))
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .to_lowercase()
+                .contains("foobar2000.exe")
+        })
         .unwrap_or(false)
 }
 
 fn foobar(args: &[&str]) {
-    let _ = Command::new(FOOBAR).args(args).creation_flags(CREATE_NO_WINDOW).spawn();
+    let _ = Command::new(FOOBAR)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
     keep_hidden(3000);
 }
 
@@ -55,12 +62,19 @@ fn foobar_windows(pid: u32, only_visible: bool) -> Vec<HWND> {
         let ctx = &mut *(l as *mut Ctx);
         let mut p = 0u32;
         GetWindowThreadProcessId(h, &mut p);
-        if p == ctx.pid && GetWindowTextLengthW(h) > 0 && (!ctx.only_visible || IsWindowVisible(h) != 0) {
+        if p == ctx.pid
+            && GetWindowTextLengthW(h) > 0
+            && (!ctx.only_visible || IsWindowVisible(h) != 0)
+        {
             ctx.out.push(h);
         }
         1
     }
-    let mut ctx = Ctx { pid, only_visible, out: Vec::new() };
+    let mut ctx = Ctx {
+        pid,
+        only_visible,
+        out: Vec::new(),
+    };
     unsafe { EnumWindows(Some(cb), &mut ctx as *mut Ctx as LPARAM) };
     ctx.out
 }
@@ -132,9 +146,15 @@ pub fn register_open_with() {
         Err(_) => return,
     };
     let exe = exe_path.to_string_lossy().to_string();
-    let exe_file = exe_path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "lyra.exe".into());
+    let exe_file = exe_path
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_else(|| "lyra.exe".into());
     let reg = |args: &[&str]| {
-        let _ = Command::new("reg").args(args).creation_flags(CREATE_NO_WINDOW).output();
+        let _ = Command::new("reg")
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
     };
     let key = r"HKCU\Software\Classes\Lyra.Audio";
     let cmd_key = format!(r"{key}\shell\open\command");
@@ -148,37 +168,102 @@ pub fn register_open_with() {
         return;
     }
     reg(&["delete", r"HKCU\Software\Classes\Turntable.Audio", "/f"]);
-    reg(&["delete", r"HKCU\Software\Classes\Applications\turntable.exe", "/f"]);
+    reg(&[
+        "delete",
+        r"HKCU\Software\Classes\Applications\turntable.exe",
+        "/f",
+    ]);
     for ext in AUDIO_EXT {
-        reg(&["delete", &format!(r"HKCU\Software\Classes\.{ext}\OpenWithProgids"), "/v", "Turntable.Audio", "/f"]);
+        reg(&[
+            "delete",
+            &format!(r"HKCU\Software\Classes\.{ext}\OpenWithProgids"),
+            "/v",
+            "Turntable.Audio",
+            "/f",
+        ]);
     }
 
     let cmd = format!("\"{exe}\" \"%1\"");
     let icon = format!("\"{exe}\",0");
     reg(&["add", key, "/ve", "/d", APP_NAME, "/f"]);
     reg(&["add", key, "/v", "FriendlyTypeName", "/d", "Audio", "/f"]);
-    reg(&["add", &format!(r"{key}\DefaultIcon"), "/ve", "/d", &icon, "/f"]);
+    reg(&[
+        "add",
+        &format!(r"{key}\DefaultIcon"),
+        "/ve",
+        "/d",
+        &icon,
+        "/f",
+    ]);
     reg(&["add", &cmd_key, "/ve", "/d", &cmd, "/f"]);
     let app_key = format!(r"HKCU\Software\Classes\Applications\{exe_file}");
-    reg(&["add", &app_key, "/v", "FriendlyAppName", "/d", APP_NAME, "/f"]);
-    reg(&["add", &format!(r"{app_key}\DefaultIcon"), "/ve", "/d", &icon, "/f"]);
-    reg(&["add", &format!(r"{app_key}\shell\open\command"), "/ve", "/d", &cmd, "/f"]);
+    reg(&[
+        "add",
+        &app_key,
+        "/v",
+        "FriendlyAppName",
+        "/d",
+        APP_NAME,
+        "/f",
+    ]);
+    reg(&[
+        "add",
+        &format!(r"{app_key}\DefaultIcon"),
+        "/ve",
+        "/d",
+        &icon,
+        "/f",
+    ]);
+    reg(&[
+        "add",
+        &format!(r"{app_key}\shell\open\command"),
+        "/ve",
+        "/d",
+        &cmd,
+        "/f",
+    ]);
     for ext in AUDIO_EXT {
-        reg(&["add", &format!(r"HKCU\Software\Classes\.{ext}\OpenWithProgids"), "/v", "Lyra.Audio", "/t", "REG_NONE", "/f"]);
-        reg(&["add", &format!(r"{app_key}\SupportedTypes"), "/v", &format!(".{ext}"), "/d", "", "/f"]);
+        reg(&[
+            "add",
+            &format!(r"HKCU\Software\Classes\.{ext}\OpenWithProgids"),
+            "/v",
+            "Lyra.Audio",
+            "/t",
+            "REG_NONE",
+            "/f",
+        ]);
+        reg(&[
+            "add",
+            &format!(r"{app_key}\SupportedTypes"),
+            "/v",
+            &format!(".{ext}"),
+            "/d",
+            "",
+            "/f",
+        ]);
     }
 }
 
 pub fn launch_if_legacy(native: bool) {
     if !native && !foobar_running() {
         if Path::new(FOOBAR).exists() {
-            if let Ok(child) = Command::new(FOOBAR).arg("/hide").creation_flags(CREATE_NO_WINDOW).spawn() {
+            if let Ok(child) = Command::new(FOOBAR)
+                .arg("/hide")
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+            {
                 STARTED_BY_APP.store(true, Ordering::SeqCst);
                 FOOBAR_PID.store(child.id(), Ordering::SeqCst);
                 keep_hidden(8000);
             }
         } else {
-            applog::applog!(warn, APP_MAIN, 6, "legacy foobar2000 backend selected but foobar2000 is not installed", P2("path", FOOBAR));
+            applog::applog!(
+                warn,
+                APP_MAIN,
+                6,
+                "legacy foobar2000 backend selected but foobar2000 is not installed",
+                P2("path", FOOBAR)
+            );
         }
     }
 }
@@ -191,9 +276,19 @@ pub fn build_tray(app: &tauri::App, native: bool) -> tauri::Result<()> {
     let prev = MenuItem::with_id(app, "prev", "Previous", fb_transport, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let show = MenuItem::with_id(app, "show", "Show Lyra", true, None::<&str>)?;
-    let fb = MenuItem::with_id(app, "foobar", "Show / hide foobar2000 window", started, None::<&str>)?;
+    let fb = MenuItem::with_id(
+        app,
+        "foobar",
+        "Show / hide foobar2000 window",
+        started,
+        None::<&str>,
+    )?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let quit_label = if started { "Exit (also closes foobar2000)" } else { "Exit" };
+    let quit_label = if started {
+        "Exit (also closes foobar2000)"
+    } else {
+        "Exit"
+    };
     let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&play, &next, &prev, &sep1, &show, &fb, &sep2, &quit])?;
 
@@ -212,7 +307,12 @@ pub fn build_tray(app: &tauri::App, native: bool) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, e| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
                 show_main(tray.app_handle());
             }
         })
@@ -222,7 +322,10 @@ pub fn build_tray(app: &tauri::App, native: bool) -> tauri::Result<()> {
 
 pub fn shutdown_on_exit() {
     if STARTED_BY_APP.load(Ordering::SeqCst) {
-        let _ = Command::new(FOOBAR).arg("/exit").creation_flags(CREATE_NO_WINDOW).status();
+        let _ = Command::new(FOOBAR)
+            .arg("/exit")
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
     }
 }
 
@@ -232,7 +335,10 @@ fn safe_fb_paths(paths: &[String]) -> Vec<&str> {
         .map(String::as_str)
         .filter(|p| {
             let t = p.trim();
-            !t.is_empty() && !t.starts_with('/') && !t.starts_with('-') && !p.chars().any(char::is_control)
+            !t.is_empty()
+                && !t.starts_with('/')
+                && !t.starts_with('-')
+                && !p.chars().any(char::is_control)
         })
         .collect()
 }
@@ -286,7 +392,10 @@ mod tests {
             "a\0b.flac".into(),
             "   ".into(),
         ];
-        assert_eq!(safe_fb_paths(&paths), vec![r"C:\Music\a.flac", "https://radio.example/stream"]);
+        assert_eq!(
+            safe_fb_paths(&paths),
+            vec![r"C:\Music\a.flac", "https://radio.example/stream"]
+        );
         assert!(allowed_fb_command("Save playlist..."));
         assert!(allowed_fb_command("Preferences"));
         assert!(!allowed_fb_command("Exit"));

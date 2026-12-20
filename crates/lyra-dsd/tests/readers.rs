@@ -100,7 +100,7 @@ fn build_dsf(l: &[u8], r: &[u8], block_size: u32) -> Vec<u8> {
     file.extend_from_slice(&28u64.to_le_bytes());
     file.extend_from_slice(&total_file_size.to_le_bytes());
     file.extend_from_slice(&0u64.to_le_bytes()); // metadata pointer (none)
-    // fmt chunk.
+                                                 // fmt chunk.
     file.extend_from_slice(b"fmt ");
     file.extend_from_slice(&(12u64 + fmt.len() as u64).to_le_bytes());
     file.extend_from_slice(&fmt);
@@ -120,7 +120,9 @@ fn write_tmp(name: &str, bytes: &[u8]) -> PathBuf {
 
 /// Deterministic per-channel test bytes (logical MSB-first values).
 fn logical(len: usize, seed: u8) -> Vec<u8> {
-    (0..len).map(|i| (i as u8).wrapping_mul(37).wrapping_add(seed)).collect()
+    (0..len)
+        .map(|i| (i as u8).wrapping_mul(37).wrapping_add(seed))
+        .collect()
 }
 
 fn read_all(dec: &mut dyn Decoder) -> Vec<u8> {
@@ -253,8 +255,12 @@ fn cross_reader_same_logical_dsd() {
 
     // And the DoP output must be byte-identical: the DAC gets the same stream
     // regardless of container (DFF msb_first=true, DSF msb_first=false).
-    let StreamSpec::Dsd(dff_spec) = dff.spec() else { panic!() };
-    let StreamSpec::Dsd(dsf_spec) = dsf.spec() else { panic!() };
+    let StreamSpec::Dsd(dff_spec) = dff.spec() else {
+        panic!()
+    };
+    let StreamSpec::Dsd(dsf_spec) = dsf.spec() else {
+        panic!()
+    };
     let mut dop_dff = Vec::new();
     let mut dop_dsf = Vec::new();
     DopPacker::new(dff_spec).pack(&dff_out, &mut dop_dff);
@@ -282,7 +288,10 @@ fn corpus_dff_specs_and_length() {
         assert_eq!(info.spec.rate, DsdRate::Dsd64, "{p}");
         assert_eq!(info.spec.channels, 2, "{p}");
         assert!(info.spec.msb_first, "{p}");
-        assert!(info.total_frames > 0 && info.total_frames.is_multiple_of(8), "{p}");
+        assert!(
+            info.total_frames > 0 && info.total_frames.is_multiple_of(8),
+            "{p}"
+        );
 
         // Decode a small portion and check the byte count matches frames.
         let mut dec = open(path).unwrap();

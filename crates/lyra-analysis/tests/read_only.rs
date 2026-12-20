@@ -81,13 +81,24 @@ fn analysis_leaves_the_audio_file_byte_identical() {
     analyze(&p, AnalyzeOptions::full(), None).unwrap();
     // Cached pass (writes only the cache DB, never the audio file).
     let mut cache = AnalysisCache::open(Path::new(":memory:")).unwrap();
-    cache.get_or_analyze(&p, AnalyzeOptions::fast(), None).unwrap();
-    cache.get_or_analyze(&p, AnalyzeOptions::full(), None).unwrap();
+    cache
+        .get_or_analyze(&p, AnalyzeOptions::fast(), None)
+        .unwrap();
+    cache
+        .get_or_analyze(&p, AnalyzeOptions::full(), None)
+        .unwrap();
 
     let after = hash_file(&p);
-    assert_eq!(before, after, "analysis must not change the audio file's bytes");
+    assert_eq!(
+        before, after,
+        "analysis must not change the audio file's bytes"
+    );
     assert_eq!(before_mtime, mtime(&p), "analysis must not touch the mtime");
-    assert_eq!(before_len, std::fs::metadata(&p).unwrap().len(), "size unchanged");
+    assert_eq!(
+        before_len,
+        std::fs::metadata(&p).unwrap().len(),
+        "size unchanged"
+    );
 
     std::fs::remove_dir_all(&d).ok();
 }

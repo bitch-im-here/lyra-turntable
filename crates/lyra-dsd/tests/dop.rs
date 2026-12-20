@@ -4,7 +4,11 @@ use lyra_core::{DsdRate, DsdSpec};
 use lyra_dsd::DopPacker;
 
 fn spec(channels: u16, msb_first: bool) -> DsdSpec {
-    DsdSpec { rate: DsdRate::Dsd64, channels, msb_first }
+    DsdSpec {
+        rate: DsdRate::Dsd64,
+        channels,
+        msb_first,
+    }
 }
 
 #[test]

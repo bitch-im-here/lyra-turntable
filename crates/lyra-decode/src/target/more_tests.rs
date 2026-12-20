@@ -68,7 +68,11 @@ fn open_options_and_target_s32_and_float_packing() {
     );
 
     let mut out = Vec::new();
-    push_int(&mut out, 0x0102_0304, Target::choose_int(32, Container24::Packed));
+    push_int(
+        &mut out,
+        0x0102_0304,
+        Target::choose_int(32, Container24::Packed),
+    );
     assert_eq!(out, 0x0102_0304i32.to_le_bytes().to_vec());
 
     let mut fout = Vec::new();
@@ -128,7 +132,10 @@ fn wav_variants_24bit_32bit_float_decode_and_seek() {
     assert!(!buf.is_empty());
 
     // Missing and garbage files return errors (no panics).
-    assert!(matches!(open(&dir.join("missing.wav"), &OpenOptions::default()), Err(LyraError::Io(_))));
+    assert!(matches!(
+        open(&dir.join("missing.wav"), &OpenOptions::default()),
+        Err(LyraError::Io(_))
+    ));
     let bad = dir.join("bad.flac");
     std::fs::write(&bad, b"fLaC\x00\x00\x00\x01garbage").unwrap();
     assert!(open(&bad, &OpenOptions::default()).is_err());
@@ -157,6 +164,10 @@ fn wav_16bit_seek_and_reset_decoder() {
     dec.seek(50).unwrap();
     let mut tail = Vec::new();
     assert_eq!(dec.read(&mut tail).unwrap(), 150);
-    assert_eq!(tail, &full[50 * 4..], "seek(50) must match offset slice byte-for-byte");
+    assert_eq!(
+        tail,
+        &full[50 * 4..],
+        "seek(50) must match offset slice byte-for-byte"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

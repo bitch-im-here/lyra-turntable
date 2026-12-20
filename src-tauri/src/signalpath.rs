@@ -89,30 +89,66 @@ pub fn build(ctx: &BuildCtx<'_>) -> SignalPathDto {
         Some(c) => format!("{c} {}", ctx.source_desc),
         None => ctx.source_desc.to_string(),
     };
-    stages.push(SignalStageDto { name: "Source".into(), format: Some(src_fmt), detail: None, quality: BITPERFECT });
+    stages.push(SignalStageDto {
+        name: "Source".into(),
+        format: Some(src_fmt),
+        detail: None,
+        quality: BITPERFECT,
+    });
 
     // Decoder.
-    let dec = if ctx.source_is_dsd { "DSD reader" } else { "Symphonia" };
-    stages.push(SignalStageDto { name: "Decoder".into(), format: None, detail: Some(dec.into()), quality: BITPERFECT });
+    let dec = if ctx.source_is_dsd {
+        "DSD reader"
+    } else {
+        "Symphonia"
+    };
+    stages.push(SignalStageDto {
+        name: "Decoder".into(),
+        format: None,
+        detail: Some(dec.into()),
+        quality: BITPERFECT,
+    });
 
     // ReplayGain.
     let (rg_detail, rg_quality) = match ctx.rg_source {
-        "deviceVolume" => (Some(format!("via device volume {:+.1} dB", ctx.rg_db)), BITPERFECT),
+        "deviceVolume" => (
+            Some(format!("via device volume {:+.1} dB", ctx.rg_db)),
+            BITPERFECT,
+        ),
         "digital" => (Some(format!("digital {:+.1} dB", ctx.rg_db)), PROCESSED),
         _ => (Some("off".into()), OFF),
     };
-    stages.push(SignalStageDto { name: "ReplayGain".into(), format: None, detail: rg_detail, quality: rg_quality });
+    stages.push(SignalStageDto {
+        name: "ReplayGain".into(),
+        format: None,
+        detail: rg_detail,
+        quality: rg_quality,
+    });
 
     // EQ.
-    let (eq_detail, eq_quality) = if ctx.eq_enabled { (Some("active".into()), PROCESSED) } else { (Some("off".into()), OFF) };
-    stages.push(SignalStageDto { name: "EQ".into(), format: None, detail: eq_detail, quality: eq_quality });
+    let (eq_detail, eq_quality) = if ctx.eq_enabled {
+        (Some("active".into()), PROCESSED)
+    } else {
+        (Some("off".into()), OFF)
+    };
+    stages.push(SignalStageDto {
+        name: "EQ".into(),
+        format: None,
+        detail: eq_detail,
+        quality: eq_quality,
+    });
 
     // Crossfeed.
     let (cf_detail, cf_quality) = match ctx.crossfeed_label {
         Some(label) => (Some(label.to_string()), PROCESSED),
         None => (Some("off".into()), OFF),
     };
-    stages.push(SignalStageDto { name: "Crossfeed".into(), format: None, detail: cf_detail, quality: cf_quality });
+    stages.push(SignalStageDto {
+        name: "Crossfeed".into(),
+        format: None,
+        detail: cf_detail,
+        quality: cf_quality,
+    });
 
     // Output. The output STAGE's own honesty is independent of the DSP stages
     // (ux-006 #1b — "honesty is the product"):
@@ -123,7 +159,8 @@ pub fn build(ctx: &BuildCtx<'_>) -> SignalPathDto {
     // The old code decided this purely from `!bit_perfect && !dsp_processed`, so with
     // EQ on it printed the Output step "bit-perfect / exclusive · no dither" even in
     // shared mode (Hoai's bug). The share mode is now the authority.
-    let dsp_processed = ctx.eq_enabled || ctx.crossfeed_label.is_some() || ctx.rg_source == "digital";
+    let dsp_processed =
+        ctx.eq_enabled || ctx.crossfeed_label.is_some() || ctx.rg_source == "digital";
     let output_processed = ctx.output_shared || (!ctx.bit_perfect && !dsp_processed);
     let out_detail = if ctx.output_shared {
         // Shared mode: name the mixer, never claim no-dither / bit-perfect.
@@ -142,7 +179,11 @@ pub fn build(ctx: &BuildCtx<'_>) -> SignalPathDto {
         name: "Output".into(),
         format: Some(ctx.device_desc.to_string()),
         detail: out_detail,
-        quality: if output_processed { PROCESSED } else { BITPERFECT },
+        quality: if output_processed {
+            PROCESSED
+        } else {
+            BITPERFECT
+        },
     });
 
     // Device. In shared mode the final verdict can never be bit-perfect (the mixer
@@ -152,10 +193,17 @@ pub fn build(ctx: &BuildCtx<'_>) -> SignalPathDto {
         name: "Device".into(),
         format: None,
         detail: Some(ctx.device_name.to_string()),
-        quality: if whole_bit_perfect { BITPERFECT } else { PROCESSED },
+        quality: if whole_bit_perfect {
+            BITPERFECT
+        } else {
+            PROCESSED
+        },
     });
 
-    SignalPathDto { stages, bit_perfect: whole_bit_perfect }
+    SignalPathDto {
+        stages,
+        bit_perfect: whole_bit_perfect,
+    }
 }
 
 /// Return the current (cached) signal path, or an empty one if nothing has played.
@@ -216,9 +264,18 @@ mod tests {
         assert_eq!(o.quality, PROCESSED);
         let d = o.detail.as_deref().unwrap();
         assert!(d.contains("shared"), "output detail names shared mode: {d}");
-        assert!(d.contains("Windows mixer"), "output detail names the mixer: {d}");
-        assert!(!d.contains("no dither"), "shared output must not claim no-dither: {d}");
-        assert!(!d.contains("exclusive"), "shared output must not claim exclusive: {d}");
+        assert!(
+            d.contains("Windows mixer"),
+            "output detail names the mixer: {d}"
+        );
+        assert!(
+            !d.contains("no dither"),
+            "shared output must not claim no-dither: {d}"
+        );
+        assert!(
+            !d.contains("exclusive"),
+            "shared output must not claim exclusive: {d}"
+        );
         // The DAC dot is processed too.
         let dev = p.stages.iter().find(|s| s.name == "Device").unwrap();
         assert_eq!(dev.quality, PROCESSED);
@@ -226,7 +283,12 @@ mod tests {
 
     #[test]
     fn shared_output_with_no_dsp_still_processed() {
-        let c = BuildCtx { output_mode_label: "WASAPI shared", output_shared: true, bit_perfect: false, ..ctx() };
+        let c = BuildCtx {
+            output_mode_label: "WASAPI shared",
+            output_shared: true,
+            bit_perfect: false,
+            ..ctx()
+        };
         let p = build(&c);
         assert!(!p.bit_perfect);
         assert_eq!(out(&p).quality, PROCESSED);
@@ -242,7 +304,12 @@ mod tests {
 
     #[test]
     fn eq_and_crossfeed_mark_processed() {
-        let c = BuildCtx { eq_enabled: true, crossfeed_label: Some("Natural"), bit_perfect: false, ..ctx() };
+        let c = BuildCtx {
+            eq_enabled: true,
+            crossfeed_label: Some("Natural"),
+            bit_perfect: false,
+            ..ctx()
+        };
         let p = build(&c);
         assert!(!p.bit_perfect);
         let eq = p.stages.iter().find(|s| s.name == "EQ").unwrap();
@@ -253,7 +320,11 @@ mod tests {
 
     #[test]
     fn device_volume_replaygain_stays_green() {
-        let c = BuildCtx { rg_source: "deviceVolume", rg_db: -6.2, ..ctx() };
+        let c = BuildCtx {
+            rg_source: "deviceVolume",
+            rg_db: -6.2,
+            ..ctx()
+        };
         let p = build(&c);
         assert!(p.bit_perfect, "device-volume RG does not alter samples");
         let rg = p.stages.iter().find(|s| s.name == "ReplayGain").unwrap();
@@ -263,7 +334,12 @@ mod tests {
 
     #[test]
     fn dsd_to_pcm_marks_output_processed() {
-        let c = BuildCtx { source_desc: "DSD64", source_is_dsd: true, bit_perfect: false, ..ctx() };
+        let c = BuildCtx {
+            source_desc: "DSD64",
+            source_is_dsd: true,
+            bit_perfect: false,
+            ..ctx()
+        };
         let p = build(&c);
         let out = p.stages.iter().find(|s| s.name == "Output").unwrap();
         assert_eq!(out.quality, PROCESSED);

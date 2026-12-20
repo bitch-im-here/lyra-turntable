@@ -82,7 +82,8 @@ pub(crate) struct Resolved {
 impl Resolved {
     /// Virtual-track length in source frames, if both ends are known.
     pub(crate) fn length(&self) -> Option<u64> {
-        self.virtual_end.map(|e| e.saturating_sub(self.virtual_start))
+        self.virtual_end
+            .map(|e| e.saturating_sub(self.virtual_start))
     }
 }
 
@@ -130,7 +131,14 @@ pub(crate) fn real_source(
     force_pcm: bool,
     dsp_active: bool,
 ) -> SourceBox {
-    Box::new(RealSource { device, mode, force_dop, force_pcm, dsp_active, caps: None })
+    Box::new(RealSource {
+        device,
+        mode,
+        force_dop,
+        force_pcm,
+        dsp_active,
+        caps: None,
+    })
 }
 
 /// The real [`Source`]: `lyra_decode` for PCM, `lyra_dsd` for DSD, `lyra_library`
@@ -190,7 +198,9 @@ impl RealSource {
             let decoder = lyra_dsd::open(path)?;
             let source_spec = decoder.spec();
             let StreamSpec::Dsd(dsd) = source_spec else {
-                return Err(LyraError::Decode("DSD reader returned a non-DSD spec".into()));
+                return Err(LyraError::Decode(
+                    "DSD reader returned a non-DSD spec".into(),
+                ));
             };
             let total = decoder.total_frames();
             let (device_spec, processed) = self.dsd_target(dsd)?;
@@ -268,7 +278,15 @@ impl RealSource {
             .or_else(|| sheet.disc_performer.clone());
         let album = sheet.disc_title.clone();
         let duration = end.map(|e| e.saturating_sub(start));
-        let info = track_info(track, &probe.tags, source_spec, duration, title, artist, album);
+        let info = track_info(
+            track,
+            &probe.tags,
+            source_spec,
+            duration,
+            title,
+            artist,
+            album,
+        );
         Ok(Resolved {
             image_key,
             virtual_start: start,
@@ -284,12 +302,17 @@ impl RealSource {
     fn open_dsd(&mut self, image: &Path, resolved: &Resolved) -> Result<Opened> {
         let decoder = lyra_dsd::open(image)?;
         let StreamSpec::Dsd(dsd) = decoder.spec() else {
-            return Err(LyraError::Decode("DSD reader returned a non-DSD spec".into()));
+            return Err(LyraError::Decode(
+                "DSD reader returned a non-DSD spec".into(),
+            ));
         };
         let caps = self.caps();
         let delivery = match self.dsd_delivery(&caps) {
             DsdDelivery::ToPcm => Delivery::DsdToPcm(DsdToPcm::new(dsd, TargetRate::Pcm176_4)?),
-            DsdDelivery::Dop => Delivery::Dop { packer: DopPacker::new(dsd), word_spec: dop_word_spec(dsd) },
+            DsdDelivery::Dop => Delivery::Dop {
+                packer: DopPacker::new(dsd),
+                word_spec: dop_word_spec(dsd),
+            },
             DsdDelivery::Native => {
                 return Err(LyraError::UnsupportedFormat(
                     "native DSD over ASIO is not implemented on this device".into(),
@@ -297,7 +320,11 @@ impl RealSource {
             }
         };
         let produced_pcm = produced_pcm(&delivery, resolved.source_spec);
-        Ok(Opened { decoder, delivery, produced_pcm })
+        Ok(Opened {
+            decoder,
+            delivery,
+            produced_pcm,
+        })
     }
 
     /// The DSD delivery decision, honouring the DSP override: an active DSP stage
@@ -363,7 +390,11 @@ fn open_pcm_decoder(image: &Path, start: u64) -> Result<Opened> {
         StreamSpec::Pcm(p) => Some(p),
         StreamSpec::Dsd(_) => None,
     };
-    Ok(Opened { decoder, delivery: Delivery::Pcm, produced_pcm })
+    Ok(Opened {
+        decoder,
+        delivery: Delivery::Pcm,
+        produced_pcm,
+    })
 }
 
 /// The PCM spec the delivery emits (input to padding).
@@ -496,15 +527,27 @@ mod caps_tests {
     #[test]
     fn probe_results_map_to_routing_caps_and_errors_route_dsd_to_pcm() {
         let probe = |exclusive: bool, shared: bool, dop: bool, native: bool| DeviceProbe {
-            info: DeviceInfo { id: "ep".into(), name: "DAC".into(), is_default: false },
+            info: DeviceInfo {
+                id: "ep".into(),
+                name: "DAC".into(),
+                is_default: false,
+            },
             shared_mix_rate: shared.then_some(48_000),
             exclusive_formats: if exclusive {
-                vec![ExclusiveFormat { rate: 44_100, format: SampleFormat::S24, valid_bits: 24 }]
+                vec![ExclusiveFormat {
+                    rate: 44_100,
+                    format: SampleFormat::S24,
+                    valid_bits: 24,
+                }]
             } else {
                 Vec::new()
             },
             dop_capable: dop,
-            native_dsd_rates: if native { vec![DsdRate::Dsd64] } else { Vec::new() },
+            native_dsd_rates: if native {
+                vec![DsdRate::Dsd64]
+            } else {
+                Vec::new()
+            },
         };
         let full = caps_from(Ok(probe(true, true, true, true)));
         assert_eq!(full.name, "DAC");
@@ -513,6 +556,13 @@ mod caps_tests {
         assert!(!bare.exclusive && !bare.shared && !bare.dop && !bare.native_dsd);
         assert_eq!(bare.name, "DAC");
         let err = caps_from(Err(LyraError::Io("no endpoint".into())));
-        assert!(err.name.is_empty() && !err.exclusive && !err.shared && !err.dop && !err.native_dsd && !err.asio);
+        assert!(
+            err.name.is_empty()
+                && !err.exclusive
+                && !err.shared
+                && !err.dop
+                && !err.native_dsd
+                && !err.asio
+        );
     }
 }

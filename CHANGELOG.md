@@ -3,6 +3,16 @@
 All notable changes to Lyra Turntable are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.1.8
+
+### Changed
+- **Tauri updated 2.12 → 2.13** (the framework that runs the app window), together with its dialog plugin
+  (2.8.4 → 2.9.0) and HTTP plugin (2.9.0 → 2.10.0), in both the Rust and the npm packages. `serde` 1.0.229 → 1.0.230.
+
+### Developer tools, never shipped
+- `@playwright/test` 1.65.1 → 1.66.0, `jsdom` 31.0.1 → 31.3.0, `@testing-library/user-event` 14.6.13 → 14.6.15.
+- The component tests always replace the Pointer Capture API with no-ops, because jsdom 31.3 rejects simulated pointers.
+
 ## 1.1.7
 
 No change to the app. This release changes test tools only: no app source or Rust code changed, and the web UI

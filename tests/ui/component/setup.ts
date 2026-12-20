@@ -3,8 +3,9 @@
 // 1. Mark the window as "inside Tauri" BEFORE any app module loads so the
 //    module-load-time `inTauri` consts (App/Settings/NativeBackend/FoobarBackend)
 //    take the native/invoke code paths. setupFiles run before the test imports.
-// 2. jsdom lacks the Pointer Capture API that the knob and the playlist
-//    drag-to-reorder call; provide no-op stubs so those handlers run.
+// 2. Replace the Pointer Capture API that the knob and the playlist drag-to-reorder
+//    call with no-ops. jsdom 31.3 has it, but throws for the synthetic pointers
+//    that fireEvent sends, because it never saw them become active.
 (globalThis as unknown as { window: Window & { __TAURI_INTERNALS__?: unknown } }).window.__TAURI_INTERNALS__ = {};
 
 // jsdom has no layout, so scrollIntoView is missing; App calls it when the playing
@@ -13,12 +14,10 @@
 if (!(Element.prototype as any).scrollIntoView) (Element.prototype as any).scrollIntoView = function () {};
 
 for (const m of ["setPointerCapture", "releasePointerCapture", "hasPointerCapture"] as const) {
-  if (!(m in Element.prototype)) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (Element.prototype as any)[m] = function () {
-      return false;
-    };
-  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (Element.prototype as any)[m] = function () {
+    return false;
+  };
 }
 
 // jsdom has no SVG layout engine; createSVGPoint / getScreenCTM are used only by

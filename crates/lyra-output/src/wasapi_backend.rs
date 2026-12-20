@@ -1016,4 +1016,42 @@ mod fade_tests {
         assert_eq!(first, 0, "fade-in starts at silence");
         assert_eq!(last, 1000, "fade-in ends at full gain");
     }
+
+    #[test]
+    fn pure_helpers_handle_errors_formats_periods_and_empty_fade() {
+        use super::{is_device_lost, open, period_to_ms, wave_format_for, werr};
+        use crate::types::{DeviceId, OutputOptions};
+        use lyra_core::{DsdRate, DsdSpec, LyraError, OutputMode, PcmSpec, StreamSpec};
+        use windows::Win32::Media::Audio::AUDCLNT_E_DEVICE_INVALIDATED;
+
+        let e_lost = windows::core::Error::from_hresult(AUDCLNT_E_DEVICE_INVALIDATED);
+        assert!(is_device_lost(&e_lost));
+        let e_other = std::io::Error::other("other");
+        assert!(!is_device_lost(&e_other));
+        assert!(matches!(werr(Box::new(e_other)), LyraError::Device(m) if m.contains("other")));
+
+        let wf = wave_format_for(96_000, 2, SampleFormat::S32, 24);
+        assert_eq!(wf.get_samplespersec(), 96_000);
+        assert_eq!(wf.get_nchannels(), 2);
+        assert_eq!(wf.get_bitspersample(), 32);
+
+        assert_eq!(period_to_ms(0), 1);
+        assert_eq!(period_to_ms(100_000), 10);
+        assert_eq!(period_to_ms(i64::MAX), u32::MAX);
+
+        let mut empty = [];
+        apply_fade(&mut empty, SampleFormat::S16, 0, 1.0, 0.0);
+        apply_fade(&mut empty, SampleFormat::S16, 2, 1.0, 0.0);
+
+        let dsd = StreamSpec::Dsd(DsdSpec { rate: DsdRate::Dsd64, channels: 2, msb_first: true });
+        assert!(matches!(
+            open(&DeviceId::Default, &dsd, OutputMode::WasapiExclusive, OutputOptions::default()),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        let pcm = StreamSpec::Pcm(PcmSpec { rate: 48_000, channels: 2, bits_valid: 16, format: SampleFormat::S16 });
+        assert!(matches!(
+            open(&DeviceId::Default, &pcm, OutputMode::Asio { native_dsd: false }, OutputOptions::default()),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+    }
 }

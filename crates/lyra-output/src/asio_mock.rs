@@ -596,4 +596,51 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, LyraError::InvalidState(_)));
     }
+
+    #[test]
+    fn error_paths_and_stop_enforced_for_asio_mock() {
+        let mut pcm_drv = AsioMockDriver::pcm_only("pcm");
+        assert!(matches!(pcm_drv.set_io_format(AsioIoFormat::Dsd), Err(LyraError::Device(_))));
+
+        let mut bad_dop = AsioMockDriver::pcm_dop("no-carrier");
+        bad_dop.pcm_formats.clear();
+        let mut dev = AsioMockDevice::new(bad_dop);
+        let dsd_spec = dsd(DsdRate::Dsd64, true);
+        assert!(matches!(
+            dev.open(StreamSpec::Dsd(dsd_spec), OutputMode::Asio { native_dsd: false }),
+            Err(LyraError::Device(_))
+        ));
+
+        let mut dev = AsioMockDevice::new(AsioMockDriver::pcm_only("pcm"));
+        let pcm_spec = PcmSpec { rate: 48_000, channels: 2, bits_valid: 24, format: SampleFormat::S24 };
+        assert!(matches!(
+            dev.open(StreamSpec::Pcm(pcm_spec), OutputMode::WasapiExclusive),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        assert!(matches!(dev.start(), Err(LyraError::InvalidState(_))));
+        dev.open(StreamSpec::Pcm(pcm_spec), OutputMode::Asio { native_dsd: false }).unwrap();
+        dev.start().unwrap();
+        assert!(matches!(
+            dev.write(&dsd_frames(dsd_spec, &[0u8; 4])),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        dev.stop().unwrap();
+        assert!(matches!(
+            dev.write(&Frames { spec: StreamSpec::Pcm(pcm_spec), data: &[0u8; 6], frames: 1 }),
+            Err(LyraError::InvalidState(_))
+        ));
+
+        let mut native = AsioMockDevice::new(AsioMockDriver::native_dsd("n", vec![DsdRate::Dsd64], true));
+        native.open(StreamSpec::Dsd(dsd_spec), OutputMode::Asio { native_dsd: true }).unwrap();
+        native.start().unwrap();
+        assert!(matches!(
+            native.write(&Frames { spec: StreamSpec::Pcm(pcm_spec), data: &[0u8; 6], frames: 1 }),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        let mono_dsd = DsdSpec { rate: DsdRate::Dsd64, channels: 1, msb_first: true };
+        assert!(matches!(
+            native.write(&dsd_frames(mono_dsd, &[0u8; 4])),
+            Err(LyraError::InvalidState(_))
+        ));
+    }
 }

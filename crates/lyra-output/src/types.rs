@@ -79,3 +79,15 @@ pub struct DeviceProbe {
 /// The standard PCM sample rates Lyra probes for exclusive support (ADR-004,
 /// ADR-010). No resampling is implied — these are only the rates asked about.
 pub const PROBE_RATES: [u32; 7] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_id_as_str_distinguishes_default_and_endpoint() {
+        assert_eq!(DeviceId::default().as_str(), None);
+        assert_eq!(DeviceId::Default.as_str(), None);
+        assert_eq!(DeviceId::Endpoint("ep-42".into()).as_str(), Some("ep-42"));
+    }
+}

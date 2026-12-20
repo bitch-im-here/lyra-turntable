@@ -485,4 +485,64 @@ mod tests {
         assert_eq!(q.dropped.load(Ordering::Relaxed), 0);
         assert_eq!(n, 2000);
     }
+
+    #[test]
+    fn kind_and_intent_names_cover_all_codes() {
+        let pairs = [
+            (OPEN, "OPEN"),
+            (START, "START"),
+            (ITER, "ITER"),
+            (FIRST_PUSH, "FIRST_PUSH"),
+            (FLUSH_REQ, "FLUSH_REQ"),
+            (FLUSH_ACK, "FLUSH_ACK"),
+            (PRIME_START, "PRIME_START"),
+            (PRIME_END, "PRIME_END"),
+            (PROBE_START, "PROBE_START"),
+            (PROBE_END, "PROBE_END"),
+            (LOAD_START, "LOAD_START"),
+            (LOAD_END, "LOAD_END"),
+            (INTENT, "INTENT"),
+            (999, "?"),
+        ];
+        for (code, name) in pairs {
+            assert_eq!(kind_name(code), name);
+        }
+        assert_eq!(intent_name(INTENT_NONE), "none");
+        assert_eq!(intent_name(INTENT_PLAYING), "playing");
+        assert_eq!(intent_name(INTENT_PAUSED), "paused");
+        assert_eq!(intent_name(INTENT_STOPPED), "stopped");
+        assert_eq!(intent_name(INTENT_OPENING), "opening");
+        assert_eq!(intent_name(INTENT_TRANSITION), "transition");
+        assert_eq!(intent_name(250), "none");
+    }
+
+    #[test]
+    fn diag_writer_emits_csv_rows_when_env_is_set() {
+        let path = std::env::temp_dir().join(format!("lyra_diag_test_{}.csv", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        std::env::set_var("LYRA_DIAG", &path);
+        init();
+        assert!(enabled(), "LYRA_DIAG should enable diagnostics");
+        set_intent(INTENT_PLAYING);
+        mark(OPEN, 10, 480);
+        iter(256, 480, 240, 128, true, false, 3, 7);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut content = String::new();
+        while Instant::now() < deadline {
+            if let Ok(s) = std::fs::read_to_string(&path) {
+                if s.contains(",ITER,playing,256,480,240,128,1,0,3,7,0") {
+                    content = s;
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        std::env::remove_var("LYRA_DIAG");
+        let _ = std::fs::remove_file(&path);
+        assert!(content.starts_with("t_us,kind,intent,ring_bytes,avail_fr,frames,from_ring,underrun,suppressed,grace,a,b"));
+        assert!(content.contains(",INTENT,playing,0,0,0,0,0,0,0,0,0"), "got:\n{content}");
+        assert!(content.contains(",OPEN,playing,0,0,0,0,0,0,0,10,480"), "got:\n{content}");
+        assert!(content.contains(",ITER,playing,256,480,240,128,1,0,3,7,0"), "got:\n{content}");
+    }
 }

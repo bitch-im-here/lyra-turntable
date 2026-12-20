@@ -222,4 +222,50 @@ mod tests {
         assert!(caps.exclusive);
         assert!(!caps.asio);
     }
+
+    #[test]
+    fn rejects_dsd_asio_missing_mix_and_out_of_order_calls() {
+        let mut dev = MockDevice::new("empty", vec![]);
+        let p = pcm(48_000, 16, SampleFormat::S16);
+        let dsd = StreamSpec::Dsd(lyra_core::DsdSpec {
+            rate: lyra_core::DsdRate::Dsd64,
+            channels: 2,
+            msb_first: true,
+        });
+        assert!(matches!(
+            dev.open(dsd, OutputMode::WasapiExclusive),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        assert!(matches!(
+            dev.open(StreamSpec::Pcm(p), OutputMode::WasapiShared),
+            Err(LyraError::Device(_))
+        ));
+        assert!(matches!(
+            dev.open(StreamSpec::Pcm(p), OutputMode::Asio { native_dsd: false }),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        assert!(matches!(dev.start(), Err(LyraError::InvalidState(_))));
+
+        dev.mix = Some(p);
+        dev.open(StreamSpec::Pcm(p), OutputMode::WasapiShared).unwrap();
+        assert!(dev.bit_perfect);
+        assert_eq!(dev.negotiated(), None);
+        dev.start().unwrap();
+        let data = [1u8, 2, 3, 4];
+        dev.write(&Frames { spec: StreamSpec::Pcm(p), data: &data, frames: 1 }).unwrap();
+        assert_eq!(dev.captured, data);
+        assert!(matches!(
+            dev.write(&Frames { spec: dsd, data: &[0u8; 2], frames: 1 }),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        dev.stop().unwrap();
+        assert!(matches!(
+            dev.write(&Frames { spec: StreamSpec::Pcm(p), data: &data, frames: 1 }),
+            Err(LyraError::InvalidState(_))
+        ));
+
+        let mut excl = MockDevice::laptop_codec();
+        excl.open(StreamSpec::Pcm(p), OutputMode::WasapiExclusive).unwrap();
+        assert!(excl.negotiated().is_some());
+    }
 }

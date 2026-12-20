@@ -244,4 +244,99 @@ mod tests {
         // No device loss recorded on this path.
         assert!(!stats.device_lost.load(Ordering::Relaxed));
     }
+
+    #[test]
+    fn accessors_and_control_flags_reflect_handle_state() {
+        let stats = Arc::new(SharedStats::default());
+        let (producer, mut consumer) = rtrb::RingBuffer::<u8>::new(16);
+        let dropped = Arc::new(AtomicU64::new(3));
+        let stop = Arc::new(AtomicBool::new(false));
+        let spec = StreamSpec::Pcm(PcmSpec {
+            rate: 48_000,
+            channels: 2,
+            bits_valid: 24,
+            format: SampleFormat::S32,
+        });
+        let mut handle = OutputHandle {
+            producer,
+            negotiated: spec,
+            bit_perfect: true,
+            open_device_id: "dev-1".into(),
+            open_device_name: "Test DAC".into(),
+            stats: Arc::clone(&stats),
+            stop: Arc::clone(&stop),
+            feeder: None,
+            tap_drain: None,
+            tap_dropped: Some(Arc::clone(&dropped)),
+        };
+
+        assert_eq!(handle.negotiated(), spec);
+        assert!(handle.is_bit_perfect());
+        assert_eq!(handle.open_device_id(), "dev-1");
+        assert_eq!(handle.open_device_name(), "Test DAC");
+        assert_eq!(handle.tap_dropped(), Some(3));
+
+        handle.producer().push_entire_slice(&[1, 2, 3, 4]).unwrap();
+        assert_eq!(consumer.slots(), 4);
+
+        handle.set_active(true);
+        assert!(stats.active.load(Ordering::Acquire));
+        handle.set_paused(true);
+        assert!(stats.paused.load(Ordering::Acquire));
+        handle.mark_primed();
+        assert!(stats.prime_done.load(Ordering::Acquire));
+
+        stats.frames_played.store(99, Ordering::Relaxed);
+        let snap = handle.stats();
+        assert_eq!(snap.frames_played, 99);
+        assert!(snap.bit_perfect);
+
+        handle.reset();
+        assert_eq!(stats.flush_req.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn stop_signals_and_joins_feeder_and_tap_threads() {
+        let stats = Arc::new(SharedStats::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_f = Arc::clone(&stop);
+        let feeder_done = Arc::new(AtomicBool::new(false));
+        let feeder_done_t = Arc::clone(&feeder_done);
+        let tap_done = Arc::new(AtomicBool::new(false));
+        let tap_done_t = Arc::clone(&tap_done);
+
+        let feeder = thread::spawn(move || {
+            while !stop_f.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            feeder_done_t.store(true, Ordering::Release);
+        });
+        let tap_drain = thread::spawn(move || {
+            tap_done_t.store(true, Ordering::Release);
+            Ok(())
+        });
+
+        let (producer, _consumer) = rtrb::RingBuffer::<u8>::new(8);
+        let handle = OutputHandle {
+            producer,
+            negotiated: StreamSpec::Pcm(PcmSpec {
+                rate: 44_100,
+                channels: 2,
+                bits_valid: 16,
+                format: SampleFormat::S16,
+            }),
+            bit_perfect: false,
+            open_device_id: String::new(),
+            open_device_name: String::new(),
+            stats,
+            stop,
+            feeder: Some(feeder),
+            tap_drain: Some(tap_drain),
+            tap_dropped: None,
+        };
+        assert_eq!(handle.tap_dropped(), None);
+        handle.stop();
+        assert!(feeder_done.load(Ordering::Acquire));
+        assert!(tap_done.load(Ordering::Acquire));
+    }
 }

@@ -97,8 +97,15 @@ jobs:
           done
           exit 1
 
+      # Repeatable builds (docs/benchmarks/2026-12-20-repeatable-build.md): the remap replaces the
+      # runner's absolute Cargo path in dependency panic messages with /cargo, so the binary does
+      # not depend on where the crates were downloaded. Only this release build uses it.
       - name: Build installer
-        run: npx tauri build --ci --config "{\"version\":\"$VERSION\"}" -- --locked
+        run: |
+          cargo_home=$(cygpath -w "${CARGO_HOME:-$HOME/.cargo}")
+          export RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo"
+          echo "RUSTFLAGS=$RUSTFLAGS"
+          npx tauri build --ci --config "{\"version\":\"$VERSION\"}" -- --locked
       - name: Collect installer and checksum
         run: |
           mkdir -p out

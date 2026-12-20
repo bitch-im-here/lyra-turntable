@@ -20,6 +20,47 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-20 - Two clean builds of the same commit gave a different lyra.exe and installer (silver-001)
+- **Symptom:** OpenSSF `build_repeatable` check: three clean release builds of `f51a02e` gave three different
+  `lyra.exe` hashes and three different installer hashes.
+- **Root cause:** found by byte diff plus `llvm-readobj`, then by running makensis by hand with one input changed
+  at a time. (1) The MSVC linker writes the build time into the PE header and three debug-directory entries, and
+  a random PDB GUID: 20 bytes in all. The code itself was identical. (2) NSIS's `File` command stores each packed
+  file's last-write time: `lyra.exe` (always new, because Tauri rewrites it just before bundling) and MUI's default
+  wizard bitmap from the NSIS toolchain (on CI, the time Tauri unpacked NSIS).
+- **Fix:** `/Brepro` for the `lyra` binary in `src-tauri/build.rs` (`87c25ea`); `SetDateSave off` in a Tauri
+  installer-hooks file, which Tauri includes before every page and section (`9c44089`). Two clean builds in
+  different folders now give identical `lyra.exe` and `setup.exe`.
+- **Alternatives considered:** pinning file times (`touch` to `SOURCE_DATE_EPOCH`) before bundling. That needs a
+  split `tauri build --no-bundle` + `tauri bundle`, and touching files inside Tauri's NSIS cache. A custom NSIS
+  template was rejected: it is a copy of Tauri's 1,000-line template to maintain.
+- **Strengths:** two small, documented switches; no code or behaviour change; proven by hashes, not assumed.
+- **Weaknesses / trade-offs:** the installed `lyra.exe` now shows the install time as "Date modified" (Lyra never
+  reads it). This is shown for one machine and toolchain only.
+- **Lessons:** when a by-hand rebuild "doesn't match", check what the real tool does to its inputs. Tauri patches
+  `lyra.exe` (`__TAURI_BUNDLE_TYPE_VAR_UNK` -> `_NSS`) before NSIS and restores it after, so `target\release\lyra.exe`
+  is not byte-for-byte the file inside the installer. I first compared against the wrong file.
+- **Evidence:** `docs/benchmarks/2026-12-20-repeatable-build.md`; `target/cc-runs/silver-001/repro/*/info.txt`.
+
+## 2026-12-20 - Release binaries contained the build user's Cargo folder path 1,492 times (silver-001)
+- **Symptom:** `lyra.exe` contained `C:\Users\LENOVO\.cargo\registry\src\…` in 1,490 dependency panic messages and
+  `.cargo\git\checkouts\…` twice. A build by another user or on CI embeds a different path, so the bytes differ.
+- **Root cause:** rustc records the absolute source path of dependency code for panic locations. Workspace crates
+  use relative paths (0 hits), but registry and git dependencies live under `CARGO_HOME`.
+- **Fix:** the CI release build (and `tools/repro/build-clean.sh`) sets
+  `RUSTFLAGS=--remap-path-prefix=<CARGO_HOME>=/cargo`. Two builds with crates downloaded to two different Cargo
+  homes are now identical, and the binary contains 0 `C:\Users` paths.
+- **Alternatives considered:** `profile.release.trim-paths` (still unstable in cargo 1.100); a `.cargo/config.toml`
+  flag (cannot expand `CARGO_HOME`, which differs per user).
+- **Strengths:** removes runner and user paths from released binaries, and it is a prerequisite for anyone to
+  rebuild a release byte for byte.
+- **Weaknesses / trade-offs:** a panic inside a dependency now shows `/cargo\registry\…` instead of the real
+  path. It only covers the CI release build; a local `tauri build` without the flag still embeds the local path.
+  The CI step itself was not run in this session (no push).
+- **Lessons:** search a binary for the home folder (`C:\Users\`) as part of every release check.
+- **Evidence:** `target/cc-runs/silver-001/repro/remap-home1`, `remap-home2`;
+  `docs/benchmarks/2026-12-20-repeatable-build.md`.
+
 ## 2026-12-20 - The parity render script listed manifests through `cmd /c` (CodeQL alert, silver-001)
 - **Symptom:** CodeQL alert `js/shell-command-injection-from-environment` (medium) at
   `tests/parity/p2_render.mjs:60`.

@@ -54,7 +54,7 @@ fn slskd_boots_and_answers_on_loopback() {
     eprintln!("[smoke] slskd starting (pid {:?}) at {origin}", sup.pid());
 
     let result = (|| {
-        sup.wait_ready(Duration::from_secs(40)).map_err(|e| format!("not ready: {e}"))?;
+        sup.wait_ready(Duration::from_secs(40), &|| false).map_err(|e| format!("not ready: {e}"))?;
         let client = SlskdClient::new(origin.clone(), api_key.clone()).map_err(|e| e.to_string())?;
 
         // Anonymous liveness.

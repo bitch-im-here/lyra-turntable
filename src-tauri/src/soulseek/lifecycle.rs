@@ -77,7 +77,7 @@ impl SoulseekState {
         if let Some(port) = origin.rsplit(':').next().and_then(|p| p.parse().ok()) {
             config.web_port = port;
         }
-        sup.wait_ready(READY_TIMEOUT).map_err(|e| e.to_string())?;
+        sup.wait_ready(READY_TIMEOUT, &|| false).map_err(|e| e.to_string())?;
         let client = SlskdClient::new(origin, api_key.clone()).map_err(|e| e.to_string())?;
 
         let mut inner = self.inner.lock().map_err(|e| e.to_string())?;

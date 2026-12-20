@@ -20,6 +20,77 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-20 - `npm audit`: 6 vulnerable test-tool packages, all from Vitest 2 (vitest-001)
+- **Symptom:** `npm audit` reported 6 vulnerable packages (3 critical, 3 moderate): `vitest` 2.1.9, `tinypool`
+  1.1.1, `vite-node` 2.1.9, `@vitest/mocker` 2.1.9, and a second copy of `vite` (5.4.21) and `esbuild` (0.21.5).
+  The JSON report lists 15 advisories behind them, for example GHSA-5xrq-8626-4rwp (vitest, critical),
+  GHSA-5gmw-xhrv-c9v3 and GHSA-85c8-ppgw-ccpr (tinypool, critical), GHSA-p4f5-76q4-ffq7 (vite, critical) and
+  GHSA-67mh-4wv8-2f99 (esbuild, moderate). `npm audit --omit=dev` already reported 0.
+- **Root cause:** Vitest 2 brought its own `vite` 5 and `esbuild` 0.21 for running tests, plus `vite-node` and
+  `tinypool`; those old copies are what the advisories hit. The app's own `vite` (6.4.6, which builds the shipped UI)
+  and its `esbuild` (0.25.12) are outside every advisory range. Found with `npm ls vite esbuild` and `npm audit --json`.
+  Nothing vulnerable was ever in the installer: these packages only run tests on a developer machine or in CI.
+- **Fix:** `vitest` `^2.1.9` -> `^5.1.2` (the current release). Vitest 5 uses the project's own `vite` (it is now a
+  peer dependency, `^6.4.0`), and no longer uses `vite-node` or `tinypool`. The lockfile lost 68 package entries,
+  gained 4 and changed 9, all inside Vitest's own dependency tree. Top-level `vite`, React and Tauri are unchanged.
+  The Node minimum does not move: Vitest 5 needs `^22.12.0 || ^24.0.0`, and jsdom 31 already needed
+  `^22.22.2 || ^24.15.0`.
+- **Alternatives considered:** `npm audit fix --force` (makes the same major bump, but you do not choose or review
+  it); `overrides` that force patched copies of the nested packages under Vitest 2 (Vitest 2 was never tested with
+  them, and the advisory for `vitest` itself would stay); Vitest 4.1.12 (fewer breaking changes and outside the
+  published ranges, but an older major that will get fixes for a shorter time; not tested).
+- **Strengths:** the built UI is byte-identical before and after (same 14 files, same SHA-256), so users get exactly
+  the same app; the install is smaller (139 packages instead of 159); one copy of `vite`/`esbuild` instead of two.
+- **Weaknesses / trade-offs:** three major versions at once. Vitest 5 clears mock call history before every test
+  (`clearMocks: true`); both suites pass with it on and off, so it hides nothing today. `test.each` titles now print
+  `$name` strings without quotes (Vitest 5 migration guide), so the 17 `$name` titles in `badge.test.tsx` read
+  `… badge for FLAC 16/44.1` (same tests, same count; `after/badge-verbose.log`).
+- **Lessons:** read `npm audit --json`, not only the text summary: the text grouped 15 advisories under 6 package
+  names and showed some of them only as "depends on vulnerable versions". Upgrade test tools on a schedule; a
+  dev-only major that is two versions behind collects advisories even if the app never ships it.
+- **Evidence:** `target/cc-runs/vitest-001/before/npm-audit.txt`, `before/npm-audit.json`, `after/npm-audit.txt`,
+  `after/npm-audit-omit-dev.txt`, `after/lockfile-diff.txt`, `after/npm-ls-changed.txt`,
+  `before|after/dist-sha256.txt`, `after/test-ui.log` (221 passed), `after/test-ui-smoke.log` (24 passed).
+
+## 2026-12-20 - Three LED-meter tests failed under Vitest 5: `vi.spyOn` on a `matchMedia` that jsdom does not have (vitest-001)
+- **Symptom:** after the Vitest 5 upgrade, 3 of 221 component tests failed in `player-style.test.tsx`
+  (`LedMeter` "lights more segments…", "lights lower segments…", "rests at zero when inactive") with
+  `vi.spyOn() can only spy on a function. Received undefined.`
+- **Root cause:** jsdom 31 has no `window.matchMedia`. A probe test showed `typeof window.matchMedia === "undefined"`
+  under Vitest 5. Vitest 2's spy library (tinyspy 3.0.2) accepted `undefined` as the original value
+  (`dist/index.js` line 28: `y("function", e) || y("undefined", e)`), so `vi.spyOn(window, "matchMedia")` quietly
+  created the missing function and `mockRestore()` removed it again. Vitest 5 only spies on functions that exist. The
+  test comment "jsdom matchMedia defaults to no-match" was wrong: there was never a jsdom `matchMedia`.
+- **Fix:** the three tests now install the reduced-motion `matchMedia` with `vi.stubGlobal("matchMedia", vi.fn(...))`,
+  and an `afterEach(() => vi.unstubAllGlobals())` in that `describe` removes it. Same mock, same assertions, same
+  count. The probe confirmed that `vi.stubGlobal` reaches both the bare `matchMedia` that `LedMeter` calls and
+  `window.matchMedia`, and that `unstubAllGlobals` removes it.
+- **Alternatives considered:** a default `matchMedia` in `setup.ts` (changes the environment for every component
+  test, including code that today takes the "no matchMedia" branch); `Object.defineProperty` by hand (needs its own
+  restore code, which `vi.unstubAllGlobals` already provides).
+- **Strengths:** uses Vitest's documented API for a global the environment lacks; the cleanup now runs in `afterEach`,
+  so a failing assertion can no longer leave the stub behind for the next test (the old `mockRestore()` at the end
+  of the test did not run on failure).
+- **Weaknesses / trade-offs:** if jsdom adds `matchMedia` later, the stub still overrides it (intended for these tests).
+- **Lessons:** a check that the stub matters: changing the stub to `matches: false` made 2 of the 3 tests fail
+  (`expected 0 to be greater than 0`); the third ("inactive") passes either way, as it should. A test comment that
+  describes the environment is a claim; check it when the environment changes.
+- **Evidence:** `target/cc-runs/vitest-001/after/test-ui-first-run-unfixed.log` (the old test file under Vitest 5:
+  3 failed, 218 passed), `probe/matchmedia-probe.log`, `after/player-style-green.log` (22 passed),
+  `after/player-style-mutation-matches-false.log` (2 failed, as expected), `after/test-ui.log` (221 passed).
+
+## 2026-12-20 - Two small tooling slips during vitest-001 (tooling)
+- **Symptom:** (1) `vitest run --clearMocks=false` -> `CACError: Unknown option --clearMocks`. (2) A mutation
+  check copied a backup to `after/probe/`, a folder that does not exist; the `&&` chain stopped before anything was
+  changed.
+- **Root cause:** (1) `clearMocks` is a config option, not a CLI flag; the plan assumed it was. (2) A typo in the
+  folder variable.
+- **Fix:** (1) throwaway configs in `target/cc-runs/vitest-001/probe/` that `mergeConfig` the repo config with
+  `clearMocks: false`; a probe test proved the option took effect (call history 1 instead of 0). (2) re-ran with the
+  right folder, then checked that the test file was restored.
+- **Lessons:** check `vitest --help` before planning a CLI flag; keep destructive steps behind `&&` so a failed
+  backup stops the change.
+
 ## 2026-12-20 - Two vulnerable Rust crates, and the slskd unpacker did not refuse symbolic links (openssf-001)
 - **Symptom:** `cargo audit` reported 9 vulnerabilities: `zip` 2.6.1 (RUSTSEC-2026-0367, -0368, -0369, -0429,
   -0545, -0548) and `serde_json` 1.0.154 (RUSTSEC-2026-0649, -0650, -0659).

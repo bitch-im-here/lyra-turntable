@@ -7,6 +7,8 @@ version=$1
 sha=$(awk 'NR == 1 { print toupper($1) }' "$2")
 file="Lyra-Turntable-$version-x64-setup.exe"
 repo=${GITHUB_REPOSITORY:-bitch-im-here/lyra-turntable}
+# First release built with the attest step (keep in sync with README "Download", step 4).
+attested_since=1.1.7
 
 cat <<NOTES
 ## Install
@@ -27,6 +29,7 @@ gh attestation verify $file -R $repo
 \`\`\`
 
 This is **not** Windows Authenticode code signing: Windows does not read it, so SmartScreen can still warn.
+Release installers have this attestation from version $attested_since on; older releases do not.
 
 NOTES
 

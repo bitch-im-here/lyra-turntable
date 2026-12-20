@@ -13,7 +13,8 @@ This project follows [Semantic Versioning](https://semver.org/).
   -0545 (AES entries returned without checking their authentication code) and -0548 (`ZipStreamReader`
   uses local-header names that can differ from the central directory). Who was affected: Lyra only
   uses `zip` to unpack the slskd engine that the Soulseek plugin downloads (SHA-256-pinned), and it
-  never called the vulnerable `extract` functions, so no known exploit path existed. It is updated anyway.
+  never used the affected parts: it unpacks with its own loop, not `ZipArchive::extract` or
+  `ZipStreamReader`, and AES support is not compiled in (deflate only), so no known exploit path existed. It is updated anyway.
 - **The slskd unpacker now refuses any archive that contains a symbolic link.**
 - **`serde_json` upgraded 1.0.154 → 1.0.157.** This fixes RUSTSEC-2026-0649 (deserializing a
   `RawValue` from a map skips JSON validation), -0650 (parsing a `Value` from untrusted input can
@@ -50,7 +51,7 @@ Soulseek, unchanged.
 ### Added
 - **Log file.** Lyra now writes a log to `%APPDATA%\com.hoai.turntable\logs\app.<date>.log` (engine,
   device switching, Soulseek, window and UI events, plus errors from the decode, DSD, library,
-  analysis and output crates). Set `level=debug` in `applog.conf` next to it for more detail. See
+  analysis and output crates). Set `level=debug` in `%APPDATA%\com.hoai.turntable\applog.conf` (one folder above `logs`) for more detail. See
   `docs/APPLOG.md`.
 
 ### Fixed

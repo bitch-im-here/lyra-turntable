@@ -29,7 +29,11 @@ from it (see CLAUDE.md, "Log every error").
   entries: it wrote them as plain files. That is safe today, yet nothing stopped a future change (or a new zip version)
   from creating a real link that points outside the install folder.
 - **Fix:** `zip` 2.6.1 -> 9.10.0 (`b329d26`) and `serde_json` -> 1.0.157 (`e202fba`), each with `cargo update -p <crate>`
-  only. `extract` now refuses the whole archive if any entry is a symbolic link, before writing it. Three tests
+  only. `extract` now refuses the whole archive if any entry is a symbolic link. It works in two passes: the first
+  checks every entry (safe name, zip-slip guard, no link), and only if all pass does the second write files, so a
+  refused archive leaves nothing on disk (a later enable would otherwise trust a leftover `slskd.exe`); the test
+  `extract_writes_nothing_when_a_later_entry_is_refused` covers a link and a `../` entry placed after `slskd.exe`
+  (it failed before the change). Three tests
   (`extract_rejects_symlink_entry_pointing_outside`, `extract_rejects_absolute_symlink_target`,
   `extract_symlink_then_file_through_it_writes_nothing_outside`) check the disk, not just the error: no link is
   created and nothing appears outside the install folder. The zip-slip guard and its test are unchanged.
@@ -40,11 +44,15 @@ from it (see CLAUDE.md, "Log every error").
   has 36 entries and 0 links, and still unpacks.
 - **Weaknesses / trade-offs:** if a future slskd release ships a link inside its zip, enabling Soulseek will fail
   until the unpacker learns to handle it. zip 9 adds four small crates to the lockfile (`nix` only on Unix). `cargo
-  audit` still warns about unmaintained crates with no fix (`chrono` via `applog` at runtime, `paste` at compile time;
-  the rest are Linux-only) and four yanked versions.
+  audit` still prints 11 allowed warnings: 6 unmaintained crates with no fix (`chrono` via `applog` at runtime,
+  `paste` at compile time; the rest are Linux-only), 1 unsound (`glib` 0.18.5, RUSTSEC-2024-0429, Linux-only GTK; the
+  advisory lists 0.20.0 as patched) and 4 yanked versions. Also, `cargo update -p serde_json` moved
+  one build-time lockfile edge: `cssparser-macros` now uses `syn` 2.0.119 instead of 3.0.10, so the message of
+  `e202fba` ("no other lockfile change") is inaccurate. The edge was kept (inside the allowed range, build time only,
+  all tests pass); no commit was rewritten.
 - **Lessons:** run `cargo audit` in every release cycle; when a library is used for untrusted input, write down which
   of its functions we call so an advisory can be triaged in minutes.
-- **Evidence:** `target/cc-runs/openssf-001/logs/audit-before.log`, `audit-after.log`, `zip-tdd-red.log`,
+- **Evidence:** `target/cc-runs/openssf-001/logs/audit-before.log`, `audit-after.log`, `zip-tdd-red.log`, `m1-red.log`, `m1-green.log`,
   `zip-tests-v9.log`, `slskd-real-asset-check.log`, `unfixed-advisories-tree.log`.
 
 ## 2026-12-20 - Clippy had four warnings, so a `-D warnings` CI gate would have failed (openssf-001)
@@ -60,13 +68,14 @@ from it (see CLAUDE.md, "Log every error").
 - **Weaknesses / trade-offs:** CI uses the runner's stable Rust with no pinned toolchain, so a new Rust release can
   add a lint and fail a pull request that changed nothing related.
 - **Lessons:** add the linter in CI on day one; a gate is cheapest when the count is zero.
-- **Evidence:** `logs/before-clippy.log`, `before-clippy-all-warnings.log`, `after-clippy.log`, `cargo-test.log`.
+- **Evidence:** `target/cc-runs/openssf-001/logs/before-clippy.log`, `before-clippy-all-warnings.log`, `after-clippy.log`, `cargo-test.log`.
 
 ## 2026-12-20 - README and CHANGELOG said things that were no longer true (openssf-001)
 - **Symptom:** README said "Current version: **1.0.1**" (the latest release is 1.1.5), named the installer
   `Lyra Turntable_1.0.1_x64-setup.exe` (releases ship `Lyra-Turntable-<version>-x64-setup.exe`), said the installer
   lands in `src-tauri\target\...` (it is the workspace `target\`), and asked for Node 20+ (jsdom needs Node 22.22.2+,
-  so `npm run test:ui` fails on 20). CHANGELOG had `1.1.1 — unreleased` holding the 1.1.2 UI work, and no sections
+  jsdom declares Node `^22.22.2 || ^24.15.0 || >=26.0.0`, so `npm run test:ui` is expected to fail on 20; that was
+  read from the engines field, not run). CHANGELOG had `1.1.1 — unreleased` holding the 1.1.2 UI work, and no sections
   for 1.1.2–1.1.5.
 - **Root cause:** releases became automatic (1.1.1 onwards), but the version text was written by hand and nobody
   updated it; the changelog was not part of the release checklist. Found by comparing tags, `git log vA..vB`, and
@@ -79,7 +88,7 @@ from it (see CLAUDE.md, "Log every error").
 - **Weaknesses / trade-offs:** the changelog is still written by hand, so a merge without a changelog section ships
   release notes with only the pull-request list.
 - **Lessons:** never write "current version" in prose; link to the release page.
-- **Evidence:** `logs/release-ranges.log`, `release-notes-1.1.6.md`, `release-notes-1.1.5.md`,
+- **Evidence:** `target/cc-runs/openssf-001/logs/release-ranges.log`, `release-notes-1.1.6.md`, `release-notes-1.1.5.md`,
   `release-notes-1.1.1.md`, `plan-release.log`.
 
 ## 2026-12-20 - `plan-release.sh` could not run locally: `jq` missing (openssf-001, tooling)
@@ -89,7 +98,7 @@ from it (see CLAUDE.md, "Log every error").
   prefixed PATH with the WinGet package folder. Result: `changed=true`, `version=1.1.6`.
 - **Strengths / weaknesses:** no repo change; the next local run needs a fresh shell or the same PATH prefix.
 - **Lessons:** CONTRIBUTING lists the commands contributors run; release scripts may need tools it does not list.
-- **Evidence:** `logs/plan-release.log`.
+- **Evidence:** `target/cc-runs/openssf-001/logs/plan-release.log`.
 
 ## 2026-12-18 - Soulseek filters pushed ~18 times a second (found with the first applog run)
 - **Symptom:** After a search, applying a quality filter showed no results (or flickered); the app felt heavy.

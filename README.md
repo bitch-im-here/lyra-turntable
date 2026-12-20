@@ -110,14 +110,14 @@ foobar2000). Your foobar2000 files are never touched.
 
 **Option 2: build from source**
 ```powershell
-# needs: Node 22.22+ (or 24.15+), Rust (msvc), VS Build Tools 2022 (C++ workload + Windows SDK)
+# needs: Node 22.22.2 or newer (or 24.15+), Rust (msvc), VS Build Tools 2022 (C++ workload + Windows SDK)
 npm install
 npm run tauri dev     # run in development
 npx tauri build       # installer lands in target\release\bundle\nsis\
 ```
 The test commands are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-**Automatic releases.** Every merge into `main` that changes the app runs `.github/workflows/release.yml`: type check, component, smoke and Rust tests, then the installer build, then a new GitHub Release marked as latest. If a test fails, nothing is published. Docs-only merges do not make a release. The version is the last release + 1 patch; for a minor or major release, raise `version` in `src-tauri/tauri.conf.json` in the same pull request. Text under a `## <version>` heading in `CHANGELOG.md` is copied into the release notes. Pull requests run the same tests and keep the installer as a build artifact for 14 days. The real-window, audio-device and exploratory checks of the release gate cannot run on GitHub, so do them before merging.
+**Automatic releases.** Every merge into `main` that changes the app runs `.github/workflows/release.yml`: type check, component, smoke, clippy and Rust tests, then the installer build, then a new GitHub Release marked as latest. If a test fails, nothing is published. Docs-only merges do not make a release. The version is the last release + 1 patch; for a minor or major release, raise `version` in `src-tauri/tauri.conf.json` in the same pull request. Text under a `## <version>` heading in `CHANGELOG.md` is copied into the release notes. Pull requests run the same tests and keep the installer as a build artifact for 14 days. The real-window, audio-device and exploratory checks of the release gate cannot run on GitHub, so do them before merging.
 
 To change the icon, edit `app-icon.svg` and run `npx tauri icon app-icon.svg`.
 
@@ -273,7 +273,7 @@ then, those formats only play through the legacy foobar2000 backend.
 | Sound is "wider", louder or coloured | Windows *Audio enhancements* or *Spatial sound* (e.g. Dolby Atmos) is on. Turn both **Off** for the output device |
 | Lyra is missing from *Open with* | Launch Lyra once (it registers on first run). Lyra never makes itself the default app |
 | The old icon still shows | Windows icon cache. Sign out and back in |
-| Something fails and there is no message | Lyra writes a log: `%APPDATA%\com.hoai.turntable\logs\app.<date>.log`. Set `level=debug` in `applog.conf` next to it for more detail (applies in about a second). Each line has a `tag` and `id` that lead to the code that wrote it ([docs/APPLOG.md](docs/APPLOG.md)) |
+| Something fails and there is no message | Lyra writes a log: `%APPDATA%\com.hoai.turntable\logs\app.<date>.log`. Set `level=debug` in `%APPDATA%\com.hoai.turntable\applog.conf` (one folder above `logs`) for more detail (applies in about a second). Each line has a `tag` and `id` that lead to the code that wrote it ([docs/APPLOG.md](docs/APPLOG.md)) |
 
 ---
 

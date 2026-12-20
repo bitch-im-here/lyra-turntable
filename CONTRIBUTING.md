@@ -16,8 +16,8 @@ Security problems go through [SECURITY.md](SECURITY.md), not public issues.
 
 ## Set up and test
 
-See **Installation** in the [README](README.md) for the build tools. Use Node 22, the
-version CI runs. Then run the same checks CI runs:
+See **Installation** in the [README](README.md) for the build tools. Use Node 22.22.2 or newer
+(or 24.15+; CI runs Node 22). Then run the same checks CI runs:
 
 ```sh
 npm ci

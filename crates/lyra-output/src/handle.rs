@@ -33,6 +33,38 @@ pub struct OutputHandle {
 }
 
 impl OutputHandle {
+    /// A handle with **no device and no render thread**: bytes pushed into
+    /// [`OutputHandle::producer`] land in the returned ring consumer, and the counters
+    /// are the returned [`SharedStats`]. Lets code that wraps an `OutputHandle` (the
+    /// engine's WASAPI sink) be tested without audio hardware. Nothing acknowledges a
+    /// flush, so [`OutputHandle::flush`] waits for its timeout unless the caller sets
+    /// `flush_ack` or `device_lost`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn detached(
+        negotiated: StreamSpec,
+        bit_perfect: bool,
+        device_id: &str,
+        device_name: &str,
+        ring_bytes: usize,
+    ) -> (Self, rtrb::Consumer<u8>, Arc<SharedStats>) {
+        let (producer, consumer) = rtrb::RingBuffer::<u8>::new(ring_bytes);
+        let stats = Arc::new(SharedStats::default());
+        let handle = Self {
+            producer,
+            negotiated,
+            bit_perfect,
+            open_device_id: device_id.to_string(),
+            open_device_name: device_name.to_string(),
+            stats: Arc::clone(&stats),
+            stop: Arc::new(AtomicBool::new(false)),
+            feeder: None,
+            tap_drain: None,
+            tap_dropped: None,
+        };
+        (handle, consumer, stats)
+    }
+
     /// The ring producer. Push bytes **in the negotiated device format** here
     /// (pad the source with [`crate::pad_frames`] first, off the render thread).
     pub fn producer(&mut self) -> &mut rtrb::Producer<u8> {

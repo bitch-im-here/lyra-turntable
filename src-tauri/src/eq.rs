@@ -6,6 +6,8 @@
 //! pushes it to the running engine live ([`EngineCommand::SetEq`]), so the badge and
 //! the sound update without a restart.
 
+use std::io::Read;
+
 use lyra_core::{EqConfig, EqFilter, EqMode, FilterType, GRAPHIC_BANDS};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -114,11 +116,26 @@ pub fn eq_get(app: AppHandle) -> EqSettings {
     settings::load(&app).eq
 }
 
-/// Read a UTF-8 text file (the AutoEQ `ParametricEq.txt` import picks a path with the
-/// file dialog, then reads it here). Kept minimal and read-only.
+/// Return the chosen AutoEQ text, or None when the user cancels.
 #[tauri::command]
-pub fn eq_read_text(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+pub async fn eq_read_text(window: tauri::Window) -> Result<Option<String>, String> {
+    let Some(path) = crate::file_dialog::FileDialog::ImportAutoEq.select(window).await? else {
+        return Ok(None);
+    };
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    read_autoeq(file).map(Some)
+}
+
+fn read_autoeq(file: impl Read) -> Result<String, String> {
+    const LIMIT: usize = 64 * 1024;
+    let mut text = String::new();
+    file.take((LIMIT + 1) as u64)
+        .read_to_string(&mut text)
+        .map_err(|e| e.to_string())?;
+    if text.len() > LIMIT {
+        return Err("AutoEQ file exceeds 64 KiB".into());
+    }
+    Ok(text)
 }
 
 /// Persist the EQ settings and apply them to the running engine live. Non-blocking
@@ -136,6 +153,14 @@ pub fn eq_set(app: AppHandle, state: State<'_, EngineState>, eq: EqSettings) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autoeq_import_checks_text_format_and_size() {
+        let preset = "a".repeat(65_536);
+        assert_eq!(read_autoeq(preset.as_bytes()).unwrap(), preset);
+        assert!(read_autoeq(format!("{preset}b").as_bytes()).is_err());
+        assert!(read_autoeq(&[0xff][..]).is_err());
+    }
 
     #[test]
     fn default_is_disabled_and_flat() {

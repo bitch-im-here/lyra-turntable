@@ -21,7 +21,7 @@
 //! [`Playlists::clear`] (empties a playlist).
 //!
 //! # Formats
-//! `.m3u`/`.m3u8` import and export are fully supported (UTF-8, optional `#EXTINF`
+//! `.m3u`/`.m3u8` import and export use local files (UTF-8, optional `#EXTINF`
 //! lines ignored on import, relative paths resolved against the playlist file's
 //! directory).
 //!
@@ -56,6 +56,8 @@ use std::path::Path;
 use rusqlite::{params, Connection};
 
 use lyra_core::{LyraError, Result, TrackRef};
+
+use crate::entry_path::EntryPaths;
 
 /// The reserved title of the Default Playlist.
 pub const DEFAULT_PLAYLIST_TITLE: &str = "Default Playlist";
@@ -114,6 +116,14 @@ pub struct ImportSummary {
 /// A SQLite-backed playlist store.
 pub struct Playlists {
     conn: Connection,
+}
+
+// Keep hidden rows in their original slots. Only the visible rows participate
+// in reorders and removals, using a single snapshot of drive availability.
+#[derive(Default)]
+struct PlaylistEdit {
+    visible: Vec<(TrackRef, u32)>,
+    slots: Vec<Option<(TrackRef, u32)>>,
 }
 
 impl Playlists {
@@ -364,6 +374,27 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn items_with_loops(&self, id: i64) -> Result<Vec<(TrackRef, u32)>> {
+        let mut rows = self.stored_items(id)?;
+        let mut paths = EntryPaths::default();
+        rows.retain(|(track, _)| paths.allows(Path::new(&track.path)));
+        Ok(rows)
+    }
+
+    fn editable_items(&self, id: i64) -> Result<PlaylistEdit> {
+        let mut paths = EntryPaths::default();
+        let mut edit = PlaylistEdit::default();
+        for row in self.stored_items(id)? {
+            if paths.allows(Path::new(&row.0.path)) {
+                edit.visible.push(row);
+                edit.slots.push(None);
+            } else {
+                edit.slots.push(Some(row));
+            }
+        }
+        Ok(edit)
+    }
+
+    fn stored_items(&self, id: i64) -> Result<Vec<(TrackRef, u32)>> {
         let mut stmt = self
             .conn
             .prepare("SELECT path, subtrack, loop_count FROM playlist_items WHERE playlist_id = ?1 ORDER BY position")
@@ -391,11 +422,14 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn set_item_loop(&mut self, id: i64, index: usize, loop_count: u32) -> Result<()> {
+        let Some(position) = self.visible_positions(id)?.get(index).copied() else {
+            return Ok(());
+        };
         let clamped = i64::from(loop_count.clamp(1, 99));
         self.conn
             .execute(
                 "UPDATE playlist_items SET loop_count = ?3 WHERE playlist_id = ?1 AND position = ?2",
-                params![id, index as i64, clamped],
+                params![id, position, clamped],
             )
             .map_err(|e| db_err("set item loop", &e))?;
         Ok(())
@@ -406,22 +440,35 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn item_count(&self, id: i64) -> Result<usize> {
-        let n: i64 = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM playlist_items WHERE playlist_id = ?1",
-                params![id],
-                |r| r.get(0),
-            )
-            .map_err(|e| db_err("count items", &e))?;
-        Ok(n as usize)
+        Ok(self.visible_positions(id)?.len())
+    }
+
+    fn visible_positions(&self, id: i64) -> Result<Vec<i64>> {
+        let mut paths = EntryPaths::default();
+        let mut stmt = self.conn
+            .prepare("SELECT position, path FROM playlist_items WHERE playlist_id = ?1 ORDER BY position")
+            .map_err(|e| db_err("read positions", &e))?;
+        let rows = stmt
+            .query_map(params![id], |row| {
+                let path = row.get_ref(1)?.as_str()?;
+                Ok(paths.allows(Path::new(path)).then_some(row.get(0)?))
+            })
+            .map_err(|e| db_err("read positions", &e))?;
+        rows.filter_map(std::result::Result::transpose)
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| db_err("read positions", &e))
     }
 
     /// Append items to the end of a playlist.
     ///
     /// # Errors
-    /// Returns [`LyraError::Io`] on a database error.
+    /// Returns [`LyraError::UnsupportedFormat`] for a non-local entry or
+    /// [`LyraError::Io`] on a database error.
     pub fn add_items(&mut self, id: i64, items: &[TrackRef]) -> Result<()> {
+        let mut paths = EntryPaths::default();
+        if items.iter().any(|item| !paths.allows(Path::new(&item.path))) {
+            return Err(LyraError::UnsupportedFormat("Expected a local playlist path".into()));
+        }
         let tx = self.conn.transaction().map_err(|e| db_err("add items", &e))?;
         let next: i64 = tx
             .query_row(
@@ -452,15 +499,15 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn remove_items(&mut self, id: i64, indices: &[usize]) -> Result<()> {
-        let mut items = self.items_with_loops(id)?;
+        let mut edit = self.editable_items(id)?;
         let drop: std::collections::HashSet<usize> = indices.iter().copied().collect();
-        let kept: Vec<(TrackRef, u32)> = items
-            .drain(..)
+        edit.visible = edit.visible
+            .into_iter()
             .enumerate()
             .filter(|(i, _)| !drop.contains(i))
             .map(|(_, t)| t)
             .collect();
-        self.rewrite_items_with_loops(id, &kept)
+        self.rewrite_items_with_loops(id, edit)
     }
 
     /// Remove all items from a playlist (keeps the playlist itself).
@@ -480,7 +527,8 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn reorder(&mut self, id: i64, from: usize, to: usize) -> Result<()> {
-        let mut items = self.items_with_loops(id)?;
+        let mut edit = self.editable_items(id)?;
+        let items = &mut edit.visible;
         if items.is_empty() {
             return Ok(());
         }
@@ -491,7 +539,7 @@ impl Playlists {
         }
         let item = items.remove(from);
         items.insert(to, item);
-        self.rewrite_items_with_loops(id, &items)
+        self.rewrite_items_with_loops(id, edit)
     }
 
     /// Reorder all items in a playlist by a permutation of 0-based indices (`order`),
@@ -501,7 +549,8 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn reorder_order(&mut self, id: i64, order: &[usize]) -> Result<()> {
-        let items = self.items_with_loops(id)?;
+        let mut edit = self.editable_items(id)?;
+        let items = &edit.visible;
         if items.len() <= 1 {
             return Ok(());
         }
@@ -520,11 +569,14 @@ impl Playlists {
                 reordered.push(items[idx].clone());
             }
         }
-        self.rewrite_items_with_loops(id, &reordered)
+        edit.visible = reordered;
+        self.rewrite_items_with_loops(id, edit)
     }
 
-    /// Replace a playlist's items wholesale with `items` + loop counts, renumbered 0-based.
-    fn rewrite_items_with_loops(&mut self, id: i64, items: &[(TrackRef, u32)]) -> Result<()> {
+    /// Fill the visible slots in their new order, renumbering after removals.
+    fn rewrite_items_with_loops(&mut self, id: i64, edit: PlaylistEdit) -> Result<()> {
+        let mut visible = edit.visible.into_iter();
+        let merged = edit.slots.into_iter().filter_map(|slot| slot.or_else(|| visible.next()));
         let tx = self.conn.transaction().map_err(|e| db_err("rewrite items", &e))?;
         tx.execute("DELETE FROM playlist_items WHERE playlist_id = ?1", params![id])
             .map_err(|e| db_err("rewrite items", &e))?;
@@ -534,13 +586,13 @@ impl Playlists {
                     "INSERT INTO playlist_items (playlist_id, position, path, subtrack, loop_count) VALUES (?1, ?2, ?3, ?4, ?5)",
                 )
                 .map_err(|e| db_err("rewrite items", &e))?;
-            for (pos, (item, loops)) in items.iter().enumerate() {
+            for (pos, (item, loops)) in merged.enumerate() {
                 stmt.execute(params![
                     id,
                     pos as i64,
                     item.path,
                     item.subtrack.map(i64::from),
-                    i64::from((*loops).clamp(1, 99)),
+                    i64::from(loops.clamp(1, 99)),
                 ])
                 .map_err(|e| db_err("rewrite items", &e))?;
             }
@@ -550,7 +602,7 @@ impl Playlists {
 
     /// Import an `.m3u`/`.m3u8` playlist as a new playlist named after the file,
     /// returning its id. Relative entries are resolved against the file's directory;
-    /// `#`-comment lines (including `#EXTINF`) are ignored.
+    /// non-local entries and `#`-comment lines (including `#EXTINF`) are ignored.
     ///
     /// # Errors
     /// Returns [`LyraError::Io`] if the file cannot be read or a database error
@@ -731,6 +783,7 @@ impl Playlists {
 /// Decodes UTF-8 lossily, strips a leading BOM, ignores blank and `#`-prefixed
 /// lines, and resolves relative paths against `base_dir` when one is given.
 fn parse_m3u(bytes: &[u8], base_dir: Option<&Path>) -> Vec<TrackRef> {
+    let mut paths = EntryPaths::default();
     let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     let text = String::from_utf8_lossy(body);
     let mut items = Vec::new();
@@ -739,23 +792,11 @@ fn parse_m3u(bytes: &[u8], base_dir: Option<&Path>) -> Vec<TrackRef> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let resolved = resolve_entry(base_dir, line);
-        items.push(TrackRef::file(resolved));
+        if let Some(path) = paths.resolve(base_dir, line) {
+            items.push(TrackRef::file(path.to_string_lossy().into_owned()));
+        }
     }
     items
-}
-
-/// Resolve an m3u entry against the playlist's directory. Absolute paths and URLs
-/// are kept verbatim.
-fn resolve_entry(base_dir: Option<&Path>, entry: &str) -> String {
-    let p = Path::new(entry);
-    if p.is_absolute() || entry.contains("://") {
-        return entry.to_string();
-    }
-    match base_dir {
-        Some(dir) => dir.join(p).to_string_lossy().into_owned(),
-        None => entry.to_string(),
-    }
 }
 
 /// The first 16 bytes of every SQLite 3 database file.
@@ -778,6 +819,7 @@ fn fplite_title(path: &Path) -> String {
 /// string (see [`location_to_path`]). Blank lines are ignored; lines that resolve
 /// to nothing (e.g. a bare `file://`) are counted as skipped.
 fn parse_fplite_text(bytes: &[u8]) -> (Vec<TrackRef>, usize) {
+    let mut paths = EntryPaths::default();
     let body = bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes);
     let text = String::from_utf8_lossy(body);
     let mut items = Vec::new();
@@ -787,7 +829,7 @@ fn parse_fplite_text(bytes: &[u8]) -> (Vec<TrackRef>, usize) {
         if line.is_empty() {
             continue;
         }
-        match location_to_path(line) {
+        match location_to_path(&mut paths, line) {
             Some(path) => items.push(TrackRef::file(path)),
             None => skipped += 1,
         }
@@ -801,6 +843,7 @@ fn parse_fplite_text(bytes: &[u8]) -> (Vec<TrackRef>, usize) {
 /// to the next control byte (`< 0x20`, e.g. NUL/newline) and decoded as UTF-8;
 /// segments that are not valid UTF-8 or resolve to nothing are counted as skipped.
 fn scan_fpl_locations(bytes: &[u8]) -> (Vec<TrackRef>, usize) {
+    let mut paths = EntryPaths::default();
     const NEEDLE: &[u8] = b"file://";
     let mut items = Vec::new();
     let mut skipped = 0;
@@ -812,7 +855,7 @@ fn scan_fpl_locations(bytes: &[u8]) -> (Vec<TrackRef>, usize) {
             end += 1;
         }
         match std::str::from_utf8(&bytes[start..end]) {
-            Ok(seg) => match location_to_path(seg) {
+            Ok(seg) => match location_to_path(&mut paths, seg) {
                 Some(path) => items.push(TrackRef::file(path)),
                 None => skipped += 1,
             },
@@ -826,23 +869,21 @@ fn scan_fpl_locations(bytes: &[u8]) -> (Vec<TrackRef>, usize) {
 /// Turn a foobar2000 location string into a filesystem path, or `None` to skip.
 ///
 /// A `file://` prefix is stripped (foobar2000 writes `file://C:\...`, so the
-/// Windows path with backslashes is returned verbatim); a bare `file://` yields
-/// `None`. Any other string (e.g. a `http://` stream location) is kept verbatim.
+/// Windows path with backslashes is returned verbatim). Only local files are kept.
 /// Sub-song indices are not represented in the v2 text format, so every item is a
 /// whole-file reference.
-fn location_to_path(loc: &str) -> Option<String> {
+fn location_to_path(paths: &mut EntryPaths, loc: &str) -> Option<String> {
     let loc = loc.trim();
-    if loc.is_empty() {
-        return None;
-    }
-    if let Some(rest) = loc.strip_prefix("file://") {
+    let path = if let Some(rest) = loc.strip_prefix("file://") {
         let rest = rest.trim();
-        if rest.is_empty() {
+        if !matches!(rest.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic()) {
             return None;
         }
-        return Some(rest.to_string());
-    }
-    Some(loc.to_string())
+        rest
+    } else {
+        loc
+    };
+    paths.allows(Path::new(path)).then(|| path.to_owned())
 }
 
 /// Parse `index.txt` into `(guid, title)` pairs in file order.
@@ -1066,7 +1107,7 @@ mod tests {
         let dir = tmp_dir("fplite_order");
         let path = dir.join("playlist-ABC.fplite");
         // Non-ASCII path (mirrors the real profile) plus a bare file:// (skipped)
-        // and a stream URL (kept verbatim).
+        // and a stream URL (skipped).
         let bytes = fplite_bytes(
             true,
             &[
@@ -1080,8 +1121,8 @@ mod tests {
 
         let mut pl = mem();
         let summary = pl.import_fplite_report(&path).unwrap();
-        assert_eq!(summary.imported, 3);
-        assert_eq!(summary.skipped, 1, "bare file:// should be skipped");
+        assert_eq!(summary.imported, 2);
+        assert_eq!(summary.skipped, 2);
 
         let got = paths(&pl, summary.playlist_id);
         assert_eq!(
@@ -1089,7 +1130,6 @@ mod tests {
             vec![
                 "C:\\Users\\LENOVO\\Downloads\\Saint-Saëns Mélodie.mp3".to_string(),
                 "C:\\Music\\two.flac".to_string(),
-                "http://radio.example/stream".to_string(),
             ]
         );
         // Named after the file stem.
@@ -1188,6 +1228,56 @@ mod tests {
                 ("DEF".to_string(), "Plain".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn entry_paths_m3u_keeps_local_files_in_order() {
+        let text = r#"one.flac
+\\example.invalid\share\two.flac
+//example.invalid/share/three.flac
+\/example.invalid/share/four.flac
+\\?\UNC\example.invalid\share\five.flac
+\\.\pipe\test
+\\?\GLOBALROOT\Device\test
+file://example.invalid/share/six.flac
+https://example.invalid/seven.flac
+C:\Music\eight.flac"#;
+        let base = Path::new(r"C:\Music");
+        let items = parse_m3u(text.as_bytes(), Some(base));
+        assert_eq!(items.len(), 2);
+        assert_eq!(Path::new(&items[0].path), base.join("one.flac"));
+        assert_eq!(items[1].path, r"C:\Music\eight.flac");
+        assert!(parse_m3u(b"song.flac", Some(Path::new(r"\\example.invalid\share"))).is_empty());
+    }
+
+    #[test]
+    fn entry_paths_foobar_imports_count_skips() {
+        let bytes = b"file://C:\\Music\\one.flac\nfile://\\\\example.invalid\\share\\two.flac\nfile://example.invalid/share/three.flac\n";
+        for (items, skipped) in [parse_fplite_text(bytes), scan_fpl_locations(bytes)] {
+            assert_eq!(skipped, 2);
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].path, r"C:\Music\one.flac");
+        }
+    }
+
+    #[test]
+    fn entry_paths_saved_rows_keep_local_indices() {
+        let mut store = mem();
+        let id = store.create("saved", false).unwrap();
+        let rows = refs(&["one.flac", r"\\example.invalid\share\two.flac", "three.flac"]);
+        Playlists::insert_items(&store.conn, id, 0, &rows).unwrap();
+        assert_eq!(paths(&store, id), ["one.flac", "three.flac"]);
+        assert_eq!(store.item_count(id).unwrap(), 2);
+        store.set_item_loop(id, 1, 4).unwrap();
+        store.reorder(id, 1, 0).unwrap();
+        assert_eq!(paths(&store, id), ["three.flac", "one.flac"]);
+        store.reorder_order(id, &[1, 0]).unwrap();
+        store.remove_items(id, &[0]).unwrap();
+        assert_eq!(paths(&store, id), ["three.flac"]);
+        assert_eq!(store.items_with_loops(id).unwrap()[0].1, 4);
+        assert_eq!(store.stored_items(id).unwrap()[1], (rows[1].clone(), 1));
+        assert!(store.add_items(id, &rows).is_err());
+        assert_eq!(store.item_count(id).unwrap(), 1);
     }
 
     #[test]

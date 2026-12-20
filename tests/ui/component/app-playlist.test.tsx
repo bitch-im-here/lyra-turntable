@@ -55,8 +55,12 @@ const h = vi.hoisted(() => {
       case "playlists_list": return playlists.map((p) => ({ ...p, itemCount: items[p.id]?.length ?? 0 }));
       case "playlists_paths": return (items[args.id as string] ?? []).map((t) => t.key);
       case "playlists_items": return items[args.id as string] ?? [];
-      case "playlists_export_m3u": throw new Error("Export failed");
+      case "playlists_export_m3u":
+        if (nextPick === null) return false;
+        if (nextPick === "failed.m3u8") throw new Error("Export failed");
+        return true;
       case "playlists_import_m3u": {
+        if (nextPick === null) return null;
         playlists = [...playlists, { id: "import", title: "Album", isCurrent: false, itemCount: 1 }];
         items.import = [mk("Imported.flac")];
         return "import";
@@ -130,6 +134,7 @@ const h = vi.hoisted(() => {
     for (const k of Object.keys(listeners)) delete listeners[k];
     for (const k of Object.keys(folders)) delete folders[k];
     nextPick = null;
+    openDialog.mockClear();
     settings = { backend: "native", deviceId: "dev1", mode: "exclusive", dsdMode: "auto" };
     playlists = [
       { id: "mix", title: "Mixtape", isCurrent: true, itemCount: 3 },
@@ -227,11 +232,29 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
 
   it("shows the export error instead of confirming a failed save", async () => {
     await renderApp();
-    h.setPick("Album.m3u8");
+    h.setPick("failed.m3u8");
     fireEvent.click(screen.getByRole("button", { name: /File/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Save playlist/ }));
     expect(await screen.findByText(/Export failed/)).toBeTruthy();
+    expect(calledWith("playlists_export_m3u")[0].args).toEqual({ id: "mix" });
     expect(screen.queryByText("Playlist saved")).toBeNull();
+  });
+
+  it("keeps the selection on native playlist cancellation and confirms only completed saves", async () => {
+    await renderApp();
+    for (const name of [/Open playlist/, /Save playlist/]) {
+      fireEvent.click(screen.getByRole("button", { name: /File/ }));
+      fireEvent.click(await screen.findByRole("menuitem", { name }));
+    }
+    expect(calledWith("playlists_import_m3u")).toHaveLength(1);
+    expect(calledWith("playlists_export_m3u")).toHaveLength(1);
+    expect(document.querySelector(".plhead .dd-val")?.textContent).toBe("Mixtape · 3");
+    expect(screen.queryByText("Playlist saved")).toBeNull();
+    h.setPick("Album.m3u8");
+    fireEvent.click(screen.getByRole("button", { name: /File/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Save playlist/ }));
+    expect(await screen.findByText("Playlist saved")).toBeTruthy();
+    expect(h.openDialog).not.toHaveBeenCalled();
   });
 
   it("opens M3U contents as the selected playlist", async () => {
@@ -240,8 +263,20 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     fireEvent.click(screen.getByRole("button", { name: /File/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Open playlist/ }));
     expect(await screen.findByText("Imported.flac")).toBeTruthy();
-    expect(calledWith("playlists_import_m3u")[0].args.path).toBe("Album.m3u8");
+    expect(calledWith("playlists_import_m3u")[0].args).toEqual({});
+    expect(h.openDialog).not.toHaveBeenCalled();
     expect(calledWith("playlists_add")).toHaveLength(0);
+  });
+
+  it("requests the native AutoEQ picker", async () => {
+    await renderApp();
+    h.setPick("ParametricEq.txt");
+    fireEvent.click(screen.getByRole("button", { name: /Equalizer/ }));
+    fireEvent.click(await screen.findByText("Parametric"));
+    fireEvent.click(await screen.findByText(/Import ParametricEq/));
+    await waitFor(() => expect(calledWith("eq_read_text")).toHaveLength(1));
+    expect(calledWith("eq_read_text")[0].args).toEqual({});
+    expect(h.openDialog).not.toHaveBeenCalled();
   });
 
   it("opens an existing file at its original index without appending it", async () => {

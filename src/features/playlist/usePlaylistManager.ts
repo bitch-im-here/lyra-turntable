@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
-import { open as pick, save as pickSave } from "@tauri-apps/plugin-dialog";
+import { open as pick } from "@tauri-apps/plugin-dialog";
 import { isDefault, type PlayerBackend } from "../../entities/playback";
 import { inTauri, invokeTauri as invoke } from "../../shared/api/tauri";
 import { S } from "../../shared/i18n";
@@ -159,15 +159,14 @@ export function usePlaylistManager({
       onAsk({ title: "New playlist", label: "Playlist name", value: `Playlist ${p.playlists.length + 1}`, ok: "Create", done: (v) => p.newPlaylist(v.trim() || "New playlist") }),
     loadPlaylist: async () => {
       try {
-        const native = backendRef.current === "native";
-        const extensions = native ? ["m3u", "m3u8"] : PLAYLIST_EXT;
-        const r = await pick({ multiple: false, title: "Open playlist", filters: [{ name: "Playlist", extensions }] });
-        if (typeof r !== "string") return;
-        if (native) {
-          const id = await invoke<string>("playlists_import_m3u", { path: r });
+        if (backendRef.current === "native") {
+          const id = await invoke<string | null>("playlists_import_m3u");
+          if (id === null) return;
           await p.selectPlaylist(id);
           await p.refresh();
         } else {
+          const r = await pick({ multiple: false, title: "Open playlist", filters: [{ name: "Playlist", extensions: PLAYLIST_EXT }] });
+          if (typeof r !== "string") return;
           await p.newPlaylist(baseName(r));
           await addPaths([r]);
         }
@@ -180,10 +179,8 @@ export function usePlaylistManager({
       const id = pRef.current.selected;
       if (!id) return;
       try {
-        const dest = await pickSave({ title: S.savePlaylistTitle, filters: [{ name: "Playlist", extensions: ["m3u8"] }] });
-        if (typeof dest !== "string") return;
-        await invoke("playlists_export_m3u", { id, path: dest });
-        say(S.playlistSaved);
+        const saved = await invoke<boolean>("playlists_export_m3u", { id });
+        if (saved) say(S.playlistSaved);
       } catch (err) {
         say(String(err));
       }

@@ -13,6 +13,7 @@ mod dop_restore;
 mod dsd_test;
 mod engine;
 mod eq;
+mod file_dialog;
 mod foobar;
 mod library;
 mod logging;

@@ -21,12 +21,13 @@
 //!   watcher. See [`cache`].
 
 #![warn(missing_docs)]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 pub mod albums;
 pub mod artwork;
 pub mod cache;
 pub mod cue;
+mod entry_path;
 pub mod playlists;
 pub mod replaygain;
 pub mod tags;
@@ -38,6 +39,7 @@ pub use albums::{
 pub use artwork::{artwork, Artwork};
 pub use cache::TagCache;
 pub use cue::{parse_cue, CueFile, CueSheet, CueTrack};
+pub use entry_path::is_local_entry;
 pub use playlists::{ImportSummary, Playlist, Playlists, DEFAULT_PLAYLIST_TITLE};
 pub use replaygain::{
     read_tag_values, scan_album, scan_track, write_tags, ReplayGainStore,

@@ -21,7 +21,7 @@ use std::sync::Mutex;
 
 use base64::Engine as _;
 use lyra_core::TrackRef;
-use lyra_library::{artwork, read_tags, Playlists, TagCache};
+use lyra_library::{artwork, is_local_entry, read_tags, Playlists, TagCache};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
@@ -287,7 +287,7 @@ pub fn playlists_set_loop(
     with_store(&app, &state, |store| store.set_item_loop(pid, index, loop_count).map_err(|e| e.to_string()))
 }
 
-/// Append file paths to a playlist (each becomes a whole-file item).
+/// Append local file paths to a playlist (each becomes a whole-file item).
 ///
 /// A **directory** path (from "Add folder…" or a folder drag-drop, fix-ux-003 B4) is
 /// expanded into the audio files it contains — recursively, supported formats only,
@@ -321,8 +321,8 @@ fn is_audio_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Expand every directory in `paths` into the audio files it contains (recursive,
-/// natural-sorted, non-audio skipped); keep every non-directory path as given. The
+/// Expand local directories into audio files (recursive, natural-sorted,
+/// non-audio skipped) and keep individual local file paths as given. The
 /// user's selection order is preserved; within one folder the files are natural-sorted
 /// (so `track2` sorts before `track10`). A directory that cannot be read contributes
 /// nothing (it never becomes a playable item — fix-ux-003 B5).
@@ -330,12 +330,15 @@ fn expand_paths(paths: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(paths.len());
     for p in paths {
         let path = Path::new(p);
+        if !is_local_entry(path) {
+            continue;
+        }
         if path.is_dir() {
             let mut files: Vec<PathBuf> = Vec::new();
             collect_audio_files(path, &mut files);
             out.extend(files.into_iter().map(|f| f.to_string_lossy().into_owned()));
         } else {
-            // A plain file (or a non-existent path / URL): keep it as the user gave it.
+            // A local file may be temporarily missing.
             out.push(p.clone());
         }
     }
@@ -496,22 +499,41 @@ pub fn playlists_clear(app: AppHandle, state: State<'_, LibraryState>, id: Strin
     with_store(&app, &state, |store| store.clear(pid).map_err(|e| e.to_string()))
 }
 
-/// Import an m3u/m3u8 file as a new playlist, returning its new id.
+/// Import the selected playlist, returning its new id or None on cancellation.
 #[tauri::command]
-pub fn playlists_import_m3u(app: AppHandle, state: State<'_, LibraryState>, path: String) -> Result<String, String> {
-    let r = with_store(&app, &state, |store| store.import_m3u(Path::new(&path)).map(|id| id.to_string()).map_err(|e| e.to_string()));
+pub async fn playlists_import_m3u(
+    window: tauri::Window,
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+) -> Result<Option<String>, String> {
+    let Some(path) = crate::file_dialog::FileDialog::ImportPlaylist.select(window).await? else {
+        return Ok(None);
+    };
+    let r = with_store(&app, &state, |store| {
+        store.import_m3u(&path).map(|id| id.to_string()).map_err(|e| e.to_string())
+    });
+    let path = path.display().to_string();
     match &r {
         Ok(id) => applog::applog!(info, APP_LIB, 8, "m3u imported", P2("id", id), P2("path", &path)),
         Err(e) => applog::applog!(error, APP_LIB, 9, "m3u import failed", P2("path", &path), P2("error", e)),
     }
-    r
+    r.map(Some)
 }
 
-/// Export a playlist to an m3u file at `path`.
+/// Export to the chosen playlist file. A cancelled save returns false.
 #[tauri::command]
-pub fn playlists_export_m3u(app: AppHandle, state: State<'_, LibraryState>, id: String, path: String) -> Result<(), String> {
+pub async fn playlists_export_m3u(
+    window: tauri::Window,
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    id: String,
+) -> Result<bool, String> {
     let pid = parse_id(&id)?;
-    with_store(&app, &state, |store| store.export_m3u(pid, Path::new(&path)).map_err(|e| e.to_string()))
+    let Some(path) = crate::file_dialog::FileDialog::ExportPlaylist.select(window).await? else {
+        return Ok(false);
+    };
+    with_store(&app, &state, |store| store.export_m3u(pid, &path).map_err(|e| e.to_string()))?;
+    Ok(true)
 }
 
 /// Read tags for a batch of files. Files that cannot be read are skipped (they
@@ -655,15 +677,21 @@ mod expand_tests {
     }
 
     #[test]
+    fn expansion_keeps_only_local_file_paths() {
+        let paths = ["one.wav".into(), "C:relative.wav".into(), "two.wav".into()];
+        assert_eq!(expand_paths(&paths), ["one.wav", "two.wav"]);
+    }
+
+    #[test]
     fn empty_folder_and_unreadable_path_contribute_nothing() {
         let d = tmp("empty");
         let empty = d.join("emptydir");
         fs::create_dir_all(&empty).unwrap();
         let got = expand_paths(&[empty.to_string_lossy().into_owned()]);
         assert!(got.is_empty(), "empty folder adds nothing: {got:?}");
-        // A non-existent path is not a dir, so it is kept verbatim (e.g. a URL / stream).
+        assert_eq!(expand_paths(&["missing.wav".into()]), ["missing.wav"]);
         let got2 = expand_paths(&["https://stream.example/radio".to_string()]);
-        assert_eq!(got2, vec!["https://stream.example/radio".to_string()]);
+        assert!(got2.is_empty());
         fs::remove_dir_all(&d).ok();
     }
 }

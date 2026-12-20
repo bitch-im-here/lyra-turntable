@@ -112,21 +112,77 @@ build-provenance attestation in the repo's attestation store.
 - [ ] **Step 2:** `summarize.mjs <lcov> <out.md>`: groups `src-tauri/**` and `crates/<name>/**` as **shipped**,
   `tools/<name>/**` as **dev**; drops files under `*/tests/*`, `*/examples/*`, `*/benches/*`; computes line
   coverage both raw (llvm-cov standard) and **production-only** (lines inside `#[cfg(test)] mod … { }` blocks removed).
-- [ ] **Step 3:** Append to this plan the per-crate coverage tasks (Task 5.x), ordered by
+- [x] **Step 3:** Append to this plan the per-crate coverage tasks (Tasks 5, 7–15), ordered by
   *user impact × uncovered lines* (library/playlists, decode, dsd, engine queue/transport, soulseek install/client,
   src-tauri commands first; Windows UI / COM last).
 
-### Task 5.x: Raise coverage, one crate per task (Part 2.2–2.5)
+### Coverage task list (appended after the baseline, Task 4)
 
-Per crate: read uncovered regions in the lcov report → write behaviour tests (error paths, edge cases, parsers,
-state changes) with real assertions → `cargo test -p <crate> --locked` green → re-measure that crate →
-commit `test(<crate>): …`. Seams for hardware/Windows UI only via existing traits (`mock.rs`, `asio_mock.rs`);
-a new seam only outside the real-time audio path, as a separate commit. Bug found → Global Constraints rule.
+Baseline (`target/cc-runs/silver-001/coverage/baseline/table.md`): shipped **tool 70.43% / prod 60.79%**
+(6,773 / 11,141 production lines, 4,368 missed). 80% prod needs ≥ 8,913 covered (+2,140). Every task follows
+`.superpowers/sdd/2026-12-20-openssf-silver/coverage-rules.md` (copied into each brief by the controller).
+Order = user impact × uncovered lines. Numbers below are baseline prod missed lines.
+
+### Task 5: lyra-engine coverage
+Files: `source.rs` (244 missed: resolve plain/cue/DSD, delivery choice, track info), `sink.rs` (106: offline sink),
+`worker.rs` (87), `control.rs` (59), `engine.rs` (15), `config.rs` (3). Seams that exist: `RealSource`
+(`real_source`), `offline_sink_factory`, `Engine::with_factories`, mocks in `src/tests.rs`. Synthetic WAV/FLAC/DSF
+files written to a temp dir. `probe_caps` must not open a real device in tests (check how the offline path avoids it;
+if it cannot, leave those lines uncovered). Target: crate prod ≥ 85%.
+
+### Task 7: lyra-output coverage (no real-time path edits)
+Files: `diag.rs` (131), `handle.rs` (39), `asio_mock.rs` (29), `mock.rs`, `ring.rs`, `tap.rs`, `stats.rs`, `types.rs`,
+`mmcss.rs`; in `wasapi_backend.rs` only pure helpers (format/conversion/error mapping) — COM and device code stays
+uncovered and is listed. Target: everything outside `wasapi_backend.rs` ≥ 85%.
+
+### Task 8: lyra-soulseek coverage
+Files: `supervisor.rs` (101), `credentials.rs` (61: `MemoryCredentialStore` and pure parts only; the Windows
+Credential Manager store must not be written), `install.rs` (48), `client.rs` (25, loopback fake HTTP server in the
+test), `error.rs` (16), plus small gaps. Target: crate prod ≥ 85%.
+
+### Task 9: lyra-library coverage
+Files: `albums.rs` (78), `playlists.rs` (55), `cue.rs` (43), `replaygain.rs` (19), `cache.rs` (18), `artwork.rs`,
+`tags.rs`. Parsers and the SQLite store with temp DBs; file-safety rule (user audio files byte-identical) kept.
+Target: crate prod ≥ 92%.
+
+### Task 10: lyra-decode + lyra-dsd coverage (one commit per crate)
+lyra-decode `backend.rs` (80), `flac_sanitize.rs`, `target.rs`, `lib.rs`; lyra-dsd `topcm.rs` (21), `dsf.rs` (19),
+`dff.rs` (18), `convert.rs`, `util.rs`, `decoder.rs`. Malformed headers, truncated files, seek edges.
+Target: each crate prod ≥ 90%.
+
+### Task 11: lyra-analysis + lyra-eq + lyra-core + lyra-crossfeed coverage (one commit per crate)
+lyra-analysis `lib.rs` (41), `cache.rs` (17), small gaps; lyra-eq (39); lyra-core (15); lyra-crossfeed (10).
+Target: each crate prod ≥ 92%.
+
+### Task 12: src-tauri seam + settings/library/albums/replaygain/quality/eq/crossfeed command tests
+Seam (own commit, no behaviour change): `paths::config_dir` and the commands of these modules become generic over
+`R: tauri::Runtime` (`AppHandle<R>`), `config_dir` first checks an optional managed `ConfigDirOverride(PathBuf)` state
+(tests only manage it; production never does, so it falls through to `LYRA_CONFIG_DIR` / `app_config_dir()` exactly
+as before). `[dev-dependencies] tauri = { version = "2", features = ["test"] }`. Tests build
+`tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets()))`, manage the override with a
+temp dir plus the module's state, and call the real command functions. Files: `library.rs` (192), `replaygain.rs`
+(181), `quality.rs` (109), `albums.rs` (64), `settings.rs` (59), `eq.rs` (17), `crossfeed.rs` (21), `paths.rs`,
+`audio_files.rs`, `dop_restore.rs` (16), `uilog.rs`, `logging.rs`. `generate_handler!` in `lib.rs` must still compile
+for the Wry runtime; `cargo build -p turntable --release` must succeed. Target: these files prod ≥ 75%.
+
+### Task 13: src-tauri engine commands + events + devices + DSD test
+`engine/mod.rs` (216), `engine/events.rs` (141), `engine/devices.rs` (37), `dsd_test.rs` (18), `window_aspect.rs`
+(52, pure geometry), `devicewatch.rs` (pure parts). Engine started on an offline/mock output (no device). Same seam style as Task 12. Target: these files prod ≥ 65%.
+
+### Task 14: src-tauri Soulseek commands with a fake slskd
+`soulseek/mod.rs` (447), `soulseek/pollers.rs` (144), `soulseek/models.rs` (61). A loopback fake slskd HTTP server in
+the test (std `TcpListener`), `MemoryCredentialStore`; never spawn real slskd, never download. Target: these files
+prod ≥ 65%.
+
+### Task 15: src-tauri foobar2000 backend with a fake Beefweb + remaining gaps
+`foobar.rs` (180) against a loopback fake Beefweb; never start foobar2000. Then re-measure the workspace and close
+the remaining gap to 80% wherever it is cheapest, or stop and report what blocks it.
 
 ### Task 6: Repeatable build study (Part 3)
 
 **Files:**
-- Create: `tools/repro/pe-diff.mjs` (PE header / debug-directory / section diff of two files)
+- Create: `tools/repro/build-clean.sh` (clean build + hashes). Done: PE fields were diffed with LLVM's own
+  `llvm-readobj` and `cmp -l` instead of a new `pe-diff.mjs` (no new tool needed).
 - Output: `target/cc-runs/silver-001/repro/…`, doc `docs/benchmarks/2026-12-20-repeatable-build.md`
 
 - [ ] **Step 1:** Build A: `npx tauri build --ci -- --locked` with `CARGO_TARGET_DIR=<repro>\a`; copy `lyra.exe` +
@@ -140,7 +196,7 @@ a new seam only outside the real-time audio path, as a separate commit. Bug foun
   app behaviour is unchanged (`cargo test -p turntable`); record everything in the benchmark doc.
 - [ ] **Step 4:** Commit kept fixes + doc + FIX-LOG entries.
 
-### Task 7: Verify and finish
+### Task 16: Verify and finish
 
 - [ ] `cargo clippy --workspace --locked -- -D warnings`, `cargo test --workspace --locked`, final coverage run,
   `cargo audit`, actionlint — logs in `target/cc-runs/silver-001/logs/`.

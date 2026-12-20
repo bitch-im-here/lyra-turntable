@@ -11,10 +11,22 @@ This project follows [Semantic Versioning](https://semver.org/).
   updating, restart Windows once. Select the folders you want to share for
   this session and choose **Apply**. Keep using your existing Soulseek account.
   Lyra supplies fresh local sign-in details each time the helper starts.
-- Native playlists and cue sheets use local files on fixed or removable drives.
-  Lyra skips network locations, mapped network drives and streams. Older lists
-  may look shorter or empty. For music on a NAS, copy the tracks locally and
-  update the paths before importing.
+- Native playlists and cue sheets play local files on fixed and removable
+  drives, optical drives, mounted ISO images and RAM disks. Lyra skips network
+  locations, mapped network drives and streams: they are not added, and such
+  tracks already in a playlist stay in the list but do not play. For music on a NAS, copy the tracks locally and update the
+  paths before importing.
+- Playlist rows keep their place when a USB drive or memory card is plugged in
+  or removed while the list is open. Playing, removing, moving, sorting and
+  loop counts always act on the row you clicked. Tracks on a drive that is not
+  connected stay in the list and are skipped.
+- Turning Soulseek on or off, or saving the Soulseek login, no longer freezes
+  the window while Soulseek is starting at launch. Turning it off is saved at
+  once.
+- Soulseek checks its listen port before starting and picks another one when
+  the port is reserved by Windows or used by another program. If the helper
+  stops while starting, Lyra reports it at once and tries once more instead of
+  waiting 20 seconds.
 - Quality scans continue past tracks that cannot be measured and check for
   incomplete audio. Run any interrupted scan again to check the remaining tracks.
 - Use the system file picker to open or save M3U and M3U8 playlists and to

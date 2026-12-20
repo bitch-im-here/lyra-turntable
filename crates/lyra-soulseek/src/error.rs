@@ -39,6 +39,10 @@ pub enum Error {
     Io(String),
     /// The caller passed an invalid argument.
     Invalid(String),
+    /// slskd stopped by itself while Lyra waited for it to start.
+    Exited,
+    /// A start was cancelled by a newer user action.
+    Cancelled,
 }
 
 impl fmt::Display for Error {
@@ -57,6 +61,11 @@ impl fmt::Display for Error {
             Error::UnsafePath(p) => write!(f, "unsafe download path rejected: {p}"),
             Error::Io(e) => write!(f, "io error: {e}"),
             Error::Invalid(e) => write!(f, "invalid argument: {e}"),
+            Error::Exited => write!(
+                f,
+                "slskd stopped while starting. Details are in slskd.log in Lyra's Soulseek folder"
+            ),
+            Error::Cancelled => write!(f, "the Soulseek start was cancelled"),
         }
     }
 }

@@ -10,7 +10,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 
-use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::Threading::*;
 
@@ -34,6 +34,16 @@ impl ChildHandle for OsChild {
     }
 
     fn kill(&mut self) -> crate::Result<()> {
+        self.kill_within(KILL_WAIT_MS)
+    }
+}
+
+/// How long `kill` waits for slskd to end. A child stuck in kernel I/O (for
+/// example on an unreachable disk) must not hang Disable, Apply or exit.
+const KILL_WAIT_MS: u32 = 5_000;
+
+impl OsChild {
+    fn kill_within(&mut self, ms: u32) -> crate::Result<()> {
         // SAFETY: both handles belong to this launch and remain open until drop.
         unsafe {
             if TerminateJobObject(self.job.as_raw_handle(), 1) == 0 {
@@ -42,11 +52,15 @@ impl ChildHandle for OsChild {
                     return Err(error.into());
                 }
             }
-            if WaitForSingleObject(self.process.as_raw_handle(), INFINITE) != WAIT_OBJECT_0 {
-                return Err(io::Error::last_os_error().into());
+            match WaitForSingleObject(self.process.as_raw_handle(), ms) {
+                WAIT_OBJECT_0 => Ok(()),
+                WAIT_TIMEOUT => Err(crate::Error::Io(format!(
+                    "slskd (pid {}) did not stop within {} ms",
+                    self.pid, ms
+                ))),
+                _ => Err(io::Error::last_os_error().into()),
             }
         }
-        Ok(())
     }
 }
 
@@ -221,4 +235,38 @@ fn environment(overlay: &[(String, String)]) -> io::Result<Vec<u16>> {
     }
     block.push(0);
     Ok(block)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// M-3: a process that does not end (here: one outside the job, standing in for
+    /// a child stuck in kernel I/O) must not hang Disable or Apply forever.
+    #[test]
+    fn kill_gives_up_after_its_bound() {
+        let child = Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let process: OwnedHandle = child.into();
+        let mut stuck = OsChild { job: create_job().unwrap(), process, pid };
+
+        let started = Instant::now();
+        let result = stuck.kill_within(200);
+        let waited = started.elapsed();
+        let alive = stuck.is_alive();
+        // SAFETY: the handle is owned by `stuck` and open; end the helper process.
+        unsafe {
+            TerminateProcess(stuck.process.as_raw_handle(), 1);
+            WaitForSingleObject(stuck.process.as_raw_handle(), 5_000);
+        }
+        assert!(result.is_err(), "kill must report a process that did not stop");
+        assert!(waited < Duration::from_secs(3), "waited {waited:?}");
+        assert!(alive);
+    }
 }

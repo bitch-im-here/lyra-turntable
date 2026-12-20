@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::config::{api_key_env_value, random_hex, SlskdConfig};
+use crate::config::{api_key_env_value, random_hex, random_listen_port, SlskdConfig};
 use crate::error::{Error, Result};
 use crate::redact::redact_secrets;
 
@@ -159,6 +159,12 @@ impl Supervisor {
         self.config.origin()
     }
 
+    /// The config of the current (or next) child, with the ports it really uses.
+    #[must_use]
+    pub fn config(&self) -> &SlskdConfig {
+        &self.config
+    }
+
     /// The API key.
     #[must_use]
     pub fn api_key(&self) -> &str {
@@ -230,12 +236,8 @@ impl Supervisor {
         if self.child.as_mut().map(|c| c.is_alive()).unwrap_or(false) {
             return Ok(());
         }
-        // Port-in-use handling: prefer the configured port, else the next free one.
-        let port = claim_port(self.config.web_port).ok_or_else(|| {
-            applog::applog!(error, CRT_SLSK, 5, "no free port for slskd", P2("preferred", self.config.web_port));
-            Error::PortInUse(self.config.web_port)
-        })?;
-        self.config.web_port = port;
+        // Port-in-use handling: prefer the configured ports, else free ones.
+        let port = self.claim_ports()?;
 
         let spec = self.build_spec()?;
         let child = self.spawner.spawn(&spec).inspect_err(|e| {
@@ -316,8 +318,7 @@ impl Supervisor {
         }
 
         // Backoff elapsed: respawn.
-        let port = claim_port(self.config.web_port).ok_or(Error::PortInUse(self.config.web_port))?;
-        self.config.web_port = port;
+        self.claim_ports()?;
         let spec = self.build_spec()?;
         let child = self.spawner.spawn(&spec)?;
         self.child = Some(child);
@@ -334,24 +335,141 @@ impl Supervisor {
         self.supervise_once_at(Instant::now())
     }
 
-    /// Poll the REST API until slskd answers an authenticated request or `timeout`
-    /// elapses. Used after [`Supervisor::start`] on the real path.
+    /// Poll the REST API until slskd answers an authenticated request. Stops early
+    /// when the child exits ([`Error::Exited`]) or `cancel` returns true
+    /// ([`Error::Cancelled`]). Used after [`Supervisor::start`] on the real path.
     ///
     /// # Errors
-    /// [`Error::Transport`] if slskd never became ready in time.
-    pub fn wait_ready(&self, timeout: Duration) -> Result<()> {
-        let client = crate::client::SlskdClient::new(self.origin(), self.api_key.clone())?;
-        let deadline = Instant::now() + timeout;
-        let mut last = Error::Transport("slskd did not become ready".into());
-        while Instant::now() < deadline {
-            match client.application() {
-                Ok(_) => return Ok(()),
-                Err(e) => last = e,
-            }
-            std::thread::sleep(Duration::from_millis(250));
-        }
-        Err(last)
+    /// [`Error::Exited`], [`Error::Cancelled`], or the last probe error (usually
+    /// [`Error::Transport`]) if slskd never became ready in time.
+    pub fn wait_ready(&mut self, timeout: Duration, cancel: &dyn Fn() -> bool) -> Result<()> {
+        let mut probe = self.http_probe()?;
+        self.wait_until(timeout, cancel, &mut probe)
     }
+
+    /// Readiness check with its own short timeout, so cancel and exit are noticed
+    /// within seconds even if slskd accepts a connection but does not answer.
+    fn http_probe(&self) -> Result<Box<dyn FnMut() -> Result<()>>> {
+        let client = crate::client::SlskdClient::with_timeout(
+            self.origin(),
+            self.api_key.clone(),
+            Duration::from_secs(2),
+        )?;
+        Ok(Box::new(move || client.application().map(|_| ())))
+    }
+
+    fn wait_until(
+        &mut self,
+        timeout: Duration,
+        cancel: &dyn Fn() -> bool,
+        probe: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if cancel() {
+                return Err(Error::Cancelled);
+            }
+            // Check before probing: a refused loopback connect can itself take ~1 s.
+            if !self.is_running() {
+                applog::applog!(warn, CRT_SLSK, 11, "slskd exited while starting",
+                    P2("listen_port", self.config.listen_port), P2("log", self.log_path.display().to_string()));
+                return Err(Error::Exited);
+            }
+            let last = match probe() {
+                Ok(()) => return Ok(()),
+                Err(e) => e,
+            };
+            if Instant::now() >= deadline {
+                return Err(last);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Start slskd and wait until it answers. If the child exits during startup
+    /// (for example another program took its listen port after Lyra checked it),
+    /// start once more on a new listen port.
+    ///
+    /// # Errors
+    /// See [`Supervisor::start`] and [`Supervisor::wait_ready`].
+    pub fn start_ready(&mut self, timeout: Duration, cancel: &dyn Fn() -> bool) -> Result<()> {
+        self.start_ready_with(timeout, cancel, Self::http_probe)
+    }
+
+    fn start_ready_with(
+        &mut self,
+        timeout: Duration,
+        cancel: &dyn Fn() -> bool,
+        make_probe: impl Fn(&Self) -> Result<Box<dyn FnMut() -> Result<()>>>,
+    ) -> Result<()> {
+        if cancel() {
+            return Err(Error::Cancelled);
+        }
+        self.start()?;
+        let mut probe = make_probe(self)?;
+        match self.wait_until(timeout, cancel, &mut probe) {
+            Err(Error::Exited) if !cancel() => {
+                let old = self.config.listen_port;
+                applog::applog!(warn, CRT_SLSK, 12, "retrying the slskd start on a new listen port",
+                    P2("listen_port", old));
+                self.config.listen_port = std::iter::repeat_with(random_listen_port)
+                    .find(|&port| port != old)
+                    .unwrap_or(old);
+                self.start()?;
+                let mut probe = make_probe(self)?;
+                self.wait_until(timeout, cancel, &mut probe)
+            }
+            other => other,
+        }
+    }
+
+    /// Pick the loopback web port and the Soulseek listen port for the next child.
+    fn claim_ports(&mut self) -> Result<u16> {
+        let port = claim_port(self.config.web_port).ok_or_else(|| {
+            applog::applog!(error, CRT_SLSK, 5, "no free port for slskd", P2("preferred", self.config.web_port));
+            Error::PortInUse(self.config.web_port)
+        })?;
+        self.config.web_port = port;
+        let listen = claim_listen_port(self.config.listen_port).ok_or_else(|| {
+            applog::applog!(error, CRT_SLSK, 13, "no free listen port for slskd", P2("preferred", self.config.listen_port));
+            Error::PortInUse(self.config.listen_port)
+        })?;
+        if listen != self.config.listen_port {
+            applog::applog!(info, CRT_SLSK, 14, "slskd listen port was reserved or busy, using another",
+                P2("preferred", self.config.listen_port), P2("used", listen));
+        }
+        self.config.listen_port = listen;
+        Ok(port)
+    }
+}
+
+/// A Soulseek listen port slskd can bind on all interfaces now: `preferred` if
+/// possible, else a random port from the dynamic range that is.
+#[must_use]
+pub fn claim_listen_port(preferred: u16) -> Option<u16> {
+    claim_listen_port_with(preferred, listen_port_free, random_listen_port)
+}
+
+fn claim_listen_port_with(
+    preferred: u16,
+    free: impl Fn(u16) -> bool,
+    mut pick: impl FnMut() -> u16,
+) -> Option<u16> {
+    if free(preferred) {
+        return Some(preferred);
+    }
+    (0..32).map(|_| pick()).find(|&port| free(port))
+}
+
+/// Whether `0.0.0.0:port` can be bound right now. Windows refuses ports in its
+/// reserved ranges (Hyper-V, WinNAT) and busy ports at bind time. The socket is
+/// only bound, never listening, so the check raises no firewall prompt.
+fn listen_port_free(port: u16) -> bool {
+    use socket2::{Domain, Socket, Type};
+    let Ok(socket) = Socket::new(Domain::IPV4, Type::STREAM, None) else {
+        return false;
+    };
+    socket.bind(&std::net::SocketAddr::from(([0, 0, 0, 0], port)).into()).is_ok()
 }
 
 /// Return `preferred` if it is free on loopback, otherwise the next free port
@@ -504,26 +622,40 @@ mod tests {
     }
 
     /// A spawner that hands out fake children and counts spawns. New children are
-    /// born alive; the test flips `alive` to simulate a crash.
+    /// born alive (unless `born_dead` says the next ones exit at once); the test
+    /// flips `alive` to simulate a crash.
+    #[derive(Default)]
     struct FakeSpawner {
         spawns: AtomicU32,
         last_alive: Mutex<Option<Arc<AtomicBool>>>,
         fail_after: Option<u32>,
+        born_dead: AtomicU32,
+        listen_ports: Mutex<Vec<String>>,
     }
     impl FakeSpawner {
         fn new() -> Arc<Self> {
-            Arc::new(Self { spawns: AtomicU32::new(0), last_alive: Mutex::new(None), fail_after: None })
+            Arc::new(Self::default())
+        }
+        fn alive(&self) -> bool {
+            self.last_alive.lock().unwrap().as_ref().is_some_and(|a| a.load(Ordering::SeqCst))
         }
     }
     impl Spawner for FakeSpawner {
-        fn spawn(&self, _spec: &SpawnSpec) -> Result<Box<dyn ChildHandle>> {
+        fn spawn(&self, spec: &SpawnSpec) -> Result<Box<dyn ChildHandle>> {
             let n = self.spawns.fetch_add(1, Ordering::SeqCst);
             if let Some(limit) = self.fail_after {
                 if n >= limit {
                     return Err(Error::Io("spawn refused".into()));
                 }
             }
-            let alive = Arc::new(AtomicBool::new(true));
+            if let Some((_, port)) = spec.envs.iter().find(|(k, _)| k == "SLSKD_SLSK_LISTEN_PORT") {
+                self.listen_ports.lock().unwrap().push(port.clone());
+            }
+            let dead = self.born_dead.load(Ordering::SeqCst) > 0;
+            if dead {
+                self.born_dead.fetch_sub(1, Ordering::SeqCst);
+            }
+            let alive = Arc::new(AtomicBool::new(!dead));
             *self.last_alive.lock().unwrap() = Some(Arc::clone(&alive));
             Ok(Box::new(FakeChild { alive, pid: 1000 + n }))
         }
@@ -668,9 +800,175 @@ mod tests {
         assert_ne!(got, busy_port, "must not hand back the occupied port");
     }
 
+    fn sup_with(spawner: &Arc<FakeSpawner>) -> Supervisor {
+        Supervisor::new(test_config(), PathBuf::from("slskd.exe"), "k".repeat(16), None, spawner.clone())
+    }
+
+    fn never() -> bool {
+        false
+    }
+
+    /// Answers like slskd's API only while the fake child is alive.
+    fn probe_of(spawner: &Arc<FakeSpawner>) -> impl Fn(&Supervisor) -> Result<Box<dyn FnMut() -> Result<()>>> {
+        let spawner = spawner.clone();
+        move |_| {
+            let spawner = spawner.clone();
+            Ok(Box::new(move || {
+                if spawner.alive() { Ok(()) } else { Err(Error::Transport("refused".into())) }
+            }))
+        }
+    }
+
+    #[test]
+    fn waiting_stops_as_soon_as_the_child_exits() {
+        let spawner = FakeSpawner::new();
+        let mut sup = sup_with(&spawner);
+        sup.start().unwrap();
+        spawner.last_alive.lock().unwrap().as_ref().unwrap().store(false, Ordering::SeqCst);
+        let started = Instant::now();
+        let mut probe = || Err(Error::Transport("refused".into()));
+        let err = sup.wait_until(Duration::from_secs(10), &never, &mut probe).unwrap_err();
+        assert!(matches!(err, Error::Exited), "got {err:?}");
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        assert!(err.to_string().contains("slskd.log"), "the error says where to look: {err}");
+        cleanup(&sup);
+    }
+
+    #[test]
+    fn waiting_can_be_cancelled() {
+        let spawner = FakeSpawner::new();
+        let mut sup = sup_with(&spawner);
+        sup.start().unwrap();
+        let mut probe = || Err(Error::Transport("refused".into()));
+        let started = Instant::now();
+        let err = sup.wait_until(Duration::from_secs(10), &|| true, &mut probe).unwrap_err();
+        assert!(matches!(err, Error::Cancelled), "got {err:?}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        cleanup(&sup);
+    }
+
+    #[test]
+    fn a_first_start_that_exits_is_retried_once_on_a_new_listen_port() {
+        let spawner = FakeSpawner::new();
+        spawner.born_dead.store(1, Ordering::SeqCst);
+        let mut sup = sup_with(&spawner);
+        sup.start_ready_with(Duration::from_secs(10), &never, probe_of(&spawner)).unwrap();
+        assert_eq!(spawner.spawns.load(Ordering::SeqCst), 2);
+        let ports = spawner.listen_ports.lock().unwrap().clone();
+        assert_eq!(ports.len(), 2);
+        assert_ne!(ports[0], ports[1], "the retry uses another listen port");
+        assert!(sup.is_running());
+        cleanup(&sup);
+    }
+
+    #[test]
+    fn a_cancelled_start_does_not_spawn_slskd() {
+        let spawner = FakeSpawner::new();
+        let mut sup = sup_with(&spawner);
+        let err = sup.start_ready_with(Duration::from_secs(10), &|| true, probe_of(&spawner)).unwrap_err();
+        assert!(matches!(err, Error::Cancelled), "got {err:?}");
+        assert_eq!(spawner.spawns.load(Ordering::SeqCst), 0);
+        cleanup(&sup);
+    }
+
+    /// The readiness probe must not inherit the API client's 30 s timeout: a helper
+    /// that accepts but never answers would hold up cancel and exit detection.
+    #[test]
+    fn readiness_probe_gives_up_quickly_on_a_silent_api() {
+        let silent = TcpListener::bind(("127.0.0.1", 0)).unwrap(); // loopback: no firewall prompt
+        let mut cfg = test_config();
+        cfg.web_port = silent.local_addr().unwrap().port();
+        let sup = Supervisor::new(cfg, "slskd.exe".into(), "k".repeat(16), None, FakeSpawner::new());
+        let mut probe = sup.http_probe().unwrap();
+        let started = Instant::now();
+        assert!(probe().is_err());
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        drop(silent);
+    }
+
+    fn cleanup(sup: &Supervisor) {
+        let _ = std::fs::remove_dir_all(sup.config.app_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_start_that_keeps_exiting_reports_it_after_one_retry() {
+        let spawner = FakeSpawner::new();
+        spawner.born_dead.store(5, Ordering::SeqCst);
+        let mut sup = sup_with(&spawner);
+        let started = Instant::now();
+        let err = sup
+            .start_ready_with(Duration::from_secs(10), &never, probe_of(&spawner))
+            .unwrap_err();
+        assert!(matches!(err, Error::Exited), "got {err:?}");
+        assert_eq!(spawner.spawns.load(Ordering::SeqCst), 2);
+        assert!(started.elapsed() < Duration::from_secs(4));
+        cleanup(&sup);
+    }
+
+    #[test]
+    fn listen_port_skips_ports_that_cannot_be_bound() {
+        let blocked = [50_100, 50_200];
+        let mut picks = [50_200, 50_300].into_iter();
+        let port = claim_listen_port_with(50_100, |p| !blocked.contains(&p), || picks.next().unwrap());
+        assert_eq!(port, Some(50_300));
+        assert_eq!(claim_listen_port_with(50_400, |_| true, || unreachable!()), Some(50_400));
+        assert_eq!(claim_listen_port_with(50_400, |_| false, || 50_500), None);
+    }
+
+    /// Holds 0.0.0.0:port with a bound, not listening, socket (no firewall prompt).
+    fn hold_any_port() -> (socket2::Socket, u16) {
+        let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        socket.bind(&std::net::SocketAddr::from(([0, 0, 0, 0], 0)).into()).unwrap();
+        let port = socket.local_addr().unwrap().as_socket().unwrap().port();
+        (socket, port)
+    }
+
+    #[test]
+    fn listen_port_check_refuses_a_busy_port() {
+        let (_held, port) = hold_any_port();
+        assert!(!listen_port_free(port));
+    }
+
+    #[test]
+    fn start_moves_slskd_off_a_busy_listen_port() {
+        let (_held, port) = hold_any_port();
+        let spawner = FakeSpawner::new();
+        let mut cfg = test_config();
+        cfg.listen_port = port;
+        let mut sup = Supervisor::new(cfg, "slskd.exe".into(), "k".repeat(16), None, spawner.clone());
+        sup.start().unwrap();
+        let used = spawner.listen_ports.lock().unwrap()[0].clone();
+        assert_ne!(used, port.to_string());
+        assert!(std::fs::read_to_string(&sup.config_path).unwrap().contains(&format!("listen_port: {used}")));
+        sup.stop().unwrap();
+        let _ = std::fs::remove_dir_all(sup.config.app_dir.parent().unwrap());
+    }
+
+    /// The P-1 case: Windows reserves port ranges (Hyper-V / WinNAT) that cannot be
+    /// bound at all. Reads the ranges with `netsh`; skipped when there are none.
+    #[cfg(windows)]
+    #[test]
+    fn listen_port_check_refuses_a_port_windows_reserved() {
+        let out = std::process::Command::new("netsh")
+            .args(["int", "ipv4", "show", "excludedportrange", "protocol=tcp"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        // "Administered" ranges (marked `*`) do not block a bind; skip them.
+        let reserved = text.lines().filter(|line| !line.contains('*')).find_map(|line| {
+            let nums: Vec<u16> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            (nums.len() == 2 && nums[0] >= 49_152).then(|| nums[0])
+        });
+        let Some(port) = reserved else {
+            eprintln!("skipped: no reserved TCP port range in the dynamic range");
+            return;
+        };
+        assert!(!listen_port_free(port), "port {port} is reserved");
+    }
+
     #[test]
     fn spawn_failure_propagates() {
-        let spawner = Arc::new(FakeSpawner { spawns: AtomicU32::new(0), last_alive: Mutex::new(None), fail_after: Some(0) });
+        let spawner = Arc::new(FakeSpawner { fail_after: Some(0), ..FakeSpawner::default() });
         let mut sup = Supervisor::new(
             test_config(),
             PathBuf::from("slskd.exe"),

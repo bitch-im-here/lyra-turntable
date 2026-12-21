@@ -1,0 +1,68 @@
+# cargo-fuzz targets for the parsers that read untrusted files. Linux only (CI).
+# This is a separate workspace on purpose: libFuzzer needs nightly Rust and clang, so it must
+# never be part of `cargo build`, `cargo test --workspace` or `tauri build` on Windows.
+# On Windows, use `tools/lyra-fuzz` instead.
+[package]
+name = "lyra-cargo-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+lyra-dsd = { path = "../crates/lyra-dsd" }
+lyra-library = { path = "../crates/lyra-library" }
+
+[[bin]]
+name = "dsf"
+path = "fuzz_targets/dsf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dff"
+path = "fuzz_targets/dff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cue"
+path = "fuzz_targets/cue.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "m3u"
+path = "fuzz_targets/m3u.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fplite"
+path = "fuzz_targets/fplite.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fpl"
+path = "fuzz_targets/fpl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tags"
+path = "fuzz_targets/tags.rs"
+test = false
+doc = false
+bench = false

@@ -149,6 +149,20 @@ from it (see CLAUDE.md, "Log every error").
 - **Weaknesses / trade-offs** — If startup fails after a successful stop, the user needs to enable Soulseek again.
 - **Lessons** — Wait for a test child to signal readiness before checking shutdown. Otherwise a test can pass without exercising a running child.
 - **Evidence** — See `crates/lyra-soulseek/tests/lifetime.rs`, and `apply_stops_previous_runtime_before_starting_again` and `exit_does_not_wait_for_a_startup_in_progress` in the Tauri tests.
+## 2026-12-21 - A huge time in a cue sheet overflowed (found by cargo-fuzz)
+- **Symptom:** on its first short run, the new `cue` fuzz target stopped with "attempt to multiply with overflow" in
+  `crates/lyra-library/src/cue.rs`.
+- **Root cause:** `parse_time` turned `MM:SS:FF` into CD frames with plain `u64` math, and the minutes can be any `u64`.
+  Debug and fuzz builds panic. Release builds do not check for overflow, so the installed app got a wrong position.
+- **Fix:** checked math in `parse_time`; a value that does not fit counts as malformed (0 plus a warning). Added a unit
+  test, and the crashing file is now a seed (`fuzz/seeds/cue/time-overflow.cue`).
+- **Alternatives considered:** saturating math (keeps a meaningless position without a warning).
+- **Strengths:** handled the same way as every other malformed time.
+- **Weaknesses / trade-offs:** none known for real cue sheets.
+- **Lessons:** coverage-guided fuzzing found in seconds what `tools/lyra-fuzz` had not reported. Keep both: cargo-fuzz
+  for Linux CI, `tools/lyra-fuzz` for Windows.
+- **Evidence:** after the fix, all 7 targets ran for 45 seconds each with no crash.
+
 ## 2026-12-20 - Dependabot's npm and Cargo updates could not pass CI separately (PRs #9 and #14)
 - **Symptom:** "Test and build (Windows x64)" failed on both grouped minor/patch pull requests.
 - **Root cause:** two separate problems. (1) `tauri build` requires each Tauri npm package and its Rust crate to have

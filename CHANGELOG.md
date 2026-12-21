@@ -32,6 +32,12 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Use the system file picker to open or save M3U and M3U8 playlists and to
   import AutoEQ presets. Choose a UTF-8 TXT preset up to 64 KiB. Lyra also
   limits which resources the player window can load.
+- A cue sheet with an impossibly large time no longer gives wrong track positions; the time counts as malformed and
+  adds a warning, like other bad times.
+
+### Developer tools, never shipped
+- The file parsers (DSF, DFF, cue, M3U, fplite, fpl, FLAC tags) are fuzzed with `cargo-fuzz` in CI, on Linux only
+  (`fuzz/`, `.github/workflows/fuzz.yml`). On Windows, `tools/lyra-fuzz` still does this job.
 
 ## 1.1.8
 

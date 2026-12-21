@@ -203,7 +203,15 @@ fn parse_time(s: &str) -> (u64, Option<String>) {
                     "time {s:?} out of range (SS<60, FF<75); parsed best-effort"
                 ));
             }
-            ((mm * 60 + ss) * CD_FRAMES_PER_SECOND + ff, warn)
+            let frames = mm
+                .checked_mul(60)
+                .and_then(|s| s.checked_add(ss))
+                .and_then(|s| s.checked_mul(CD_FRAMES_PER_SECOND))
+                .and_then(|f| f.checked_add(ff));
+            match frames {
+                Some(frames) => (frames, warn),
+                None => (0, Some(format!("malformed time {s:?}: too large"))),
+            }
         }
         _ => (0, Some(format!("malformed time {s:?}: non-numeric field"))),
     }
@@ -676,5 +684,15 @@ FILE \"a.flac\" WAVE
         let sheet = parse_text(cue, None);
         assert_eq!(sheet.files[0].tracks[0].index01_cdframes, 5 * 75);
         assert!(sheet.warnings.iter().any(|w| w.contains("no INDEX 01")));
+    }
+
+    /// Found by fuzzing: the minutes overflowed `u64` when converted to CD frames.
+    #[test]
+    fn time_too_large_for_u64_is_a_warning_not_a_panic() {
+        for time in ["18446744073709551615:00:00", "0:18446744073709551615:00"] {
+            let (frames, warning) = parse_time(time);
+            assert_eq!(frames, 0);
+            assert!(warning.is_some_and(|w| w.contains("too large")));
+        }
     }
 }

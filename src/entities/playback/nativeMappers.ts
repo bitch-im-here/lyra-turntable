@@ -35,7 +35,11 @@ export type EngineEvent =
   | { kind: "error"; message: string };
 
 export type PlaylistDto = { id: string; title: string; isCurrent: boolean; itemCount: number };
-export type TrackDto = { title: string; artist: string; album: string; length: number; key: string; loopCount?: number };
+export type TrackDto = { title: string; artist: string; album: string; length: number; key: string; loopCount?: number; rowId?: number; available?: boolean };
+
+// The engine play queue: the playlist's available rows in order (one store read).
+export type QueueSpec = { rowIds: number[]; paths: string[]; loops: number[] };
+export const EMPTY_QUEUE: QueueSpec = { rowIds: [], paths: [], loops: [] };
 
 export type UiCommand =
   | { type: "play" | "pause" | "stop" | "next" | "prev" }
@@ -61,7 +65,17 @@ export function trackFromEvent(ev: Extract<EngineEvent, { kind: "track" }>): Tra
 
 export function trackFromDto(it: TrackDto, key: string): Track {
   const loopCount = Math.max(1, Math.min(99, Math.round(it.loopCount ?? 1)));
-  return { title: nfc(it.title), artist: nfc(it.artist), album: nfc(it.album), length: it.length, key, path: it.key, loopCount };
+  return {
+    title: nfc(it.title),
+    artist: nfc(it.artist),
+    album: nfc(it.album),
+    length: it.length,
+    key,
+    path: it.key || undefined,
+    loopCount,
+    rowId: it.rowId,
+    available: it.available !== false,
+  };
 }
 
 export function statusFor(badge: string | null): string {

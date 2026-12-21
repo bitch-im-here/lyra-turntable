@@ -50,7 +50,6 @@ export const vi = {
   // P4.5 backend switching.
   engineStarting: "Đang khởi động Lyra…", // native engine warming up (title fallback)
   backendNotReady: "Chưa sẵn sàng bộ máy phát", // the active backend is not connected yet
-  savePlaylistTitle: "Lưu playlist", // native m3u export save-dialog title
   playlistSaved: "Đã lưu playlist", // toast after a native m3u export
 
   // Equalizer (ADR-018).

@@ -41,7 +41,6 @@ export const en: typeof vi = {
 
   engineStarting: "Starting Lyra…",
   backendNotReady: "Player backend not ready",
-  savePlaylistTitle: "Save playlist",
   playlistSaved: "Playlist saved",
 
   eqTitle: "Equalizer",

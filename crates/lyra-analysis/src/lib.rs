@@ -141,10 +141,17 @@ pub const CANCELLED_MSG: &str = "analysis cancelled";
 /// [`CANCELLED_MSG`].
 ///
 /// # Errors
-/// Returns [`LyraError`] if the file cannot be read; a DSD or otherwise
+/// Returns [`LyraError`] if the file cannot be read or measured. A DSD or otherwise
 /// unsupported container is not an error — it returns an [`Verdict::Unknown`]
 /// [`Analysis`].
 pub fn analyze(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>) -> Result<Analysis> {
+    // Keep all decoder and measurement state local to one track. Callers can
+    // continue the scan or reuse their locked cache after a decoder failure.
+    std::panic::catch_unwind(|| analyze_track(path, opts, cancel))
+        .map_err(|_| LyraError::Decode("could not analyze track".into()))?
+}
+
+fn analyze_track(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>) -> Result<Analysis> {
     let start = Instant::now();
     let (file_size, mtime) = stat(path);
     let container_ext = path
@@ -163,6 +170,9 @@ pub fn analyze(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>) -
     };
 
     let rate = src.rate();
+    if !(8_000..=768_000).contains(&rate) {
+        return Err(LyraError::Decode(format!("unsupported analysis rate: {rate} Hz")));
+    }
     let nch = src.channels();
     let fmt = src.format();
     let bits = src.bits_valid();
@@ -219,6 +229,19 @@ pub fn analyze(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>) -
         }
     }
 
+    if frames_done == 0 {
+        return Err(LyraError::Decode("no audio frames to analyze".into()));
+    }
+    // Playback treats EOF as a normal stop. For measurements, distinguish an
+    // intentional fast pass from a short read in a stream with an exact length.
+    // Lossy streams may report estimates or include encoder padding.
+    let total_frames = src.total_frames();
+    if matches!(src.codec(), "wav" | "flac" | "alac")
+        && total_frames.is_some_and(|total| frames_done < total)
+        && max_frames.is_none_or(|limit| frames_done < limit)
+    {
+        return Err(LyraError::Decode("audio ended before the requested measurement".into()));
+    }
     spectral.finish_tail();
     let spec = spectral.finish();
     let loud_r = loud.finish();
@@ -237,7 +260,6 @@ pub fn analyze(path: &Path, opts: AnalyzeOptions, cancel: Option<&AtomicBool>) -
         effective_bits: bd_r.effective,
     });
 
-    let total_frames = src.total_frames();
     let duration_seconds = total_frames.map_or(frames_done as f64 / f64::from(rate), |t| t as f64 / f64::from(rate));
     let analyzed_seconds = frames_done as f64 / f64::from(rate);
     let full_track = max_frames.is_none() || total_frames.is_some_and(|t| frames_done >= t);

@@ -89,7 +89,7 @@ impl Dr {
             if rms.is_empty() {
                 continue;
             }
-            rms.sort_by(|a, b| b.partial_cmp(a).unwrap()); // desc
+            rms.sort_by(|a, b| b.total_cmp(a)); // desc
             // Loudest 20 % of blocks (at least one).
             let take = ((rms.len() as f64 * 0.2).round() as usize).max(1).min(rms.len());
             let upper_ms: f64 = rms[..take].iter().map(|r| r * r).sum::<f64>() / take as f64;

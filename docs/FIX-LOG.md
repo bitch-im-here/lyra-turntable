@@ -20,6 +20,135 @@ from it (see CLAUDE.md, "Log every error").
 
 ---
 
+## 2026-12-21 - Follow-ups from the independent review of the 1.1.8 fixes
+- **Symptom** — A fresh reviewer (who had not seen the executor's notes) found no blocking issue but several small gaps in the new code.
+- **Root cause** — (1) Disable saved OFF before waiting, so an Enable that held the lock could save ON after it. (2) A start cancelled during the slskd download still spawned slskd once. (3) The readiness check used the API client's 30-second timeout, so cancel and exit could wait that long if slskd accepted a connection without answering. (4) The row-id migration would fail on a row whose playlist no longer exists. (5) A row title could fall back to the whole path. (6) The drive test passed silently when it could not map a drive, and the retry port could, by chance, be the same port.
+- **Fix** — Disable saves OFF again after stopping. A cancelled start spawns nothing. The readiness check has a 2-second timeout. The migration skips orphan rows (they were never shown). Titles use the last path segment. The drive test fails if free letters cannot be mapped, and the retry always picks a different port. A replaced listen port is logged.
+- **Alternatives considered** — A generation counter instead of saving OFF twice (more state for the same result).
+- **Strengths** — Each fix has a test that failed first; the probe test showed the old 30-second wait.
+- **Weaknesses / trade-offs** — Not done, and listed in the backlog: a notice when a skipped row makes the next track play (new UI text needs design approval), next/prev when the playing row became unavailable, and saving a login during autostart still waits for the start.
+- **Lessons** — Ask for the review before the docs are final; the reviewer also found wording that overstated the fixes.
+- **Evidence** — `disable_after_a_running_enable_keeps_off_saved`, `a_cancelled_start_does_not_spawn_slskd`, `readiness_probe_gives_up_quickly_on_a_silent_api`, `old_databases_get_row_ids_in_playlist_order`, `a_row_title_is_never_a_whole_path`.
+
+## 2026-12-21 - Test slips while fixing the 1.1.8 review findings (hardening-002)
+- **Symptom** — Three new tests failed for the wrong reason, and two new log lines reused ids.
+- **Root cause** — (1) `bool::then_some(nums[0])` reads `nums[0]` before the condition is checked, so a header line without numbers panicked. (2) The test took the first `netsh` excluded-port range, but ranges marked `*` (administered) do not block a bind. (3) A playlist test asked the mock for a row's id after the row had been removed. (4) New `CRT_SLSK` and `APP_SLSK` log ids were picked without listing the ids already used in other files.
+- **Fix** — Use `then(|| …)`, skip `*` ranges, read the id before the action, and renumber the log ids (`CRT_SLSK` 11–13, `APP_SLSK` 15).
+- **Alternatives considered** — None; each was a one-line slip.
+- **Strengths** — Each test was watched failing for the intended reason before the fix.
+- **Weaknesses / trade-offs** — None.
+- **Lessons** — Read the failing line before trusting a red test. List a tag's ids across the whole crate (`rg -o 'TAG, *[0-9]+'`) before adding one.
+- **Evidence** — hardening-002 run log; `listen_port_check_refuses_a_port_windows_reserved`, `Delete removes the selected rows`.
+
+## 2026-12-21 - Record exit codes correctly in cmd scripts (M-5)
+- **Symptom** — The controller's check script for hardening-001 wrote `done` into its exit-code file but no exit codes, although every step had run.
+- **Root cause** — In `echo tsc %errorlevel%>> file`, cmd reads the digit right before `>>` as a handle number (`0>>`), so it redirected handle 0 and wrote nothing useful. Found by the hardening review.
+- **Fix** — Put the redirect first or keep a non-digit before it: `>>"file" echo tsc %errorlevel%` or `echo tsc=%errorlevel%>> file`.
+- **Alternatives considered** — PowerShell scripts avoid the problem but the run tools use cmd for `vcvars64.bat`.
+- **Strengths** — A one-character change; the exit code file can be checked again.
+- **Weaknesses / trade-offs** — The pattern is easy to write again; it has no automatic check.
+- **Lessons** — After a script runs, open the evidence file and check it holds what the report will quote. A file that holds only `done` proves nothing.
+- **Evidence** — `target/cc-runs/hardening-review/report.md` (M-5).
+
+## 2026-12-21 - Check the Soulseek listen port and stop waiting for a stopped helper (P-1, M-3)
+- **Symptom** — A Soulseek start could end with "slskd not reachable" after 20 seconds, and Soulseek stayed off. From the reserved port ranges, the review computed about one start in fifteen on the test laptop.
+- **Root cause** — The review reproduced it with Lyra's own supervisor: the random listen port fell in a range Windows reserves (Hyper-V/WinNAT, 6.7% of the dynamic range on this laptop). slskd could not listen and stopped after about 2 seconds, but Lyra only polled the web API and never noticed the child had stopped.
+- **Fix** — Before each start the listen port is checked with a bind on all interfaces (no listen, so no firewall prompt) and replaced when it is reserved or busy. The readiness wait checks the child first and ends at once with "slskd stopped while starting", pointing to `slskd.log`; it can also be cancelled. A start whose child stops is retried once on a new listen port. Stopping slskd waits at most 5 seconds.
+- **Alternatives considered** — Keeping one listen port in settings (stable for the network, but still needs the check and a fallback); parsing slskd's log for the listen error (depends on slskd's wording).
+- **Strengths** — The check uses the same rule Windows uses at bind time. After the tests had bound 0.0.0.0 many times, Windows Firewall held no rule for any test binary, so no prompt was raised. A stuck child can no longer hang Disable or Apply.
+- **Weaknesses / trade-offs** — Another program can still take the port between the check and slskd's bind; the one retry covers that. The 5-second bound reports an error instead of waiting, and Windows still ends the child when Lyra exits.
+- **Lessons** — When waiting for a child process, watch the process too, not only the service it should provide.
+- **Evidence** — `waiting_stops_as_soon_as_the_child_exits`, `a_first_start_that_exits_is_retried_once_on_a_new_listen_port`, `listen_port_check_refuses_a_port_windows_reserved` and `kill_gives_up_after_its_bound` in `lyra-soulseek`; `target/cc-runs/hardening-002/firewall-*.txt`.
+
+## 2026-12-21 - Keep the window responsive while Soulseek starts (I-3, M-1)
+- **Symptom** — The review found that clicking Enable, Disable or saving a Soulseek login while Soulseek started at launch would freeze the whole window, including playback controls, until the start finished (20 seconds or more).
+- **Root cause** — These commands were plain Tauri commands, which run on the main thread, and they waited for the lifecycle lock that autostart held while slskd started. Disable also saved OFF only after the wait. If slskd could not be stopped, the plugin was left half stopped, and a panic while the lock was held made every later Disable fail.
+- **Fix** — The three commands run on a worker thread. Enable and Disable set a flag that makes a running autostart stop waiting and give way, and autostart never starts after a user action. Disable saves OFF before it waits. The lifecycle lock is recovered after a panic. `stop_runtime` stops slskd first and changes nothing else when that fails.
+- **Alternatives considered** — Only moving the commands off the main thread (no freeze, but Enable would still wait for a start it then throws away); a generation counter instead of a flag (more state for the same result).
+- **Strengths** — Tests start a fake autostart that holds the lock and show that Disable returns within two seconds with OFF already saved (in the app the wait is bounded by one readiness probe of at most 2 seconds), and that Enable replaces the start without a second helper.
+- **Weaknesses / trade-offs** — A first-time download of slskd cannot be cancelled; a user action then waits for it on the worker thread (the window stays usable). Saving a new login still waits for a start in progress, then restarts with the new login.
+- **Lessons** — In Tauri, any command that can wait must be `async` or run on a worker thread.
+- **Evidence** — `disable_during_autostart_saves_off_first_and_cancels_the_start`, `enable_during_autostart_replaces_the_start`, `a_poisoned_lifecycle_lock_does_not_block_disable`, `a_failed_stop_leaves_the_running_plugin_whole` in `src-tauri/src/soulseek/lifecycle.rs`.
+
+## 2026-12-21 - Keep playlist rows in place when a drive comes or goes (H-1, H-2 part)
+- **Symptom** — The review reproduced it: with a USB drive removed after the list loaded, double-clicking `b.flac` played `c.flac`, and removing `b.flac` deleted `c.flac`.
+- **Root cause** — Rows on a missing drive were hidden, and every read decided again which rows to hide. The list on screen and the next command numbered rows differently, and the commands used row numbers. Optical drives, ISO images and RAM disks were also treated as non-local.
+- **Fix** — Every row has a stable id (SQLite AUTOINCREMENT, never reused; older databases get ids in their current order). Rows are no longer hidden; each read reports whether a row can be opened now. Play, remove, move, sort and loop count name the row by id, taken from the list on screen at the click. Play reads the queue and the index together, skips an unavailable row to the next available one, and plays nothing (and reloads the list) when the row is gone. Unavailable rows show their file name and are never opened: no tags, no artwork, not in the play queue, no path sent to the window. The tag and artwork commands also refuse paths outside the local rule. Optical drives, ISO images and RAM disks count as local.
+- **Alternatives considered** — Refreshing the list on every drive change (still racy between refresh and click); hiding rows by a rule that ignores drive state (stable, but a missing USB stick would still make its rows vanish).
+- **Strengths** — The order never depends on which drives are present, and an action never moves to another row. Removing or sorting does not touch rows that are not shown. A test with a temporary `subst` drive replays the review's reproduction.
+- **Weaknesses / trade-offs** — Network rows from older lists are now listed (skipped) instead of hidden. The engine queue is built when playback starts and kept until the next play-at or list change, so a drive that returns is used only from then on, and auto-advance can still try a file whose drive was removed during playback (the engine then skips it, as before). If a drive letter is remapped to a network share while a list is open, the paths already queued are not checked again (same as before this change).
+- **Lessons** — Never let the visibility of a row depend on state that can change between two calls; give rows an identity instead of a position.
+- **Evidence** — `rows_keep_their_place_when_a_drive_changes`, `old_databases_get_row_ids_in_playlist_order`, `edits_find_rows_by_id_and_ignore_missing_rows`, `tests/drive_change.rs` in `lyra-library`; `row_tests` in `src-tauri/src/library.rs`; the H-1 tests in `tests/ui/component/app-playlist.test.tsx`.
+
+## 2026-12-20 - Check the length of quality measurements
+- **Symptom** — A scan reported a full measurement for an incomplete track.
+- **Root cause** — A generated WAV test showed that the analyzer treated every end of stream as a completed full scan.
+- **Fix** — Check the decoded frame count against the declared length and the requested scan window before caching a result.
+- **Alternatives considered** — Changing the playback decoder's end-of-stream handling would also affect listening.
+- **Strengths** — Intentional short scans still work and a corrected track can be scanned again.
+- **Weaknesses** — The check needs a known length. It skips lossy codecs whose durations may be estimates.
+- **Lessons** — Test how a scan ends as well as whether it starts.
+- **Evidence** — See `analysis_rejects_incomplete_wav_without_caching_it` and `fast_row_does_not_satisfy_full_request` in `lyra-analysis`.
+
+## 2026-12-20 - Refresh local Soulseek helper credentials on launch
+- **Symptom** — A launch test found that Lyra did not supply a complete set of local sign-in settings.
+- **Root cause** — The supervisor configured API access and the optional Soulseek account separately from the helper's web session.
+- **Fix** — The supervisor now generates fresh web credentials with the OS random source, passes them in the child environment and scrubs them from captured logs.
+- **Alternatives considered** — Saving a second login in Credential Manager would add persistent state that Lyra never needs to retrieve.
+- **Strengths** — Each restart gets independent values. The user's Soulseek account and Lyra's API key stay unchanged.
+- **Weaknesses** — The child needs the values in memory. A launch test alone cannot check how the pinned helper interprets them.
+- **Lessons** — Test the generated environment alongside the configuration file, including launches without a saved account.
+- **Evidence** — `web_credentials_are_private_and_fresh_per_launch` in `crates/lyra-soulseek/src/supervisor.rs`.
+
+## 2026-12-20 - Check file selections in the native dialogs
+- **Symptom** — Playlist and AutoEQ operations could accept a file outside the displayed filter.
+- **Root cause** — Component tests showed that selection and file handling happened in separate steps.
+- **Fix** — Rust opens the dialog and checks the selected extension. AutoEQ also checks UTF-8 and size.
+- **Alternatives considered** — Checking extensions alone would still separate selection from the operation.
+- **Strengths** — Cancelling leaves the playlist alone. The player confirms a save only after it finishes.
+- **Weaknesses / trade-offs** — AutoEQ presets must fit in 64 KiB. Native dialogs need a desktop for manual checks.
+- **Lessons** — Test cancellation, the selected format and what the app sends to each command.
+- **Evidence** — See `selection_matches_the_dialog_format`, `autoeq_import_checks_text_format_and_size` and `app-playlist.test.tsx`.
+
+## 2026-12-20 - Define resource loading rules for the player window
+- **Symptom** — The window configuration lacked an explicit list of supported resource sources.
+- **Root cause** — A configuration test found no content policy.
+- **Fix** — Allow bundled scripts, fonts and styles, cover images and Tauri communication.
+- **Alternatives considered** — The desktop player already uses the native HTTP plugin for the legacy backend.
+- **Strengths** — The policy describes the resources the player uses today.
+- **Weaknesses / trade-offs** — New resource types need review. A configuration test cannot check rendering.
+- **Lessons** — Check the embedded app when changing resource rules.
+- **Evidence** — See `webview_policy_limits_scripts_and_connections` in `src-tauri/tests/webview.rs`.
+
+## 2026-12-20 - Keep quality scans moving between tracks
+- **Symptom** — A library scan could stop at a track that could not be measured.
+- **Root cause** — Tests with generated audio showed that the analyzer assumed every decoded track was measurable.
+- **Fix** — Check the source and decoded samples before measuring them. Return a track error so the scan can continue.
+- **Alternatives considered** — Substituting silence could give a misleading verdict.
+- **Strengths** — The cache remains usable for the next track. Playback keeps its existing conversion rules.
+- **Weaknesses / trade-offs** — Quality measurements support sample rates from 8 to 768 kHz. Other rates return a track error.
+- **Lessons** — After testing a failed measurement, check the next successful measurement with the same cache.
+- **Evidence** — See `analysis_checks_source_rate` and `analysis_continues_with_next_track` in `lyra-analysis`.
+
+## 2026-12-20 - Check local paths consistently in playlists and cue sheets
+- **Symptom** — Mixed playlists could include entries the native player should skip.
+- **Root cause** — Parser tests showed that each format handled file locations differently. Saved rows also bypassed import rules.
+- **Fix** — Apply the same local file rules when reading cue sections, importing or adding tracks, and loading saved playlists.
+- **Alternatives considered** — Checking imports alone would have left existing playlists unchanged.
+- **Strengths** — Local tracks keep their order and loop counts. Editing visible tracks preserves hidden rows.
+- **Weaknesses / trade-offs** — NAS users need local copies. Counting visible rows now requires checking each path.
+- **Lessons** — Test mixed lists through reload and edits as well as initial import.
+- **Evidence** — See the `entry_paths` tests in `lyra-library` and `expansion_keeps_only_local_file_paths` in `turntable`.
+
+## 2026-12-20 - Apply Soulseek settings in order
+- **Symptom** — A test showed that applying folder changes could leave the previous selection active.
+- **Root cause** — Apply started a new session before completing the previous session's shutdown.
+- **Fix** — Serialize lifecycle changes, wait for shutdown before starting again, and let Windows manage the sidecar's lifetime with Lyra.
+- **Alternatives considered** — Cleanup on normal exit alone would miss interruptions during startup.
+- **Strengths** — A failed stop prevents a second start. Windows also handles unexpected exits, so closing Lyra does not wait for a startup in progress.
+- **Weaknesses / trade-offs** — If startup fails after a successful stop, the user needs to enable Soulseek again.
+- **Lessons** — Wait for a test child to signal readiness before checking shutdown. Otherwise a test can pass without exercising a running child.
+- **Evidence** — See `crates/lyra-soulseek/tests/lifetime.rs`, and `apply_stops_previous_runtime_before_starting_again` and `exit_does_not_wait_for_a_startup_in_progress` in the Tauri tests.
 ## 2026-12-21 - A huge time in a cue sheet overflowed (found by cargo-fuzz)
 - **Symptom:** on its first short run, the new `cue` fuzz target stopped with "attempt to multiply with overflow" in
   `crates/lyra-library/src/cue.rs`.

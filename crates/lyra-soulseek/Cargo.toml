@@ -22,6 +22,9 @@ hex = "0.4"
 getrandom = "0.2"
 # Extracts the slskd `win-x64` .zip release (deflate only; flate2 already present).
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+# Checks that slskd's listen port can be bound on all interfaces (bind only, no
+# listen, so no firewall prompt). Already in the tree via reqwest/tokio.
+socket2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager (CredWriteW / CredReadW / CredDeleteW) for the
@@ -30,6 +33,8 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security_Credentials",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
 ] }
 
 [dev-dependencies]

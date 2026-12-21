@@ -10,13 +10,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, within, act } from "@testing-library/react";
 
-type Dto = { title: string; artist: string; album: string; length: number; key: string; loopCount?: number };
+type Dto = { title: string; artist: string; album: string; length: number; key: string; loopCount?: number; rowId?: number; available?: boolean };
 
 const h = vi.hoisted(() => {
   const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
   const listeners: Record<string, Array<(e: { event: string; payload: unknown }) => void>> = {};
   let settings = { backend: "native", deviceId: "dev1", mode: "exclusive", dsdMode: "auto" };
-  const mk = (t: string): Dto => ({ title: t, artist: "", album: "", length: 123, key: t, loopCount: 1 });
+  // Rows carry a stable id like the Rust store (never reused), and unavailable rows
+  // (drive gone, network location) are listed without a path and left out of the queue.
+  let nextRow = 1;
+  const mk = (t: string): Dto => ({ title: t, artist: "", album: "", length: 123, key: t, loopCount: 1, rowId: nextRow++, available: true });
   let playlists = [
     { id: "mix", title: "Mixtape", isCurrent: true, itemCount: 3 },
     { id: "def", title: "Default Playlist", isCurrent: false, itemCount: 0 },
@@ -53,10 +56,17 @@ const h = vi.hoisted(() => {
       case "take_pending": return [];
       case "artwork_read": return null;
       case "playlists_list": return playlists.map((p) => ({ ...p, itemCount: items[p.id]?.length ?? 0 }));
-      case "playlists_paths": return (items[args.id as string] ?? []).map((t) => t.key);
-      case "playlists_items": return items[args.id as string] ?? [];
-      case "playlists_export_m3u": throw new Error("Export failed");
+      case "playlists_queue": {
+        const queue = (items[args.id as string] ?? []).filter((t) => t.available !== false);
+        return { rowIds: queue.map((t) => t.rowId), paths: queue.map((t) => t.key), loops: queue.map((t) => t.loopCount ?? 1) };
+      }
+      case "playlists_items": return (items[args.id as string] ?? []).map((t) => (t.available === false ? { ...t, key: "" } : t));
+      case "playlists_export_m3u":
+        if (nextPick === null) return false;
+        if (nextPick === "failed.m3u8") throw new Error("Export failed");
+        return true;
       case "playlists_import_m3u": {
+        if (nextPick === null) return null;
         playlists = [...playlists, { id: "import", title: "Album", isCurrent: false, itemCount: 1 }];
         items.import = [mk("Imported.flac")];
         return "import";
@@ -68,30 +78,35 @@ const h = vi.hoisted(() => {
         return id;
       }
       case "playlists_reorder": {
-        const a = items[args.id as string];
-        const [from, to] = [args.from as number, args.to as number];
+        const a = items[args.id as string] ?? [];
+        const from = a.findIndex((t) => t.rowId === args.rowId);
+        if (from < 0 || args.beforeRowId === args.rowId) return false;
         const [moved] = a.splice(from, 1);
+        const to = args.beforeRowId == null ? a.length : a.findIndex((t) => t.rowId === args.beforeRowId);
+        if (to < 0) { a.splice(from, 0, moved); return false; }
         a.splice(to, 0, moved);
-        return null;
+        return true;
       }
       case "playlists_reorder_list": {
-        const a = items[args.id as string];
-        const order = args.order as number[];
-        if (a && order?.length === a.length) {
-          items[args.id as string] = order.map((idx) => a[idx]);
-        }
-        return null;
+        const a = items[args.id as string] ?? [];
+        const ids = args.rowIds as number[];
+        const byId = new Map(a.map((t) => [t.rowId, t]));
+        if (ids.length !== a.length || new Set(ids).size !== ids.length || ids.some((r) => !byId.has(r))) return false;
+        items[args.id as string] = ids.map((r) => byId.get(r)!);
+        return true;
       }
       case "playlists_set_loop": {
-        const a = items[args.id as string];
-        const idx = args.index as number;
-        if (a && a[idx]) a[idx] = { ...a[idx], loopCount: Math.max(1, Math.min(99, Math.round((args.loopCount as number) || 1))) };
-        return null;
+        const a = items[args.id as string] ?? [];
+        const i = a.findIndex((t) => t.rowId === args.rowId);
+        if (i < 0) return false;
+        a[i] = { ...a[i], loopCount: Math.max(1, Math.min(99, Math.round((args.loopCount as number) || 1))) };
+        return true;
       }
       case "playlists_remove": {
-        const idx = new Set(args.indices as number[]);
-        items[args.id as string] = items[args.id as string].filter((_, i) => !idx.has(i));
-        return null;
+        const ids = new Set(args.rowIds as number[]);
+        const before = items[args.id as string] ?? [];
+        items[args.id as string] = before.filter((t) => !ids.has(t.rowId!));
+        return before.length - items[args.id as string].length;
       }
       case "playlists_add": {
         const id = args.id as string;
@@ -102,7 +117,7 @@ const h = vi.hoisted(() => {
         for (const p of paths) {
           if (!seen.has(p)) { seen.add(p); list.push(mk(p)); }
         }
-        return { firstIndex: paths.length ? list.findIndex((t) => t.key === paths[0]) : null, added: list.length - before };
+        return { firstRowId: paths.length ? list.find((t) => t.key === paths[0])?.rowId ?? null : null, added: list.length - before };
       }
       case "playlists_clear": items[args.id as string] = []; return null;
       case "quality_cached_results": return verdicts;
@@ -123,13 +138,20 @@ const h = vi.hoisted(() => {
   const registerFolder = (dir: string, files: string[]) => { folders[dir] = files; };
   const setPick = (v: string[] | string | null) => { nextPick = v; };
   const setVerdicts = (v: { path: string; verdict: string; reason: string }[]) => { verdicts = v; };
-  const setItems = (id: string, list: Dto[]) => { items[id] = list; };
+  const setItems = (id: string, list: Dto[]) => { items[id] = list.map((d) => ({ available: true, ...d, rowId: d.rowId ?? nextRow++ })); };
+  const rowIdOf = (id: string, title: string) => items[id].find((t) => t.title === title)!.rowId!;
+  // A change the shown list has not seen yet: a drive goes away, or a row is removed.
+  const setAvailable = (id: string, title: string, available: boolean) => {
+    items[id] = items[id].map((t) => (t.title === title ? { ...t, available } : t));
+  };
+  const dropRow = (id: string, title: string) => { items[id] = items[id].filter((t) => t.title !== title); };
   const openDialog = vi.fn(async () => nextPick);
   const reset = () => {
     calls.length = 0;
     for (const k of Object.keys(listeners)) delete listeners[k];
     for (const k of Object.keys(folders)) delete folders[k];
     nextPick = null;
+    openDialog.mockClear();
     settings = { backend: "native", deviceId: "dev1", mode: "exclusive", dsdMode: "auto" };
     playlists = [
       { id: "mix", title: "Mixtape", isCurrent: true, itemCount: 3 },
@@ -144,7 +166,7 @@ const h = vi.hoisted(() => {
     // seed the native-backend choice so readBackendSync picks native
     try { localStorage.setItem("tt.settings", JSON.stringify(settings)); } catch { /* ignore */ }
   };
-  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, setVerdicts, setItems, openDialog, readTouched };
+  return { calls, invoke, listen, emitEngine, setSize, reset, registerFolder, setPick, setVerdicts, setItems, rowIdOf, setAvailable, dropRow, openDialog, readTouched };
 });
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
@@ -180,6 +202,7 @@ vi.mock("@tauri-apps/plugin-http", () => ({ fetch: vi.fn(async () => { throw new
 import App from "../../../src/app/App";
 
 const calledWith = (cmd: string) => h.calls.filter((c) => c.cmd === cmd);
+const titles = () => [...document.querySelectorAll(".list > li .t")].map((el) => el.childNodes[0]?.textContent);
 const engineSends = () => calledWith("engine_send").map((c) => (c.args as { cmd?: { type?: string } }).cmd?.type);
 // Vietnamese precomposed Latin letters (U+00C0..U+1EF9), excluding the two math
 // symbols \u00D7 (U+00D7) and \u00F7 (U+00F7) that the app legitimately uses as glyphs.
@@ -227,11 +250,29 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
 
   it("shows the export error instead of confirming a failed save", async () => {
     await renderApp();
-    h.setPick("Album.m3u8");
+    h.setPick("failed.m3u8");
     fireEvent.click(screen.getByRole("button", { name: /File/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Save playlist/ }));
     expect(await screen.findByText(/Export failed/)).toBeTruthy();
+    expect(calledWith("playlists_export_m3u")[0].args).toEqual({ id: "mix" });
     expect(screen.queryByText("Playlist saved")).toBeNull();
+  });
+
+  it("keeps the selection on native playlist cancellation and confirms only completed saves", async () => {
+    await renderApp();
+    for (const name of [/Open playlist/, /Save playlist/]) {
+      fireEvent.click(screen.getByRole("button", { name: /File/ }));
+      fireEvent.click(await screen.findByRole("menuitem", { name }));
+    }
+    expect(calledWith("playlists_import_m3u")).toHaveLength(1);
+    expect(calledWith("playlists_export_m3u")).toHaveLength(1);
+    expect(document.querySelector(".plhead .dd-val")?.textContent).toBe("Mixtape · 3");
+    expect(screen.queryByText("Playlist saved")).toBeNull();
+    h.setPick("Album.m3u8");
+    fireEvent.click(screen.getByRole("button", { name: /File/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Save playlist/ }));
+    expect(await screen.findByText("Playlist saved")).toBeTruthy();
+    expect(h.openDialog).not.toHaveBeenCalled();
   });
 
   it("opens M3U contents as the selected playlist", async () => {
@@ -240,8 +281,20 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     fireEvent.click(screen.getByRole("button", { name: /File/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Open playlist/ }));
     expect(await screen.findByText("Imported.flac")).toBeTruthy();
-    expect(calledWith("playlists_import_m3u")[0].args.path).toBe("Album.m3u8");
+    expect(calledWith("playlists_import_m3u")[0].args).toEqual({});
+    expect(h.openDialog).not.toHaveBeenCalled();
     expect(calledWith("playlists_add")).toHaveLength(0);
+  });
+
+  it("requests the native AutoEQ picker", async () => {
+    await renderApp();
+    h.setPick("ParametricEq.txt");
+    fireEvent.click(screen.getByRole("button", { name: /Equalizer/ }));
+    fireEvent.click(await screen.findByText("Parametric"));
+    fireEvent.click(await screen.findByText(/Import ParametricEq/));
+    await waitFor(() => expect(calledWith("eq_read_text")).toHaveLength(1));
+    expect(calledWith("eq_read_text")[0].args).toEqual({});
+    expect(h.openDialog).not.toHaveBeenCalled();
   });
 
   it("opens an existing file at its original index without appending it", async () => {
@@ -381,7 +434,7 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     await waitFor(() => expect(engineSends()).toContain("playAt"));
     const playAt = calledWith("engine_send").find((c) => (c.args as { cmd?: { type?: string; index?: number } }).cmd?.type === "playAt");
     expect((playAt!.args as { cmd: { index: number } }).cmd.index).toBe(1);
-    expect(calledWith("playlists_paths")).toHaveLength(1);
+    expect(calledWith("playlists_queue")).toHaveLength(1);
   });
 
   it("Enter on a focused row plays it", async () => {
@@ -393,30 +446,89 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
 
   it("Delete removes the selected rows (playlists_remove)", async () => {
     const lis = await renderApp();
+    const bravo = h.rowIdOf("mix", "Bravo Song");
     fireEvent.click(lis[1].querySelector("button.row") as HTMLElement);
     fireEvent.keyDown(document.querySelector(".list") as HTMLElement, { key: "Delete" });
     await waitFor(() => expect(calledWith("playlists_remove").length).toBeGreaterThan(0));
     const rm = calledWith("playlists_remove")[0];
-    expect((rm.args as { indices: number[] }).indices).toEqual([1]);
+    expect(rm.args).toEqual({ id: "mix", rowIds: [bravo] });
     await waitFor(() => expect(document.querySelectorAll(".list > li").length).toBe(2));
   });
 
   it("the row × button removes a single track", async () => {
     const lis = await renderApp();
+    const alpha = h.rowIdOf("mix", "Alpha Track");
     fireEvent.click(lis[0].querySelector("button.rm") as HTMLElement);
     await waitFor(() => expect(calledWith("playlists_remove").length).toBeGreaterThan(0));
-    expect((calledWith("playlists_remove")[0].args as { indices: number[] }).indices).toEqual([0]);
+    expect((calledWith("playlists_remove")[0].args as { rowIds: number[] }).rowIds).toEqual([alpha]);
   });
 
   it("drag reorders a track (playlists_reorder) — fix #4", async () => {
     const lis = await renderApp();
+    const [alpha, charlie] = [h.rowIdOf("mix", "Alpha Track"), h.rowIdOf("mix", "Charlie Tune")];
     // drag row 2 up to the top
     fireEvent.pointerDown(lis[2], { button: 0, clientY: 2 * 40 + 5, pointerId: 7 });
     fireEvent.pointerMove(document.querySelector(".list") as HTMLElement, { clientY: 5, pointerId: 7 });
     fireEvent.pointerUp(document.querySelector(".list") as HTMLElement, { pointerId: 7 });
     await waitFor(() => expect(calledWith("playlists_reorder").length).toBeGreaterThan(0));
-    const r = calledWith("playlists_reorder")[0].args as { id: string; from: number; to: number };
-    expect([r.from, r.to]).toEqual([2, 0]);
+    expect(calledWith("playlists_reorder")[0].args).toEqual({ id: "mix", rowId: charlie, beforeRowId: alpha });
+    await waitFor(() => expect(titles()).toEqual(["Charlie Tune", "Alpha Track", "Bravo Song"]));
+  });
+
+  // H-1 (hardening review): the shown list can be older than the store, e.g. a USB
+  // drive was unplugged or plugged in after it loaded. Every row action must act on
+  // the row the user clicked.
+  it("plays the clicked row after a drive vanished under an unrefreshed list (H-1)", async () => {
+    const lis = await renderApp();
+    h.setAvailable("mix", "Alpha Track", false);
+    fireEvent.doubleClick(lis[1].querySelector("button.row") as HTMLElement); // "Bravo Song"
+    await waitFor(() => expect(engineSends()).toContain("playAt"));
+    const cmds = calledWith("engine_send").map((c) => c.args.cmd);
+    expect(cmds).toContainEqual({ type: "setQueue", paths: ["Bravo Song", "Charlie Tune"] });
+    expect(cmds).toContainEqual({ type: "playAt", index: 0 });
+  });
+
+  it("removes the clicked row when the list changed underneath (H-1)", async () => {
+    const lis = await renderApp();
+    const bravo = h.rowIdOf("mix", "Bravo Song");
+    h.dropRow("mix", "Alpha Track");
+    fireEvent.click(lis[1].querySelector("button.rm") as HTMLElement); // × on "Bravo Song"
+    await waitFor(() => expect(calledWith("playlists_remove")).toHaveLength(1));
+    expect(calledWith("playlists_remove")[0].args).toEqual({ id: "mix", rowIds: [bravo] });
+    await waitFor(() => expect(titles()).toEqual(["Charlie Tune"]));
+  });
+
+  it("does not play a row that no longer exists and reloads the list (H-1)", async () => {
+    const lis = await renderApp();
+    h.dropRow("mix", "Bravo Song");
+    const loads = calledWith("playlists_items").length;
+    fireEvent.doubleClick(lis[1].querySelector("button.row") as HTMLElement);
+    await waitFor(() => expect(calledWith("playlists_items").length).toBeGreaterThan(loads));
+    await waitFor(() => expect(titles()).toEqual(["Alpha Track", "Charlie Tune"]));
+    expect(engineSends()).not.toContain("playAt");
+  });
+
+  it("skips an unavailable row at play time and marks the row that plays", async () => {
+    h.setItems("mix", [
+      { title: "Alpha Track", artist: "", album: "", length: 123, key: "Alpha Track" },
+      { title: "Bravo Song", artist: "", album: "", length: 0, key: "Bravo Song", available: false },
+      { title: "Charlie Tune", artist: "", album: "", length: 123, key: "Charlie Tune", loopCount: 2 },
+    ]);
+    const lis = await renderApp();
+    fireEvent.doubleClick(lis[1].querySelector("button.row") as HTMLElement); // unavailable "Bravo Song"
+    await waitFor(() => expect(engineSends()).toContain("playAt"));
+    const cmds = calledWith("engine_send").map((c) => c.args.cmd);
+    expect(cmds).toContainEqual({ type: "setQueue", paths: ["Alpha Track", "Charlie Tune"] });
+    expect(cmds).toContainEqual({ type: "playAt", index: 1 });
+    await act(async () => {
+      h.emitEngine({ kind: "track", path: "Charlie Tune", title: "Charlie Tune", artist: "", album: "", durationSeconds: 123 });
+      h.emitEngine({ kind: "state", state: "playing" });
+      h.emitEngine({ kind: "loopPass", index: 1, pass: 1, total: 2 });
+    });
+    const current = () => [...document.querySelectorAll(".list > li")].map((li) => li.getAttribute("data-current"));
+    await waitFor(() => expect(current()).toEqual(["false", "false", "true"]));
+    const charlie = document.querySelectorAll(".list > li")[2] as HTMLElement;
+    expect(within(charlie).getByLabelText("Loop pass 1/2").textContent).toBe("1/2");
   });
 
   it("the volume knob drives the endpoint volume (endpoint_volume_set) — fix #3", async () => {
@@ -578,8 +690,9 @@ describe("App on native backend — every control + 0.4.1 fixes", () => {
     fireEvent.keyDown(bravoLoop, { key: "Enter" });
     fireEvent.blur(bravoLoop);
 
+    const bravo = h.rowIdOf("mix", "Bravo Song");
     await waitFor(() =>
-      expect(h.calls.some((c) => c.cmd === "playlists_set_loop" && c.args.index === 1 && c.args.loopCount === 4)).toBe(true),
+      expect(h.calls.some((c) => c.cmd === "playlists_set_loop" && c.args.rowId === bravo && c.args.loopCount === 4)).toBe(true),
     );
     expect(bravoLoop.value).toBe("4");
 

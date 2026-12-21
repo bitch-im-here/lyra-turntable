@@ -230,7 +230,11 @@ mod tests {
 
     /// A minimal valid 16-bit mono 44.1 kHz WAV of `frames` silent samples.
     fn wav(frames: u32) -> Vec<u8> {
-        let (ch, sr, bits): (u16, u32, u16) = (1, 44_100, 16);
+        mono_wav(frames, 44_100, 1, 16)
+    }
+
+    fn mono_wav(frames: u32, sr: u32, format: u16, bits: u16) -> Vec<u8> {
+        let ch = 1u16;
         let ba = ch * bits / 8;
         let data = frames * u32::from(ba);
         let mut b = Vec::new();
@@ -239,7 +243,7 @@ mod tests {
         b.extend_from_slice(b"WAVE");
         b.extend_from_slice(b"fmt ");
         b.extend_from_slice(&16u32.to_le_bytes());
-        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&format.to_le_bytes());
         b.extend_from_slice(&ch.to_le_bytes());
         b.extend_from_slice(&sr.to_le_bytes());
         b.extend_from_slice(&(sr * u32::from(ba)).to_le_bytes());
@@ -255,6 +259,71 @@ mod tests {
         let d = std::env::temp_dir().join(format!("lyra_an_{tag}_{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn analysis_checks_source_rate() {
+        let d = tmp("rates");
+        let p = d.join("rate.wav");
+        for rate in [2_000, 768_001, 8_000, 768_000] {
+            std::fs::write(&p, mono_wav(4096, rate, 1, 16)).unwrap();
+            let result = crate::analyze(&p, AnalyzeOptions::full(), None);
+            if matches!(rate, 8_000 | 768_000) {
+                assert_eq!(result.unwrap().sample_rate, rate);
+            } else {
+                assert!(result.unwrap_err().to_string().contains("unsupported analysis rate"), "rate {rate}");
+            }
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn analysis_rejects_incomplete_wav_without_caching_it() {
+        let d = tmp("incomplete");
+        let path = d.join("short.wav");
+        let mut audio = wav(44_100);
+        audio.truncate(44 + 22_050 * 2);
+        std::fs::write(&path, audio).unwrap();
+        let mut cache = AnalysisCache::open(Path::new(":memory:")).unwrap();
+        for options in [AnalyzeOptions::full(), AnalyzeOptions::fast()] {
+            let result = cache.get_or_analyze(&path, options, None);
+            assert!(result.unwrap_err().to_string().contains("audio ended"));
+            assert!(cache.is_empty().unwrap());
+        }
+        std::fs::write(&path, wav(44_100)).unwrap();
+        assert!(cache.get_or_analyze(&path, AnalyzeOptions::full(), None).unwrap().full_track);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn analysis_continues_with_next_track() {
+        let d = tmp("continue");
+        let p = d.join("track.wav");
+        let cache = std::sync::Mutex::new(AnalysisCache::open(Path::new(":memory:")).unwrap());
+        let analyze = |path: &Path| cache.lock().unwrap().get_or_analyze(path, AnalyzeOptions::fast(), None);
+        for audio in [wav(0), mono_wav(4096, 0, 1, 16)] {
+            std::fs::write(&p, audio).unwrap();
+            assert!(analyze(&p).is_err());
+        }
+        let mut wide = mono_wav(4096, 44_100, 3, 64);
+        wide.last_chunk_mut::<8>().unwrap().copy_from_slice(&f64::NAN.to_le_bytes());
+        std::fs::write(&p, wide).unwrap();
+        assert!(analyze(&p).unwrap_err().to_string().contains("invalid floating-point sample"));
+
+        let mut audio = mono_wav(32_000, 8_000, 3, 32);
+        for sample in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            audio.last_chunk_mut::<4>().unwrap().copy_from_slice(&sample.to_le_bytes());
+            std::fs::write(&p, &audio).unwrap();
+            assert!(analyze(&p).unwrap_err().to_string().contains("invalid floating-point sample"));
+        }
+        assert!(cache.lock().unwrap().is_empty().unwrap());
+        let next = d.join("next.wav");
+        audio.last_chunk_mut::<4>().unwrap().copy_from_slice(&0.5f32.to_le_bytes());
+        std::fs::write(&next, audio).unwrap();
+        let result = analyze(&next).unwrap();
+        assert_eq!(result.analyzed_seconds, 4.0);
+        assert_eq!(cache.lock().unwrap().len().unwrap(), 1);
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

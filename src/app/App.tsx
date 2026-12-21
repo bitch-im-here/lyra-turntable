@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { open as pick } from "@tauri-apps/plugin-dialog";
 import { useFoobar, useNativeBackend } from "../entities/playback";
 import { Crossfeed, ReplayGain, SignalPathPanel, isAlbumInOrder as rgAlbumInOrder, type RgMode } from "../features/dsp";
 import { Equalizer, flatConfig, type EqConfig } from "../features/equalizer";
@@ -143,9 +142,7 @@ export default function App() {
 
   const importEqFile = useCallback(async (): Promise<string | null> => {
     if (!inTauri) return null;
-    const r = await pick({ multiple: false, title: "Import AutoEQ ParametricEq.txt", filters: [{ name: "AutoEQ", extensions: ["txt"] }] });
-    if (typeof r !== "string") return null;
-    return await invoke<string>("eq_read_text", { path: r }).catch(() => null);
+    return invoke<string | null>("eq_read_text");
   }, []);
 
   const prevBackend = useRef(backend);

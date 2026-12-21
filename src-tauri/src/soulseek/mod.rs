@@ -24,6 +24,7 @@
 //! Manager and the slskd child's environment — never in logs, settings, or the
 //! repo (CLAUDE.md §2/§3).
 
+mod lifecycle;
 mod models;
 mod pollers;
 
@@ -31,7 +32,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use lyra_soulseek::models::{QueueDownloadRequest, SearchFilters};
 use lyra_soulseek::{
@@ -40,13 +40,13 @@ use lyra_soulseek::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use lifecycle::Lifecycle;
 use models::{
     build_update, classify_enable_error, collapse_roots, decide_downloads_dir, describe_filters, dir_has_files,
     emit_file_cap, music_base, parent_dir_of, ImportItem, SearchHandle, TransferSnapshot,
 };
 use pollers::{
     import_key, resolve_and_cache_import, spawn_fake_emitter, spawn_search_poller,
-    spawn_transfer_monitor,
 };
 
 pub use models::{EnableConfig, EnableProgress, SoulseekStatus};
@@ -55,9 +55,6 @@ pub use models::{EnableConfig, EnableProgress, SoulseekStatus};
 type Store = lyra_soulseek::WindowsCredentialStore;
 #[cfg(not(windows))]
 type Store = lyra_soulseek::MemoryCredentialStore;
-
-/// How long to wait for slskd to answer after launch.
-const READY_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Everything the plugin needs while enabled; `None`-valued when disabled.
 #[derive(Default)]
@@ -83,14 +80,36 @@ struct Inner {
 
 /// Tauri-managed Soulseek state.
 pub struct SoulseekState {
+    // Acquire before inner. Keep status reads independent of install/readiness.
+    lifecycle: Mutex<Lifecycle>,
     inner: Mutex<Inner>,
     store: Arc<Store>,
+    /// Set by a user action (enable, disable) and on exit: a running autostart stops
+    /// waiting for slskd and gives way, and autostart never starts afterwards.
+    autostart_yield: AtomicBool,
 }
 
 impl Default for SoulseekState {
     fn default() -> Self {
-        Self { inner: Mutex::new(Inner::default()), store: Arc::new(Store::default_store()) }
+        Self {
+            lifecycle: Mutex::new(Lifecycle::default()),
+            inner: Mutex::new(Inner::default()),
+            store: Arc::new(Store::default_store()),
+            autostart_yield: AtomicBool::new(false),
+        }
     }
+}
+
+/// Run a lifecycle command body on a blocking worker thread. Plain (non-async)
+/// Tauri commands run on the main thread, where waiting for the lifecycle lock or
+/// for slskd would freeze the whole window.
+async fn off_main_thread<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || work(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Helper so both Windows and non-Windows stores construct the same way.
@@ -179,33 +198,29 @@ fn status_of(state: &SoulseekState) -> SoulseekStatus {
 /// # Errors
 /// Any install / spawn / readiness failure, as a string (rejected promise).
 #[tauri::command]
-pub fn soulseek_enable(
-    app: AppHandle,
-    state: State<'_, SoulseekState>,
-    cfg: Option<EnableConfig>,
-) -> Result<SoulseekStatus, String> {
-    // Run the enable steps, emitting `soulseek://enable` phase events as we go, and
-    // turning any failure into a classified `error` event before it rejects the
-    // promise (so the setup strip can swap to the right message without re-polling).
-    match enable_inner(&app, &state, cfg.unwrap_or_default()) {
-        Ok(status) => {
-            // Persist the user's ON choice so a quit/relaunch auto-starts the sidecar
-            // instead of showing first-run setup again (fix-slsk R61).
-            let _ = crate::settings::set_soulseek_enabled(&app, true);
+pub async fn soulseek_enable(app: AppHandle, cfg: Option<EnableConfig>) -> Result<SoulseekStatus, String> {
+    off_main_thread(app, move |app| {
+        let state = app.state::<SoulseekState>();
+        // Run the enable steps, emitting `soulseek://enable` phase events as we go, and
+        // turning any failure into a classified `error` event before it rejects the
+        // promise (so the setup strip can swap to the right message without re-polling).
+        state.enable_manually(|| {
+            let status = enable_inner(app, &state, cfg.unwrap_or_default(), &|| false)?;
+            let _ = crate::settings::set_soulseek_enabled(app, true);
             let _ = app.emit("soulseek://enable", &EnableProgress::phase("ready"));
             Ok(status)
-        }
-        Err(e) => {
-            let _ = app.emit("soulseek://enable", &EnableProgress::error(classify_enable_error(&e), e.clone()));
-            Err(e)
-        }
-    }
+        }).inspect_err(|e| {
+            let _ = app.emit("soulseek://enable", &EnableProgress::error(classify_enable_error(e), e.clone()));
+        })
+    })
+    .await
 }
 
 fn enable_inner(
     app: &AppHandle,
     state: &SoulseekState,
     cfg: EnableConfig,
+    cancel: &dyn Fn() -> bool,
 ) -> Result<SoulseekStatus, String> {
     let data_dir = data_dir(app)?;
     let install_dir = data_dir.join("bin");
@@ -263,50 +278,9 @@ fn enable_inner(
 
     // 3. Generate/reuse the API key, read optional Soulseek credentials.
     let api_key = state.store.api_key_or_create().map_err(|e| e.to_string())?;
-    let creds = state.store.credentials().map_err(|e| e.to_string())?;
-    let creds_pair = creds.as_ref().map(|c| (c.username.clone(), c.password.clone()));
 
-    // 4. Build + start the supervisor.
     let _ = app.emit("soulseek://enable", &EnableProgress::phase("starting"));
-    let mut sup = Supervisor::new(
-        config.clone(),
-        exe.clone(),
-        api_key.clone(),
-        creds_pair,
-        Arc::new(lyra_soulseek::OsSpawner),
-    );
-    sup.start().map_err(|e| e.to_string())?;
-    // The supervisor may have bumped the web port if the preferred one was busy.
-    let origin = sup.origin();
-    config.web_port = port_from_origin(&origin).unwrap_or(config.web_port);
-    sup.wait_ready(READY_TIMEOUT).map_err(|e| e.to_string())?;
-
-    let client = SlskdClient::new(origin, api_key.clone()).map_err(|e| e.to_string())?;
-
-    // 5. Store runtime + start the transfer monitor.
-    {
-        let mut inner = state.inner.lock().unwrap();
-        // Stop any previous monitor before replacing it.
-        if let Some(flag) = inner.transfer_monitor.take() {
-            flag.store(false, Ordering::SeqCst);
-        }
-        inner.supervisor = Some(sup);
-        inner.client = Some(client.clone());
-        inner.config = Some(config.clone());
-        inner.exe = Some(exe);
-        inner.api_key = Some(api_key);
-
-        let flag = Arc::new(AtomicBool::new(true));
-        inner.transfer_monitor = Some(Arc::clone(&flag));
-        spawn_transfer_monitor(
-            app.clone(),
-            client,
-            config.downloads_dir.clone(),
-            Arc::clone(&inner.imports),
-            flag,
-        );
-    }
-
+    state.start_runtime(app, config, exe, api_key, cancel)?;
     Ok(status_of(state))
 }
 
@@ -315,25 +289,16 @@ fn enable_inner(
 /// # Errors
 /// If stopping the child fails.
 #[tauri::command]
-pub fn soulseek_disable(app: AppHandle, state: State<'_, SoulseekState>) -> Result<(), String> {
-    // Persist the OFF choice first so a crash right after this still relaunches off
-    // (fix-slsk R61). Credentials are kept, so the tabs (not setup) show next time.
-    let _ = crate::settings::set_soulseek_enabled(&app, false);
-    let mut inner = state.inner.lock().unwrap();
-    // Cancel all search poll threads.
-    for (_, handle) in inner.searches.drain() {
-        handle.cancel.store(true, Ordering::SeqCst);
-    }
-    // Stop the transfer monitor.
-    if let Some(flag) = inner.transfer_monitor.take() {
-        flag.store(false, Ordering::SeqCst);
-    }
-    // Stop the sidecar.
-    if let Some(mut sup) = inner.supervisor.take() {
-        sup.stop().map_err(|e| e.to_string())?;
-    }
-    inner.client = None;
-    Ok(())
+pub async fn soulseek_disable(app: AppHandle) -> Result<(), String> {
+    off_main_thread(app, |app| {
+        // Persist the OFF choice first, before waiting for a start in progress, so a
+        // crash right after this still relaunches off (fix-slsk R61). Credentials are
+        // kept, so the tabs (not setup) show next time.
+        app.state::<SoulseekState>().disable_manually(|| {
+            let _ = crate::settings::set_soulseek_enabled(app, false);
+        })
+    })
+    .await
 }
 
 /// Auto-start the slskd sidecar at app launch when the user left the plugin ON and
@@ -350,15 +315,14 @@ pub fn autostart(app: &AppHandle) {
         .name("lyra-slsk-autostart".into())
         .spawn(move || {
             let state = app.state::<SoulseekState>();
-            // No credentials → nothing to log in with; leave it off (setup will show).
-            if state.store.credentials().ok().flatten().is_none() {
-                return;
-            }
-            // Already running (shouldn't happen at launch) → skip.
-            if state.inner.lock().unwrap().supervisor.is_some() {
-                return;
-            }
-            let _ = enable_inner(&app, &state, EnableConfig::default());
+            // A user action (enable/disable) makes this give way: see `autostart_with`.
+            state.autostart_with(|cancelled| {
+                // No credentials → nothing to log in with; leave it off (setup will show).
+                if state.store.credentials().ok().flatten().is_none() {
+                    return Ok(());
+                }
+                enable_inner(&app, &state, EnableConfig::default(), cancelled).map(|_| ())
+            });
         })
         .ok();
 }
@@ -370,29 +334,36 @@ pub fn autostart(app: &AppHandle) {
 /// # Errors
 /// On a credential-store or restart failure.
 #[tauri::command]
-pub fn soulseek_set_credentials(
-    app: AppHandle,
-    state: State<'_, SoulseekState>,
-    username: String,
-    password: String,
-) -> Result<(), String> {
+pub async fn soulseek_set_credentials(app: AppHandle, username: String, password: String) -> Result<(), String> {
     if username.trim().is_empty() {
         return Err("username is required".into());
     }
-    state
-        .store
-        .set_credentials(&Credentials { username, password })
-        .map_err(|e| e.to_string())?;
+    off_main_thread(app, move |app| {
+        let state = app.state::<SoulseekState>();
+        // Waits (off the UI thread) for an autostart in progress, then restarts it
+        // with the new login if it is running.
+        let _lifecycle = state.begin_change()?;
+        state
+            .store
+            .set_credentials(&Credentials { username, password })
+            .map_err(|e| e.to_string())?;
 
-    // If running, rebuild the supervisor with the new credentials.
-    let needs_restart = {
-        let inner = state.inner.lock().unwrap();
-        inner.supervisor.is_some()
-    };
-    if needs_restart {
-        restart_with_current_credentials(&app, &state)?;
-    }
-    Ok(())
+        // If running, rebuild the supervisor with the new credentials.
+        let (config, exe, api_key) = {
+            let inner = state.inner.lock().unwrap();
+            if inner.supervisor.is_none() {
+                return Ok(());
+            }
+            (
+                inner.config.clone().ok_or("no stored config")?,
+                inner.exe.clone().ok_or("no stored exe")?,
+                inner.api_key.clone().ok_or("no stored api key")?,
+            )
+        };
+        state.stop_runtime()?;
+        state.start_runtime(app, config, exe, api_key, &|| false)
+    })
+    .await
 }
 
 /// Start a search. Returns the slskd-assigned search id; incremental grouped
@@ -745,63 +716,16 @@ fn client_of(state: &State<'_, SoulseekState>) -> Result<SlskdClient, String> {
         .ok_or_else(|| "Soulseek plugin is not enabled".to_string())
 }
 
-fn port_from_origin(origin: &str) -> Option<u16> {
-    origin.rsplit(':').next().and_then(|p| p.parse().ok())
-}
-
-/// Rebuild + restart the sidecar using the stored runtime and the current
-/// credentials (used after `set_credentials`).
-fn restart_with_current_credentials(
-    app: &AppHandle,
-    state: &State<'_, SoulseekState>,
-) -> Result<(), String> {
-    let (config, exe, api_key, creds_pair) = {
-        let mut inner = state.inner.lock().unwrap();
-        if let Some(mut sup) = inner.supervisor.take() {
-            let _ = sup.stop();
-        }
-        if let Some(flag) = inner.transfer_monitor.take() {
-            flag.store(false, Ordering::SeqCst);
-        }
-        let config = inner.config.clone().ok_or("no stored config")?;
-        let exe = inner.exe.clone().ok_or("no stored exe")?;
-        let api_key = inner.api_key.clone().ok_or("no stored api key")?;
-        let creds = state.store.credentials().map_err(|e| e.to_string())?;
-        (config, exe, api_key, creds.map(|c| (c.username, c.password)))
-    };
-
-    let mut sup = Supervisor::new(config.clone(), exe, api_key.clone(), creds_pair, Arc::new(lyra_soulseek::OsSpawner));
-    sup.start().map_err(|e| e.to_string())?;
-    let origin = sup.origin();
-    sup.wait_ready(READY_TIMEOUT).map_err(|e| e.to_string())?;
-    let client = SlskdClient::new(origin, api_key).map_err(|e| e.to_string())?;
-
-    let mut inner = state.inner.lock().unwrap();
-    inner.supervisor = Some(sup);
-    inner.client = Some(client.clone());
-    let flag = Arc::new(AtomicBool::new(true));
-    inner.transfer_monitor = Some(Arc::clone(&flag));
-    spawn_transfer_monitor(
-        app.clone(),
-        client,
-        config.downloads_dir.clone(),
-        Arc::clone(&inner.imports),
-        flag,
-    );
-    Ok(())
-}
-
-/// Called from the app's exit handler so a leftover slskd child never outlives
-/// Lyra (CLAUDE.md §3: kill only processes we started).
+/// Stop the sidecar on exit without waiting for an install or startup in progress.
+/// The process ends right after this, which closes the sidecar's job handle and
+/// so also stops a child that is still starting.
 pub fn shutdown_on_exit(state: &SoulseekState) {
-    let mut inner = state.inner.lock().unwrap();
-    for (_, handle) in inner.searches.drain() {
-        handle.cancel.store(true, Ordering::SeqCst);
-    }
-    if let Some(flag) = inner.transfer_monitor.take() {
-        flag.store(false, Ordering::SeqCst);
-    }
-    if let Some(mut sup) = inner.supervisor.take() {
-        let _ = sup.stop();
-    }
+    state.autostart_yield.store(true, Ordering::SeqCst);
+    let mut lifecycle = match state.lifecycle.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    *lifecycle = Lifecycle::Exiting;
+    let _ = state.stop_runtime();
 }

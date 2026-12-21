@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
-import { open as pick, save as pickSave } from "@tauri-apps/plugin-dialog";
+import { open as pick } from "@tauri-apps/plugin-dialog";
 import { isDefault, type PlayerBackend } from "../../entities/playback";
 import { inTauri, invokeTauri as invoke } from "../../shared/api/tauri";
 import { S } from "../../shared/i18n";
@@ -83,17 +83,18 @@ export function usePlaylistManager({
     })();
   }, [backend, p.connected, pRef]);
 
+  // Native adds report the row to open by its stable id; foobar2000 by position.
   const addToBackend = useCallback(async (id: string, paths: string[], open: boolean) => {
     const pl = pRef.current;
     if (backendRef.current === "native") {
-      const result = await invoke<{ firstIndex: number | null; added: number }>("playlists_add", { id, paths });
+      const result = await invoke<{ firstRowId: number | null; added: number }>("playlists_add", { id, paths });
       await pl.refresh();
-      return result;
+      return { firstIndex: null, firstRowId: result?.firstRowId ?? null, added: result?.added ?? 0 };
     }
     const before = open ? (await pl.ensureDefault())?.count ?? 0 : pl.list.length;
     await fbAdd(paths);
     const added = await pl.waitForItems(before + 1);
-    return { firstIndex: added ? before : null, added: added ? paths.length : 0 };
+    return { firstIndex: added ? before : null, firstRowId: null, added: added ? paths.length : 0 };
   }, [backendRef, pRef]);
 
   const openPaths = useCallback(async (paths: string[]) => {
@@ -102,8 +103,9 @@ export function usePlaylistManager({
     if (!id) return say(S.backendNotReady);
     try {
       await pRef.current.selectPlaylist(id);
-      const { firstIndex } = await addToBackend(id, paths, true);
-      if (firstIndex != null) pRef.current.playIn(id, firstIndex);
+      const { firstIndex, firstRowId } = await addToBackend(id, paths, true);
+      if (firstRowId != null && pRef.current.playRowIn) pRef.current.playRowIn(id, firstRowId);
+      else if (firstIndex != null) pRef.current.playIn(id, firstIndex);
     } catch (err) {
       say(String(err));
     }
@@ -159,15 +161,14 @@ export function usePlaylistManager({
       onAsk({ title: "New playlist", label: "Playlist name", value: `Playlist ${p.playlists.length + 1}`, ok: "Create", done: (v) => p.newPlaylist(v.trim() || "New playlist") }),
     loadPlaylist: async () => {
       try {
-        const native = backendRef.current === "native";
-        const extensions = native ? ["m3u", "m3u8"] : PLAYLIST_EXT;
-        const r = await pick({ multiple: false, title: "Open playlist", filters: [{ name: "Playlist", extensions }] });
-        if (typeof r !== "string") return;
-        if (native) {
-          const id = await invoke<string>("playlists_import_m3u", { path: r });
+        if (backendRef.current === "native") {
+          const id = await invoke<string | null>("playlists_import_m3u");
+          if (id === null) return;
           await p.selectPlaylist(id);
           await p.refresh();
         } else {
+          const r = await pick({ multiple: false, title: "Open playlist", filters: [{ name: "Playlist", extensions: PLAYLIST_EXT }] });
+          if (typeof r !== "string") return;
           await p.newPlaylist(baseName(r));
           await addPaths([r]);
         }
@@ -180,10 +181,8 @@ export function usePlaylistManager({
       const id = pRef.current.selected;
       if (!id) return;
       try {
-        const dest = await pickSave({ title: S.savePlaylistTitle, filters: [{ name: "Playlist", extensions: ["m3u8"] }] });
-        if (typeof dest !== "string") return;
-        await invoke("playlists_export_m3u", { id, path: dest });
-        say(S.playlistSaved);
+        const saved = await invoke<boolean>("playlists_export_m3u", { id });
+        if (saved) say(S.playlistSaved);
       } catch (err) {
         say(String(err));
       }

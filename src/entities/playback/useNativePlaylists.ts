@@ -1,12 +1,23 @@
 import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import { inTauri, invokeTauri as invoke } from "../../shared/api/tauri";
 import { isDefault, nfc, type Playlist, type Track } from "./types";
-import { trackFromDto, type PlaylistDto, type TrackDto } from "./nativeMappers";
+import { EMPTY_QUEUE, trackFromDto, type PlaylistDto, type QueueSpec, type TrackDto } from "./nativeMappers";
 
+const clampLoop = (n: number | null | undefined) => Math.max(1, Math.min(99, Math.round(n ?? 1) || 1));
+
+// The queue the engine may play: available rows only (unavailable rows are never opened).
+function queueOfItems(items: TrackDto[]): QueueSpec {
+  const rows = items.filter((it) => it.available !== false && it.rowId != null && it.key);
+  return { rowIds: rows.map((it) => it.rowId!), paths: rows.map((it) => it.key), loops: rows.map((it) => clampLoop(it.loopCount)) };
+}
+
+// Row actions name rows by their stable id, taken from the list the user sees at the
+// moment of the click, so a drive that appeared or vanished since the list loaded can
+// never shift an action onto a different track (H-1).
 export function useNativePlaylists(
   queueOwner: MutableRefObject<string | null>,
   queuePaths: MutableRefObject<string[]>,
-  onQueueSync: (id: string, paths: string[]) => void,
+  onQueueSync: (id: string, queue: QueueSpec) => void,
 ) {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -16,17 +27,18 @@ export function useNativePlaylists(
   const selRef = useRef<string | null>(null);
   selRef.current = selected;
 
-  const loadList = useCallback(async (id: string) => {
-    if (!inTauri) return 0;
+  const loadList = useCallback(async (id: string): Promise<Track[]> => {
+    if (!inTauri) return [];
     try {
       const items = (await invoke("playlists_items", { id })) as TrackDto[];
-      if (id === selRef.current) setList(items.map((it, i) => trackFromDto(it, `${id}:${i}`)));
+      const tracks = items.map((it, i) => trackFromDto(it, `${id}:${i}`));
+      if (id === selRef.current) setList(tracks);
       setPlaylists((pls) => pls.map((p) => (p.id === id ? { ...p, itemCount: items.length } : p)));
-      onQueueSync(id, items.map((it) => it.key));
-      return items.length;
+      onQueueSync(id, queueOfItems(items));
+      return tracks;
     } catch {
       if (id === selRef.current) setList([]);
-      return 0;
+      return [];
     }
   }, [onQueueSync]);
 
@@ -52,30 +64,32 @@ export function useNativePlaylists(
     if (id) await loadList(id);
   }, [loadPlaylists, loadList]);
 
-  const queueSpecOf = useCallback(async (id: string): Promise<{ paths: string[]; loops: number[] }> => {
-    if (!inTauri) return { paths: [], loops: [] };
+  const queueSpecOf = useCallback(async (id: string): Promise<QueueSpec> => {
+    if (!inTauri) return EMPTY_QUEUE;
     try {
-      const [paths, loops] = await Promise.all([
-        invoke<string[]>("playlists_paths", { id }),
-        invoke<number[] | null>("playlists_loops", { id }).catch(() => null),
-      ]);
-      const fallback = id === selRef.current ? listRef.current : [];
-      return {
-        paths,
-        loops: paths.map((_, i) => Math.max(1, Math.min(99, Math.round(loops?.[i] ?? fallback[i]?.loopCount ?? 1)))),
-      };
+      const q = await invoke<QueueSpec>("playlists_queue", { id });
+      if (!q || !Array.isArray(q.rowIds) || !Array.isArray(q.paths)) return EMPTY_QUEUE;
+      return { rowIds: q.rowIds, paths: q.paths, loops: q.paths.map((_, i) => clampLoop(q.loops?.[i])) };
     } catch {
-      return { paths: [], loops: [] };
+      return EMPTY_QUEUE;
     }
   }, []);
 
-  const setItemLoop = useCallback(async (index: number, loopCount: number) => {
+  // Returns the row id it changed (null if the row is gone), so the caller can update
+  // that row's entry in the engine queue.
+  const setItemLoop = useCallback(async (index: number, loopCount: number): Promise<number | null> => {
     const id = selRef.current;
-    if (!id || !inTauri) return;
-    const clamped = Math.max(1, Math.min(99, Math.round(loopCount) || 1));
-    setList((prev) => prev.map((t, i) => (i === index ? { ...t, loopCount: clamped } : t)));
-    await invoke("playlists_set_loop", { id, index, loopCount: clamped }).catch(() => {});
-  }, []);
+    const rowId = listRef.current[index]?.rowId;
+    if (!id || !inTauri || rowId == null) return null;
+    const clamped = clampLoop(loopCount);
+    setList((prev) => prev.map((t) => (t.rowId === rowId ? { ...t, loopCount: clamped } : t)));
+    const changed = await invoke<boolean>("playlists_set_loop", { id, rowId, loopCount: clamped }).catch(() => false);
+    if (!changed) {
+      await loadList(id);
+      return null;
+    }
+    return rowId;
+  }, [loadList]);
 
   const selectPlaylist = useCallback(async (id: string) => {
     setSelected(id);
@@ -101,7 +115,8 @@ export function useNativePlaylists(
   const removeItems = useCallback(async (idx: number[]) => {
     const id = selRef.current;
     if (!id) return;
-    await invoke("playlists_remove", { id, indices: idx }).catch(() => {});
+    const rowIds = idx.map((i) => listRef.current[i]?.rowId).filter((r): r is number => r != null);
+    if (rowIds.length) await invoke("playlists_remove", { id, rowIds }).catch(() => {});
     await loadList(id);
   }, [loadList]);
 
@@ -109,7 +124,7 @@ export function useNativePlaylists(
     if (!inTauri) return;
     await invoke("playlists_delete", { id });
     if (queueOwner.current === id) {
-      onQueueSync(id, []);
+      onQueueSync(id, EMPTY_QUEUE);
       queueOwner.current = null;
       queuePaths.current = [];
     }
@@ -123,21 +138,26 @@ export function useNativePlaylists(
     else setList([]);
   }, [loadList, loadPlaylists, onQueueSync, queueOwner, queuePaths]);
 
+  // Drag-to-reorder: the row lands at `to` in the list without it, i.e. in front of
+  // the row that is there now (or at the end).
   const moveItem = useCallback(async (from: number, to: number) => {
     const id = selRef.current;
-    if (!id || from === to) return;
-    await invoke("playlists_reorder", { id, from, to }).catch(() => {});
+    const shown = listRef.current;
+    const rowId = shown[from]?.rowId;
+    if (!id || from === to || rowId == null) return;
+    const beforeRowId = shown.filter((_, k) => k !== from)[to]?.rowId ?? null;
+    await invoke("playlists_reorder", { id, rowId, beforeRowId }).catch(() => {});
     await loadList(id);
   }, [loadList]);
 
   const reorderList = useCallback(async (order: number[]) => {
     const id = selRef.current;
-    if (!id || order.length <= 1) return;
-    setList((prev) => {
-      if (order.length !== prev.length) return prev;
-      return order.map((oldIdx, newIdx) => ({ ...prev[oldIdx], key: `${id}:${newIdx}` }));
-    });
-    await invoke("playlists_reorder_list", { id, order }).catch(() => {});
+    const shown = listRef.current;
+    if (!id || order.length <= 1 || order.length !== shown.length) return;
+    const rowIds = order.map((i) => shown[i]?.rowId);
+    if (rowIds.some((r) => r == null)) return;
+    setList(order.map((oldIdx, newIdx) => ({ ...shown[oldIdx], key: `${id}:${newIdx}` })));
+    await invoke("playlists_reorder_list", { id, rowIds }).catch(() => {});
     await loadList(id);
   }, [loadList]);
 
@@ -150,7 +170,7 @@ export function useNativePlaylists(
 
   const waitForItems = useCallback(async (atLeast: number) => {
     const id = selRef.current;
-    return !!id && (await loadList(id)) >= atLeast;
+    return !!id && (await loadList(id)).length >= atLeast;
   }, [loadList]);
 
   const ensureDefault = useCallback(async () => {
@@ -178,8 +198,10 @@ export function useNativePlaylists(
     playlists,
     selected,
     list,
+    listRef,
     selRef,
     refresh,
+    loadList,
     queueSpecOf,
     selectPlaylist,
     newPlaylist,

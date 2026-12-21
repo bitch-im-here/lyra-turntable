@@ -403,7 +403,7 @@ fn median(vals: &[f64]) -> f64 {
         return -120.0;
     }
     let mut v = vals.to_vec();
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v.sort_by(f64::total_cmp);
     v[v.len() / 2]
 }
 
@@ -425,9 +425,10 @@ fn detect_cutoff(lin_db: &[f64], rate: u32, nyq: f64) -> (f64, f64, f64, f64) {
     let bin_hz = rate as f64 / FFT_SIZE as f64;
     let sm = smooth(lin_db, 2);
     let bin_of = |hz: f64| ((hz / bin_hz).round() as usize).min(nbins - 1);
-    let med = |a: f64, b: f64| median(&sm[bin_of(a)..=bin_of(b.min(nyq))]);
+    let band = |a: f64, b: f64| sm.get(bin_of(a)..=bin_of(b.min(nyq))).unwrap_or_default();
+    let med = |a: f64, b: f64| median(band(a, b));
     let sd = |a: f64, b: f64| {
-        let s = &sm[bin_of(a)..=bin_of(b.min(nyq))];
+        let s = band(a, b);
         let m = s.iter().sum::<f64>() / s.len().max(1) as f64;
         (s.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / s.len().max(1) as f64).sqrt()
     };

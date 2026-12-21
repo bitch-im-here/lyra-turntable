@@ -5,10 +5,8 @@
 //! cleartext (CLAUDE.md §2, S10 security). [`redact_secrets`] replaces every
 //! registered secret with `[REDACTED]` before a line is written or surfaced.
 //!
-//! The registry is a small, explicitly-populated set: the supervisor hands it
-//! the generated API key and (when set) the Soulseek password. We never add the
-//! username, so ordinary log lines mentioning the account name are preserved for
-//! troubleshooting — only true secrets are scrubbed.
+//! The supervisor registers the API key, per-launch web credentials and optional
+//! Soulseek password. The Soulseek account name stays visible for troubleshooting.
 
 /// Placeholder written in place of any registered secret.
 pub const PLACEHOLDER: &str = "[REDACTED]";

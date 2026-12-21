@@ -12,7 +12,7 @@
 //! are exactly **75 CD frames per second** (so one CD frame is 1/75 s). That is
 //! coarser than audio samples, so to give the engine frame-accurate boundaries we
 //! must know each referenced file's sample rate. [`parse_cue`] therefore probes
-//! every referenced file (via [`lyra_decode::probe`] for PCM, [`lyra_dsd::probe`]
+//! each local entry (via [`lyra_decode::probe`] for PCM, [`lyra_dsd::probe`]
 //! for DSD) and converts every CD-frame position to a **source sample frame** with
 //! exact integer math:
 //!
@@ -150,8 +150,8 @@ impl CueTrack {
 
 /// Parse the cue sheet at `path`.
 ///
-/// Reads the sheet (never the referenced audio) with read-only access, parses its
-/// structure tolerantly, then probes each referenced file to resolve every
+/// Reads the sheet with read-only access, skips unsupported FILE sections with a
+/// warning, then probes each local file to resolve every
 /// CD-frame position into source sample frames. A file that is missing or
 /// unreadable does not fail the parse: its [`CueFile::sample_rate`] stays `None`,
 /// its tracks keep CD-frame positions with `None` sample-frame fields, and a note
@@ -274,6 +274,8 @@ fn parse_text(text: &str, base_dir: Option<&Path>) -> CueSheet {
     let mut sheet = CueSheet::default();
     let mut cur_track: Option<CueTrack> = None;
     let mut cur_file: Option<usize> = None;
+    let mut skip_file = false;
+    let mut paths = crate::entry_path::EntryPaths::default();
 
     for raw in text.lines() {
         let line = raw.trim();
@@ -281,11 +283,20 @@ fn parse_text(text: &str, base_dir: Option<&Path>) -> CueSheet {
             continue;
         }
         let (kw, rest) = split_first_word(line);
+        if skip_file && !kw.eq_ignore_ascii_case("FILE") {
+            continue;
+        }
         match kw.to_ascii_uppercase().as_str() {
             "FILE" => {
                 finish_track(&mut sheet, &mut cur_file, &mut cur_track);
                 let (name, format) = parse_file_arg(rest);
-                let path = resolve_path(base_dir, &name);
+                let Some(path) = paths.resolve(base_dir, &name) else {
+                    sheet.warnings.push("Skipped unsupported FILE path".into());
+                    cur_file = None;
+                    skip_file = true;
+                    continue;
+                };
+                skip_file = false;
                 sheet.files.push(CueFile {
                     path,
                     raw_name: name,
@@ -432,18 +443,6 @@ fn finish_track(sheet: &mut CueSheet, cur_file: &mut Option<usize>, cur_track: &
     sheet.files[fi].tracks.push(track);
 }
 
-/// Resolve a `FILE` name against the sheet directory. Absolute names are kept.
-fn resolve_path(base_dir: Option<&Path>, name: &str) -> PathBuf {
-    let p = Path::new(name);
-    if p.is_absolute() {
-        return p.to_path_buf();
-    }
-    match base_dir {
-        Some(dir) => dir.join(p),
-        None => p.to_path_buf(),
-    }
-}
-
 /// Probe each file's sample rate and length, then fill in every sample-frame field.
 fn resolve_sample_frames(sheet: &mut CueSheet) {
     let mut warnings = Vec::new();
@@ -588,6 +587,23 @@ FILE \"whole.flac\" WAVE
         assert_eq!(f.tracks[1].index01_cdframes, 12 * 75);
         assert_eq!(f.tracks[1].in_file_pregap_cdframes(), Some(25));
         assert_eq!(f.tracks[2].index01_cdframes, 24 * 75);
+    }
+
+    #[test]
+    fn entry_paths_keep_each_track_with_its_file() {
+        let cue = r#"
+FILE "first.wav" WAVE
+  TRACK 01 AUDIO
+FILE "\\example.invalid\share\other.wav" WAVE
+  TRACK 02 AUDIO
+FILE "last.wav" WAVE
+  TRACK 03 AUDIO
+"#;
+        let sheet = parse_text(cue, Some(Path::new(r"C:\Music")));
+        assert_eq!(sheet.files.len(), 2);
+        assert_eq!(sheet.tracks().map(|(_, t)| t.number).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(sheet.files[1].raw_name, "last.wav");
+        assert!(!sheet.warnings.is_empty());
     }
 
     #[test]

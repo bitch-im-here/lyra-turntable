@@ -13,6 +13,7 @@ mod dop_restore;
 mod dsd_test;
 mod engine;
 mod eq;
+mod file_dialog;
 mod foobar;
 mod library;
 mod logging;
@@ -137,8 +138,7 @@ pub fn run() {
             library::playlists_list,
             library::playlists_create,
             library::playlists_items,
-            library::playlists_paths,
-            library::playlists_loops,
+            library::playlists_queue,
             library::playlists_add,
             library::playlists_remove,
             library::playlists_reorder,

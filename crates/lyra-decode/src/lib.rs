@@ -103,6 +103,18 @@ pub fn open(path: &Path, opts: &OpenOptions) -> Result<Box<dyn Decoder>> {
     Ok(Box::new(dec))
 }
 
+/// Open a decoder and its matching metadata for offline measurements.
+/// Reads reject non-finite samples before any conversion to integer PCM.
+///
+/// # Errors
+/// Same conditions as [`open`].
+pub fn open_for_analysis(path: &Path) -> Result<(Box<dyn Decoder>, ProbeInfo)> {
+    let mut dec = backend::open(path, &OpenOptions::default())?;
+    dec.require_finite = true;
+    let info = dec.probe_info();
+    Ok((Box::new(dec), info))
+}
+
 /// Probe `path` for its spec, exact length, codec and tags without decoding audio.
 ///
 /// # Errors

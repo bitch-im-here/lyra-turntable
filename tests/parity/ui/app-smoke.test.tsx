@@ -37,7 +37,8 @@ const h = vi.hoisted(() => {
         return [];
       case "playlists_list":
         return [{ id: "def", title: "Default Playlist", isCurrent: true, itemCount: 0 }];
-      case "playlists_paths":
+      case "playlists_queue":
+        return { rowIds: [], paths: [], loops: [] };
       case "playlists_items":
         return [];
       case "playlists_create":

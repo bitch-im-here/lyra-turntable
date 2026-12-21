@@ -1940,7 +1940,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.57.0",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -5195,7 +5195,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "webview2-com",
  "windows 0.57.0",
- "windows-core 0.57.0",
+ "windows-core 0.62.2",
  "windows-sys 0.59.0",
 ]
 

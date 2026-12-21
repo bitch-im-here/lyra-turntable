@@ -149,6 +149,21 @@ from it (see CLAUDE.md, "Log every error").
 - **Weaknesses / trade-offs** — If startup fails after a successful stop, the user needs to enable Soulseek again.
 - **Lessons** — Wait for a test child to signal readiness before checking shutdown. Otherwise a test can pass without exercising a running child.
 - **Evidence** — See `crates/lyra-soulseek/tests/lifetime.rs`, and `apply_stops_previous_runtime_before_starting_again` and `exit_does_not_wait_for_a_startup_in_progress` in the Tauri tests.
+## 2026-12-20 - Dependabot's npm and Cargo updates could not pass CI separately (PRs #9 and #14)
+- **Symptom:** "Test and build (Windows x64)" failed on both grouped minor/patch pull requests.
+- **Root cause:** two separate problems. (1) `tauri build` requires each Tauri npm package and its Rust crate to have
+  the same major.minor version. Dependabot opens one pull request per ecosystem, so #9 moved only the crates and #14
+  only the npm packages. Reproduced on #14 with `npx tauri build`: "Found version mismatched Tauri packages".
+  (2) jsdom 31.3 has `setPointerCapture`, but throws `NotFoundError` for a pointer that is not active. `setup.ts` only
+  added its no-op when jsdom had no such method, so the "drag reorders a track" test hit the real one and failed.
+- **Fix:** one branch with #9 and #14 merged, plus `tauri-plugin-http` 2.10.0 in `Cargo.lock` (#9 did not include it).
+  `tests/ui/component/setup.ts` now always installs the no-ops.
+- **Alternatives considered:** merge one side first (CI blocks it); pin jsdom to 31.0 (postpones the problem).
+- **Strengths:** both sides move together; the app code is unchanged.
+- **Weaknesses / trade-offs:** the next Tauri minor version will split again unless Dependabot is told to group the
+  two ecosystems. Component tests do not check real pointer capture; the real-app drag tests do.
+- **Lessons:** a stub that is only installed when the API is missing changes behaviour when the test tool adds that API.
+- **Evidence:** component tests 221/221 and smoke tests 24/24 on this branch; before the `setup.ts` fix, 220/221.
 
 ## 2026-12-20 - After the Vitest 5 upgrade, test logs in agent runs lost per-file counts and warnings (vitest-001)
 - **Symptom:** the code review of vitest-001 noticed that `after/test-ui.log` had 13 lines while `before/test-ui.log`

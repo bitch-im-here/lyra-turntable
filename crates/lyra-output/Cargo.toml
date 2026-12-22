@@ -22,7 +22,7 @@ lyra-core = { path = "../lyra-core" }
 rtrb = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-wasapi = "0.15"
+wasapi = "0.28"
 windows = { version = "0.57", features = [
     "Win32_Foundation",
     "Win32_Media_Audio",

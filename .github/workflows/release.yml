@@ -1,14 +1,14 @@
 # Every merge into main that changes the app is tested, built and published as the
 # latest GitHub Release, so the README "Download for Windows" link always serves it.
 # The published installer gets a signed GitHub artifact attestation (Sigstore, keyless).
-# Pull requests run the same tests and build, but never sign or publish.
+# Pull requests run the same tests and build, but never sign or publish. Docs-only ones skip the build.
 name: Build and release
 
 on:
   push:
     branches: [main]
-  # No path filter here: the build job is a required check on main, and a pull request that
-  # skipped this workflow would wait for that check forever.
+  # No paths filter here: "Test and build" is a required check on main, and a workflow
+  # that never starts leaves it pending forever. The plan job skips the build instead.
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -30,6 +30,7 @@ jobs:
     outputs:
       changed: ${{ steps.plan.outputs.changed }}
       version: ${{ steps.plan.outputs.version }}
+      pr_build: ${{ steps.scope.outputs.pr_build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,11 +39,27 @@ jobs:
       - id: plan
         shell: bash # adds pipefail, so a failing script fails the job
         run: bash .github/scripts/plan-release.sh | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+      # HEAD is the pull request's merge commit, so HEAD^1 is main. If the diff fails, build.
+      - id: scope
+        name: Does this pull request need a build?
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          pr_build=true
+          if git diff --quiet HEAD^1 HEAD -- .github src src-tauri crates tools tests index.html \
+            package.json package-lock.json tsconfig.json vite.config.ts Cargo.toml Cargo.lock; then
+            pr_build=false
+          fi
+          echo "pr_build=$pr_build" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
 
   build:
     name: Test and build (Windows x64)
     needs: plan
-    if: needs.plan.outputs.changed == 'true' || github.event_name == 'pull_request'
+    # A skipped job counts as a passed check, so a failed plan must run (and fail) this job.
+    if: >-
+      !cancelled() && (needs.plan.result != 'success' ||
+      (github.event_name == 'pull_request' && needs.plan.outputs.pr_build == 'true') ||
+      (github.event_name != 'pull_request' && needs.plan.outputs.changed == 'true'))
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -51,6 +68,9 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
+      - name: Stop if the plan job failed
+        if: needs.plan.result != 'success'
+        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

@@ -19,7 +19,7 @@ sha2 = "0.10"
 hex = "0.4"
 # OS CSPRNG for the random slskd API key and listen port (no app secrets derived
 # from predictable sources).
-getrandom = "0.2"
+getrandom = "0.4"
 # Extracts the slskd `win-x64` .zip release (deflate only; flate2 already present).
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 # Checks that slskd's listen port can be bound on all interfaces (bind only, no

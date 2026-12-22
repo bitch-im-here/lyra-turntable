@@ -132,8 +132,14 @@ quit
 
     #[test]
     fn case_insensitive_verbs() {
-        assert_eq!(parse_line("PLAY").unwrap(), Some(ScriptCmd::Engine(EngineCommand::Play)));
-        assert_eq!(parse_line("Seek 10").unwrap(), Some(ScriptCmd::Engine(EngineCommand::Seek(10))));
+        assert_eq!(
+            parse_line("PLAY").unwrap(),
+            Some(ScriptCmd::Engine(EngineCommand::Play))
+        );
+        assert_eq!(
+            parse_line("Seek 10").unwrap(),
+            Some(ScriptCmd::Engine(EngineCommand::Seek(10)))
+        );
     }
 
     #[test]

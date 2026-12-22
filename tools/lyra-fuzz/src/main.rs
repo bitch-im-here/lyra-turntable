@@ -226,7 +226,12 @@ fn main() {
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 hangs += 1;
-                let repro = out_dir.join(format!("hang-{}-{:03}.{}", target.name(), hangs, target.ext()));
+                let repro = out_dir.join(format!(
+                    "hang-{}-{:03}.{}",
+                    target.name(),
+                    hangs,
+                    target.ext()
+                ));
                 let _ = fs::write(&repro, &mutated);
                 let note = out_dir.join(format!("hang-{}-{:03}.txt", target.name(), hangs));
                 let _ = fs::write(

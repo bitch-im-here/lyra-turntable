@@ -104,7 +104,14 @@ pub fn read_tags(path: &Path) -> Result<TrackMeta> {
             if is_dsd_path(path) {
                 return read_dsd_meta(path);
             }
-            applog::applog!(warn, CRT_LIB_TAG, 1, "cannot read tags", P2("path", path.display().to_string()), P2("error", e.to_string()));
+            applog::applog!(
+                warn,
+                CRT_LIB_TAG,
+                1,
+                "cannot read tags",
+                P2("path", path.display().to_string()),
+                P2("error", e.to_string())
+            );
             return Err(map_lofty_err(path, &e));
         }
     };
@@ -122,7 +129,9 @@ pub fn read_tags(path: &Path) -> Result<TrackMeta> {
     let channels = props.channels().map(u16::from);
     let bits = props.bit_depth();
     let duration_frames = match (duration, sample_rate) {
-        (Some(d), Some(rate)) if rate > 0 => Some((d.as_secs_f64() * f64::from(rate)).round() as u64),
+        (Some(d), Some(rate)) if rate > 0 => {
+            Some((d.as_secs_f64() * f64::from(rate)).round() as u64)
+        }
         _ => None,
     };
 
@@ -172,7 +181,8 @@ fn read_dsd_meta(path: &Path) -> Result<TrackMeta> {
     let info = lyra_dsd::probe(path)?; // propagates a malformed-header error
     let rate = info.spec.rate.hz();
     let frames = info.total_frames;
-    let duration = (rate > 0 && frames > 0).then(|| Duration::from_secs_f64(frames as f64 / f64::from(rate)));
+    let duration =
+        (rate > 0 && frames > 0).then(|| Duration::from_secs_f64(frames as f64 / f64::from(rate)));
     Ok(TrackMeta {
         path: path.to_path_buf(),
         title: None,
@@ -441,7 +451,10 @@ mod tests {
         let p = dir.join("not_audio.flac");
         std::fs::write(&p, b"this is not a flac file at all").unwrap();
         let err = read_tags(&p).unwrap_err();
-        assert!(matches!(err, LyraError::UnsupportedFormat(_)), "got {err:?}");
+        assert!(
+            matches!(err, LyraError::UnsupportedFormat(_)),
+            "got {err:?}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

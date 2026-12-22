@@ -25,9 +25,18 @@ use crate::handle::EngineHandle;
 use crate::sink::AudioSink;
 use crate::source::{Delivery, Opened, Resolved, Source};
 
-const SPEC: PcmSpec = PcmSpec { rate: 48_000, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
-const SPEC_96: PcmSpec =
-    PcmSpec { rate: 96_000, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
+const SPEC: PcmSpec = PcmSpec {
+    rate: 48_000,
+    channels: 2,
+    bits_valid: 16,
+    format: SampleFormat::S16,
+};
+const SPEC_96: PcmSpec = PcmSpec {
+    rate: 96_000,
+    channels: 2,
+    bits_valid: 16,
+    format: SampleFormat::S16,
+};
 const TEST_PREROLL: Duration = Duration::from_secs(5);
 
 // --- Fakes -----------------------------------------------------------------
@@ -47,7 +56,13 @@ impl PatternDecoder {
         let mut tags = TagMap::new();
         tags.insert("TITLE", "Mock Title");
         tags.insert("ARTIST", "Mock Artist");
-        Self { spec: StreamSpec::Pcm(spec), total, pos, chunk: 4096, tags }
+        Self {
+            spec: StreamSpec::Pcm(spec),
+            total,
+            pos,
+            chunk: 4096,
+            tags,
+        }
     }
 }
 
@@ -171,8 +186,16 @@ impl Source for MockSource {
         // The decoder spans the whole image (so reuse across virtual tracks reads
         // past the first track's end); it begins at the virtual start.
         let image_total = self.spec_for(track).image_total;
-        let decoder = Box::new(PatternDecoder::new(spec, image_total, resolved.virtual_start));
-        Ok(Opened { decoder, delivery: Delivery::Pcm, produced_pcm: Some(spec) })
+        let decoder = Box::new(PatternDecoder::new(
+            spec,
+            image_total,
+            resolved.virtual_start,
+        ));
+        Ok(Opened {
+            decoder,
+            delivery: Delivery::Pcm,
+            produced_pcm: Some(spec),
+        })
     }
 }
 
@@ -216,7 +239,9 @@ impl AudioSink for MockSink {
         let accept = offered.min(space);
         let accept_bytes = accept as usize * self.bpf;
         if let Some(rec) = &self.recorder {
-            rec.lock().unwrap().extend_from_slice(&bytes[..accept_bytes]);
+            rec.lock()
+                .unwrap()
+                .extend_from_slice(&bytes[..accept_bytes]);
         }
         self.pushed.fetch_add(accept, Ordering::Relaxed);
         accept_bytes
@@ -288,7 +313,8 @@ impl RingState {
         let drained: Vec<u8> = buf.drain(..take).collect();
         drop(buf);
         self.played.lock().unwrap().extend_from_slice(&drained);
-        self.played_frames.fetch_add((take / self.bpf) as u64, Ordering::Relaxed);
+        self.played_frames
+            .fetch_add((take / self.bpf) as u64, Ordering::Relaxed);
     }
     /// Drop the buffered tail; `frames_played` is unchanged (the B1 contract:
     /// discarded bytes were never played, so they were never counted).
@@ -335,17 +361,29 @@ impl AudioSink for RingSink {
 
 /// Build an engine over a single-track endless [`MockSource`] and a test-controlled
 /// [`RingSink`], returning the shared ring state and flush counter.
-fn ring_engine() -> (Arc<RingState>, Arc<AtomicUsize>, EngineHandle, Receiver<EngineEvent>) {
+fn ring_engine() -> (
+    Arc<RingState>,
+    Arc<AtomicUsize>,
+    EngineHandle,
+    Receiver<EngineEvent>,
+) {
     let opens = Arc::new(AtomicUsize::new(0));
-    let source: Box<dyn Source> =
-        Box::new(MockSource { table: HashMap::new(), default_total: None, opens });
+    let source: Box<dyn Source> = Box::new(MockSource {
+        table: HashMap::new(),
+        default_total: None,
+        opens,
+    });
 
     let state = Arc::new(RingState::new(SPEC.bytes_per_frame()));
     let flush_count = Arc::new(AtomicUsize::new(0));
     let state_c = state.clone();
     let flush_c = flush_count.clone();
     let sink = Box::new(move |spec: &StreamSpec| -> Result<Box<dyn AudioSink>> {
-        Ok(Box::new(RingSink { spec: *spec, state: state_c.clone(), flush_count: flush_c.clone() }))
+        Ok(Box::new(RingSink {
+            spec: *spec,
+            state: state_c.clone(),
+            flush_count: flush_c.clone(),
+        }))
     });
 
     let (engine, rx) = Engine::with_factories(source, sink, TEST_PREROLL);
@@ -401,12 +439,24 @@ impl Harness {
                 rate,
                 start: Instant::now(),
                 pushed: Arc::new(AtomicU64::new(0)),
-                recorder: if record { Some(recorder_c.clone()) } else { None },
+                recorder: if record {
+                    Some(recorder_c.clone())
+                } else {
+                    None
+                },
             }))
         });
 
         let (engine, rx) = Engine::with_factories(source, sink, TEST_PREROLL);
-        (Self { opens, sink_opens, recorder }, engine, rx)
+        (
+            Self {
+                opens,
+                sink_opens,
+                recorder,
+            },
+            engine,
+            rx,
+        )
     }
 }
 
@@ -417,7 +467,10 @@ fn fake_engine(total: Option<u64>) -> (EngineHandle, Receiver<EngineEvent>) {
 }
 
 fn tref(path: &str, sub: Option<u32>) -> TrackRef {
-    TrackRef { path: path.into(), subtrack: sub }
+    TrackRef {
+        path: path.into(),
+        subtrack: sub,
+    }
 }
 
 fn queue(paths: &[&str]) -> EngineCommand {
@@ -454,7 +507,10 @@ fn collect_until(
 
 /// Events with the position reports filtered out (they vary with timing).
 fn without_positions(events: &[EngineEvent]) -> Vec<&EngineEvent> {
-    events.iter().filter(|e| !matches!(e, EngineEvent::Position { .. })).collect()
+    events
+        .iter()
+        .filter(|e| !matches!(e, EngineEvent::Position { .. }))
+        .collect()
 }
 
 fn states(events: &[EngineEvent]) -> Vec<PlayState> {
@@ -491,15 +547,23 @@ fn play_single_track_runs_to_stopped() {
 
     let seq = without_positions(&events);
     assert!(matches!(seq[0], EngineEvent::Track(_)), "first: {seq:?}");
-    assert!(matches!(seq[1], EngineEvent::Format { .. }), "second: {seq:?}");
+    assert!(
+        matches!(seq[1], EngineEvent::Format { .. }),
+        "second: {seq:?}"
+    );
     assert!(
         matches!(seq[2], EngineEvent::State(PlayState::Playing)),
         "third: {seq:?}"
     );
-    assert_eq!(states(&events), vec![PlayState::Playing, PlayState::Stopped]);
+    assert_eq!(
+        states(&events),
+        vec![PlayState::Playing, PlayState::Stopped]
+    );
     assert_eq!(track_paths(&events), vec!["a.flac"]);
     assert!(
-        events.iter().any(|e| matches!(e, EngineEvent::Position { frame } if *frame == 4096)),
+        events
+            .iter()
+            .any(|e| matches!(e, EngineEvent::Position { frame } if *frame == 4096)),
         "expected a final position of 4096: {events:?}"
     );
 
@@ -516,13 +580,20 @@ fn format_event_reports_bit_perfect_pcm() {
         matches!(e, EngineEvent::Format { .. })
     });
     let format = events.iter().find_map(|e| match e {
-        EngineEvent::Format { source, device, bit_perfect } => Some((*source, *device, *bit_perfect)),
+        EngineEvent::Format {
+            source,
+            device,
+            bit_perfect,
+        } => Some((*source, *device, *bit_perfect)),
         _ => None,
     });
     let (source, device, bit_perfect) = format.expect("a Format event");
     assert_eq!(source, StreamSpec::Pcm(SPEC));
     assert_eq!(device, StreamSpec::Pcm(SPEC));
-    assert!(bit_perfect, "exclusive PCM with no processing is bit-perfect");
+    assert!(
+        bit_perfect,
+        "exclusive PCM with no processing is bit-perfect"
+    );
 
     engine.shutdown();
 }
@@ -540,13 +611,17 @@ fn pause_keeps_loaded_then_resumes() {
     let paused = collect_until(&rx, Duration::from_secs(1), |e| {
         matches!(e, EngineEvent::State(PlayState::Paused))
     });
-    assert!(paused.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Paused))));
+    assert!(paused
+        .iter()
+        .any(|e| matches!(e, EngineEvent::State(PlayState::Paused))));
 
     engine.send(EngineCommand::Play);
     let resumed = collect_until(&rx, Duration::from_secs(1), |e| {
         matches!(e, EngineEvent::State(PlayState::Playing))
     });
-    assert!(resumed.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Playing))));
+    assert!(resumed
+        .iter()
+        .any(|e| matches!(e, EngineEvent::State(PlayState::Playing))));
 
     engine.shutdown();
 }
@@ -556,20 +631,38 @@ fn editing_paused_queue_keeps_track_and_changes_next() {
     let (engine, rx) = fake_engine(None);
     engine.send(queue(&["a", "b", "c"]));
     engine.send(EngineCommand::Play);
-    collect_until(&rx, Duration::from_secs(1), |e| matches!(e, EngineEvent::State(PlayState::Playing)));
+    collect_until(&rx, Duration::from_secs(1), |e| {
+        matches!(e, EngineEvent::State(PlayState::Playing))
+    });
     engine.send(EngineCommand::Pause);
-    collect_until(&rx, Duration::from_secs(1), |e| matches!(e, EngineEvent::State(PlayState::Paused)));
-    engine.send(EngineCommand::UpdateQueue(vec![TrackRef::file("d"), TrackRef::file("a"), TrackRef::file("c")]));
+    collect_until(&rx, Duration::from_secs(1), |e| {
+        matches!(e, EngineEvent::State(PlayState::Paused))
+    });
+    engine.send(EngineCommand::UpdateQueue(vec![
+        TrackRef::file("d"),
+        TrackRef::file("a"),
+        TrackRef::file("c"),
+    ]));
     engine.send(EngineCommand::Play);
-    let resumed = collect_until(&rx, Duration::from_secs(1), |e| matches!(e, EngineEvent::State(PlayState::Playing)));
+    let resumed = collect_until(&rx, Duration::from_secs(1), |e| {
+        matches!(e, EngineEvent::State(PlayState::Playing))
+    });
     assert!(track_paths(&resumed).is_empty());
-    assert!(!resumed.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
+    assert!(!resumed
+        .iter()
+        .any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
     engine.send(EngineCommand::Next);
-    let next = collect_until(&rx, Duration::from_secs(1), |e| matches!(e, EngineEvent::Track(_)));
+    let next = collect_until(&rx, Duration::from_secs(1), |e| {
+        matches!(e, EngineEvent::Track(_))
+    });
     assert_eq!(track_paths(&next), vec!["c"]);
     engine.send(EngineCommand::UpdateQueue(Vec::new()));
-    let end = collect_until(&rx, Duration::from_secs(1), |e| matches!(e, EngineEvent::State(PlayState::Stopped)));
-    assert!(end.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
+    let end = collect_until(&rx, Duration::from_secs(1), |e| {
+        matches!(e, EngineEvent::State(PlayState::Stopped))
+    });
+    assert!(end
+        .iter()
+        .any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
     engine.shutdown();
 }
 
@@ -579,22 +672,31 @@ fn queue_navigation_moves_and_stops_at_end() {
     engine.send(queue(&["a.flac", "b.flac", "c.flac"]));
     engine.send(EngineCommand::PlayAt(1));
 
-    let to_b = collect_until(&rx, Duration::from_secs(1), |e| {
-        matches!(e, EngineEvent::Track(info) if info.track.path == "b.flac")
-    });
+    let to_b = collect_until(
+        &rx,
+        Duration::from_secs(1),
+        |e| matches!(e, EngineEvent::Track(info) if info.track.path == "b.flac"),
+    );
     assert_eq!(track_paths(&to_b), vec!["b.flac"]);
 
     engine.send(EngineCommand::Next);
-    let to_c = collect_until(&rx, Duration::from_secs(1), |e| {
-        matches!(e, EngineEvent::Track(info) if info.track.path == "c.flac")
-    });
-    assert_eq!(track_paths(&to_c).last().map(String::as_str), Some("c.flac"));
+    let to_c = collect_until(
+        &rx,
+        Duration::from_secs(1),
+        |e| matches!(e, EngineEvent::Track(info) if info.track.path == "c.flac"),
+    );
+    assert_eq!(
+        track_paths(&to_c).last().map(String::as_str),
+        Some("c.flac")
+    );
 
     engine.send(EngineCommand::Next); // past the end
     let stopped = collect_until(&rx, Duration::from_secs(1), |e| {
         matches!(e, EngineEvent::State(PlayState::Stopped))
     });
-    assert!(stopped.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
+    assert!(stopped
+        .iter()
+        .any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
 
     engine.shutdown();
 }
@@ -609,9 +711,11 @@ fn prev_restarts_first_track() {
     });
 
     engine.send(EngineCommand::Prev);
-    let reload = collect_until(&rx, Duration::from_secs(1), |e| {
-        matches!(e, EngineEvent::Track(info) if info.track.path == "a.flac")
-    });
+    let reload = collect_until(
+        &rx,
+        Duration::from_secs(1),
+        |e| matches!(e, EngineEvent::Track(info) if info.track.path == "a.flac"),
+    );
     assert!(reload
         .iter()
         .any(|e| matches!(e, EngineEvent::Track(info) if info.track.path == "a.flac")));
@@ -631,7 +735,10 @@ fn natural_end_of_queue_reaches_stopped() {
 
     assert_eq!(track_paths(&events), vec!["a.flac", "b.flac"]);
     // One Playing at the start, one Stopped at the very end — no churn between.
-    assert_eq!(states(&events), vec![PlayState::Playing, PlayState::Stopped]);
+    assert_eq!(
+        states(&events),
+        vec![PlayState::Playing, PlayState::Stopped]
+    );
 
     engine.shutdown();
 }
@@ -646,11 +753,15 @@ fn seek_reports_target_frame() {
     });
 
     engine.send(EngineCommand::Seek(500_000));
-    let seeked = collect_until(&rx, Duration::from_secs(1), |e| {
-        matches!(e, EngineEvent::Position { frame } if *frame == 500_000)
-    });
+    let seeked = collect_until(
+        &rx,
+        Duration::from_secs(1),
+        |e| matches!(e, EngineEvent::Position { frame } if *frame == 500_000),
+    );
     assert!(
-        seeked.iter().any(|e| matches!(e, EngineEvent::Position { frame } if *frame == 500_000)),
+        seeked
+            .iter()
+            .any(|e| matches!(e, EngineEvent::Position { frame } if *frame == 500_000)),
         "expected a position at the seek target: {seeked:?}"
     );
 
@@ -670,7 +781,9 @@ fn set_queue_while_playing_stops() {
     let stopped = collect_until(&rx, Duration::from_secs(1), |e| {
         matches!(e, EngineEvent::State(PlayState::Stopped))
     });
-    assert!(stopped.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
+    assert!(stopped
+        .iter()
+        .any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
 
     engine.shutdown();
 }
@@ -696,7 +809,9 @@ fn command_storm_does_not_deadlock_or_panic() {
 
     let mut lcg: u64 = 0x1234_5678;
     for _ in 0..200 {
-        lcg = lcg.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        lcg = lcg
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let cmd = match (lcg >> 33) % 8 {
             0 => EngineCommand::Play,
             1 => EngineCommand::Pause,
@@ -741,7 +856,9 @@ fn gapless_same_spec_join_is_byte_exact() {
     }
 
     let (h, engine, rx) = Harness::build(table, None, true);
-    engine.send(EngineCommand::SetQueue(paths.iter().map(|p| tref(p, None)).collect()));
+    engine.send(EngineCommand::SetQueue(
+        paths.iter().map(|p| tref(p, None)).collect(),
+    ));
     engine.send(EngineCommand::Play);
 
     let events = collect_until(&rx, Duration::from_secs(5), |e| {
@@ -755,9 +872,16 @@ fn gapless_same_spec_join_is_byte_exact() {
         expected.len(),
         "recorded byte count must equal the concatenation (no gap/dup)"
     );
-    assert!(recorded == expected, "recorded device bytes must equal the unsplit concatenation");
+    assert!(
+        recorded == expected,
+        "recorded device bytes must equal the unsplit concatenation"
+    );
     // The device opened exactly once — all five tracks shared one ring.
-    assert_eq!(h.sink_opens.load(Ordering::Relaxed), 1, "same spec reuses one device");
+    assert_eq!(
+        h.sink_opens.load(Ordering::Relaxed),
+        1,
+        "same spec reuses one device"
+    );
 
     engine.shutdown();
 }
@@ -769,15 +893,30 @@ fn spec_change_drains_and_reopens_device() {
     let mut table = HashMap::new();
     table.insert(
         tref("a", None),
-        TrackSpec { image_key: "a".into(), image_total: Some(2000), virtual_start: 0, virtual_end: Some(2000), spec: SPEC },
+        TrackSpec {
+            image_key: "a".into(),
+            image_total: Some(2000),
+            virtual_start: 0,
+            virtual_end: Some(2000),
+            spec: SPEC,
+        },
     );
     table.insert(
         tref("b", None),
-        TrackSpec { image_key: "b".into(), image_total: Some(2000), virtual_start: 0, virtual_end: Some(2000), spec: SPEC_96 },
+        TrackSpec {
+            image_key: "b".into(),
+            image_total: Some(2000),
+            virtual_start: 0,
+            virtual_end: Some(2000),
+            spec: SPEC_96,
+        },
     );
 
     let (h, engine, rx) = Harness::build(table, None, false);
-    engine.send(EngineCommand::SetQueue(vec![tref("a", None), tref("b", None)]));
+    engine.send(EngineCommand::SetQueue(vec![
+        tref("a", None),
+        tref("b", None),
+    ]));
     engine.send(EngineCommand::Play);
 
     let events = collect_until(&rx, Duration::from_secs(5), |e| {
@@ -792,8 +931,16 @@ fn spec_change_drains_and_reopens_device() {
             _ => None,
         })
         .collect();
-    assert_eq!(formats, vec![StreamSpec::Pcm(SPEC), StreamSpec::Pcm(SPEC_96)], "{events:?}");
-    assert_eq!(h.sink_opens.load(Ordering::Relaxed), 2, "spec change re-opens the device");
+    assert_eq!(
+        formats,
+        vec![StreamSpec::Pcm(SPEC), StreamSpec::Pcm(SPEC_96)],
+        "{events:?}"
+    );
+    assert_eq!(
+        h.sink_opens.load(Ordering::Relaxed),
+        2,
+        "spec change re-opens the device"
+    );
     assert_eq!(track_paths(&events), vec!["a", "b"]);
 
     engine.shutdown();
@@ -808,15 +955,30 @@ fn cue_adjacent_virtual_tracks_reuse_one_decoder() {
     let mut table = HashMap::new();
     table.insert(
         tref("album.cue", Some(0)),
-        TrackSpec { image_key: "img".into(), image_total: Some(image_total), virtual_start: 0, virtual_end: Some(boundary), spec: SPEC },
+        TrackSpec {
+            image_key: "img".into(),
+            image_total: Some(image_total),
+            virtual_start: 0,
+            virtual_end: Some(boundary),
+            spec: SPEC,
+        },
     );
     table.insert(
         tref("album.cue", Some(1)),
-        TrackSpec { image_key: "img".into(), image_total: Some(image_total), virtual_start: boundary, virtual_end: Some(image_total), spec: SPEC },
+        TrackSpec {
+            image_key: "img".into(),
+            image_total: Some(image_total),
+            virtual_start: boundary,
+            virtual_end: Some(image_total),
+            spec: SPEC,
+        },
     );
 
     let (h, engine, rx) = Harness::build(table, None, true);
-    engine.send(EngineCommand::SetQueue(vec![tref("album.cue", Some(0)), tref("album.cue", Some(1))]));
+    engine.send(EngineCommand::SetQueue(vec![
+        tref("album.cue", Some(0)),
+        tref("album.cue", Some(1)),
+    ]));
     engine.send(EngineCommand::Play);
 
     let events = collect_until(&rx, Duration::from_secs(5), |e| {
@@ -825,13 +987,32 @@ fn cue_adjacent_virtual_tracks_reuse_one_decoder() {
 
     let recorded = h.recorder.lock().unwrap().clone();
     let whole = pattern_bytes(SPEC, 0, image_total);
-    assert_eq!(recorded.len(), whole.len(), "cue playback length == whole image");
-    assert!(recorded == whole, "cue-image playback must equal the unsplit whole image");
+    assert_eq!(
+        recorded.len(),
+        whole.len(),
+        "cue playback length == whole image"
+    );
+    assert!(
+        recorded == whole,
+        "cue-image playback must equal the unsplit whole image"
+    );
     // Only one decoder was opened for the whole image; the second virtual track
     // reused it across the join.
-    assert_eq!(h.opens.load(Ordering::Relaxed), 1, "adjacent virtual tracks reuse one decoder");
-    assert_eq!(h.sink_opens.load(Ordering::Relaxed), 1, "one device for the whole image");
-    assert_eq!(track_paths(&events).len(), 2, "both virtual tracks announced");
+    assert_eq!(
+        h.opens.load(Ordering::Relaxed),
+        1,
+        "adjacent virtual tracks reuse one decoder"
+    );
+    assert_eq!(
+        h.sink_opens.load(Ordering::Relaxed),
+        1,
+        "one device for the whole image"
+    );
+    assert_eq!(
+        track_paths(&events).len(),
+        2,
+        "both virtual tracks announced"
+    );
 
     engine.shutdown();
 }
@@ -847,7 +1028,13 @@ fn seek_within_virtual_track_clamps_and_reports_relative() {
     let mut table = HashMap::new();
     table.insert(
         tref("album.cue", Some(0)),
-        TrackSpec { image_key: "img".into(), image_total: None, virtual_start: vstart, virtual_end: Some(vend), spec: SPEC },
+        TrackSpec {
+            image_key: "img".into(),
+            image_total: None,
+            virtual_start: vstart,
+            virtual_end: Some(vend),
+            spec: SPEC,
+        },
     );
 
     let (_h, engine, rx) = Harness::build(table, None, false);
@@ -859,21 +1046,29 @@ fn seek_within_virtual_track_clamps_and_reports_relative() {
 
     // A seek inside the window reports the relative frame.
     engine.send(EngineCommand::Seek(1_000));
-    let within = collect_until(&rx, Duration::from_secs(1), |e| {
-        matches!(e, EngineEvent::Position { frame } if *frame == 1_000)
-    });
+    let within = collect_until(
+        &rx,
+        Duration::from_secs(1),
+        |e| matches!(e, EngineEvent::Position { frame } if *frame == 1_000),
+    );
     assert!(
-        within.iter().any(|e| matches!(e, EngineEvent::Position { frame } if *frame == 1_000)),
+        within
+            .iter()
+            .any(|e| matches!(e, EngineEvent::Position { frame } if *frame == 1_000)),
         "seek inside the window reports the relative frame: {within:?}"
     );
 
     // A seek past the end clamps to length-1 (299_999), still relative.
     engine.send(EngineCommand::Seek(400_000));
-    let clamped = collect_until(&rx, Duration::from_secs(1), |e| {
-        matches!(e, EngineEvent::Position { frame } if *frame == 299_999)
-    });
+    let clamped = collect_until(
+        &rx,
+        Duration::from_secs(1),
+        |e| matches!(e, EngineEvent::Position { frame } if *frame == 299_999),
+    );
     assert!(
-        clamped.iter().any(|e| matches!(e, EngineEvent::Position { frame } if *frame == 299_999)),
+        clamped
+            .iter()
+            .any(|e| matches!(e, EngineEvent::Position { frame } if *frame == 299_999)),
         "seek past the end clamps to the last frame of the window: {clamped:?}"
     );
 
@@ -911,12 +1106,17 @@ fn seek_flushes_pre_seek_tail_from_ring() {
 
     // Seek well past the buffered tail.
     engine.send(EngineCommand::Seek(500_000));
-    collect_until(&rx, Duration::from_secs(1), |e| {
-        matches!(e, EngineEvent::Position { frame } if *frame == 500_000)
-    });
+    collect_until(
+        &rx,
+        Duration::from_secs(1),
+        |e| matches!(e, EngineEvent::Position { frame } if *frame == 500_000),
+    );
 
     // The seek flushed the ring (pre-seek tail dropped, never played).
-    assert!(flush_count.load(Ordering::Relaxed) >= 1, "seek must flush the sink");
+    assert!(
+        flush_count.load(Ordering::Relaxed) >= 1,
+        "seek must flush the sink"
+    );
 
     // The worker refills from the seek target; consume and check the played stream
     // jumps from the 1000 pre-seek frames straight to frame 500_000 — none of the
@@ -941,7 +1141,11 @@ fn seek_flushes_pre_seek_tail_from_ring() {
     );
     // The dropped tail began at frame 1000, whose pattern byte differs — prove it
     // is absent at the join.
-    assert_ne!(post[0], (1000u64 & 0xFF) as u8, "the stale tail (frame 1000) must not play");
+    assert_ne!(
+        post[0],
+        (1000u64 & 0xFF) as u8,
+        "the stale tail (frame 1000) must not play"
+    );
 
     engine.shutdown();
 }
@@ -966,7 +1170,11 @@ fn stop_and_set_queue_flush_but_pause_does_not() {
     collect_until(&rx, Duration::from_secs(1), |e| {
         matches!(e, EngineEvent::State(PlayState::Paused))
     });
-    assert_eq!(flush_count.load(Ordering::Relaxed), 0, "pause must not flush");
+    assert_eq!(
+        flush_count.load(Ordering::Relaxed),
+        0,
+        "pause must not flush"
+    );
 
     // Resume, then Stop must flush (device stays open).
     engine.send(EngineCommand::Play);
@@ -980,7 +1188,9 @@ fn stop_and_set_queue_flush_but_pause_does_not() {
     // The worker handles Stop asynchronously (control emits Stopped first), so
     // wait for the flush to land on the worker thread.
     assert!(
-        wait_until(Duration::from_secs(1), || flush_count.load(Ordering::Relaxed) >= 1),
+        wait_until(Duration::from_secs(1), || flush_count
+            .load(Ordering::Relaxed)
+            >= 1),
         "stop must flush the ring"
     );
     let after_stop = flush_count.load(Ordering::Relaxed);
@@ -999,7 +1209,9 @@ fn stop_and_set_queue_flush_but_pause_does_not() {
         matches!(e, EngineEvent::State(PlayState::Stopped))
     });
     assert!(
-        wait_until(Duration::from_secs(1), || flush_count.load(Ordering::Relaxed) > after_stop),
+        wait_until(Duration::from_secs(1), || flush_count
+            .load(Ordering::Relaxed)
+            > after_stop),
         "set-queue while playing must flush"
     );
 
@@ -1009,8 +1221,12 @@ fn stop_and_set_queue_flush_but_pause_does_not() {
 // --- DSD→PCM feed rate (P8): the ring must never starve ----------------------
 
 /// The device format the DSD→PCM path produces: 176.4 kHz, 24-bit, stereo.
-const DSD_PCM_SPEC: PcmSpec =
-    PcmSpec { rate: 176_400, channels: 2, bits_valid: 24, format: SampleFormat::S24 };
+const DSD_PCM_SPEC: PcmSpec = PcmSpec {
+    rate: 176_400,
+    channels: 2,
+    bits_valid: 24,
+    format: SampleFormat::S24,
+};
 
 /// Output frames one decode read yields. Deliberately small to model the DSD→PCM
 /// decimation: a DSD read feeds the FIR, which emits 16× fewer PCM frames, so one
@@ -1082,8 +1298,15 @@ impl Source for SmallChunkSource {
     }
 
     fn open(&mut self, _track: &TrackRef, _resolved: &Resolved) -> Result<Opened> {
-        let decoder = Box::new(SmallChunkDecoder { spec: DSD_PCM_SPEC, tags: TagMap::new() });
-        Ok(Opened { decoder, delivery: Delivery::Pcm, produced_pcm: Some(DSD_PCM_SPEC) })
+        let decoder = Box::new(SmallChunkDecoder {
+            spec: DSD_PCM_SPEC,
+            tags: TagMap::new(),
+        });
+        Ok(Opened {
+            decoder,
+            delivery: Delivery::Pcm,
+            produced_pcm: Some(DSD_PCM_SPEC),
+        })
     }
 }
 
@@ -1233,7 +1456,8 @@ impl AudioSink for PrimeProbeSink {
     }
     fn push(&mut self, bytes: &[u8]) -> usize {
         let whole = (bytes.len() / self.bpf) * self.bpf;
-        self.pushed.fetch_add((whole / self.bpf) as u64, Ordering::Relaxed);
+        self.pushed
+            .fetch_add((whole / self.bpf) as u64, Ordering::Relaxed);
         whole
     }
     fn flush(&mut self) {}
@@ -1276,8 +1500,11 @@ fn open_primes_ring_to_cushion_before_first_drain() {
             StreamSpec::Pcm(p) => p.bytes_per_frame(),
             StreamSpec::Dsd(_) => return Err(LyraError::Device("DSD sink unsupported".into())),
         };
-        Ok(Box::new(PrimeProbeSink { spec: *spec, bpf, pushed: pushed_c.clone() })
-            as Box<dyn AudioSink>)
+        Ok(Box::new(PrimeProbeSink {
+            spec: *spec,
+            bpf,
+            pushed: pushed_c.clone(),
+        }) as Box<dyn AudioSink>)
     });
     let source: Box<dyn Source> = Box::new(SmallChunkSource);
 
@@ -1285,12 +1512,23 @@ fn open_primes_ring_to_cushion_before_first_drain() {
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded::<WorkerCmd>();
     let join = std::thread::Builder::new()
         .name("prime-probe-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
+        .spawn(move || {
+            worker::run(
+                wevt_tx,
+                wcmd_rx,
+                sink,
+                source,
+                TEST_PREROLL,
+                crate::dsp::DspConfig::default(),
+            )
+        })
         .unwrap();
 
     // Load only — deliberately no Resume — so the sole thing that can fill the ring
     // is the synchronous prime inside `load`, not the per-wake pump (gated on play).
-    wcmd_tx.send(WorkerCmd::Load(tref("beethoven.dff", None))).unwrap();
+    wcmd_tx
+        .send(WorkerCmd::Load(tref("beethoven.dff", None)))
+        .unwrap();
 
     // Cushion = FILL_TARGET (250 ms) worth of frames at the 176.4 kHz device rate.
     let cushion_frames = DSD_PCM_SPEC.rate as u64 * 250 / 1000;
@@ -1347,13 +1585,15 @@ impl AudioSink for DrainOnPushSink {
         let pushed = self.pushed.fetch_add(frames, Ordering::Relaxed) + frames;
         // The device consumes up to `drain_per_push` of whatever is now queued.
         let queued = pushed.saturating_sub(self.played.load(Ordering::Relaxed));
-        self.played.fetch_add(self.drain_per_push.min(queued), Ordering::Relaxed);
+        self.played
+            .fetch_add(self.drain_per_push.min(queued), Ordering::Relaxed);
         frames as usize * self.bpf
     }
     fn flush(&mut self) {
         self.flushes.fetch_add(1, Ordering::Relaxed);
         // The ring empties; nothing stale remains. `frames_played` does not rewind.
-        self.pushed.store(self.played.load(Ordering::Relaxed), Ordering::Relaxed);
+        self.pushed
+            .store(self.played.load(Ordering::Relaxed), Ordering::Relaxed);
     }
     fn frames_played(&self) -> u64 {
         self.played.load(Ordering::Relaxed)
@@ -1410,7 +1650,16 @@ fn draining_prime_worker() -> (
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("draining-prime-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
+        .spawn(move || {
+            worker::run(
+                wevt_tx,
+                wcmd_rx,
+                sink,
+                source,
+                TEST_PREROLL,
+                crate::dsp::DspConfig::default(),
+            )
+        })
         .unwrap();
     (wcmd_tx, join, pushed, played, flushes)
 }
@@ -1436,12 +1685,16 @@ fn open_primes_ring_to_cushion_against_a_draining_device() {
     use crate::worker::WorkerCmd;
 
     let (wcmd_tx, join, pushed, played, _flushes) = draining_prime_worker();
-    wcmd_tx.send(WorkerCmd::Load(tref("beethoven.dff", None))).unwrap();
+    wcmd_tx
+        .send(WorkerCmd::Load(tref("beethoven.dff", None)))
+        .unwrap();
     wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
     join.join().unwrap();
 
     let cushion = dsd_cushion_frames();
-    let buffered = pushed.load(Ordering::Relaxed).saturating_sub(played.load(Ordering::Relaxed));
+    let buffered = pushed
+        .load(Ordering::Relaxed)
+        .saturating_sub(played.load(Ordering::Relaxed));
     assert!(
         buffered >= cushion,
         "open must prime the ring to a full cushion AHEAD OF a draining device \
@@ -1464,11 +1717,17 @@ fn seek_reprimes_ring_to_cushion_against_a_draining_device() {
     use crate::worker::WorkerCmd;
 
     let (wcmd_tx, join, pushed, played, _flushes) = draining_prime_worker();
-    wcmd_tx.send(WorkerCmd::Load(tref("beethoven.dff", None))).unwrap();
+    wcmd_tx
+        .send(WorkerCmd::Load(tref("beethoven.dff", None)))
+        .unwrap();
     wcmd_tx.send(WorkerCmd::Resume).unwrap();
 
     let cushion = dsd_cushion_frames();
-    let buffered = || pushed.load(Ordering::Relaxed).saturating_sub(played.load(Ordering::Relaxed));
+    let buffered = || {
+        pushed
+            .load(Ordering::Relaxed)
+            .saturating_sub(played.load(Ordering::Relaxed))
+    };
     assert!(
         wait_until(Duration::from_secs(2), || buffered() >= cushion),
         "the open prime should fill the ring before the seek"
@@ -1557,12 +1816,22 @@ fn coalesce_keeps_only_the_latest_navigation() {
         2,
         "Load then in-track Seek both survive"
     );
-    assert_eq!(loads(vec![WorkerCmd::Load(tref("a", None)), WorkerCmd::Seek(42)]), vec!["a"]);
-    assert_eq!(seeks(vec![WorkerCmd::Load(tref("a", None)), WorkerCmd::Seek(42)]), vec![42]);
+    assert_eq!(
+        loads(vec![WorkerCmd::Load(tref("a", None)), WorkerCmd::Seek(42)]),
+        vec!["a"]
+    );
+    assert_eq!(
+        seeks(vec![WorkerCmd::Load(tref("a", None)), WorkerCmd::Seek(42)]),
+        vec![42]
+    );
 
     // Among several Seeks, only the last lands.
     assert_eq!(
-        seeks(vec![WorkerCmd::Seek(1), WorkerCmd::Seek(2), WorkerCmd::Seek(3)]),
+        seeks(vec![
+            WorkerCmd::Seek(1),
+            WorkerCmd::Seek(2),
+            WorkerCmd::Seek(3)
+        ]),
         vec![3],
         "redundant seeks collapse to the latest target"
     );
@@ -1570,11 +1839,17 @@ fn coalesce_keeps_only_the_latest_navigation() {
     // Stop/Load supersession both ways; Stop is never silently lost when it is the
     // final stream-determining command.
     assert!(
-        matches!(coalesce(vec![WorkerCmd::Load(tref("a", None)), WorkerCmd::Stop]).as_slice(), [WorkerCmd::Stop]),
+        matches!(
+            coalesce(vec![WorkerCmd::Load(tref("a", None)), WorkerCmd::Stop]).as_slice(),
+            [WorkerCmd::Stop]
+        ),
         "a trailing Stop wins over an earlier Load"
     );
     assert!(
-        matches!(coalesce(vec![WorkerCmd::Stop, WorkerCmd::Load(tref("a", None))]).as_slice(), [WorkerCmd::Load(_)]),
+        matches!(
+            coalesce(vec![WorkerCmd::Stop, WorkerCmd::Load(tref("a", None))]).as_slice(),
+            [WorkerCmd::Load(_)]
+        ),
         "a trailing Load re-establishes the stream over an earlier Stop"
     );
 
@@ -1584,8 +1859,14 @@ fn coalesce_keeps_only_the_latest_navigation() {
         WorkerCmd::Pause,
         WorkerCmd::Shutdown,
     ]);
-    assert!(out.iter().any(|c| matches!(c, WorkerCmd::Pause)), "Pause preserved");
-    assert!(out.iter().any(|c| matches!(c, WorkerCmd::Shutdown)), "Shutdown preserved");
+    assert!(
+        out.iter().any(|c| matches!(c, WorkerCmd::Pause)),
+        "Pause preserved"
+    );
+    assert!(
+        out.iter().any(|c| matches!(c, WorkerCmd::Shutdown)),
+        "Shutdown preserved"
+    );
 }
 
 /// P8 coalescing regression (draining device): two back-to-back reloads that land in
@@ -1605,7 +1886,11 @@ fn coalesced_reloads_flush_and_reprime_once() {
 
     let (wcmd_tx, join, pushed, played, flushes) = draining_prime_worker();
     let cushion = dsd_cushion_frames();
-    let buffered = || pushed.load(Ordering::Relaxed).saturating_sub(played.load(Ordering::Relaxed));
+    let buffered = || {
+        pushed
+            .load(Ordering::Relaxed)
+            .saturating_sub(played.load(Ordering::Relaxed))
+    };
 
     // Open + prime on the first track (fresh device → no flush yet).
     wcmd_tx.send(WorkerCmd::Load(tref("a.dff", None))).unwrap();
@@ -1614,7 +1899,11 @@ fn coalesced_reloads_flush_and_reprime_once() {
         wait_until(Duration::from_secs(2), || buffered() >= cushion),
         "the open prime should fill the ring before the reloads"
     );
-    assert_eq!(flushes.load(Ordering::Relaxed), 0, "a fresh-device open does not flush");
+    assert_eq!(
+        flushes.load(Ordering::Relaxed),
+        0,
+        "a fresh-device open does not flush"
+    );
 
     // Two reloads within one wake, then Shutdown: coalescing applies only the last.
     // DETERMINISTIC (no sleeps / timing): park the worker on a two-phase barrier, enqueue
@@ -1623,7 +1912,9 @@ fn coalesced_reloads_flush_and_reprime_once() {
     // single flush. Before the barrier this test was timing-racy (FIX-LOG 2026-12-15).
     let parked = std::sync::Arc::new(std::sync::Barrier::new(2));
     let release = std::sync::Arc::new(std::sync::Barrier::new(2));
-    wcmd_tx.send(WorkerCmd::Sync(parked.clone(), release.clone())).unwrap();
+    wcmd_tx
+        .send(WorkerCmd::Sync(parked.clone(), release.clone()))
+        .unwrap();
     parked.wait(); // the worker has drained the Sync batch and is now held in `handle`
     wcmd_tx.send(WorkerCmd::Load(tref("b.dff", None))).unwrap();
     wcmd_tx.send(WorkerCmd::Load(tref("c.dff", None))).unwrap();
@@ -1665,14 +1956,30 @@ fn seek_past_eof_advances_to_next_track_in_one_reprime() {
     let mut table = HashMap::new();
     table.insert(
         tref("t1", None),
-        TrackSpec { image_key: "t1".into(), image_total: Some(len), virtual_start: 0, virtual_end: Some(len), spec: SPEC },
+        TrackSpec {
+            image_key: "t1".into(),
+            image_total: Some(len),
+            virtual_start: 0,
+            virtual_end: Some(len),
+            spec: SPEC,
+        },
     );
     table.insert(
         tref("t2", None),
-        TrackSpec { image_key: "t2".into(), image_total: Some(len), virtual_start: 0, virtual_end: Some(len), spec: SPEC },
+        TrackSpec {
+            image_key: "t2".into(),
+            image_total: Some(len),
+            virtual_start: 0,
+            virtual_end: Some(len),
+            spec: SPEC,
+        },
     );
     let opens = Arc::new(AtomicUsize::new(0));
-    let source: Box<dyn Source> = Box::new(MockSource { table, default_total: None, opens });
+    let source: Box<dyn Source> = Box::new(MockSource {
+        table,
+        default_total: None,
+        opens,
+    });
 
     let pushed = Arc::new(AtomicU64::new(0));
     let played = Arc::new(AtomicU64::new(0));
@@ -1699,14 +2006,29 @@ fn seek_past_eof_advances_to_next_track_in_one_reprime() {
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("eof-seek-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
+        .spawn(move || {
+            worker::run(
+                wevt_tx,
+                wcmd_rx,
+                sink,
+                source,
+                TEST_PREROLL,
+                crate::dsp::DspConfig::default(),
+            )
+        })
         .unwrap();
 
     let cushion = SPEC.rate as u64 * 250 / 1000;
-    let buffered = || pushed.load(Ordering::Relaxed).saturating_sub(played.load(Ordering::Relaxed));
+    let buffered = || {
+        pushed
+            .load(Ordering::Relaxed)
+            .saturating_sub(played.load(Ordering::Relaxed))
+    };
 
     wcmd_tx.send(WorkerCmd::Load(tref("t1", None))).unwrap();
-    wcmd_tx.send(WorkerCmd::PreloadNext(Some(tref("t2", None)))).unwrap();
+    wcmd_tx
+        .send(WorkerCmd::PreloadNext(Some(tref("t2", None))))
+        .unwrap();
     wcmd_tx.send(WorkerCmd::Resume).unwrap();
     assert!(
         wait_until(Duration::from_secs(2), || buffered() >= cushion),
@@ -1723,8 +2045,13 @@ fn seek_past_eof_advances_to_next_track_in_one_reprime() {
     let advanced: Vec<String> = wevt_rx
         .try_iter()
         .filter_map(|e| match e {
-            WorkerEvt::Advanced { info, spec_changed, .. } => {
-                assert!(!spec_changed, "same-spec advance must not re-open the device");
+            WorkerEvt::Advanced {
+                info, spec_changed, ..
+            } => {
+                assert!(
+                    !spec_changed,
+                    "same-spec advance must not re-open the device"
+                );
                 Some(info.track.path)
             }
             _ => None,
@@ -1737,7 +2064,10 @@ fn seek_past_eof_advances_to_next_track_in_one_reprime() {
     );
 
     let flush_delta = flushes.load(Ordering::Relaxed) - flush_before;
-    assert_eq!(flush_delta, 1, "the end-of-track transition flushes exactly once (single-shot)");
+    assert_eq!(
+        flush_delta, 1,
+        "the end-of-track transition flushes exactly once (single-shot)"
+    );
 
     let after = buffered();
     assert!(
@@ -1843,7 +2173,16 @@ fn stat_worker() -> (
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("stat-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
+        .spawn(move || {
+            worker::run(
+                wevt_tx,
+                wcmd_rx,
+                sink,
+                source,
+                TEST_PREROLL,
+                crate::dsp::DspConfig::default(),
+            )
+        })
         .unwrap();
     (wcmd_tx, wevt_rx, join, ctl)
 }
@@ -1860,7 +2199,9 @@ fn underrun_event_fires_only_on_counted_rise() {
     wcmd_tx.send(WorkerCmd::Resume).unwrap();
     // Let the load settle (counters baselined at 0) before driving them, so the delta
     // the worker sees is exactly what this test stores.
-    assert!(wait_until(Duration::from_secs(1), || ctl.active.load(Ordering::Relaxed)));
+    assert!(wait_until(Duration::from_secs(1), || ctl
+        .active
+        .load(Ordering::Relaxed)));
 
     // Counted rises (raw = counted + suppressed): one Underrun event with the totals.
     ctl.suppressed.store(3, Ordering::Relaxed);
@@ -1868,14 +2209,21 @@ fn underrun_event_fires_only_on_counted_rise() {
     ctl.counted.store(2, Ordering::Relaxed);
 
     let ev = wait_for_underrun(&wevt_rx, Duration::from_secs(2));
-    assert_eq!(ev, Some((2, 5, 3)), "the event carries cumulative counted/raw/suppressed");
+    assert_eq!(
+        ev,
+        Some((2, 5, 3)),
+        "the event carries cumulative counted/raw/suppressed"
+    );
 
     // Now only raw/suppressed climb (idle silence while the counted total is flat):
     // no further Underrun event.
     ctl.suppressed.store(40, Ordering::Relaxed);
     ctl.raw.store(42, Ordering::Relaxed);
     let none = wait_for_underrun(&wevt_rx, Duration::from_millis(200));
-    assert_eq!(none, None, "idle silence (raw only) must not emit an Underrun event");
+    assert_eq!(
+        none, None,
+        "idle silence (raw only) must not emit an Underrun event"
+    );
 
     wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
     join.join().unwrap();
@@ -1893,30 +2241,41 @@ fn active_flag_follows_play_pause_stop() {
     wcmd_tx.send(WorkerCmd::Load(tref("t1", None))).unwrap();
     wcmd_tx.send(WorkerCmd::Resume).unwrap();
     assert!(
-        wait_until(Duration::from_secs(1), || ctl.active.load(Ordering::Relaxed)),
+        wait_until(Duration::from_secs(1), || ctl
+            .active
+            .load(Ordering::Relaxed)),
         "playing with a decoder loaded -> active"
     );
 
     wcmd_tx.send(WorkerCmd::Pause).unwrap();
     assert!(
-        wait_until(Duration::from_secs(1), || !ctl.active.load(Ordering::Relaxed)),
+        wait_until(Duration::from_secs(1), || !ctl
+            .active
+            .load(Ordering::Relaxed)),
         "paused -> inactive (idle silence is not counted)"
     );
 
     wcmd_tx.send(WorkerCmd::Resume).unwrap();
     assert!(
-        wait_until(Duration::from_secs(1), || ctl.active.load(Ordering::Relaxed)),
+        wait_until(Duration::from_secs(1), || ctl
+            .active
+            .load(Ordering::Relaxed)),
         "resumed -> active again"
     );
 
     wcmd_tx.send(WorkerCmd::Stop).unwrap();
     assert!(
-        wait_until(Duration::from_secs(1), || !ctl.active.load(Ordering::Relaxed)),
+        wait_until(Duration::from_secs(1), || !ctl
+            .active
+            .load(Ordering::Relaxed)),
         "stopped (decoder dropped) -> inactive"
     );
 
     // The worker also released the pre-Start prime gate for the fresh open.
-    assert!(ctl.primed.load(Ordering::Relaxed), "the worker marks the ring primed after load");
+    assert!(
+        ctl.primed.load(Ordering::Relaxed),
+        "the worker marks the ring primed after load"
+    );
 
     wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
     join.join().unwrap();
@@ -1936,7 +2295,11 @@ fn wait_for_underrun(
             return None;
         }
         match rx.recv_timeout((deadline - now).min(Duration::from_millis(50))) {
-            Ok(WorkerEvt::Underrun { counted, raw, suppressed }) => {
+            Ok(WorkerEvt::Underrun {
+                counted,
+                raw,
+                suppressed,
+            }) => {
                 return Some((counted, raw, suppressed));
             }
             Ok(_) => {}
@@ -1969,7 +2332,8 @@ impl AudioSink for RecordingSink {
     fn push(&mut self, bytes: &[u8]) -> usize {
         let whole = (bytes.len() / self.bpf) * self.bpf;
         self.rec.lock().unwrap().extend_from_slice(&bytes[..whole]);
-        self.played.fetch_add((whole / self.bpf) as u64, Ordering::Relaxed);
+        self.played
+            .fetch_add((whole / self.bpf) as u64, Ordering::Relaxed);
         whole
     }
     fn flush(&mut self) {}
@@ -1988,7 +2352,13 @@ impl AudioSink for RecordingSink {
 /// playing one track to its end; return the `Opened.bit_perfect` flag and the full
 /// recorded device byte stream.
 fn eq_run_once(eq: lyra_core::EqConfig, total: u64) -> (bool, Vec<u8>) {
-    dsp_run_once(crate::dsp::DspConfig { eq, ..Default::default() }, total)
+    dsp_run_once(
+        crate::dsp::DspConfig {
+            eq,
+            ..Default::default()
+        },
+        total,
+    )
 }
 
 /// Run a worker over a finite [`MockSource`] (SPEC, 16/48) with the given DSP config,
@@ -2015,8 +2385,11 @@ fn dsp_run_once(dsp: crate::dsp::DspConfig, total: u64) -> (bool, Vec<u8>) {
         }) as Box<dyn AudioSink>)
     });
     let opens = Arc::new(AtomicUsize::new(0));
-    let source: Box<dyn Source> =
-        Box::new(MockSource { table: HashMap::new(), default_total: Some(total), opens });
+    let source: Box<dyn Source> = Box::new(MockSource {
+        table: HashMap::new(),
+        default_total: Some(total),
+        opens,
+    });
 
     let (wevt_tx, wevt_rx) = crossbeam_channel::unbounded::<WorkerEvt>();
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
@@ -2032,7 +2405,9 @@ fn dsp_run_once(dsp: crate::dsp::DspConfig, total: u64) -> (bool, Vec<u8>) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match wevt_rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(WorkerEvt::Opened { bit_perfect: bp, .. }) => bit_perfect = bp,
+            Ok(WorkerEvt::Opened {
+                bit_perfect: bp, ..
+            }) => bit_perfect = bp,
             Ok(WorkerEvt::TrackEnded) => break,
             Ok(_) => {}
             Err(_) if Instant::now() > deadline => break,
@@ -2064,7 +2439,8 @@ impl AudioSink for PauseSink {
     }
     fn push(&mut self, bytes: &[u8]) -> usize {
         let whole = (bytes.len() / self.bpf) * self.bpf;
-        self.played.fetch_add((whole / self.bpf) as u64, Ordering::Relaxed);
+        self.played
+            .fetch_add((whole / self.bpf) as u64, Ordering::Relaxed);
         whole
     }
     fn flush(&mut self) {}
@@ -2099,18 +2475,34 @@ fn pause_resume_signals_sink_and_keeps_position() {
             StreamSpec::Pcm(p) => p.bytes_per_frame(),
             StreamSpec::Dsd(_) => 1,
         };
-        Ok(Box::new(PauseSink { spec: *spec, bpf, played: played_c.clone(), pauses: pauses_c.clone() })
-            as Box<dyn AudioSink>)
+        Ok(Box::new(PauseSink {
+            spec: *spec,
+            bpf,
+            played: played_c.clone(),
+            pauses: pauses_c.clone(),
+        }) as Box<dyn AudioSink>)
     });
     let opens = Arc::new(AtomicUsize::new(0));
-    let source: Box<dyn Source> =
-        Box::new(MockSource { table: HashMap::new(), default_total: Some(10_000_000), opens });
+    let source: Box<dyn Source> = Box::new(MockSource {
+        table: HashMap::new(),
+        default_total: Some(10_000_000),
+        opens,
+    });
 
     let (wevt_tx, wevt_rx) = crossbeam_channel::unbounded::<WorkerEvt>();
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("pause-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
+        .spawn(move || {
+            worker::run(
+                wevt_tx,
+                wcmd_rx,
+                sink,
+                source,
+                TEST_PREROLL,
+                crate::dsp::DspConfig::default(),
+            )
+        })
         .unwrap();
 
     wcmd_tx.send(WorkerCmd::Load(tref("a.flac", None))).unwrap();
@@ -2128,20 +2520,41 @@ fn pause_resume_signals_sink_and_keeps_position() {
     while wevt_rx.try_recv().is_ok() {}
 
     let seq = pauses.lock().unwrap().clone();
-    assert!(seq.contains(&true), "Pause must signal set_paused(true): {seq:?}");
+    assert!(
+        seq.contains(&true),
+        "Pause must signal set_paused(true): {seq:?}"
+    );
     let first_true = seq.iter().position(|&p| p).expect("a true in the sequence");
-    assert!(seq[first_true..].iter().any(|&p| !p), "Resume must signal set_paused(false) after a pause: {seq:?}");
-    assert!(before > 0, "the track must have been playing before the pause");
+    assert!(
+        seq[first_true..].iter().any(|&p| !p),
+        "Resume must signal set_paused(false) after a pause: {seq:?}"
+    );
+    assert!(
+        before > 0,
+        "the track must have been playing before the pause"
+    );
     // Position is monotonic and NOT rewound by the pause (resume continues).
-    assert!(at_pause >= before, "frames_played rewound on pause ({before} → {at_pause})");
-    assert!(after >= at_pause, "resume did not continue from the paused position ({at_pause} → {after})");
+    assert!(
+        at_pause >= before,
+        "frames_played rewound on pause ({before} → {at_pause})"
+    );
+    assert!(
+        after >= at_pause,
+        "resume did not continue from the paused position ({at_pause} → {after})"
+    );
     // While paused the worker stops feeding, so position barely moves vs after resume.
-    assert!(after > at_pause, "resume must advance the position again ({at_pause} → {after})");
+    assert!(
+        after > at_pause,
+        "resume must advance the position again ({at_pause} → {after})"
+    );
 }
 
 /// Decode an interleaved S16 LE byte stream into i16 samples.
 fn s16_samples(bytes: &[u8]) -> Vec<i16> {
-    bytes.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()
+    bytes
+        .chunks(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect()
 }
 
 /// EQ off: the device output is byte-for-byte identical to the source (bit-perfect).
@@ -2150,7 +2563,11 @@ fn eq_off_is_byte_identical() {
     const TOTAL: u64 = 20_000;
     let (bit_perfect, bytes) = eq_run_once(lyra_core::EqConfig::default(), TOTAL);
     assert!(bit_perfect, "EQ off must stay bit-perfect");
-    assert_eq!(bytes, pattern_bytes(SPEC, 0, TOTAL), "EQ off must be byte-identical");
+    assert_eq!(
+        bytes,
+        pattern_bytes(SPEC, 0, TOTAL),
+        "EQ off must be byte-identical"
+    );
 }
 
 /// EQ on (flat): processed (not bit-perfect), but differs from the source only at
@@ -2158,13 +2575,21 @@ fn eq_off_is_byte_identical() {
 #[test]
 fn eq_on_flat_differs_only_at_dither_level() {
     const TOTAL: u64 = 20_000;
-    let flat_on = lyra_core::EqConfig { enabled: true, ..Default::default() };
+    let flat_on = lyra_core::EqConfig {
+        enabled: true,
+        ..Default::default()
+    };
     let (bit_perfect, bytes) = eq_run_once(flat_on, TOTAL);
     assert!(!bit_perfect, "EQ on must report processed");
     let got = s16_samples(&bytes);
     let want = s16_samples(&pattern_bytes(SPEC, 0, TOTAL));
     assert_eq!(got.len(), want.len());
-    let max = got.iter().zip(&want).map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs()).max().unwrap();
+    let max = got
+        .iter()
+        .zip(&want)
+        .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
+        .max()
+        .unwrap();
     assert!(max <= 2, "flat EQ changed samples by {max} LSB (> dither)");
 }
 
@@ -2175,13 +2600,26 @@ fn eq_on_boost_alters_samples() {
     const TOTAL: u64 = 20_000;
     let mut gains = [0.0; lyra_core::GRAPHIC_BANDS];
     gains[8] = 10.0; // 8 kHz boost acts on the sawtooth's harmonics
-    let on = lyra_core::EqConfig { enabled: true, graphic_gains_db: gains, auto_headroom: false, ..Default::default() };
+    let on = lyra_core::EqConfig {
+        enabled: true,
+        graphic_gains_db: gains,
+        auto_headroom: false,
+        ..Default::default()
+    };
     let (bit_perfect, bytes) = eq_run_once(on, TOTAL);
     assert!(!bit_perfect, "EQ on must report processed");
     let got = s16_samples(&bytes);
     let want = s16_samples(&pattern_bytes(SPEC, 0, TOTAL));
-    let max = got.iter().zip(&want).map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs()).max().unwrap();
-    assert!(max > 50, "a 10 dB boost should alter samples well beyond dither, got {max}");
+    let max = got
+        .iter()
+        .zip(&want)
+        .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
+        .max()
+        .unwrap();
+    assert!(
+        max > 50,
+        "a 10 dB boost should alter samples well beyond dither, got {max}"
+    );
 }
 
 /// Crossfeed off: the device output is byte-for-byte identical to the source
@@ -2195,7 +2633,11 @@ fn crossfeed_off_is_byte_identical() {
     };
     let (bit_perfect, bytes) = dsp_run_once(dsp, TOTAL);
     assert!(bit_perfect, "crossfeed off must stay bit-perfect");
-    assert_eq!(bytes, pattern_bytes(SPEC, 0, TOTAL), "crossfeed off must be byte-identical");
+    assert_eq!(
+        bytes,
+        pattern_bytes(SPEC, 0, TOTAL),
+        "crossfeed off must be byte-identical"
+    );
 }
 
 /// Crossfeed on: processed (not bit-perfect), and the samples are altered (the
@@ -2213,14 +2655,24 @@ fn crossfeed_on_is_processed_and_alters_samples() {
     };
     let (bit_perfect, bytes) = dsp_run_once(dsp, TOTAL);
     assert!(!bit_perfect, "crossfeed on must report processed");
-    assert_ne!(bytes, pattern_bytes(SPEC, 0, TOTAL), "crossfeed must alter the samples");
+    assert_ne!(
+        bytes,
+        pattern_bytes(SPEC, 0, TOTAL),
+        "crossfeed must alter the samples"
+    );
 }
 
 /// Digital ReplayGain gain off (0 dB): byte-identical and bit-perfect.
 #[test]
 fn gain_zero_is_byte_identical() {
     const TOTAL: u64 = 20_000;
-    let (bit_perfect, bytes) = dsp_run_once(crate::dsp::DspConfig { gain_db: 0.0, ..Default::default() }, TOTAL);
+    let (bit_perfect, bytes) = dsp_run_once(
+        crate::dsp::DspConfig {
+            gain_db: 0.0,
+            ..Default::default()
+        },
+        TOTAL,
+    );
     assert!(bit_perfect, "0 dB gain stays bit-perfect");
     assert_eq!(bytes, pattern_bytes(SPEC, 0, TOTAL));
 }
@@ -2230,8 +2682,17 @@ fn gain_zero_is_byte_identical() {
 #[test]
 fn digital_gain_attenuates_and_is_processed() {
     const TOTAL: u64 = 20_000;
-    let (bit_perfect, bytes) = dsp_run_once(crate::dsp::DspConfig { gain_db: -6.0206, ..Default::default() }, TOTAL);
-    assert!(!bit_perfect, "a non-zero digital gain marks the path processed");
+    let (bit_perfect, bytes) = dsp_run_once(
+        crate::dsp::DspConfig {
+            gain_db: -6.0206,
+            ..Default::default()
+        },
+        TOTAL,
+    );
+    assert!(
+        !bit_perfect,
+        "a non-zero digital gain marks the path processed"
+    );
     let got = s16_samples(&bytes);
     let want = s16_samples(&pattern_bytes(SPEC, 0, TOTAL));
     // Compare peak magnitudes: the gained peak should be ~half the original.
@@ -2239,7 +2700,10 @@ fn digital_gain_attenuates_and_is_processed() {
     let peak_want = want.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0);
     assert!(peak_want > 0);
     let ratio = peak_got as f64 / peak_want as f64;
-    assert!((ratio - 0.5).abs() < 0.05, "−6 dB should roughly halve the peak, ratio {ratio}");
+    assert!(
+        (ratio - 0.5).abs() < 0.05,
+        "−6 dB should roughly halve the peak, ratio {ratio}"
+    );
 }
 
 /// A live `SetCrossfeed` toggle re-emits Format with the new bit-perfect state (badge
@@ -2264,32 +2728,78 @@ fn set_crossfeed_live_emits_format_changed() {
         }) as Box<dyn AudioSink>)
     });
     let opens = Arc::new(AtomicUsize::new(0));
-    let source: Box<dyn Source> =
-        Box::new(MockSource { table: HashMap::new(), default_total: None, opens });
+    let source: Box<dyn Source> = Box::new(MockSource {
+        table: HashMap::new(),
+        default_total: None,
+        opens,
+    });
 
     let (wevt_tx, wevt_rx) = crossbeam_channel::unbounded::<WorkerEvt>();
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("cf-live-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
+        .spawn(move || {
+            worker::run(
+                wevt_tx,
+                wcmd_rx,
+                sink,
+                source,
+                TEST_PREROLL,
+                crate::dsp::DspConfig::default(),
+            )
+        })
         .unwrap();
 
     wcmd_tx.send(WorkerCmd::Load(tref("a.flac", None))).unwrap();
     wcmd_tx.send(WorkerCmd::Resume).unwrap();
-    assert!(wait_until(Duration::from_secs(3), || {
-        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::Opened { bit_perfect: true, .. }))
-    }), "expected initial bit-perfect Opened");
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            matches!(
+                wevt_rx.recv_timeout(Duration::from_millis(50)),
+                Ok(WorkerEvt::Opened {
+                    bit_perfect: true,
+                    ..
+                })
+            )
+        }),
+        "expected initial bit-perfect Opened"
+    );
 
-    let on = lyra_core::CrossfeedConfig { enabled: true, ..Default::default() };
+    let on = lyra_core::CrossfeedConfig {
+        enabled: true,
+        ..Default::default()
+    };
     wcmd_tx.send(WorkerCmd::SetCrossfeed(on)).unwrap();
-    assert!(wait_until(Duration::from_secs(3), || {
-        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::FormatChanged { bit_perfect: false, .. }))
-    }), "enabling crossfeed must re-emit Format as processed");
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            matches!(
+                wevt_rx.recv_timeout(Duration::from_millis(50)),
+                Ok(WorkerEvt::FormatChanged {
+                    bit_perfect: false,
+                    ..
+                })
+            )
+        }),
+        "enabling crossfeed must re-emit Format as processed"
+    );
 
-    wcmd_tx.send(WorkerCmd::SetCrossfeed(lyra_core::CrossfeedConfig::default())).unwrap();
-    assert!(wait_until(Duration::from_secs(3), || {
-        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::FormatChanged { bit_perfect: true, .. }))
-    }), "disabling crossfeed must re-emit Format as bit-perfect");
+    wcmd_tx
+        .send(WorkerCmd::SetCrossfeed(
+            lyra_core::CrossfeedConfig::default(),
+        ))
+        .unwrap();
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            matches!(
+                wevt_rx.recv_timeout(Duration::from_millis(50)),
+                Ok(WorkerEvt::FormatChanged {
+                    bit_perfect: true,
+                    ..
+                })
+            )
+        }),
+        "disabling crossfeed must re-emit Format as bit-perfect"
+    );
 
     wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
     join.join().unwrap();
@@ -2318,37 +2828,81 @@ fn set_eq_live_emits_format_changed() {
     });
     let opens = Arc::new(AtomicUsize::new(0));
     // Endless source so the track stays loaded while we toggle EQ.
-    let source: Box<dyn Source> =
-        Box::new(MockSource { table: HashMap::new(), default_total: None, opens });
+    let source: Box<dyn Source> = Box::new(MockSource {
+        table: HashMap::new(),
+        default_total: None,
+        opens,
+    });
 
     let (wevt_tx, wevt_rx) = crossbeam_channel::unbounded::<WorkerEvt>();
     let (wcmd_tx, wcmd_rx) = crossbeam_channel::unbounded();
     let join = std::thread::Builder::new()
         .name("eq-live-worker".into())
-        .spawn(move || worker::run(wevt_tx, wcmd_rx, sink, source, TEST_PREROLL, crate::dsp::DspConfig::default()))
+        .spawn(move || {
+            worker::run(
+                wevt_tx,
+                wcmd_rx,
+                sink,
+                source,
+                TEST_PREROLL,
+                crate::dsp::DspConfig::default(),
+            )
+        })
         .unwrap();
 
     wcmd_tx.send(WorkerCmd::Load(tref("a.flac", None))).unwrap();
     wcmd_tx.send(WorkerCmd::Resume).unwrap();
     // Wait for the initial Opened (bit-perfect true).
-    assert!(wait_until(Duration::from_secs(3), || {
-        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::Opened { bit_perfect: true, .. }))
-    }), "expected initial bit-perfect Opened");
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            matches!(
+                wevt_rx.recv_timeout(Duration::from_millis(50)),
+                Ok(WorkerEvt::Opened {
+                    bit_perfect: true,
+                    ..
+                })
+            )
+        }),
+        "expected initial bit-perfect Opened"
+    );
 
     // Enable EQ → expect FormatChanged with bit_perfect = false.
-    let on = lyra_core::EqConfig { enabled: true, ..Default::default() };
+    let on = lyra_core::EqConfig {
+        enabled: true,
+        ..Default::default()
+    };
     wcmd_tx.send(WorkerCmd::SetEq(on)).unwrap();
     let saw_processed = wait_until(Duration::from_secs(3), || {
-        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::FormatChanged { bit_perfect: false, .. }))
+        matches!(
+            wevt_rx.recv_timeout(Duration::from_millis(50)),
+            Ok(WorkerEvt::FormatChanged {
+                bit_perfect: false,
+                ..
+            })
+        )
     });
-    assert!(saw_processed, "enabling EQ must re-emit Format as processed");
+    assert!(
+        saw_processed,
+        "enabling EQ must re-emit Format as processed"
+    );
 
     // Disable EQ → expect FormatChanged with bit_perfect = true again.
-    wcmd_tx.send(WorkerCmd::SetEq(lyra_core::EqConfig::default())).unwrap();
+    wcmd_tx
+        .send(WorkerCmd::SetEq(lyra_core::EqConfig::default()))
+        .unwrap();
     let saw_bitperfect = wait_until(Duration::from_secs(3), || {
-        matches!(wevt_rx.recv_timeout(Duration::from_millis(50)), Ok(WorkerEvt::FormatChanged { bit_perfect: true, .. }))
+        matches!(
+            wevt_rx.recv_timeout(Duration::from_millis(50)),
+            Ok(WorkerEvt::FormatChanged {
+                bit_perfect: true,
+                ..
+            })
+        )
     });
-    assert!(saw_bitperfect, "disabling EQ must re-emit Format as bit-perfect");
+    assert!(
+        saw_bitperfect,
+        "disabling EQ must re-emit Format as bit-perfect"
+    );
 
     wcmd_tx.send(WorkerCmd::Shutdown).unwrap();
     join.join().unwrap();
@@ -2372,7 +2926,12 @@ fn s16_stereo_const(l: i16, r: i16, frames: usize) -> Vec<u8> {
 #[test]
 fn meter_full_scale_peak_and_rms() {
     use crate::worker::meter_accumulate;
-    let spec = PcmSpec { rate: 48_000, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
+    let spec = PcmSpec {
+        rate: 48_000,
+        channels: 2,
+        bits_valid: 16,
+        format: SampleFormat::S16,
+    };
     let buf = s16_stereo_const(i16::MIN, -16_384, 200); // L = -1.0, R = -0.5
     let mut peak = [0.0f32; 2];
     let mut sumsq = [0.0f64; 2];
@@ -2380,7 +2939,10 @@ fn meter_full_scale_peak_and_rms() {
     assert_eq!(frames, 200);
     assert!((peak[0] - 1.0).abs() < 0.01, "L peak {} ~ 1.0", peak[0]);
     assert!((peak[1] - 0.5).abs() < 0.01, "R peak {} ~ 0.5", peak[1]);
-    let rms = [(sumsq[0] / frames as f64).sqrt(), (sumsq[1] / frames as f64).sqrt()];
+    let rms = [
+        (sumsq[0] / frames as f64).sqrt(),
+        (sumsq[1] / frames as f64).sqrt(),
+    ];
     assert!((rms[0] - 1.0).abs() < 0.01, "L rms {} ~ 1.0", rms[0]);
     assert!((rms[1] - 0.5).abs() < 0.01, "R rms {} ~ 0.5", rms[1]);
 }
@@ -2389,7 +2951,12 @@ fn meter_full_scale_peak_and_rms() {
 #[test]
 fn meter_silence_is_zero() {
     use crate::worker::meter_accumulate;
-    let spec = PcmSpec { rate: 48_000, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
+    let spec = PcmSpec {
+        rate: 48_000,
+        channels: 2,
+        bits_valid: 16,
+        format: SampleFormat::S16,
+    };
     let buf = s16_stereo_const(0, 0, 128);
     let mut peak = [0.0f32; 2];
     let mut sumsq = [0.0f64; 2];
@@ -2403,7 +2970,12 @@ fn meter_silence_is_zero() {
 #[test]
 fn meter_mono_duplicates_into_both_lanes() {
     use crate::worker::meter_accumulate;
-    let spec = PcmSpec { rate: 44_100, channels: 1, bits_valid: 16, format: SampleFormat::S16 };
+    let spec = PcmSpec {
+        rate: 44_100,
+        channels: 1,
+        bits_valid: 16,
+        format: SampleFormat::S16,
+    };
     let mut buf = Vec::new();
     for _ in 0..64 {
         buf.extend_from_slice(&i16::MIN.to_le_bytes()); // -1.0
@@ -2412,8 +2984,14 @@ fn meter_mono_duplicates_into_both_lanes() {
     let mut sumsq = [0.0f64; 2];
     let frames = meter_accumulate(&buf, spec, &mut peak, &mut sumsq);
     assert_eq!(frames, 64);
-    assert!((peak[0] - 1.0).abs() < 0.01 && (peak[1] - 1.0).abs() < 0.01, "mono → both lanes");
-    assert!((sumsq[0] - sumsq[1]).abs() < 1e-9, "both lanes equal for mono");
+    assert!(
+        (peak[0] - 1.0).abs() < 0.01 && (peak[1] - 1.0).abs() < 0.01,
+        "mono → both lanes"
+    );
+    assert!(
+        (sumsq[0] - sumsq[1]).abs() < 1e-9,
+        "both lanes equal for mono"
+    );
 }
 
 #[test]
@@ -2421,14 +2999,29 @@ fn looped_queue_next_plays_all_passes_of_next_track() {
     let mut table = HashMap::new();
     table.insert(
         tref("t1", None),
-        TrackSpec { image_key: "t1".into(), image_total: Some(120_000), virtual_start: 0, virtual_end: Some(120_000), spec: SPEC },
+        TrackSpec {
+            image_key: "t1".into(),
+            image_total: Some(120_000),
+            virtual_start: 0,
+            virtual_end: Some(120_000),
+            spec: SPEC,
+        },
     );
     table.insert(
         tref("t2", None),
-        TrackSpec { image_key: "t2".into(), image_total: Some(6_000), virtual_start: 0, virtual_end: Some(6_000), spec: SPEC },
+        TrackSpec {
+            image_key: "t2".into(),
+            image_total: Some(6_000),
+            virtual_start: 0,
+            virtual_end: Some(6_000),
+            spec: SPEC,
+        },
     );
     let (_h, engine, rx) = Harness::build(table, None, true);
-    engine.send(EngineCommand::SetQueue(vec![tref("t1", None), tref("t2", None)]));
+    engine.send(EngineCommand::SetQueue(vec![
+        tref("t1", None),
+        tref("t2", None),
+    ]));
     engine.send(EngineCommand::SetQueueLoops(vec![2, 2]));
     engine.send(EngineCommand::PlayAt(0));
 
@@ -2436,16 +3029,32 @@ fn looped_queue_next_plays_all_passes_of_next_track() {
         matches!(e, EngineEvent::State(PlayState::Playing))
     });
     assert!(
-        started_t1.iter().any(|e| matches!(e, EngineEvent::Track(info) if info.track.path == "t1")),
+        started_t1
+            .iter()
+            .any(|e| matches!(e, EngineEvent::Track(info) if info.track.path == "t1")),
         "started_t1={started_t1:?}"
     );
 
     // 1st Next steps to pass 2/2 of t1; 2nd Next advances to t2 (1/2 -> 2/2).
     engine.send(EngineCommand::Next);
     let t1_pass2 = collect_until(&rx, Duration::from_secs(2), |e| {
-        matches!(e, EngineEvent::LoopPass { index: 0, pass: 2, total: 2 })
+        matches!(
+            e,
+            EngineEvent::LoopPass {
+                index: 0,
+                pass: 2,
+                total: 2
+            }
+        )
     });
-    assert!(t1_pass2.iter().any(|e| matches!(e, EngineEvent::LoopPass { index: 0, pass: 2, total: 2 })));
+    assert!(t1_pass2.iter().any(|e| matches!(
+        e,
+        EngineEvent::LoopPass {
+            index: 0,
+            pass: 2,
+            total: 2
+        }
+    )));
 
     engine.send(EngineCommand::Next);
 
@@ -2459,11 +3068,24 @@ fn looped_queue_next_plays_all_passes_of_next_track() {
     let t2_passes: Vec<_> = events
         .iter()
         .filter_map(|e| match e {
-            EngineEvent::LoopPass { index: 1, pass, total } => Some((*pass, *total)),
+            EngineEvent::LoopPass {
+                index: 1,
+                pass,
+                total,
+            } => Some((*pass, *total)),
             _ => None,
         })
         .collect();
-    assert!(!events.iter().any(|e| matches!(e, EngineEvent::Error(_))), "no error events: {events:?}");
-    assert_eq!(t2_passes, vec![(1, 2), (2, 2)], "expected both passes of t2, tracks={t2_tracks:?}, events={events:?}");
+    assert!(
+        !events.iter().any(|e| matches!(e, EngineEvent::Error(_))),
+        "no error events: {events:?}"
+    );
+    assert_eq!(
+        t2_passes,
+        vec![(1, 2), (2, 2)],
+        "expected both passes of t2, tracks={t2_tracks:?}, events={events:?}"
+    );
     engine.shutdown();
 }
+
+mod more;

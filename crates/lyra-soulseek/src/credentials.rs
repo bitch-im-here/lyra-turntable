@@ -93,7 +93,10 @@ pub struct MemoryCredentialStore {
 
 impl CredentialStore for MemoryCredentialStore {
     fn set(&self, target: &str, secret: &str) -> Result<()> {
-        self.map.lock().unwrap().insert(target.to_string(), secret.to_string());
+        self.map
+            .lock()
+            .unwrap()
+            .insert(target.to_string(), secret.to_string());
         Ok(())
     }
     fn get(&self, target: &str) -> Result<Option<String>> {
@@ -146,12 +149,17 @@ mod windows_impl {
         cred.CredentialBlobSize = blob.len() as u32;
         cred.CredentialBlob = blob.as_ptr() as *mut u8;
         cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
-        cred.LastWritten = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        cred.LastWritten = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
         // SAFETY: all pointers remain valid for the duration of the call.
         let ok = unsafe { CredWriteW(&cred, 0) };
         if ok == 0 {
             let code = unsafe { windows_sys::Win32::Foundation::GetLastError() };
-            return Err(Error::Credential(format!("CredWriteW failed (code {code})")));
+            return Err(Error::Credential(format!(
+                "CredWriteW failed (code {code})"
+            )));
         }
         Ok(())
     }
@@ -189,7 +197,9 @@ mod windows_impl {
             if code == ERROR_NOT_FOUND {
                 return Ok(());
             }
-            return Err(Error::Credential(format!("CredDeleteW failed (code {code})")));
+            return Err(Error::Credential(format!(
+                "CredDeleteW failed (code {code})"
+            )));
         }
         Ok(())
     }
@@ -214,7 +224,12 @@ mod tests {
     fn credentials_helpers() {
         let store = MemoryCredentialStore::default();
         assert!(store.credentials().unwrap().is_none());
-        store.set_credentials(&Credentials { username: "u".into(), password: "p".into() }).unwrap();
+        store
+            .set_credentials(&Credentials {
+                username: "u".into(),
+                password: "p".into(),
+            })
+            .unwrap();
         let c = store.credentials().unwrap().unwrap();
         assert_eq!(c.username, "u");
         assert_eq!(c.password, "p");
@@ -233,7 +248,10 @@ mod tests {
 
     #[test]
     fn credentials_debug_is_redacted() {
-        let c = Credentials { username: "alice".into(), password: "hunter2".into() };
+        let c = Credentials {
+            username: "alice".into(),
+            password: "hunter2".into(),
+        };
         let s = format!("{c:?}");
         assert!(!s.contains("alice"));
         assert!(!s.contains("hunter2"));

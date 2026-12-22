@@ -44,7 +44,13 @@ pub fn sanitize_segment(segment: &str) -> Option<String> {
     // Replace illegal and control characters with '_'.
     let mut cleaned: String = trimmed
         .chars()
-        .map(|c| if ILLEGAL.contains(&c) || c.is_control() { '_' } else { c })
+        .map(|c| {
+            if ILLEGAL.contains(&c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
 
     // Windows silently drops trailing dots/spaces; strip them so the stored name
@@ -130,7 +136,11 @@ pub fn sanitized_basename(raw: &str) -> Result<String> {
 #[must_use]
 pub fn is_within(base: &Path, candidate: &Path) -> bool {
     let mut depth: i32 = 0;
-    for comp in candidate.strip_prefix(base).unwrap_or(candidate).components() {
+    for comp in candidate
+        .strip_prefix(base)
+        .unwrap_or(candidate)
+        .components()
+    {
         match comp {
             Component::ParentDir => {
                 depth -= 1;
@@ -155,7 +165,14 @@ mod tests {
     #[test]
     fn rejects_traversal() {
         let p = sanitize_relative_path("..\\..\\Windows\\System32\\drivers\\etc\\hosts").unwrap();
-        assert_eq!(p, PathBuf::from("Windows").join("System32").join("drivers").join("etc").join("hosts"));
+        assert_eq!(
+            p,
+            PathBuf::from("Windows")
+                .join("System32")
+                .join("drivers")
+                .join("etc")
+                .join("hosts")
+        );
         // No parent components survive.
         assert!(p.components().all(|c| matches!(c, Component::Normal(_))));
     }
@@ -187,7 +204,10 @@ mod tests {
 
     #[test]
     fn scrubs_illegal_chars() {
-        assert_eq!(sanitize_segment("a<b>c:d|e?f*g\"h").unwrap(), "a_b_c_d_e_f_g_h");
+        assert_eq!(
+            sanitize_segment("a<b>c:d|e?f*g\"h").unwrap(),
+            "a_b_c_d_e_f_g_h"
+        );
     }
 
     #[test]
@@ -212,7 +232,10 @@ mod tests {
 
     #[test]
     fn basename_only() {
-        assert_eq!(sanitized_basename("@alice\\Music\\album\\song.flac").unwrap(), "song.flac");
+        assert_eq!(
+            sanitized_basename("@alice\\Music\\album\\song.flac").unwrap(),
+            "song.flac"
+        );
     }
 
     #[test]

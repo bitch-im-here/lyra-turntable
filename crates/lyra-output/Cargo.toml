@@ -12,6 +12,9 @@ description = "Lyra output service: bit-perfect WASAPI exclusive/shared render +
 # (ADR-002). OFF by default so the SDK-less workspace build/test stays green
 # (ADR-009). Enable with: cargo build -p lyra-output --features asio
 asio = ["dep:asio-sys"]
+# Test-only helpers for crates that wrap an OutputHandle (OutputHandle::detached).
+# Enabled only through dev-dependencies, so it is never part of a release build.
+test-support = []
 
 [dependencies]
 applog = { workspace = true }

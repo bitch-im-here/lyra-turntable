@@ -2,7 +2,8 @@
 // applog reads both relative to the working directory, so `init` moves the cwd there first.
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_CONF: &str = "level=info\nlib_level=warn\nfile=logs/app.log\nrotation=daily\nkeep=14\n";
+pub const DEFAULT_CONF: &str =
+    "level=info\nlib_level=warn\nfile=logs/app.log\nrotation=daily\nkeep=14\n";
 const IDENTIFIER: &str = "com.hoai.turntable";
 
 /// The same directory as `settings::config_dir`, without needing an `AppHandle`
@@ -46,7 +47,10 @@ pub fn init() {
         return;
     };
     if let Err(e) = prepare(&dir).and_then(|()| std::env::set_current_dir(&dir)) {
-        eprintln!("applog: cannot use {}: {e}; logging disabled", dir.display());
+        eprintln!(
+            "applog: cannot use {}: {e}; logging disabled",
+            dir.display()
+        );
         return;
     }
     applog::init();
@@ -55,10 +59,7 @@ pub fn init() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    // The tests below read and write process environment variables.
-    static ENV: Mutex<()> = Mutex::new(());
+    use crate::paths::ENV_LOCK as ENV;
 
     fn temp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("lyra-applog-{name}-{}", std::process::id()));
@@ -95,20 +96,34 @@ mod tests {
     fn absolutize_joins_relative_and_keeps_absolute_and_flags() {
         let cwd = Path::new(r"C:\work");
         let out = absolutize_args(
-            ["song.flac".to_string(), r"D:\m\a.flac".to_string(), "--foo".to_string(), "/hide".to_string()],
+            [
+                "song.flac".to_string(),
+                r"D:\m\a.flac".to_string(),
+                "--foo".to_string(),
+                "/hide".to_string(),
+            ],
             cwd,
         );
-        assert_eq!(out, vec![r"C:\work\song.flac", r"D:\m\a.flac", "--foo", "/hide"]);
+        assert_eq!(
+            out,
+            vec![r"C:\work\song.flac", r"D:\m\a.flac", "--foo", "/hide"]
+        );
     }
 
     #[test]
     fn prepare_writes_default_conf_once_and_keeps_user_edits() {
         let dir = temp("prepare");
         prepare(&dir).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("applog.conf")).unwrap(), DEFAULT_CONF);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("applog.conf")).unwrap(),
+            DEFAULT_CONF
+        );
         std::fs::write(dir.join("applog.conf"), "level=debug\n").unwrap();
         prepare(&dir).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("applog.conf")).unwrap(), "level=debug\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("applog.conf")).unwrap(),
+            "level=debug\n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

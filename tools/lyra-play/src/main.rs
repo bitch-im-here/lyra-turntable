@@ -338,18 +338,31 @@ impl Session {
                     "Track: {}{}  [{} frames]",
                     info.track.path,
                     info.title.map(|t| format!(" — {t}")).unwrap_or_default(),
-                    info.duration_frames.map(|f| f.to_string()).unwrap_or_else(|| "?".into())
+                    info.duration_frames
+                        .map(|f| f.to_string())
+                        .unwrap_or_else(|| "?".into())
                 );
             }
-            EngineEvent::Format { source, device, bit_perfect } => {
+            EngineEvent::Format {
+                source,
+                device,
+                bit_perfect,
+            } => {
                 println!(
                     "Format: source {} → device {}  [{}]",
                     describe_spec(source),
                     describe_spec(device),
-                    if bit_perfect { "bit-perfect" } else { "NOT bit-perfect" }
+                    if bit_perfect {
+                        "bit-perfect"
+                    } else {
+                        "NOT bit-perfect"
+                    }
                 );
             }
-            EngineEvent::DeviceOpened { device_id, device_name } => {
+            EngineEvent::DeviceOpened {
+                device_id,
+                device_name,
+            } => {
                 println!("DeviceOpened: {device_name} [{device_id}]");
             }
             EngineEvent::Position { frame } => {
@@ -360,7 +373,11 @@ impl Session {
                     println!("Position: {frame} frames");
                 }
             }
-            EngineEvent::Underrun { counted, raw, suppressed } => {
+            EngineEvent::Underrun {
+                counted,
+                raw,
+                suppressed,
+            } => {
                 self.underruns = counted;
                 self.underruns_raw = raw;
                 self.underruns_suppressed = suppressed;
@@ -389,7 +406,10 @@ impl Session {
 fn describe_spec(spec: StreamSpec) -> String {
     match spec {
         StreamSpec::Pcm(p) => {
-            format!("{} Hz {} ch {}-bit/{:?}", p.rate, p.channels, p.bits_valid, p.format)
+            format!(
+                "{} Hz {} ch {}-bit/{:?}",
+                p.rate, p.channels, p.bits_valid, p.format
+            )
         }
         StreamSpec::Dsd(d) => format!("DSD {:?} {} ch", d.rate, d.channels),
     }
@@ -445,10 +465,19 @@ fn print_probe(p: &lyra_output::DeviceProbe) {
     } else {
         println!("  exclusive formats (rate / container / valid-bits):");
         for f in &p.exclusive_formats {
-            println!("    {:>7} Hz  {:<4} {}-bit valid", f.rate, format!("{:?}", f.format), f.valid_bits);
+            println!(
+                "    {:>7} Hz  {:<4} {}-bit valid",
+                f.rate,
+                format!("{:?}", f.format),
+                f.valid_bits
+            );
         }
     }
-    println!("  DoP capable: {}  native DSD rates: {}", p.dop_capable, p.native_dsd_rates.len());
+    println!(
+        "  DoP capable: {}  native DSD rates: {}",
+        p.dop_capable,
+        p.native_dsd_rates.len()
+    );
 }
 
 // --- Raw-PCM (legacy P2) mode ----------------------------------------------
@@ -468,8 +497,15 @@ fn run_raw(cli: &Cli) -> Result<(), String> {
         Some(id) => DeviceId::Endpoint(id.clone()),
         None => DeviceId::Default,
     };
-    let mode = if cli.shared { OutputMode::WasapiShared } else { OutputMode::WasapiExclusive };
-    let opts = OutputOptions { tap_path: cli.tap.clone(), allow_poll_fallback: cli.poll };
+    let mode = if cli.shared {
+        OutputMode::WasapiShared
+    } else {
+        OutputMode::WasapiExclusive
+    };
+    let opts = OutputOptions {
+        tap_path: cli.tap.clone(),
+        allow_poll_fallback: cli.poll,
+    };
 
     let mut handle = lyra_output::open(&dev, &StreamSpec::Pcm(source), mode, opts)
         .map_err(|e| format!("open device: {e}"))?;
@@ -487,7 +523,11 @@ fn run_raw(cli: &Cli) -> Result<(), String> {
         negotiated.rate,
         negotiated.channels,
         negotiated.format,
-        if handle.is_bit_perfect() { "bit-perfect" } else { "NOT bit-perfect" }
+        if handle.is_bit_perfect() {
+            "bit-perfect"
+        } else {
+            "NOT bit-perfect"
+        }
     );
 
     let frames_pushed = feed_file(&mut handle, input, source, negotiated, cli.max_seconds)?;
@@ -529,7 +569,9 @@ fn feed_file(
             println!("Reached --max-seconds cap ({max_seconds}s); stopping.");
             break;
         }
-        let n = reader.read(&mut inbuf[carry..]).map_err(|e| format!("read input: {e}"))?;
+        let n = reader
+            .read(&mut inbuf[carry..])
+            .map_err(|e| format!("read input: {e}"))?;
         if n == 0 && carry == 0 {
             break;
         }

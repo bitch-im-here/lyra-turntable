@@ -66,8 +66,12 @@ fn read_all(dec: &mut dyn Decoder) -> Vec<u8> {
 #[test]
 fn convert_dff_to_dsf_via_cli() {
     let n = 4096 + 500;
-    let l: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(29).wrapping_add(1)).collect();
-    let r: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(29).wrapping_add(99)).collect();
+    let l: Vec<u8> = (0..n)
+        .map(|i| (i as u8).wrapping_mul(29).wrapping_add(1))
+        .collect();
+    let r: Vec<u8> = (0..n)
+        .map(|i| (i as u8).wrapping_mul(29).wrapping_add(99))
+        .collect();
 
     let dff_path = tmp("cli.dff");
     fs::write(&dff_path, build_dff(&l, &r)).unwrap();
@@ -89,7 +93,10 @@ fn convert_dff_to_dsf_via_cli() {
     let mut dsf = lyra_dsd::open(&dsf_path).unwrap();
     assert!(matches!(dsf.spec(), StreamSpec::Dsd(s) if !s.msb_first));
     let dff_out = read_all(dff.as_mut());
-    let dsf_norm: Vec<u8> = read_all(dsf.as_mut()).iter().map(|b| b.reverse_bits()).collect();
+    let dsf_norm: Vec<u8> = read_all(dsf.as_mut())
+        .iter()
+        .map(|b| b.reverse_bits())
+        .collect();
     assert_eq!(dsf_norm, dff_out);
 }
 
@@ -113,6 +120,10 @@ fn refuses_write_outside_target() {
         .arg(&bad)
         .status()
         .unwrap();
-    assert_eq!(status.code(), Some(3), "writing outside target/ must error (3)");
+    assert_eq!(
+        status.code(),
+        Some(3),
+        "writing outside target/ must error (3)"
+    );
     assert!(!bad.exists(), "nothing should be written outside target/");
 }

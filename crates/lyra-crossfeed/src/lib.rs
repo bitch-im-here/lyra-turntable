@@ -180,12 +180,19 @@ mod tests {
     fn cross_channel_is_a_lowpass_at_feed_level() {
         let cf = Crossfeed::new(700.0, -4.0, FS);
         let g = 10f64.powf(-4.0 / 20.0); // ≈ 0.631
-        // At DC the crossfeed equals the feed gain.
+                                         // At DC the crossfeed equals the feed gain.
         let dc = cf.cross_magnitude(1.0, FS);
-        assert!((dc - g).abs() < 0.01, "DC cross gain ≈ feed level {g}, got {dc}");
+        assert!(
+            (dc - g).abs() < 0.01,
+            "DC cross gain ≈ feed level {g}, got {dc}"
+        );
         // At the cut frequency a one-pole low-pass is about −3 dB (×0.707) of DC.
         let at_fc = cf.cross_magnitude(700.0, FS);
-        assert!((at_fc / dc - 0.707).abs() < 0.08, "≈ −3 dB at fc, ratio {}", at_fc / dc);
+        assert!(
+            (at_fc / dc - 0.707).abs() < 0.08,
+            "≈ −3 dB at fc, ratio {}",
+            at_fc / dc
+        );
         // Well above the cut it is strongly attenuated.
         let hi = cf.cross_magnitude(10_000.0, FS);
         assert!(hi < dc * 0.2, "crossfeed rolls off the highs: {hi} vs {dc}");
@@ -196,11 +203,19 @@ mod tests {
     #[test]
     fn strong_preset_feeds_more_than_natural() {
         let natural = Crossfeed::from_config(
-            &CrossfeedConfig { enabled: true, preset: CrossfeedPreset::Natural, ..Default::default() },
+            &CrossfeedConfig {
+                enabled: true,
+                preset: CrossfeedPreset::Natural,
+                ..Default::default()
+            },
             FS,
         );
         let strong = Crossfeed::from_config(
-            &CrossfeedConfig { enabled: true, preset: CrossfeedPreset::Strong, ..Default::default() },
+            &CrossfeedConfig {
+                enabled: true,
+                preset: CrossfeedPreset::Strong,
+                ..Default::default()
+            },
             FS,
         );
         assert!(strong.cross_magnitude(100.0, FS) > natural.cross_magnitude(100.0, FS));
@@ -222,8 +237,14 @@ mod tests {
                 peak_r = peak_r.max(r.abs());
             }
         }
-        assert!(peak_r > 0.4, "low-freq left tone must reach the right ear, got {peak_r}");
-        assert!(peak_l < 1.0, "left ear sheds a little of its own lows, got {peak_l}");
+        assert!(
+            peak_r > 0.4,
+            "low-freq left tone must reach the right ear, got {peak_r}"
+        );
+        assert!(
+            peak_l < 1.0,
+            "left ear sheds a little of its own lows, got {peak_l}"
+        );
     }
 
     /// Centre preservation holds for a full-scale mono square-ish burst too (no
@@ -238,5 +259,18 @@ mod tests {
         // After reset, the first mono sample is passed through exactly.
         let (l, r) = cf.process(0.5, 0.5);
         assert!((l - 0.5).abs() < 1e-12 && (r - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn frequency_response_helpers_match_lowpass_and_feed_gain() {
+        let cf = Crossfeed::new(700.0, -4.0, FS);
+        assert!((cf.feed_gain() - 10.0f64.powf(-4.0 / 20.0)).abs() < 1e-12);
+        // Low-frequency crossfeed approaches feed_gain; high-frequency rolls off.
+        let cross_low = cf.cross_magnitude(20.0, FS);
+        let cross_high = cf.cross_magnitude(15_000.0, FS);
+        assert!(cross_low > cross_high);
+        assert!((cross_low - cf.feed_gain()).abs() < 0.05);
+        // Direct channel is attenuated slightly at low frequency vs high frequency.
+        assert!(cf.direct_magnitude(20.0, FS) < cf.direct_magnitude(15_000.0, FS));
     }
 }

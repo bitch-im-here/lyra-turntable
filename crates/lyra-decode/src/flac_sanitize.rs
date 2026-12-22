@@ -53,7 +53,9 @@ pub fn sanitize(data: &[u8]) -> Result<Vec<u8>> {
         .ok_or_else(|| LyraError::Decode("flac: truncated before stream marker".to_string()))?;
 
     if data.len() < 4 || &data[0..4] != FLAC_MARKER {
-        return Err(LyraError::Decode("flac: missing fLaC stream marker".to_string()));
+        return Err(LyraError::Decode(
+            "flac: missing fLaC stream marker".to_string(),
+        ));
     }
 
     let mut pos = 4usize;
@@ -93,7 +95,11 @@ pub fn sanitize(data: &[u8]) -> Result<Vec<u8>> {
         }
 
         if is_last {
-            audio_start = if body_end <= data.len() { Some(body_end) } else { None };
+            audio_start = if body_end <= data.len() {
+                Some(body_end)
+            } else {
+                None
+            };
             break;
         }
         if !fits {
@@ -104,10 +110,11 @@ pub fn sanitize(data: &[u8]) -> Result<Vec<u8>> {
         pos = body_end;
     }
 
-    let streaminfo =
-        streaminfo.ok_or_else(|| LyraError::Decode("flac: no usable STREAMINFO block".to_string()))?;
-    let audio_start = audio_start
-        .ok_or_else(|| LyraError::Decode("flac: could not locate audio after metadata".to_string()))?;
+    let streaminfo = streaminfo
+        .ok_or_else(|| LyraError::Decode("flac: no usable STREAMINFO block".to_string()))?;
+    let audio_start = audio_start.ok_or_else(|| {
+        LyraError::Decode("flac: could not locate audio after metadata".to_string())
+    })?;
     let audio = &data[audio_start..];
 
     // Reassemble: marker + STREAMINFO + kept blocks + audio frames. The last

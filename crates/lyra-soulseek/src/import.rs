@@ -59,7 +59,9 @@ fn walk(dir: &Path, depth: usize, f: &mut impl FnMut(&Path, i64)) {
     if depth > MAX_DEPTH {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         match entry.file_type() {
@@ -80,7 +82,11 @@ mod tests {
     fn tmp() -> PathBuf {
         let mut b = [0u8; 4];
         let _ = getrandom::getrandom(&mut b);
-        let d = std::env::temp_dir().join(format!("lyra-import-{}-{}", std::process::id(), u32::from_le_bytes(b)));
+        let d = std::env::temp_dir().join(format!(
+            "lyra-import-{}-{}",
+            std::process::id(),
+            u32::from_le_bytes(b)
+        ));
         std::fs::create_dir_all(&d).unwrap();
         d
     }

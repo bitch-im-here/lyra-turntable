@@ -35,8 +35,8 @@ mod pcm;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
-use mute::MuteAction;
 use lyra_core::{PcmSpec, SampleFormat};
+use mute::MuteAction;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -315,7 +315,12 @@ fn cmd_capture(a: &CaptureArgs) -> Result<ExitCode> {
         bits_valid: a.bits,
         format: a.format.to_sample_format(),
     };
-    let cfg = lyra_output::CaptureConfig { dev, spec, out: a.out.clone(), max_frames: a.frames };
+    let cfg = lyra_output::CaptureConfig {
+        dev,
+        spec,
+        out: a.out.clone(),
+        max_frames: a.frames,
+    };
     let got = lyra_output::capture_exclusive(&cfg).context("capture_exclusive")?;
     let report = serde_json::json!({
         "op": "capture",
@@ -377,7 +382,9 @@ fn cmd_decode(args: &DecodeArgs) -> Result<ExitCode> {
     // == foobar2000 %length_samples% for the lossless corpus). ffmpeg has no such
     // field here, so it is reported null.
     let declared_frames: Option<u64> = match args.engine {
-        Engine::Lyra => lyra_decode::probe(&args.input).ok().and_then(|p| p.total_frames),
+        Engine::Lyra => lyra_decode::probe(&args.input)
+            .ok()
+            .and_then(|p| p.total_frames),
         Engine::Ffmpeg => None,
     };
 
@@ -426,7 +433,10 @@ struct Loaded {
 
 fn is_raw_ext(path: &Path) -> bool {
     matches!(
-        path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
         Some("raw" | "pcm" | "bin")
     )
 }
@@ -455,7 +465,13 @@ fn load_stream(path: &Path, p: &RawParams, engine: Engine) -> Result<Loaded> {
             samples: pcm::unpack(&bytes, fmt, bits)?,
             bits,
             channels,
-            source: format!("{} ({}, {}-bit, {}ch)", path.display(), format_name(fmt), bits, channels),
+            source: format!(
+                "{} ({}, {}-bit, {}ch)",
+                path.display(),
+                format_name(fmt),
+                bits,
+                channels
+            ),
         })
     } else {
         let decoded = decode_with(engine, path)?;

@@ -11,8 +11,12 @@ mod imp {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
     use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
-    use windows::Win32::Media::Audio::{eConsole, eRender, DEVICE_STATE_ACTIVE, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator};
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
 
     struct ComGuard(bool);
     impl ComGuard {
@@ -37,34 +41,46 @@ mod imp {
         }
     }
 
-    fn with_endpoint<T>(device: Option<&str>, f: impl FnOnce(&IAudioEndpointVolume) -> Result<T, String>) -> Result<T, String> {
+    fn with_endpoint<T>(
+        device: Option<&str>,
+        f: impl FnOnce(&IAudioEndpointVolume) -> Result<T, String>,
+    ) -> Result<T, String> {
         let _com = ComGuard::enter()?;
         // SAFETY: COM is initialised on this thread; interfaces are released on drop.
         unsafe {
-            let en: IMMDeviceEnumerator =
-                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
             let dev: IMMDevice = match device.filter(|d| !d.is_empty()) {
-                None => en.GetDefaultAudioEndpoint(eRender, eConsole).map_err(|e| format!("default endpoint: {e}"))?,
+                None => en
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .map_err(|e| format!("default endpoint: {e}"))?,
                 Some(id) => {
                     let w: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
-                    en.GetDevice(PCWSTR(w.as_ptr())).map_err(|e| format!("endpoint {id}: {e}"))?
+                    en.GetDevice(PCWSTR(w.as_ptr()))
+                        .map_err(|e| format!("endpoint {id}: {e}"))?
                 }
             };
-            let ep: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None).map_err(|e| format!("IAudioEndpointVolume: {e}"))?;
+            let ep: IAudioEndpointVolume = dev
+                .Activate(CLSCTX_ALL, None)
+                .map_err(|e| format!("IAudioEndpointVolume: {e}"))?;
             f(&ep)
         }
     }
 
     pub fn get(device: Option<&str>) -> Result<f32, String> {
         // SAFETY: ep is a live interface for the duration of the closure.
-        with_endpoint(device, |ep| unsafe { ep.GetMasterVolumeLevelScalar().map_err(|e| format!("get volume: {e}")) })
+        with_endpoint(device, |ep| unsafe {
+            ep.GetMasterVolumeLevelScalar()
+                .map_err(|e| format!("get volume: {e}"))
+        })
     }
 
     pub fn set(device: Option<&str>, level: f32) -> Result<(), String> {
         let level = level.clamp(0.0, 1.0);
         // SAFETY: ep is a live interface for the duration of the closure.
         with_endpoint(device, |ep| unsafe {
-            ep.SetMasterVolumeLevelScalar(level, std::ptr::null()).map_err(|e| format!("set volume: {e}"))
+            ep.SetMasterVolumeLevelScalar(level, std::ptr::null())
+                .map_err(|e| format!("set volume: {e}"))
         })
     }
 
@@ -93,11 +109,13 @@ mod imp {
         let _com = ComGuard::enter()?;
         // SAFETY: COM is initialised on this thread; interfaces are released on drop.
         unsafe {
-            let en: IMMDeviceEnumerator =
-                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
             if let Some(id) = device.filter(|d| !d.is_empty()) {
                 let w: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
-                let dev = en.GetDevice(PCWSTR(w.as_ptr())).map_err(|e| format!("endpoint {id}: {e}"))?;
+                let dev = en
+                    .GetDevice(PCWSTR(w.as_ptr()))
+                    .map_err(|e| format!("endpoint {id}: {e}"))?;
                 return read_device_meter(&dev);
             }
             if let Ok(def) = en.GetDefaultAudioEndpoint(eRender, eConsole) {
@@ -150,7 +168,22 @@ pub fn endpoint_volume_get(device_id: Option<String>) -> Result<f32, String> {
 /// Set the endpoint volume, 0.0..=1.0. Does not touch the audio stream.
 #[tauri::command]
 pub fn endpoint_volume_set(device_id: Option<String>, level: f32) -> Result<(), String> {
+    if !level.is_finite() {
+        return Err("volume level must be finite".into());
+    }
     imp::set(device_id.as_deref(), level)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_volume_set_rejects_non_finite_level() {
+        assert!(endpoint_volume_set(None, f32::NAN).is_err());
+        assert!(endpoint_volume_set(None, f32::INFINITY).is_err());
+        assert!(endpoint_volume_set(None, f32::NEG_INFINITY).is_err());
+    }
 }
 
 /// Live stereo peak meter `[left, right]` (`0.0..=1.0`) from Windows Core Audio.

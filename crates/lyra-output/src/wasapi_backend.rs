@@ -132,7 +132,11 @@ fn supported_exclusive(client: &AudioClient, source: PcmSpec) -> Vec<ExclusiveFo
     let mut out = Vec::new();
     for &(format, valid_bits) in &PROBE_CANDIDATES {
         if is_exclusive_supported(client, source.rate, source.channels, format, valid_bits) {
-            out.push(ExclusiveFormat { rate: source.rate, format, valid_bits });
+            out.push(ExclusiveFormat {
+                rate: source.rate,
+                format,
+                valid_bits,
+            });
         }
     }
     out
@@ -141,7 +145,9 @@ fn supported_exclusive(client: &AudioClient, source: PcmSpec) -> Vec<ExclusiveFo
 // --- endpoint lookup -------------------------------------------------------
 
 fn default_id(direction: &Direction) -> Option<String> {
-    get_default_device(direction).ok().and_then(|d| d.get_id().ok())
+    get_default_device(direction)
+        .ok()
+        .and_then(|d| d.get_id().ok())
 }
 
 /// Open the requested render/capture endpoint (or the default).
@@ -157,7 +163,9 @@ fn open_endpoint(dev: &DeviceId, direction: Direction) -> Result<Device> {
                     return Ok(d);
                 }
             }
-            Err(LyraError::Device(format!("no {direction} endpoint with id {id}")))
+            Err(LyraError::Device(format!(
+                "no {direction} endpoint with id {id}"
+            )))
         }
     }
 }
@@ -177,9 +185,15 @@ pub fn devices() -> Result<Vec<DeviceInfo>> {
     for i in 0..n {
         let d = coll.get_device_at_index(i).map_err(werr)?;
         let id = d.get_id().map_err(werr)?;
-        let name = d.get_friendlyname().unwrap_or_else(|_| "Unknown device".into());
+        let name = d
+            .get_friendlyname()
+            .unwrap_or_else(|_| "Unknown device".into());
         let is_default = def.as_deref() == Some(id.as_str());
-        out.push(DeviceInfo { id, name, is_default });
+        out.push(DeviceInfo {
+            id,
+            name,
+            is_default,
+        });
     }
     Ok(out)
 }
@@ -194,9 +208,15 @@ pub fn probe(dev: &DeviceId) -> Result<DeviceProbe> {
     let _com = ComGuard::enter()?;
     let device = open_endpoint(dev, Direction::Render)?;
     let id = device.get_id().map_err(werr)?;
-    let name = device.get_friendlyname().unwrap_or_else(|_| "Unknown device".into());
+    let name = device
+        .get_friendlyname()
+        .unwrap_or_else(|_| "Unknown device".into());
     let is_default = default_id(&Direction::Render).as_deref() == Some(id.as_str());
-    let info = DeviceInfo { id, name, is_default };
+    let info = DeviceInfo {
+        id,
+        name,
+        is_default,
+    };
 
     let client = device.get_iaudioclient().map_err(werr)?;
     let shared_mix_rate = client.get_mixformat().ok().map(|f| f.get_samplespersec());
@@ -205,7 +225,11 @@ pub fn probe(dev: &DeviceId) -> Result<DeviceProbe> {
     for &rate in &PROBE_RATES {
         for &(format, valid_bits) in &PROBE_CANDIDATES {
             if is_exclusive_supported(&client, rate, 2, format, valid_bits) {
-                exclusive_formats.push(ExclusiveFormat { rate, format, valid_bits });
+                exclusive_formats.push(ExclusiveFormat {
+                    rate,
+                    format,
+                    valid_bits,
+                });
             }
         }
     }
@@ -248,7 +272,9 @@ pub fn open(
         }
     };
     if let OutputMode::Asio { .. } = mode {
-        return Err(LyraError::UnsupportedFormat("ASIO output is a P5 feature".into()));
+        return Err(LyraError::UnsupportedFormat(
+            "ASIO output is a P5 feature".into(),
+        ));
     }
 
     let stats = Arc::new(SharedStats::default());
@@ -273,13 +299,27 @@ pub fn open(
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
             let _ = feeder.join();
-            applog::applog!(error, CRT_OUT_WAS, 1, "output open failed",
-                P2("device", format!("{dev:?}")), P2("mode", format!("{mode:?}")), P2("source", format!("{source:?}")), P2("error", e.to_string()));
+            applog::applog!(
+                error,
+                CRT_OUT_WAS,
+                1,
+                "output open failed",
+                P2("device", format!("{dev:?}")),
+                P2("mode", format!("{mode:?}")),
+                P2("source", format!("{source:?}")),
+                P2("error", e.to_string())
+            );
             return Err(e);
         }
         Err(_) => {
             let _ = feeder.join();
-            applog::applog!(error, CRT_OUT_WAS, 2, "feeder thread exited before init", P2("device", format!("{dev:?}")));
+            applog::applog!(
+                error,
+                CRT_OUT_WAS,
+                2,
+                "feeder thread exited before init",
+                P2("device", format!("{dev:?}"))
+            );
             return Err(LyraError::Device("feeder thread exited before init".into()));
         }
     };
@@ -384,9 +424,18 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
     // The endpoint actually opened (Default is resolved to a concrete device here), so
     // the engine can report the truth about where audio is playing (ux-004 A1).
     let open_device_id = device.get_id().map_err(werr)?;
-    let open_device_name = device.get_friendlyname().unwrap_or_else(|_| "Unknown device".into());
-    applog::applog!(info, CRT_OUT_WAS, 3, "endpoint resolved",
-        P2("id", &open_device_id), P2("name", &open_device_name), P2("mode", format!("{:?}", cfg.mode)));
+    let open_device_name = device
+        .get_friendlyname()
+        .unwrap_or_else(|_| "Unknown device".into());
+    applog::applog!(
+        info,
+        CRT_OUT_WAS,
+        3,
+        "endpoint resolved",
+        P2("id", &open_device_id),
+        P2("name", &open_device_name),
+        P2("mode", format!("{:?}", cfg.mode))
+    );
     let mut client = device.get_iaudioclient().map_err(werr)?;
 
     // Decide format + container and whether the path is bit-perfect.
@@ -414,7 +463,9 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
             (wf, StreamSpec::Pcm(cfg.source), cfg.source, false, true)
         }
         OutputMode::Asio { .. } => {
-            return Err(LyraError::UnsupportedFormat("ASIO output is a P5 feature".into()))
+            return Err(LyraError::UnsupportedFormat(
+                "ASIO output is a P5 feature".into(),
+            ))
         }
     };
 
@@ -434,12 +485,26 @@ fn setup_stream(cfg: &FeederConfig) -> Result<(RunState, Ready)> {
     client
         .initialize_client(&wave_fmt, period, &Direction::Render, &share, convert)
         .map_err(|e| {
-            applog::applog!(error, CRT_OUT_WAS, 4, "initialize_client failed",
-                P2("device", &open_device_name), P2("share", format!("{share:?}")), P2("error", e.to_string()));
+            applog::applog!(
+                error,
+                CRT_OUT_WAS,
+                4,
+                "initialize_client failed",
+                P2("device", &open_device_name),
+                P2("share", format!("{share:?}")),
+                P2("error", e.to_string())
+            );
             werr(e)
         })?;
-    applog::applog!(info, CRT_OUT_WAS, 5, "stream initialized",
-        P2("device", &open_device_name), P2("share", format!("{share:?}")), P2("bit_perfect", bit_perfect));
+    applog::applog!(
+        info,
+        CRT_OUT_WAS,
+        5,
+        "stream initialized",
+        P2("device", &open_device_name),
+        P2("share", format!("{share:?}")),
+        P2("bit_perfect", bit_perfect)
+    );
 
     // Event-driven by default; fall back to timer/push mode only if asked.
     let event = match client.set_get_eventhandle() {
@@ -570,7 +635,12 @@ fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::A
                 // Still service flushes while frozen (a seek while paused), so the
                 // owner's flush() doesn't block for its whole timeout and the ring is
                 // actually discarded before resume.
-                let _ = service_flush(&mut run.consumer, &mut run.scratch, &stats.flush_req, &stats.flush_ack);
+                let _ = service_flush(
+                    &mut run.consumer,
+                    &mut run.scratch,
+                    &stats.flush_req,
+                    &stats.flush_ack,
+                );
                 thread::sleep(Duration::from_millis(4));
             }
             if stop.load(Ordering::Acquire) {
@@ -602,8 +672,12 @@ fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::A
         // ring to empty here — only this thread owns the consumer. The buffer we
         // render this iteration after an empty ring is deliberate silence, so the
         // underrun it would otherwise flag is suppressed below. Wait-free, no alloc.
-        let flushed =
-            service_flush(&mut run.consumer, &mut run.scratch, &stats.flush_req, &stats.flush_ack);
+        let flushed = service_flush(
+            &mut run.consumer,
+            &mut run.scratch,
+            &stats.flush_req,
+            &stats.flush_ack,
+        );
 
         let avail = match run.client.get_available_space_in_frames() {
             Ok(a) => a as usize,
@@ -630,7 +704,9 @@ fn run_loop(run: &mut RunState, stats: &SharedStats, stop: &std::sync::atomic::A
         }
         match run.render.write_to_device(frames, data, None) {
             Ok(()) => {
-                stats.frames_played.fetch_add(frames as u64, Ordering::Relaxed);
+                stats
+                    .frames_played
+                    .fetch_add(frames as u64, Ordering::Relaxed);
                 // Underrun accounting (ADR-017). `raw` is every ring-empty event.
                 // `genuine` applies the post-flush grace: a flush this iteration is an
                 // intentional discard, and the bounded grace covers the reprime window
@@ -742,7 +818,13 @@ fn render_ramp(
         let _ = pull_into(&mut run.consumer, &mut run.scratch[..bytes]);
         let ga = g0 + (g1 - g0) * (done as f32 / total as f32);
         let gb = g0 + (g1 - g0) * ((done + frames) as f32 / total as f32);
-        apply_fade(&mut run.scratch[..bytes], run.device_format, run.channels, ga, gb);
+        apply_fade(
+            &mut run.scratch[..bytes],
+            run.device_format,
+            run.channels,
+            ga,
+            gb,
+        );
         let data = &run.scratch[..bytes];
         if let Some(tap) = run.tap.as_mut() {
             tap.push(data);
@@ -751,7 +833,9 @@ fn render_ramp(
             stats.device_lost.store(true, Ordering::Relaxed);
             return false;
         }
-        stats.frames_played.fetch_add(frames as u64, Ordering::Relaxed);
+        stats
+            .frames_played
+            .fetch_add(frames as u64, Ordering::Relaxed);
         done += frames;
     }
     true
@@ -771,7 +855,11 @@ fn apply_fade(bytes: &mut [u8], format: SampleFormat, channels: usize, g0: f32, 
         return;
     }
     for f in 0..frames {
-        let t = if frames > 1 { f as f32 / (frames - 1) as f32 } else { 1.0 };
+        let t = if frames > 1 {
+            f as f32 / (frames - 1) as f32
+        } else {
+            1.0
+        };
         let g = g0 + (g1 - g0) * t;
         let base = f * frame_bytes;
         for c in 0..channels {
@@ -786,7 +874,9 @@ fn scale_sample(b: &mut [u8], format: SampleFormat, g: f32) {
     match format {
         SampleFormat::S16 => {
             let v = i16::from_le_bytes([b[0], b[1]]);
-            let s = (f32::from(v) * g).round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+            let s = (f32::from(v) * g)
+                .round()
+                .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
             b[..2].copy_from_slice(&s.to_le_bytes());
         }
         SampleFormat::S24 => {
@@ -802,7 +892,9 @@ fn scale_sample(b: &mut [u8], format: SampleFormat, g: f32) {
         }
         SampleFormat::S32 => {
             let v = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-            let s = (f64::from(v) * f64::from(g)).round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+            let s = (f64::from(v) * f64::from(g))
+                .round()
+                .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
             b[..4].copy_from_slice(&s.to_le_bytes());
         }
         SampleFormat::F32 => {
@@ -902,13 +994,24 @@ pub fn capture_exclusive(cfg: &CaptureConfig) -> Result<u64> {
     let device = open_endpoint(&cfg.dev, Direction::Capture)?;
     let mut client = device.get_iaudioclient().map_err(werr)?;
 
-    let wave_fmt =
-        wave_format_for(cfg.spec.rate, cfg.spec.channels, cfg.spec.format, cfg.spec.bits_valid);
+    let wave_fmt = wave_format_for(
+        cfg.spec.rate,
+        cfg.spec.channels,
+        cfg.spec.format,
+        cfg.spec.bits_valid,
+    );
     let (def_period, _min) = client.get_periods().map_err(werr)?;
-    let period =
-        client.calculate_aligned_period_near(def_period, Some(128), &wave_fmt).map_err(werr)?;
+    let period = client
+        .calculate_aligned_period_near(def_period, Some(128), &wave_fmt)
+        .map_err(werr)?;
     client
-        .initialize_client(&wave_fmt, period, &Direction::Capture, &ShareMode::Exclusive, false)
+        .initialize_client(
+            &wave_fmt,
+            period,
+            &Direction::Capture,
+            &ShareMode::Exclusive,
+            false,
+        )
         .map_err(werr)?;
     let event = client.set_get_eventhandle().map_err(werr)?;
     let capture: AudioCaptureClient = client.get_audiocaptureclient().map_err(werr)?;
@@ -928,7 +1031,8 @@ pub fn capture_exclusive(cfg: &CaptureConfig) -> Result<u64> {
         let (frames, _flags) = capture.read_from_device(&mut buf).map_err(werr)?;
         if frames > 0 {
             let bytes = frames as usize * bytes_per_frame;
-            file.write_all(&buf[..bytes]).map_err(|e| LyraError::Io(e.to_string()))?;
+            file.write_all(&buf[..bytes])
+                .map_err(|e| LyraError::Io(e.to_string()))?;
             total += u64::from(frames);
         }
     }
@@ -962,7 +1066,11 @@ mod fade_tests {
     fn scale_sample_s24_preserves_sign_and_scales() {
         // -4_000_000 packed as 24-bit LE.
         let v: i32 = -4_000_000;
-        let mut b = [(v & 0xFF) as u8, ((v >> 8) & 0xFF) as u8, ((v >> 16) & 0xFF) as u8];
+        let mut b = [
+            (v & 0xFF) as u8,
+            ((v >> 8) & 0xFF) as u8,
+            ((v >> 16) & 0xFF) as u8,
+        ];
         scale_sample(&mut b, SampleFormat::S24, 0.5);
         let mut got = (b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i32) << 16);
         if got & 0x0080_0000 != 0 {
@@ -1015,5 +1123,62 @@ mod fade_tests {
         let last = i16::from_le_bytes([buf[(frames - 1) * 4], buf[(frames - 1) * 4 + 1]]);
         assert_eq!(first, 0, "fade-in starts at silence");
         assert_eq!(last, 1000, "fade-in ends at full gain");
+    }
+
+    #[test]
+    fn pure_helpers_handle_errors_formats_periods_and_empty_fade() {
+        use super::{is_device_lost, open, period_to_ms, wave_format_for, werr};
+        use crate::types::{DeviceId, OutputOptions};
+        use lyra_core::{DsdRate, DsdSpec, LyraError, OutputMode, PcmSpec, StreamSpec};
+        use windows::Win32::Media::Audio::AUDCLNT_E_DEVICE_INVALIDATED;
+
+        let e_lost = windows::core::Error::from_hresult(AUDCLNT_E_DEVICE_INVALIDATED);
+        assert!(is_device_lost(&e_lost));
+        let e_other = std::io::Error::other("other");
+        assert!(!is_device_lost(&e_other));
+        assert!(matches!(werr(Box::new(e_other)), LyraError::Device(m) if m.contains("other")));
+
+        let wf = wave_format_for(96_000, 2, SampleFormat::S32, 24);
+        assert_eq!(wf.get_samplespersec(), 96_000);
+        assert_eq!(wf.get_nchannels(), 2);
+        assert_eq!(wf.get_bitspersample(), 32);
+
+        assert_eq!(period_to_ms(0), 1);
+        assert_eq!(period_to_ms(100_000), 10);
+        assert_eq!(period_to_ms(i64::MAX), u32::MAX);
+
+        let mut empty = [];
+        apply_fade(&mut empty, SampleFormat::S16, 0, 1.0, 0.0);
+        apply_fade(&mut empty, SampleFormat::S16, 2, 1.0, 0.0);
+
+        let dsd = StreamSpec::Dsd(DsdSpec {
+            rate: DsdRate::Dsd64,
+            channels: 2,
+            msb_first: true,
+        });
+        assert!(matches!(
+            open(
+                &DeviceId::Default,
+                &dsd,
+                OutputMode::WasapiExclusive,
+                OutputOptions::default()
+            ),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        let pcm = StreamSpec::Pcm(PcmSpec {
+            rate: 48_000,
+            channels: 2,
+            bits_valid: 16,
+            format: SampleFormat::S16,
+        });
+        assert!(matches!(
+            open(
+                &DeviceId::Default,
+                &pcm,
+                OutputMode::Asio { native_dsd: false },
+                OutputOptions::default()
+            ),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
     }
 }

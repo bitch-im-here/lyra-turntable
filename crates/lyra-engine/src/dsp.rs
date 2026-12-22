@@ -71,7 +71,10 @@ impl DspChain {
     ) -> Self {
         let channels = src.channels.max(1) as usize;
         let rate = f64::from(src.rate);
-        let eq = config.eq.enabled.then(|| EqBank::new(&config.eq, rate, channels));
+        let eq = config
+            .eq
+            .enabled
+            .then(|| EqBank::new(&config.eq, rate, channels));
         // Crossfeed needs a stereo pair; for mono/>2ch it is a no-op (built only for
         // exactly 2 channels so the engine never mis-mixes a surround stream).
         let crossfeed = (config.crossfeed.enabled && channels == 2)
@@ -138,7 +141,8 @@ impl DspChain {
             }
             // 3) dither + quantise to the device container.
             for ch in 0..channels {
-                self.quant.write_sample(self.scratch[ch], dev_format, dev_valid_bits, out);
+                self.quant
+                    .write_sample(self.scratch[ch], dev_format, dev_valid_bits, out);
             }
         }
     }
@@ -150,11 +154,20 @@ mod tests {
     use lyra_core::{CrossfeedPreset, EqMode, GRAPHIC_BANDS};
 
     fn spec(format: SampleFormat, bits: u8, rate: u32) -> PcmSpec {
-        PcmSpec { rate, channels: 2, bits_valid: bits, format }
+        PcmSpec {
+            rate,
+            channels: 2,
+            bits_valid: bits,
+            format,
+        }
     }
 
     fn cfg(eq: EqConfig, crossfeed: CrossfeedConfig, gain_db: f64) -> DspConfig {
-        DspConfig { eq, crossfeed, gain_db }
+        DspConfig {
+            eq,
+            crossfeed,
+            gain_db,
+        }
     }
 
     #[test]
@@ -165,15 +178,39 @@ mod tests {
 
     #[test]
     fn active_when_any_stage_on() {
-        assert!(cfg(EqConfig { enabled: true, ..Default::default() }, CrossfeedConfig::default(), 0.0).is_active());
-        assert!(cfg(EqConfig::default(), CrossfeedConfig { enabled: true, ..Default::default() }, 0.0).is_active());
+        assert!(cfg(
+            EqConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            CrossfeedConfig::default(),
+            0.0
+        )
+        .is_active());
+        assert!(cfg(
+            EqConfig::default(),
+            CrossfeedConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            0.0
+        )
+        .is_active());
         assert!(cfg(EqConfig::default(), CrossfeedConfig::default(), -6.0).is_active());
     }
 
     #[test]
     fn output_frame_count_matches_input() {
         let src = spec(SampleFormat::S24, 24, 96_000);
-        let c = cfg(EqConfig::default(), CrossfeedConfig { enabled: true, preset: CrossfeedPreset::Natural, ..Default::default() }, 0.0);
+        let c = cfg(
+            EqConfig::default(),
+            CrossfeedConfig {
+                enabled: true,
+                preset: CrossfeedPreset::Natural,
+                ..Default::default()
+            },
+            0.0,
+        );
         let mut dsp = DspChain::new(&c, src, SampleFormat::S32, 24);
         let frames = 1000;
         let input = vec![0u8; frames * src.bytes_per_frame()];
@@ -205,7 +242,15 @@ mod tests {
         // Crossfeed on, EQ off, no gain: a centred (L==R) F32 signal passes through
         // unchanged (centre-preserving crossfeed).
         let src = spec(SampleFormat::F32, 32, 48_000);
-        let c = cfg(EqConfig::default(), CrossfeedConfig { enabled: true, preset: CrossfeedPreset::Strong, ..Default::default() }, 0.0);
+        let c = cfg(
+            EqConfig::default(),
+            CrossfeedConfig {
+                enabled: true,
+                preset: CrossfeedPreset::Strong,
+                ..Default::default()
+            },
+            0.0,
+        );
         let mut dsp = DspChain::new(&c, src, SampleFormat::F32, 32);
         let mut input = Vec::new();
         let mut want = Vec::new();
@@ -218,8 +263,12 @@ mod tests {
         let mut out = Vec::new();
         dsp.process(&input, &mut out);
         for (i, w) in want.iter().enumerate() {
-            let l = f32::from_le_bytes([out[i * 8], out[i * 8 + 1], out[i * 8 + 2], out[i * 8 + 3]]);
-            assert!((l - w).abs() < 1e-6, "centre not preserved at {i}: {l} vs {w}");
+            let l =
+                f32::from_le_bytes([out[i * 8], out[i * 8 + 1], out[i * 8 + 2], out[i * 8 + 3]]);
+            assert!(
+                (l - w).abs() < 1e-6,
+                "centre not preserved at {i}: {l} vs {w}"
+            );
         }
     }
 
@@ -231,12 +280,58 @@ mod tests {
         let src = spec(SampleFormat::S16, 16, 44_100);
         let mut g = [0.0; GRAPHIC_BANDS];
         g[5] = 6.0;
-        let eq = EqConfig { enabled: true, mode: EqMode::Graphic, graphic_gains_db: g, ..Default::default() };
+        let eq = EqConfig {
+            enabled: true,
+            mode: EqMode::Graphic,
+            graphic_gains_db: g,
+            ..Default::default()
+        };
         let c = cfg(eq, CrossfeedConfig::default(), -3.0);
         let mut dsp = DspChain::new(&c, src, SampleFormat::S16, 16);
         let input = vec![0u8; 500 * src.bytes_per_frame()];
         let mut out = Vec::new();
         dsp.process(&input, &mut out);
         assert_eq!(out.len(), 500 * 2 * 2);
+    }
+
+    #[test]
+    fn reset_clears_filter_state_and_reseeds_dither() {
+        let src = spec(SampleFormat::S16, 16, 44_100);
+        let mut g = [0.0; GRAPHIC_BANDS];
+        g[2] = 9.0;
+        let eq = EqConfig {
+            enabled: true,
+            mode: EqMode::Graphic,
+            graphic_gains_db: g,
+            ..Default::default()
+        };
+        let cf = CrossfeedConfig {
+            enabled: true,
+            preset: CrossfeedPreset::Strong,
+            ..Default::default()
+        };
+        let c = cfg(eq, cf, -2.0);
+        // A loud, unequal stereo burst so the EQ and crossfeed carry state across calls.
+        let mut input = Vec::new();
+        for i in 0..400 {
+            let l = ((i as f64 * 0.07).sin() * 12_000.0) as i16;
+            let r = ((i as f64 * 0.19).cos() * 6_000.0) as i16;
+            input.extend_from_slice(&l.to_le_bytes());
+            input.extend_from_slice(&r.to_le_bytes());
+        }
+        let mut dsp = DspChain::new(&c, src, SampleFormat::S16, 16);
+        let (mut first, mut carried, mut after_reset) = (Vec::new(), Vec::new(), Vec::new());
+        dsp.process(&input, &mut first);
+        dsp.process(&input, &mut carried);
+        assert_ne!(
+            first, carried,
+            "without a reset the second pass continues the old state"
+        );
+        dsp.reset();
+        dsp.process(&input, &mut after_reset);
+        assert_eq!(
+            first, after_reset,
+            "after reset the chain behaves like a fresh one"
+        );
     }
 }

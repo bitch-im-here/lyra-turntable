@@ -165,7 +165,11 @@ impl DsdToPcm {
                     let s = if b == 1 { 1.0 } else { -1.0 };
                     self.hist[ch * self.taps + self.widx] = s;
                 }
-                self.widx = if self.widx + 1 == self.taps { 0 } else { self.widx + 1 };
+                self.widx = if self.widx + 1 == self.taps {
+                    0
+                } else {
+                    self.widx + 1
+                };
                 self.phase += 1;
                 if self.phase == self.decim {
                     self.phase = 0;
@@ -189,7 +193,11 @@ impl DsdToPcm {
     fn output_sample(&self, ch: usize) -> f64 {
         let base = ch * self.taps;
         // Newest sample sits just before `widx`; walk backwards through the ring.
-        let mut idx = if self.widx == 0 { self.taps - 1 } else { self.widx - 1 };
+        let mut idx = if self.widx == 0 {
+            self.taps - 1
+        } else {
+            self.widx - 1
+        };
         let mut acc = 0.0;
         for &c in &self.coeffs {
             acc += c * self.hist[base + idx];
@@ -249,7 +257,11 @@ fn design_lowpass(fs: f64, fp: f64, fstop: f64, atten_db: f64) -> Vec<f64> {
     let mut h = vec![0.0f64; n];
     for (k, hk) in h.iter_mut().enumerate() {
         let x = k as f64 - m / 2.0;
-        let sinc = if x.abs() < 1e-9 { wc / PI } else { (wc * x).sin() / (PI * x) };
+        let sinc = if x.abs() < 1e-9 {
+            wc / PI
+        } else {
+            (wc * x).sin() / (PI * x)
+        };
         let r = 2.0 * k as f64 / m - 1.0; // -1..=1
         let w = bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0_beta;
         *hk = sinc * w;
@@ -281,4 +293,88 @@ fn bessel_i0(x: f64) -> f64 {
         }
     }
     sum
+}
+
+#[cfg(test)]
+mod design_tests {
+    use super::*;
+
+    #[test]
+    fn low_and_mid_attenuation_designs_are_symmetric_with_unit_dc_gain() {
+        // 40 dB uses the mid-range Kaiser beta, 10 dB a rectangular window (beta 0).
+        for atten in [40.0, 10.0] {
+            let h = design_lowpass(2_822_400.0, 20_000.0, 44_100.0, atten);
+            assert!(h.len() % 2 == 1, "odd length");
+            let dc: f64 = h.iter().sum();
+            assert!((dc - 1.0).abs() < 1e-9, "DC gain {dc}");
+            let n = h.len();
+            assert!((0..n / 2).all(|k| (h[k] - h[n - 1 - k]).abs() < 1e-12));
+        }
+        // A weaker filter needs fewer taps.
+        assert!(
+            design_lowpass(2_822_400.0, 20_000.0, 44_100.0, 10.0).len()
+                < design_lowpass(2_822_400.0, 20_000.0, 44_100.0, 40.0).len()
+        );
+    }
+
+    /// The window value at each tap whose sinc is not near zero: tap / centre tap,
+    /// divided by the same ratio of the ideal sinc.
+    fn window_of(h: &[f64], fs: f64, fp: f64, fstop: f64) -> Vec<(f64, f64)> {
+        let n = h.len();
+        let m = (n - 1) as f64;
+        let mid = (n - 1) / 2;
+        let wc = 2.0 * PI * 0.5 * (fp + fstop) / fs;
+        let sinc = |k: usize| {
+            let x = k as f64 - m / 2.0;
+            if x.abs() < 1e-9 {
+                wc / PI
+            } else {
+                (wc * x).sin() / (PI * x)
+            }
+        };
+        (0..n)
+            .filter(|&k| sinc(k).abs() > 0.05 * sinc(mid))
+            .map(|k| {
+                (
+                    2.0 * k as f64 / m - 1.0,
+                    h[k] / h[mid] * sinc(mid) / sinc(k),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_kaiser_window_follows_the_attenuation_target() {
+        let (fs, fp, fstop) = (2_822_400.0, 20_000.0, 44_100.0);
+        // Below 21 dB the window is rectangular (beta 0): every tap is the plain sinc.
+        let rect = window_of(&design_lowpass(fs, fp, fstop, 10.0), fs, fp, fstop);
+        assert!(rect.iter().all(|&(_, w)| (w - 1.0).abs() < 1e-9));
+        // 21..50 dB uses Kaiser's mid-range beta; the window tapers towards the edges.
+        let beta: f64 = 0.5842 * 19f64.powf(0.4) + 0.078_86 * 19.0;
+        let kaiser = window_of(&design_lowpass(fs, fp, fstop, 40.0), fs, fp, fstop);
+        for &(r, w) in &kaiser {
+            let want = bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / bessel_i0(beta);
+            assert!((w - want).abs() < 1e-9, "r={r} w={w} want={want}");
+        }
+        assert!(
+            kaiser.iter().any(|&(_, w)| w < 0.5),
+            "the edges are attenuated"
+        );
+    }
+
+    #[test]
+    fn a_zero_channel_converter_produces_nothing() {
+        let mut c = DsdToPcm::new(
+            DsdSpec {
+                rate: lyra_core::DsdRate::Dsd64,
+                channels: 0,
+                msb_first: false,
+            },
+            TargetRate::Pcm88_2,
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        c.process(&[0x69; 64], &mut out);
+        assert!(out.is_empty());
+    }
 }

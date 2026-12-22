@@ -27,8 +27,16 @@ pub fn window_set_aspect(ratio: f64) {
 /// so content below the titlebar stays strictly proportional (`width / (height - titlebar) == ratio`).
 #[cfg(any(windows, test))]
 pub(crate) fn adjust_sizing_rect(edge: u32, rc: &mut [i32; 4], ratio: f64, scale_factor: f64) {
-    let sf = if scale_factor.is_finite() && scale_factor > 0.0 { scale_factor } else { 1.0 };
-    let r = if ratio.is_finite() && ratio > 0.2 { ratio } else { DEFAULT_ASPECT };
+    let sf = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let r = if ratio.is_finite() && ratio > 0.2 {
+        ratio
+    } else {
+        DEFAULT_ASPECT
+    };
     let titlebar = (TITLEBAR_LOGICAL * sf).round();
     let min_h = (MIN_H_LOGICAL * sf).round();
     let min_w = ((min_h - titlebar) * r).round();
@@ -87,7 +95,13 @@ pub fn install(app: &AppHandle) {
     });
     if let Ok(hwnd) = win.hwnd() {
         // SAFETY: subclass runs on the window's own thread; prev wndproc is invoked for unhandled msgs.
-        let prev = unsafe { SetWindowLongPtrW(hwnd.0 as _, GWLP_WNDPROC, aspect_wndproc as *const () as isize) };
+        let prev = unsafe {
+            SetWindowLongPtrW(
+                hwnd.0 as _,
+                GWLP_WNDPROC,
+                aspect_wndproc as *const () as isize,
+            )
+        };
         if prev != 0 {
             PREV_WNDPROC.store(prev, Ordering::SeqCst);
         }
@@ -176,5 +190,27 @@ mod tests {
         let w = rc[2] - rc[0];
         let h = rc[3] - rc[1];
         assert!(w > 0 && h > 0);
+    }
+
+    #[test]
+    fn window_set_aspect_validates_bounds_and_adjust_handles_invalid_inputs() {
+        window_set_aspect(1.5);
+        assert_eq!(RATIO_X10000.load(Ordering::Relaxed), 15_000);
+        window_set_aspect(f64::NAN);
+        window_set_aspect(0.1);
+        window_set_aspect(10.0);
+        assert_eq!(RATIO_X10000.load(Ordering::Relaxed), 15_000);
+
+        let mut rc = [0, 0, 100, 100]; // tiny rect clamps to min height/width
+        adjust_sizing_rect(8, &mut rc, -1.0, 0.0);
+        assert!(rc[3] - rc[1] >= MIN_H_LOGICAL as i32);
+        assert!(rc[2] - rc[0] > 0);
+
+        let mut left = [100, 100, 900, 700];
+        adjust_sizing_rect(1, &mut left, DEFAULT_ASPECT, 1.0);
+        assert_eq!(left[2], 900);
+        let mut top = [100, 100, 900, 700];
+        adjust_sizing_rect(3, &mut top, DEFAULT_ASPECT, 1.0);
+        assert_eq!(top[3], 700);
     }
 }

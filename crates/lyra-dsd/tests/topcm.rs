@@ -19,7 +19,11 @@ struct Modulator {
 
 impl Modulator {
     fn new() -> Self {
-        Modulator { e1: 0.0, e2: 0.0, q: 1.0 }
+        Modulator {
+            e1: 0.0,
+            e2: 0.0,
+            q: 1.0,
+        }
     }
     fn step(&mut self, x: f64) -> u8 {
         self.e1 += x - self.q;
@@ -142,7 +146,11 @@ fn run_tone_measurement(target: TargetRate, out_hz: f64) {
     let amp = 0.5; // -6 dBFS
 
     let dsd = make_tone(tone_hz, amp, n_dsd, dsd_hz);
-    let spec = DsdSpec { rate: DsdRate::Dsd64, channels: 1, msb_first: true };
+    let spec = DsdSpec {
+        rate: DsdRate::Dsd64,
+        channels: 1,
+        msb_first: true,
+    };
     let mut conv = DsdToPcm::new(spec, target).unwrap();
     let mut pcm = Vec::new();
     conv.process(&dsd, &mut pcm);
@@ -202,14 +210,21 @@ fn run_tone_measurement(target: TargetRate, out_hz: f64) {
     );
 
     // Tone recovered near -6 dBFS.
-    assert!((-7.0..=-5.0).contains(&tone_db), "tone level {tone_db:.2} dBFS");
+    assert!(
+        (-7.0..=-5.0).contains(&tone_db),
+        "tone level {tone_db:.2} dBFS"
+    );
     // Average noise floor below -110 dBFS in the audio band.
     assert!(floor_db < -110.0, "noise floor {floor_db:.2} dBFS >= -110");
 }
 
 #[test]
 fn passband_ripple_small_to_20k() {
-    let spec = DsdSpec { rate: DsdRate::Dsd64, channels: 1, msb_first: true };
+    let spec = DsdSpec {
+        rate: DsdRate::Dsd64,
+        channels: 1,
+        msb_first: true,
+    };
     let conv = DsdToPcm::new(spec, TargetRate::Pcm88_2).unwrap();
     let taps = conv.filter_taps();
     let fs = DsdRate::Dsd64.hz() as f64;
@@ -241,7 +256,11 @@ fn chunk_boundary_continuity() {
     // One-shot vs chunked conversion must be byte-identical (continuous filter
     // and dither state across process() calls).
     let dsd = make_tone(1_000.0, 0.4, 200_000, DsdRate::Dsd64.hz() as f64);
-    let spec = DsdSpec { rate: DsdRate::Dsd64, channels: 1, msb_first: true };
+    let spec = DsdSpec {
+        rate: DsdRate::Dsd64,
+        channels: 1,
+        msb_first: true,
+    };
 
     let mut whole = Vec::new();
     DsdToPcm::new(spec, TargetRate::Pcm88_2)
@@ -260,7 +279,11 @@ fn chunk_boundary_continuity() {
 
 #[test]
 fn reset_clears_state() {
-    let spec = DsdSpec { rate: DsdRate::Dsd64, channels: 1, msb_first: true };
+    let spec = DsdSpec {
+        rate: DsdRate::Dsd64,
+        channels: 1,
+        msb_first: true,
+    };
     let dsd = make_tone(1_000.0, 0.4, 80_000, DsdRate::Dsd64.hz() as f64);
 
     let mut a = Vec::new();

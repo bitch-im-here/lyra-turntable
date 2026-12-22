@@ -121,22 +121,24 @@ pub(crate) fn offline_sink_factory(path: PathBuf) -> Result<SinkFactory> {
     let file = File::create(&path)
         .map_err(|e| LyraError::Io(format!("creating offline tap {}: {e}", path.display())))?;
     let writer = Arc::new(Mutex::new(BufWriter::new(file)));
-    Ok(Box::new(move |spec: &StreamSpec| -> Result<Box<dyn AudioSink>> {
-        let pcm = match spec {
-            StreamSpec::Pcm(p) => *p,
-            StreamSpec::Dsd(_) => {
-                return Err(LyraError::Device(
-                    "offline sink carries PCM/DoP frames, not a raw DSD spec".into(),
-                ))
-            }
-        };
-        Ok(Box::new(OfflineSink {
-            spec: *spec,
-            pcm,
-            writer: writer.clone(),
-            played: Arc::new(AtomicU64::new(0)),
-        }))
-    }))
+    Ok(Box::new(
+        move |spec: &StreamSpec| -> Result<Box<dyn AudioSink>> {
+            let pcm = match spec {
+                StreamSpec::Pcm(p) => *p,
+                StreamSpec::Dsd(_) => {
+                    return Err(LyraError::Device(
+                        "offline sink carries PCM/DoP frames, not a raw DSD spec".into(),
+                    ))
+                }
+            };
+            Ok(Box::new(OfflineSink {
+                spec: *spec,
+                pcm,
+                writer: writer.clone(),
+                played: Arc::new(AtomicU64::new(0)),
+            }))
+        },
+    ))
 }
 
 /// An [`AudioSink`] that writes device bytes to a shared file instead of a device.
@@ -168,7 +170,8 @@ impl AudioSink for OfflineSink {
             if w.write_all(&bytes[..whole]).is_err() {
                 return 0;
             }
-            self.played.fetch_add((whole / bpf) as u64, Ordering::Relaxed);
+            self.played
+                .fetch_add((whole / bpf) as u64, Ordering::Relaxed);
         }
         whole
     }
@@ -276,6 +279,65 @@ mod real {
         let handle = lyra_output::open(device, spec, mode, opts)?;
         Ok(Box::new(WasapiSink { handle }))
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use lyra_core::{PcmSpec, SampleFormat};
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+
+        #[test]
+        fn wasapi_sink_forwards_to_its_output_handle() {
+            let spec = StreamSpec::Pcm(PcmSpec {
+                rate: 48_000,
+                channels: 2,
+                bits_valid: 24,
+                format: SampleFormat::S32,
+            });
+            let (handle, mut consumer, stats) =
+                OutputHandle::detached(spec, true, "{fake-endpoint}", "Fake DAC", 8);
+            let mut sink: Box<dyn AudioSink> = Box::new(WasapiSink { handle });
+
+            assert_eq!(sink.negotiated(), spec);
+            assert!(sink.is_bit_perfect());
+            let (mixed, _, _) = OutputHandle::detached(spec, false, "", "", 8);
+            assert!(!WasapiSink { handle: mixed }.is_bit_perfect());
+            assert_eq!(sink.open_device_id(), "{fake-endpoint}");
+            assert_eq!(sink.open_device_name(), "Fake DAC");
+
+            // `push` reports only the bytes that fit in the ring.
+            assert_eq!(sink.push(&[1, 2, 3, 4, 5, 6]), 6);
+            assert_eq!(sink.push(&[7, 8, 9, 10]), 2);
+            let got: Vec<u8> = std::iter::from_fn(|| consumer.pop().ok()).collect();
+            assert_eq!(got, [1, 2, 3, 4, 5, 6, 7, 8]);
+
+            stats.frames_played.store(480, Ordering::Relaxed);
+            stats.underruns.store(2, Ordering::Relaxed);
+            stats.underruns_raw.store(5, Ordering::Relaxed);
+            stats.underruns_suppressed.store(3, Ordering::Relaxed);
+            assert_eq!(sink.frames_played(), 480);
+            assert_eq!(sink.underruns(), 2);
+            assert_eq!(sink.underruns_raw(), 5);
+            assert_eq!(sink.underruns_suppressed(), 3);
+            assert!(!sink.device_lost());
+
+            sink.set_active(true);
+            assert!(stats.active.load(Ordering::Acquire));
+            sink.set_paused(true);
+            assert!(stats.paused.load(Ordering::Acquire));
+            sink.mark_primed();
+            assert!(stats.prime_done.load(Ordering::Acquire));
+
+            // A lost device never acks a flush; the sink's flush still returns promptly.
+            stats.device_lost.store(true, Ordering::Relaxed);
+            assert!(sink.device_lost());
+            let t0 = Instant::now();
+            sink.flush();
+            assert!(t0.elapsed() < Duration::from_millis(400));
+            assert_eq!(stats.flush_req.load(Ordering::Acquire), 1);
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -295,3 +357,6 @@ mod real {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;

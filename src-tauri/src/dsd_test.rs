@@ -26,21 +26,43 @@ const TEST_SECONDS: f64 = 6.0;
 /// on `device_id` (empty = system default), then play it. Returns the test file
 /// path. The webview must have lowered the endpoint volume first.
 #[tauri::command]
-pub fn dsd_test_play(app: AppHandle, state: State<'_, EngineState>, device_id: String) -> Result<String, String> {
+pub fn dsd_test_play(
+    app: AppHandle,
+    state: State<'_, EngineState>,
+    device_id: String,
+) -> Result<String, String> {
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join("dop-test-dsd64.dsf");
     lyra_dsd::write_silent_dsf(&path, DsdRate::Dsd64, TEST_SECONDS).map_err(|e| e.to_string())?;
 
-    applog::applog!(info, APP_DOP, 2, "DoP test starting", P2("device_id", &device_id));
-    let device = if device_id.is_empty() { DeviceId::Default } else { DeviceId::Endpoint(device_id) };
+    applog::applog!(
+        info,
+        APP_DOP,
+        2,
+        "DoP test starting",
+        P2("device_id", &device_id)
+    );
+    let device = if device_id.is_empty() {
+        DeviceId::Default
+    } else {
+        DeviceId::Endpoint(device_id)
+    };
     // Exclusive + force_dop is exactly the path the "DoP" delivery would use, so a
     // passing test proves the real playback path works.
-    let cfg = EngineConfig { device, mode: OutputMode::WasapiExclusive, force_dop: true, ..EngineConfig::default() };
+    let cfg = EngineConfig {
+        device,
+        mode: OutputMode::WasapiExclusive,
+        force_dop: true,
+        ..EngineConfig::default()
+    };
     crate::engine::start_config(&app, &state, cfg)?;
 
     let p = path.to_string_lossy().to_string();
-    crate::engine::send_to_engine(&state, EngineCommand::SetQueue(vec![TrackRef::file(p.clone())]));
+    crate::engine::send_to_engine(
+        &state,
+        EngineCommand::SetQueue(vec![TrackRef::file(p.clone())]),
+    );
     crate::engine::send_to_engine(&state, EngineCommand::PlayAt(0));
     Ok(p)
 }

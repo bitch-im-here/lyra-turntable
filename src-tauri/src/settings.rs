@@ -34,7 +34,11 @@ pub struct DsdDevicePref {
 
 impl Default for DsdDevicePref {
     fn default() -> Self {
-        Self { delivery: "pcm".into(), dop_tested: false, signature: String::new() }
+        Self {
+            delivery: "pcm".into(),
+            dop_tested: false,
+            signature: String::new(),
+        }
     }
 }
 
@@ -169,7 +173,11 @@ impl AppSettings {
             } else {
                 DeviceId::Endpoint(self.device_id.clone())
             },
-            mode: if self.mode == "shared" { OutputMode::WasapiShared } else { OutputMode::WasapiExclusive },
+            mode: if self.mode == "shared" {
+                OutputMode::WasapiShared
+            } else {
+                OutputMode::WasapiExclusive
+            },
             ..EngineConfig::default()
         }
     }
@@ -177,7 +185,10 @@ impl AppSettings {
     /// The crossfeed settings for the active output (empty / missing = off).
     #[must_use]
     pub fn active_crossfeed(&self) -> crate::crossfeed::CrossfeedSettings {
-        self.crossfeed_devices.get(&self.device_id).cloned().unwrap_or_default()
+        self.crossfeed_devices
+            .get(&self.device_id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Resolve `(force_dop, force_pcm)` for the selected device from its per-device
@@ -204,7 +215,8 @@ fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
 fn read_settings(path: &Path) -> Result<Option<AppSettings>, String> {
     match std::fs::read(path) {
         Ok(bytes) => {
-            let mut settings: AppSettings = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let mut settings: AppSettings =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             if settings.mode == "asio" {
                 settings.mode = "exclusive".into();
                 settings.dsd_mode = "auto".into();
@@ -219,9 +231,18 @@ fn read_settings(path: &Path) -> Result<Option<AppSettings>, String> {
 /// Start with defaults on failure, but never treat unreadable settings as permission to clear.
 #[must_use]
 pub fn load(app: &AppHandle) -> AppSettings {
-    settings_path(app)
-        .and_then(|path| read_settings(&path))
-        .unwrap_or_else(|_| Some(AppSettings { default_touched: true, ..Default::default() }))
+    load_from(settings_path(app))
+}
+
+/// Body of [`load`] for an already-resolved settings path.
+fn load_from(path: Result<PathBuf, String>) -> AppSettings {
+    path.and_then(|path| read_settings(&path))
+        .unwrap_or_else(|_| {
+            Some(AppSettings {
+                default_touched: true,
+                ..Default::default()
+            })
+        })
         .unwrap_or_default()
 }
 
@@ -251,7 +272,10 @@ pub(crate) fn write_atomic(path: &Path, json: &str) -> Result<(), String> {
 }
 
 /// Serialize settings read-modify-write across commands.
-pub(crate) fn update(app: &AppHandle, edit: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, String> {
+pub(crate) fn update(
+    app: &AppHandle,
+    edit: impl FnOnce(&mut AppSettings),
+) -> Result<AppSettings, String> {
     update_file(&settings_path(app)?, edit)
 }
 
@@ -283,6 +307,48 @@ pub struct SettingsPatch {
 }
 
 impl SettingsPatch {
+    fn validate(&self) -> Result<(), String> {
+        fn check_opt(field: &str, value: Option<&str>, allowed: &[&str]) -> Result<(), String> {
+            if let Some(v) = value {
+                if !allowed.contains(&v) {
+                    return Err(format!("invalid {field}: {v}"));
+                }
+            }
+            Ok(())
+        }
+        check_opt("backend", self.backend.as_deref(), &["native", "foobar"])?;
+        check_opt("mode", self.mode.as_deref(), &["exclusive", "shared"])?;
+        check_opt(
+            "dsdMode",
+            self.dsd_mode.as_deref(),
+            &["auto", "dop", "native", "pcm"],
+        )?;
+        check_opt(
+            "playerStyle",
+            self.player_style.as_deref(),
+            &["turntable", "cassette"],
+        )?;
+        check_opt(
+            "cassetteColour",
+            self.cassette_colour.as_deref(),
+            &["orange", "black"],
+        )?;
+        check_opt(
+            "turntableColour",
+            self.turntable_colour.as_deref(),
+            &["walnut", "obsidian"],
+        )?;
+        check_opt("meterStyle", self.meter_style.as_deref(), &["vu", "led"])?;
+        if let Some(devs) = &self.dsd_devices {
+            for pref in devs.values() {
+                if !matches!(pref.delivery.as_str(), "pcm" | "dop") {
+                    return Err(format!("invalid dsd delivery: {}", pref.delivery));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn apply(self, current: &mut AppSettings) {
         if let Some(value) = self.backend {
             current.backend = value;
@@ -322,12 +388,32 @@ impl SettingsPatch {
 
 #[tauri::command]
 pub fn settings_set(app: AppHandle, settings: SettingsPatch) -> Result<AppSettings, String> {
-    update(&app, |current| settings.apply(current)).inspect(|s| {
-        applog::applog!(info, APP_CFG, 1, "settings saved",
-            P2("backend", &s.backend), P2("device_id", &s.device_id), P2("mode", &s.mode), P2("dsd_mode", &s.dsd_mode));
-    }).inspect_err(|e| {
-        applog::applog!(error, APP_CFG, 2, "settings save failed", P2("error", e));
-    })
+    set_patch(settings, || settings_path(&app))
+}
+
+/// Body of [`settings_set`]; `path` resolves the settings file after validation.
+fn set_patch(
+    settings: SettingsPatch,
+    path: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<AppSettings, String> {
+    settings.validate()?;
+    path()
+        .and_then(|path| update_file(&path, |current| settings.apply(current)))
+        .inspect(|s| {
+            applog::applog!(
+                info,
+                APP_CFG,
+                1,
+                "settings saved",
+                P2("backend", &s.backend),
+                P2("device_id", &s.device_id),
+                P2("mode", &s.mode),
+                P2("dsd_mode", &s.dsd_mode)
+            );
+        })
+        .inspect_err(|e| {
+            applog::applog!(error, APP_CFG, 2, "settings save failed", P2("error", e));
+        })
 }
 
 /// Whether the Default Playlist has user-kept content (fix-ux-002 R5). Read on startup
@@ -359,9 +445,19 @@ pub fn set_soulseek_enabled(app: &AppHandle, enabled: bool) -> Result<(), String
 /// directories are recorded. Best-effort: a persist failure is swallowed so a scan
 /// is never blocked by a settings write.
 pub fn add_library_roots(app: &AppHandle, roots: &[String]) {
-    let directories: Vec<_> = roots.iter().map(|r| r.trim()).filter(|r| Path::new(r).is_dir()).collect();
+    if let Ok(path) = settings_path(app) {
+        add_library_roots_to(&path, roots);
+    }
+}
+
+fn add_library_roots_to(path: &Path, roots: &[String]) {
+    let directories: Vec<_> = roots
+        .iter()
+        .map(|r| r.trim())
+        .filter(|r| Path::new(r).is_dir())
+        .collect();
     if !directories.is_empty() {
-        let _ = update(app, |s| {
+        let _ = update_file(path, |s| {
             for r in directories {
                 if !s.library_roots.iter().any(|x| x.eq_ignore_ascii_case(r)) {
                     s.library_roots.push(r.to_string());
@@ -381,8 +477,74 @@ pub fn set_soulseek_downloads_dir(app: &AppHandle, dir: &str) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn load_from_falls_back_safely_and_set_patch_validates_before_writing() {
+        use super::{load_from, set_patch, SettingsPatch};
+        let dir = std::env::temp_dir().join(format!("lyra-settings-seam-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        // No config dir or unreadable JSON: defaults, but never "safe to clear".
+        assert!(load_from(Err("no config dir".into())).default_touched);
+        std::fs::write(&path, b"{ not json").unwrap();
+        assert!(load_from(Ok(path.clone())).default_touched);
+        std::fs::remove_file(&path).unwrap();
+        // A missing file is a clean first run.
+        assert!(!load_from(Ok(path.clone())).default_touched);
+
+        let bad: SettingsPatch = serde_json::from_str(r#"{"mode":"asio"}"#).unwrap();
+        assert!(set_patch(bad, || panic!("an invalid patch must not resolve the path")).is_err());
+        assert!(!path.exists(), "nothing written for an invalid patch");
+        let none: SettingsPatch = serde_json::from_str(r#"{"mode":"shared"}"#).unwrap();
+        assert_eq!(
+            set_patch(none, || Err("no config dir".into())).unwrap_err(),
+            "no config dir"
+        );
+
+        let good: SettingsPatch =
+            serde_json::from_str(r#"{"mode":"shared","deviceName":"DAC"}"#).unwrap();
+        let saved = set_patch(good, || Ok(path.clone())).unwrap();
+        assert_eq!(
+            (saved.mode.as_str(), saved.device_name.as_str()),
+            ("shared", "DAC")
+        );
+        let reread = load_from(Ok(path.clone()));
+        assert_eq!(
+            (reread.mode.as_str(), reread.device_name.as_str()),
+            ("shared", "DAC")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_patch_rejects_unknown_enum_values() {
+        let valid: SettingsPatch = serde_json::from_str(
+            r#"{"backend":"native","mode":"exclusive","dsdMode":"dop","playerStyle":"turntable","cassetteColour":"orange","turntableColour":"walnut","meterStyle":"vu","dsdDevices":{"ep1":{"delivery":"dop"}}}"#,
+        ).unwrap();
+        assert!(valid.validate().is_ok());
+
+        for bad_json in [
+            r#"{"backend":"other"}"#,
+            r#"{"mode":"asio"}"#,
+            r#"{"dsdMode":"magic"}"#,
+            r#"{"playerStyle":"reel"}"#,
+            r#"{"cassetteColour":"pink"}"#,
+            r#"{"turntableColour":"gold"}"#,
+            r#"{"meterStyle":"analog"}"#,
+            r#"{"dsdDevices":{"ep1":{"delivery":"raw"}}}"#,
+        ] {
+            let patch: SettingsPatch = serde_json::from_str(bad_json).unwrap();
+            assert!(
+                patch.validate().is_err(),
+                "expected validation failure for {bad_json}"
+            );
+        }
+    }
+
+    #[test]
     fn concurrent_soulseek_and_output_updates_keep_both_changes() {
-        let path = std::env::temp_dir().join(format!("lyra-settings-overlap-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("lyra-settings-overlap-{}.json", std::process::id()));
         let start = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
             scope.spawn(|| {
@@ -399,12 +561,18 @@ mod tests {
 
     #[test]
     fn settings_patch_keeps_other_writers_changes() {
-        let mut current = AppSettings { default_touched: true, ..AppSettings::default() };
+        let mut current = AppSettings {
+            default_touched: true,
+            ..AppSettings::default()
+        };
         current.eq.enabled = true;
-        current.dsd_devices.insert("saved-device".into(), DsdDevicePref::default());
+        current
+            .dsd_devices
+            .insert("saved-device".into(), DsdDevicePref::default());
         let patch: SettingsPatch = serde_json::from_str(
             r#"{"mode":"shared","dsdDevices":{"new-device":{"delivery":"pcm"}}}"#,
-        ).unwrap();
+        )
+        .unwrap();
         patch.apply(&mut current);
         assert_eq!(current.mode, "shared");
         assert!(current.eq.enabled && current.default_touched);
@@ -427,7 +595,10 @@ mod tests {
         let tmp = path.with_extension("json.tmp");
         std::fs::create_dir(&tmp).unwrap();
         assert!(write_atomic(&path, "{}").is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"defaultTouched":false}"#);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"defaultTouched":false}"#
+        );
         std::fs::remove_dir(tmp).unwrap();
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
@@ -456,14 +627,23 @@ mod tests {
         // The Default-Playlist keep flag (R5 data-loss fix) starts false and survives a
         // JSON round trip, and an older settings.json without it loads as false.
         assert!(!AppSettings::default().default_touched);
-        let mut s = AppSettings::default();
-        s.default_touched = true;
+        let s = AppSettings {
+            default_touched: true,
+            ..AppSettings::default()
+        };
         let json = serde_json::to_string(&s).unwrap();
-        assert!(json.contains("\"defaultTouched\":true"), "serialised as camelCase: {json}");
+        assert!(
+            json.contains("\"defaultTouched\":true"),
+            "serialised as camelCase: {json}"
+        );
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert!(back.default_touched);
         let old = r#"{"backend":"native"}"#; // pre-R5 file
-        assert!(!serde_json::from_str::<AppSettings>(old).unwrap().default_touched);
+        assert!(
+            !serde_json::from_str::<AppSettings>(old)
+                .unwrap()
+                .default_touched
+        );
     }
 
     #[test]
@@ -472,31 +652,50 @@ mod tests {
         // a JSON round trip as camelCase, and an older settings.json without it loads OFF
         // (so a user who never touched Soulseek never auto-starts slskd).
         assert!(!AppSettings::default().soulseek_enabled);
-        let mut s = AppSettings::default();
-        s.soulseek_enabled = true;
+        let s = AppSettings {
+            soulseek_enabled: true,
+            ..AppSettings::default()
+        };
         let json = serde_json::to_string(&s).unwrap();
-        assert!(json.contains("\"soulseekEnabled\":true"), "serialised as camelCase: {json}");
+        assert!(
+            json.contains("\"soulseekEnabled\":true"),
+            "serialised as camelCase: {json}"
+        );
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert!(back.soulseek_enabled);
         let old = r#"{"backend":"native"}"#; // pre-fix file
-        assert!(!serde_json::from_str::<AppSettings>(old).unwrap().soulseek_enabled);
+        assert!(
+            !serde_json::from_str::<AppSettings>(old)
+                .unwrap()
+                .soulseek_enabled
+        );
     }
 
     #[test]
     fn dsd_flags_default_to_convert_to_pcm() {
         // A device with no per-device DSD preference converts DSD to PCM (the safe
         // default): force_pcm set, force_dop clear.
-        let s = AppSettings { device_id: "dev-1".into(), ..AppSettings::default() };
+        let s = AppSettings {
+            device_id: "dev-1".into(),
+            ..AppSettings::default()
+        };
         assert_eq!(s.dsd_flags(), (false, true));
     }
 
     #[test]
     fn dsd_flags_dop_only_after_tested() {
-        let mut s = AppSettings { device_id: "dev-1".into(), ..AppSettings::default() };
+        let mut s = AppSettings {
+            device_id: "dev-1".into(),
+            ..AppSettings::default()
+        };
         // DoP picked but not yet tested → still PCM (safe).
         s.dsd_devices.insert(
             "dev-1".into(),
-            DsdDevicePref { delivery: "dop".into(), dop_tested: false, signature: "x".into() },
+            DsdDevicePref {
+                delivery: "dop".into(),
+                dop_tested: false,
+                signature: "x".into(),
+            },
         );
         assert_eq!(s.dsd_flags(), (false, true));
         // DoP picked AND tested → force_dop.
@@ -508,10 +707,17 @@ mod tests {
     fn dsd_flags_per_device() {
         // The preference is keyed by device id: a passing test on one device does
         // not enable DoP on another.
-        let mut s = AppSettings { device_id: "dev-2".into(), ..AppSettings::default() };
+        let mut s = AppSettings {
+            device_id: "dev-2".into(),
+            ..AppSettings::default()
+        };
         s.dsd_devices.insert(
             "dev-1".into(),
-            DsdDevicePref { delivery: "dop".into(), dop_tested: true, signature: "x".into() },
+            DsdDevicePref {
+                delivery: "dop".into(),
+                dop_tested: true,
+                signature: "x".into(),
+            },
         );
         assert_eq!(s.dsd_flags(), (false, true), "dev-2 has no pref → PCM");
     }
@@ -519,7 +725,11 @@ mod tests {
     #[test]
     fn legacy_asio_settings_open_with_wasapi() {
         let path = std::env::temp_dir().join(format!("lyra-asio-{}.json", std::process::id()));
-        write_atomic(&path, r#"{"mode":"asio","dsdMode":"native","deviceId":"dac"}"#).unwrap();
+        write_atomic(
+            &path,
+            r#"{"mode":"asio","dsdMode":"native","deviceId":"dac"}"#,
+        )
+        .unwrap();
         let settings = read_settings(&path).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!(settings.mode, "exclusive");
@@ -532,7 +742,10 @@ mod tests {
     #[test]
     fn vu_meters_defaults_on_and_round_trips() {
         assert!(AppSettings::default().vu_meters);
-        let s = AppSettings { vu_meters: false, ..AppSettings::default() };
+        let s = AppSettings {
+            vu_meters: false,
+            ..AppSettings::default()
+        };
         let json = serde_json::to_string(&s).unwrap();
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert!(!back.vu_meters);
@@ -560,7 +773,10 @@ mod tests {
             ..AppSettings::default()
         };
         let json = serde_json::to_string(&s).unwrap();
-        assert!(json.contains("\"playerStyle\":\"cassette\""), "camelCase: {json}");
+        assert!(
+            json.contains("\"playerStyle\":\"cassette\""),
+            "camelCase: {json}"
+        );
         assert!(json.contains("\"cassetteColour\":\"black\""));
         assert!(json.contains("\"turntableColour\":\"obsidian\""));
         assert!(json.contains("\"meterStyle\":\"led\""));
@@ -579,10 +795,63 @@ mod tests {
 
     #[test]
     fn migrated_flag_round_trips() {
-        let s = AppSettings { foobar_migrated: true, ..AppSettings::default() };
+        let s = AppSettings {
+            foobar_migrated: true,
+            ..AppSettings::default()
+        };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"foobarMigrated\":true"));
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert!(back.foobar_migrated);
+    }
+
+    #[test]
+    fn settings_patch_applies_every_field_and_roots_dedup() {
+        let mut s = AppSettings::default();
+        let patch: SettingsPatch = serde_json::from_str(
+            r#"{
+                "backend":"foobar",
+                "deviceId":"ep-1",
+                "deviceName":"My DAC",
+                "mode":"shared",
+                "dsdMode":"dop",
+                "dsdDevices":{"ep-1":{"delivery":"dop","dopTested":true,"signature":"sig"}},
+                "vuMeters":false,
+                "playerStyle":"cassette",
+                "cassetteColour":"black",
+                "turntableColour":"obsidian",
+                "meterStyle":"led"
+            }"#,
+        )
+        .unwrap();
+        patch.apply(&mut s);
+        assert_eq!(s.backend, "foobar");
+        assert_eq!(s.device_id, "ep-1");
+        assert_eq!(s.device_name, "My DAC");
+        assert_eq!(s.mode, "shared");
+        assert_eq!(s.dsd_mode, "dop");
+        assert!(!s.vu_meters);
+        assert_eq!(s.player_style, "cassette");
+        assert_eq!(s.cassette_colour, "black");
+        assert_eq!(s.turntable_colour, "obsidian");
+        assert_eq!(s.meter_style, "led");
+        assert_eq!(s.to_engine_config().mode, OutputMode::WasapiShared);
+
+        let dir = std::env::temp_dir().join(format!("lyra-settings-roots-{}", std::process::id()));
+        let music = dir.join("Music");
+        std::fs::create_dir_all(&music).unwrap();
+        let path = dir.join("settings.json");
+        let ms = music.to_string_lossy().into_owned();
+        add_library_roots_to(
+            &path,
+            &[
+                ms.clone(),
+                ms.to_uppercase(),
+                dir.join("missing").to_string_lossy().into_owned(),
+            ],
+        );
+        let saved = read_settings(&path).unwrap().unwrap();
+        assert_eq!(saved.library_roots.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -31,7 +31,13 @@ pub struct BiquadCoeffs {
 
 impl BiquadCoeffs {
     /// The identity (pass-through) biquad: `y = x`.
-    pub const IDENTITY: BiquadCoeffs = BiquadCoeffs { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+    pub const IDENTITY: BiquadCoeffs = BiquadCoeffs {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
 
     /// Design a biquad for one filter stage at `sample_rate` (Hz).
     ///
@@ -88,18 +94,38 @@ impl BiquadCoeffs {
             }
             FilterType::LowPass => {
                 let b1 = 1.0 - cos_w0;
-                (b1 / 2.0, b1, b1 / 2.0, 1.0 + alpha, -2.0 * cos_w0, 1.0 - alpha)
+                (
+                    b1 / 2.0,
+                    b1,
+                    b1 / 2.0,
+                    1.0 + alpha,
+                    -2.0 * cos_w0,
+                    1.0 - alpha,
+                )
             }
             FilterType::HighPass => {
                 let b1 = -(1.0 + cos_w0);
-                ((1.0 + cos_w0) / 2.0, b1, (1.0 + cos_w0) / 2.0, 1.0 + alpha, -2.0 * cos_w0, 1.0 - alpha)
+                (
+                    (1.0 + cos_w0) / 2.0,
+                    b1,
+                    (1.0 + cos_w0) / 2.0,
+                    1.0 + alpha,
+                    -2.0 * cos_w0,
+                    1.0 - alpha,
+                )
             }
         };
 
         if a0.abs() < f64::EPSILON {
             return Self::IDENTITY;
         }
-        BiquadCoeffs { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+        BiquadCoeffs {
+            b0: b0 / a0,
+            b1: b1 / a0,
+            b2: b2 / a0,
+            a1: a1 / a0,
+            a2: a2 / a0,
+        }
     }
 
     /// The analytic magnitude response in dB at `freq` (Hz), for `sample_rate`.
@@ -143,7 +169,11 @@ impl Biquad {
     /// A biquad with the given coefficients and zeroed state.
     #[must_use]
     pub fn new(coeffs: BiquadCoeffs) -> Self {
-        Self { coeffs, s1: 0.0, s2: 0.0 }
+        Self {
+            coeffs,
+            s1: 0.0,
+            s2: 0.0,
+        }
     }
 
     /// Replace the coefficients, keeping the state (for a live coefficient swap —
@@ -175,6 +205,42 @@ mod tests {
     use super::*;
 
     const FS: f64 = 48_000.0;
+
+    #[test]
+    fn magnitude_reports_finite_extremes_at_a_pole_or_a_null() {
+        // A pole on the unit circle at DC (den = 1 - 2 + 1 = 0).
+        let pole = BiquadCoeffs {
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: -2.0,
+            a2: 1.0,
+        };
+        assert_eq!(pole.magnitude_db(0.0, FS), 200.0);
+        // A high-pass has a true null at DC.
+        let hp = BiquadCoeffs::design(FilterType::HighPass, 1_000.0, 0.0, 0.707, FS);
+        assert_eq!(hp.magnitude_db(0.0, FS), -200.0);
+    }
+
+    #[test]
+    fn set_coeffs_swaps_the_filter_and_keeps_its_state() {
+        let one_tap_delay = BiquadCoeffs {
+            b0: 0.0,
+            b1: 1.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+        };
+        let mut b = Biquad::new(one_tap_delay);
+        // The delay outputs 0 now and holds 0.5 in its state for the next sample.
+        assert!(b.process(0.5).abs() < 1e-12);
+        b.set_coeffs(BiquadCoeffs::IDENTITY);
+        // State kept: the held 0.5 comes out (a reset would give 0.0).
+        assert!((b.process(0.0) - 0.5).abs() < 1e-12);
+        // Coefficients swapped: the identity now passes the input straight through
+        // (the old delay would give 0.0).
+        assert!((b.process(0.25) - 0.25).abs() < 1e-12);
+    }
 
     #[test]
     fn identity_passes_through() {

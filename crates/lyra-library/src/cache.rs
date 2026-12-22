@@ -282,8 +282,14 @@ impl TagCache {
             match self.get_or_read(&path) {
                 Ok(_) => out.push(path),
                 Err(e) => {
-                    applog::applog!(warn, CRT_LIB_CACHE, 1, "skipping file during scan",
-                        P2("path", path.display().to_string()), P2("error", e.to_string()));
+                    applog::applog!(
+                        warn,
+                        CRT_LIB_CACHE,
+                        1,
+                        "skipping file during scan",
+                        P2("path", path.display().to_string()),
+                        P2("error", e.to_string())
+                    );
                 }
             }
         }
@@ -297,8 +303,8 @@ impl TagCache {
 /// cover image and `.cue` as audio. Whether a file truly parses is still decided by
 /// [`crate::read_tags`]; a `.flac` with garbage inside is simply skipped.
 const AUDIO_EXTENSIONS: &[&str] = &[
-    "flac", "wav", "wave", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "aif",
-    "aiff", "ape", "wv", "mpc", "dsf", "dff",
+    "flac", "wav", "wave", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "aif", "aiff", "ape",
+    "wv", "mpc", "dsf", "dff",
 ];
 
 /// Whether `path` has an audio-like extension (case-insensitive).
@@ -450,12 +456,13 @@ pub mod watcher {
         where
             F: Fn(Vec<PathBuf>) + Send + 'static,
         {
-            let mut inner = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                if let Ok(event) = res {
-                    on_change(event.paths);
-                }
-            })
-            .map_err(|e| LyraError::Io(format!("creating folder watcher: {e}")))?;
+            let mut inner =
+                notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                    if let Ok(event) = res {
+                        on_change(event.paths);
+                    }
+                })
+                .map_err(|e| LyraError::Io(format!("creating folder watcher: {e}")))?;
 
             let mode = if recursive {
                 RecursiveMode::Recursive
@@ -578,7 +585,11 @@ mod tests {
         let fresh = cache.get_or_read(&p).unwrap();
         // The size mismatch forced a real re-read, overwriting the poisoned title.
         assert_eq!(fresh.title, None);
-        assert_eq!(cache.len().unwrap(), 1, "stale row overwritten, not duplicated");
+        assert_eq!(
+            cache.len().unwrap(),
+            1,
+            "stale row overwritten, not duplicated"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -703,5 +714,68 @@ mod tests {
         assert!(w.is_ok(), "constructing the watcher should succeed");
         drop(w);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn io_err<T>(r: Result<T>) -> String {
+        match r {
+            Err(LyraError::Io(m)) => m,
+            Err(e) => panic!("expected an Io error, got {e:?}"),
+            Ok(_) => panic!("expected an error"),
+        }
+    }
+
+    #[test]
+    fn database_failures_are_io_errors_naming_the_operation() {
+        let dir = temp_dir("dberr");
+        let wav = dir.join("a.wav");
+        std::fs::write(&wav, wav_bytes(441)).unwrap();
+
+        let junk = dir.join("junk.sqlite");
+        std::fs::write(&junk, vec![b'x'; 4096]).unwrap();
+        let m = io_err(TagCache::open(&junk));
+        assert!(m.contains("tag cache (create schema)"), "{m}");
+
+        // A fresh row whose typed column holds text cannot be decoded.
+        let mut cache = mem();
+        cache.get_or_read(&wav).unwrap();
+        cache
+            .conn
+            .execute_batch("UPDATE tag_cache SET sample_rate = 'fast'")
+            .unwrap();
+        let m = io_err(cache.get_or_read(&wav));
+        assert!(m.contains("tag cache (decode cached row)"), "{m}");
+
+        // A write the database refuses.
+        cache
+            .conn
+            .execute_batch(
+                "DELETE FROM tag_cache;
+                 CREATE TRIGGER no_add BEFORE INSERT ON tag_cache BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        let m = io_err(cache.get_or_read(&wav));
+        assert!(m.contains("tag cache (cache store)"), "{m}");
+        assert!(cache.is_empty().unwrap());
+
+        // The table is gone.
+        cache.conn.execute_batch("DROP TABLE tag_cache").unwrap();
+        for (m, ctx) in [
+            (io_err(cache.get_or_read(&wav)), "cache lookup"),
+            (io_err(cache.invalidate(&wav)), "invalidate"),
+            (io_err(cache.clear()), "clear cache"),
+            (io_err(cache.len()), "count"),
+            (io_err(cache.is_empty()), "count"),
+        ] {
+            assert!(m.contains(&format!("tag cache ({ctx})")), "{ctx}: {m}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn non_string_values_in_stored_tag_json_are_skipped() {
+        let map = tags_from_json(r#"{"ARTIST":"A","TRACKTOTAL":12,"GENRE":null}"#);
+        assert_eq!(map.get("ARTIST"), Some("A"));
+        assert_eq!(map.get("TRACKTOTAL"), None);
+        assert_eq!(map.get("GENRE"), None);
     }
 }

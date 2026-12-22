@@ -38,8 +38,8 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dff> {
         ));
     }
     let form_size = be_u64(&head, 4)?; // data size: form type (4) + nested chunks
-    // Form data begins at offset 12; the 4-byte form type ("DSD ") was already
-    // read in `head[12..16]`, so nested chunks span [16, 12 + form_size).
+                                       // Form data begins at offset 12; the 4-byte form type ("DSD ") was already
+                                       // read in `head[12..16]`, so nested chunks span [16, 12 + form_size).
     let inner_end = form_size.saturating_add(12).min(file_len);
 
     let mut rate_hz: Option<u32> = None;
@@ -65,7 +65,9 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dff> {
         // size that would run past the enclosing form / file so the advance math
         // below cannot overflow (B1) and no offset points outside the file.
         let data_end = data_at.checked_add(size).ok_or_else(|| {
-            LyraError::Decode(format!("DFF chunk at {pos}: size {size} overflows file offset"))
+            LyraError::Decode(format!(
+                "DFF chunk at {pos}: size {size} overflows file offset"
+            ))
         })?;
         if data_end > inner_end {
             return Err(LyraError::Decode(format!(
@@ -88,13 +90,25 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dff> {
                 ))
             }
             b"COMT" if metadata.is_none() => {
-                metadata = Some(MetadataRegion { offset: data_at, len: size, kind: MetadataKind::DffComment });
+                metadata = Some(MetadataRegion {
+                    offset: data_at,
+                    len: size,
+                    kind: MetadataKind::DffComment,
+                });
             }
             b"DIIN" if metadata.is_none() => {
-                metadata = Some(MetadataRegion { offset: data_at, len: size, kind: MetadataKind::DffDiin });
+                metadata = Some(MetadataRegion {
+                    offset: data_at,
+                    len: size,
+                    kind: MetadataKind::DffDiin,
+                });
             }
             b"ID3 " if metadata.is_none() => {
-                metadata = Some(MetadataRegion { offset: data_at, len: size, kind: MetadataKind::Id3v2 });
+                metadata = Some(MetadataRegion {
+                    offset: data_at,
+                    len: size,
+                    kind: MetadataKind::Id3v2,
+                });
             }
             _ => {}
         }
@@ -135,7 +149,11 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dff> {
     let total_frames = bytes_per_channel * 8;
 
     Ok(Dff {
-        spec: DsdSpec { rate, channels, msb_first: true },
+        spec: DsdSpec {
+            rate,
+            channels,
+            msb_first: true,
+        },
         total_frames,
         data_start,
         bytes_per_channel,
@@ -151,7 +169,9 @@ fn parse_prop(
     compressed: &mut bool,
 ) -> Result<()> {
     if prop.len() < 4 || &prop[0..4] != b"SND " {
-        return Err(LyraError::Decode("DFF PROP is not of type SND ".to_string()));
+        return Err(LyraError::Decode(
+            "DFF PROP is not of type SND ".to_string(),
+        ));
     }
     let mut p = 4usize;
     while p + 12 <= prop.len() {
@@ -186,7 +206,10 @@ fn parse_prop(
 /// Open a DFF file as a decoder.
 pub(crate) fn open(path: &Path) -> Result<DsdDecoder> {
     let mut file = File::open(path).map_err(|e| LyraError::Io(e.to_string()))?;
-    let file_len = file.metadata().map_err(|e| LyraError::Io(e.to_string()))?.len();
+    let file_len = file
+        .metadata()
+        .map_err(|e| LyraError::Io(e.to_string()))?
+        .len();
     let dff = parse(&mut file, file_len)?;
     let parsed = Parsed {
         spec: dff.spec,
@@ -201,7 +224,10 @@ pub(crate) fn open(path: &Path) -> Result<DsdDecoder> {
 /// Probe a DFF file without reading audio.
 pub(crate) fn probe(path: &Path) -> Result<DsdInfo> {
     let mut file = File::open(path).map_err(|e| LyraError::Io(e.to_string()))?;
-    let file_len = file.metadata().map_err(|e| LyraError::Io(e.to_string()))?.len();
+    let file_len = file
+        .metadata()
+        .map_err(|e| LyraError::Io(e.to_string()))?
+        .len();
     let dff = parse(&mut file, file_len)?;
     Ok(DsdInfo {
         spec: dff.spec,
@@ -209,4 +235,112 @@ pub(crate) fn probe(path: &Path) -> Result<DsdInfo> {
         container: DsdContainer::Dff,
         metadata: dff.metadata,
     })
+}
+
+#[cfg(test)]
+mod crafted_header_tests {
+    use super::*;
+
+    fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut c = id.to_vec();
+        c.extend_from_slice(&(body.len() as u64).to_be_bytes());
+        c.extend_from_slice(body);
+        if body.len() % 2 == 1 {
+            c.push(0);
+        }
+        c
+    }
+
+    fn prop(fs: u32, extra: &[u8]) -> Vec<u8> {
+        let mut p = b"SND ".to_vec();
+        p.extend(chunk(b"FS  ", &fs.to_be_bytes()));
+        p.extend(chunk(b"CHNL", b"\x00\x02SLFTSRGT"));
+        p.extend_from_slice(extra);
+        p
+    }
+
+    /// `FRM8` form of type `form` holding `chunks`.
+    fn form(form: &[u8; 4], chunks: &[Vec<u8>]) -> Vec<u8> {
+        let mut inner = form.to_vec();
+        for c in chunks {
+            inner.extend_from_slice(c);
+        }
+        let mut f = b"FRM8".to_vec();
+        f.extend_from_slice(&(inner.len() as u64).to_be_bytes());
+        f.extend(inner);
+        f
+    }
+
+    fn write(tag: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("lyra-dff-{tag}-{}.dff", std::process::id()));
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    fn err_of(tag: &str, bytes: &[u8]) -> LyraError {
+        let p = write(tag, bytes);
+        let r = probe(&p);
+        let _ = std::fs::remove_file(&p);
+        match r {
+            Err(e) => e,
+            Ok(_) => panic!("the file must be rejected"),
+        }
+    }
+
+    #[test]
+    fn wrong_form_type_oversized_prop_and_bad_rate_are_rejected() {
+        let sound = chunk(b"DSD ", &[0x69; 16]);
+        let e = err_of("form", &form(b"AIFF", std::slice::from_ref(&sound)));
+        assert!(
+            matches!(&e, LyraError::UnsupportedFormat(m) if m.contains("not a DSDIFF")),
+            "{e:?}"
+        );
+
+        let mut big = b"SND ".to_vec();
+        big.resize((MAX_PROP + 1) as usize, 0);
+        let e = err_of(
+            "bigprop",
+            &form(b"DSD ", &[chunk(b"PROP", &big), sound.clone()]),
+        );
+        assert!(
+            matches!(&e, LyraError::Decode(m) if m.contains("PROP chunk too large")),
+            "{e:?}"
+        );
+
+        // 44.1 kHz is a PCM rate, not a DSD rate.
+        let e = err_of(
+            "rate",
+            &form(b"DSD ", &[chunk(b"PROP", &prop(44_100, &[])), sound]),
+        );
+        assert!(matches!(e, LyraError::UnsupportedFormat(_)), "{e:?}");
+
+        // The parser itself checks the form header, not only the sniffed magic.
+        let p = write("magic", b"NOPE____DSD ____");
+        assert!(matches!(open(&p), Err(LyraError::UnsupportedFormat(_))));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn unknown_and_oversized_prop_sub_chunks_are_skipped() {
+        // An unknown sub-chunk, then one that claims more bytes than PROP holds.
+        let mut extra = chunk(b"ABSS", &[0, 0, 0, 0, 0, 0, 0, 0]);
+        extra.extend_from_slice(b"LSCO");
+        extra.extend_from_slice(&1000u64.to_be_bytes());
+        let p = write(
+            "subchunks",
+            &form(
+                b"DSD ",
+                &[
+                    chunk(b"PROP", &prop(2_822_400, &extra)),
+                    chunk(b"DSD ", &[0x69; 16]),
+                ],
+            ),
+        );
+        let probed = probe(&p);
+        let _ = std::fs::remove_file(&p);
+        let info = probed.unwrap();
+        assert_eq!(info.spec.channels, 2);
+        assert_eq!(info.spec.rate, lyra_core::DsdRate::Dsd64);
+        assert_eq!(info.total_frames, 64); // 16 bytes / 2 ch * 8 bits
+    }
 }

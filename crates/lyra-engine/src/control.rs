@@ -145,10 +145,19 @@ impl Control {
                     self.set_state(PlayState::Stopped);
                 }
             }
-            EngineCommand::SyncQueueOrder { queue, loops, current_index } => {
-                let old_sub_offset = if !self.sources.is_empty() && self.index < self.sources.len() {
+            EngineCommand::SyncQueueOrder {
+                queue,
+                loops,
+                current_index,
+            } => {
+                let old_sub_offset = if !self.sources.is_empty() && self.index < self.sources.len()
+                {
                     let cur_src = self.sources[self.index];
-                    let first = self.sources.iter().position(|&s| s == cur_src).unwrap_or(self.index);
+                    let first = self
+                        .sources
+                        .iter()
+                        .position(|&s| s == cur_src)
+                        .unwrap_or(self.index);
                     self.index.saturating_sub(first)
                 } else {
                     0
@@ -252,16 +261,31 @@ impl Control {
 
     fn worker_event(&mut self, evt: WorkerEvt) {
         match evt {
-            WorkerEvt::Opened { info, source, device, bit_perfect } => {
+            WorkerEvt::Opened {
+                info,
+                source,
+                device,
+                bit_perfect,
+            } => {
                 self.emit(EngineEvent::Track(info));
-                self.emit(EngineEvent::Format { source, device, bit_perfect });
+                self.emit(EngineEvent::Format {
+                    source,
+                    device,
+                    bit_perfect,
+                });
                 if self.pending_play {
                     self.pending_play = false;
                     self.set_state(PlayState::Playing);
                 }
                 self.emit_loop_pass(false);
             }
-            WorkerEvt::Advanced { info, source, device, bit_perfect, spec_changed } => {
+            WorkerEvt::Advanced {
+                info,
+                source,
+                device,
+                bit_perfect,
+                spec_changed,
+            } => {
                 // The worker crossed the gapless join to the pre-loaded next entry:
                 // either another pass of the current track (loop) or the next track.
                 let was_looping = self.current_loops() > 1 || self.pass > 1;
@@ -275,7 +299,11 @@ impl Control {
                 // A same-spec join keeps the device open, so Format is re-emitted
                 // only when the device was actually re-opened for a new spec.
                 if spec_changed {
-                    self.emit(EngineEvent::Format { source, device, bit_perfect });
+                    self.emit(EngineEvent::Format {
+                        source,
+                        device,
+                        bit_perfect,
+                    });
                 }
                 self.emit_loop_pass(was_looping);
                 // Playback continues; arm the following entry for the next join.
@@ -287,8 +315,16 @@ impl Control {
             }
             WorkerEvt::Position(frame) => self.emit(EngineEvent::Position { frame }),
             WorkerEvt::TrackEnded => self.on_track_ended(),
-            WorkerEvt::Underrun { counted, raw, suppressed } => {
-                self.emit(EngineEvent::Underrun { counted, raw, suppressed });
+            WorkerEvt::Underrun {
+                counted,
+                raw,
+                suppressed,
+            } => {
+                self.emit(EngineEvent::Underrun {
+                    counted,
+                    raw,
+                    suppressed,
+                });
             }
             WorkerEvt::DeviceLost => {
                 // Hoai's decision (ux-005 #4 case 1): a device pulled mid-stream PAUSES,
@@ -301,14 +337,28 @@ impl Control {
                 self.pending_play = false;
                 self.set_state(PlayState::Paused);
             }
-            WorkerEvt::FormatChanged { source, device, bit_perfect } => {
+            WorkerEvt::FormatChanged {
+                source,
+                device,
+                bit_perfect,
+            } => {
                 // A live EQ change re-negotiated the honesty of the path; re-emit
                 // Format so the badge flips green↔amber without a track change.
-                self.emit(EngineEvent::Format { source, device, bit_perfect });
+                self.emit(EngineEvent::Format {
+                    source,
+                    device,
+                    bit_perfect,
+                });
             }
-            WorkerEvt::DeviceOpened { device_id, device_name } => {
+            WorkerEvt::DeviceOpened {
+                device_id,
+                device_name,
+            } => {
                 // A concrete endpoint was (re-)opened; tell the UI where audio plays (A1).
-                self.emit(EngineEvent::DeviceOpened { device_id, device_name });
+                self.emit(EngineEvent::DeviceOpened {
+                    device_id,
+                    device_name,
+                });
             }
             WorkerEvt::ReloadRequested => {
                 // An EQ toggle changed DSD routing (DoP↔PCM), fixed at open. Reload the
@@ -428,7 +478,14 @@ impl Control {
     /// Emit a state change only when the state actually changes.
     fn set_state(&mut self, state: PlayState) {
         if self.state != state {
-            applog::applog!(info, CRT_ENG, 1, "state changed", P2("from", format!("{:?}", self.state)), P2("to", format!("{state:?}")));
+            applog::applog!(
+                info,
+                CRT_ENG,
+                1,
+                "state changed",
+                P2("from", format!("{:?}", self.state)),
+                P2("to", format!("{state:?}"))
+            );
             self.state = state;
             self.emit(EngineEvent::State(state));
         }
@@ -462,7 +519,10 @@ fn expand_queue_with_sources(refs: Vec<TrackRef>) -> (Vec<TrackRef>, Vec<usize>,
                         sources.push(src_idx);
                     } else {
                         for i in 0..count {
-                            out.push(TrackRef { path: r.path.clone(), subtrack: Some(i as u32) });
+                            out.push(TrackRef {
+                                path: r.path.clone(),
+                                subtrack: Some(i as u32),
+                            });
                             sources.push(src_idx);
                         }
                     }
@@ -522,11 +582,15 @@ mod device_loss_tests {
     fn playlist_row_after_an_imported_cue_plays_the_following_file() {
         let dir = std::env::temp_dir().join(format!("lyra-cue-rows-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("album.cue"), concat!(
-            "FILE \"album.flac\" WAVE\n",
-            "  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n",
-            "  TRACK 02 AUDIO\n    INDEX 01 01:00:00\n",
-        )).unwrap();
+        std::fs::write(
+            dir.join("album.cue"),
+            concat!(
+                "FILE \"album.flac\" WAVE\n",
+                "  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n",
+                "  TRACK 02 AUDIO\n    INDEX 01 01:00:00\n",
+            ),
+        )
+        .unwrap();
         let playlist = dir.join("mix.m3u");
         std::fs::write(&playlist, "album.cue\nsingle.flac\n").unwrap();
         let mut store = lyra_library::Playlists::open(Path::new(":memory:")).unwrap();
@@ -552,7 +616,8 @@ mod device_loss_tests {
 
         let got: Vec<_> = events.try_iter().collect();
         assert!(
-            got.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Paused))),
+            got.iter()
+                .any(|e| matches!(e, EngineEvent::State(PlayState::Paused))),
             "device loss must PAUSE: {got:?}"
         );
         assert!(
@@ -560,7 +625,8 @@ mod device_loss_tests {
             "device loss must NOT raise a hard error (it would set the UI to stopped): {got:?}"
         );
         assert!(
-            !got.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))),
+            !got.iter()
+                .any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))),
             "device loss must not STOP (would lose the resume point for case 4): {got:?}"
         );
         assert_eq!(c.state, PlayState::Paused);
@@ -598,30 +664,72 @@ mod device_loss_tests {
             artist: None,
             album: None,
             duration_frames: None,
-            spec: StreamSpec::Pcm(PcmSpec { rate: 44_100, channels: 2, format: SampleFormat::S16, bits_valid: 16 }),
+            spec: StreamSpec::Pcm(PcmSpec {
+                rate: 44_100,
+                channels: 2,
+                format: SampleFormat::S16,
+                bits_valid: 16,
+            }),
         };
-        let pcm = StreamSpec::Pcm(PcmSpec { rate: 44_100, channels: 2, format: SampleFormat::S16, bits_valid: 16 });
+        let pcm = StreamSpec::Pcm(PcmSpec {
+            rate: 44_100,
+            channels: 2,
+            format: SampleFormat::S16,
+            bits_valid: 16,
+        });
 
         // Pass 1 -> 2 (self-loop, preloads `a` again)
-        c.worker_event(WorkerEvt::Advanced { info: dummy_info(a.clone()), source: pcm.clone(), device: pcm.clone(), bit_perfect: true, spec_changed: false });
+        c.worker_event(WorkerEvt::Advanced {
+            info: dummy_info(a.clone()),
+            source: pcm,
+            device: pcm,
+            bit_perfect: true,
+            spec_changed: false,
+        });
         assert_eq!(c.index, 0);
         assert_eq!(c.pass, 2);
 
         // Pass 2 -> 3 (last pass on `a`, preloads `b` now)
-        c.worker_event(WorkerEvt::Advanced { info: dummy_info(a.clone()), source: pcm.clone(), device: pcm.clone(), bit_perfect: true, spec_changed: false });
+        c.worker_event(WorkerEvt::Advanced {
+            info: dummy_info(a.clone()),
+            source: pcm,
+            device: pcm,
+            bit_perfect: true,
+            spec_changed: false,
+        });
         assert_eq!(c.index, 0);
         assert_eq!(c.pass, 3);
         let cmds: Vec<_> = worker_rx.try_iter().collect();
         assert!(matches!(cmds.last(), Some(WorkerCmd::PreloadNext(Some(t))) if t == &b));
 
         // Pass 3 -> advances to `b` on pass 1
-        c.worker_event(WorkerEvt::Advanced { info: dummy_info(b.clone()), source: pcm.clone(), device: pcm, bit_perfect: true, spec_changed: false });
+        c.worker_event(WorkerEvt::Advanced {
+            info: dummy_info(b.clone()),
+            source: pcm,
+            device: pcm,
+            bit_perfect: true,
+            spec_changed: false,
+        });
         assert_eq!(c.index, 1);
         assert_eq!(c.pass, 1);
 
         let evs: Vec<_> = event_rx.try_iter().collect();
-        assert!(evs.iter().any(|e| matches!(e, EngineEvent::LoopPass { index: 0, pass: 3, total: 3 })));
-        assert!(evs.iter().any(|e| matches!(e, EngineEvent::LoopPass { index: 1, pass: 1, total: 1 })));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            EngineEvent::LoopPass {
+                index: 0,
+                pass: 3,
+                total: 3
+            }
+        )));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            EngineEvent::LoopPass {
+                index: 1,
+                pass: 1,
+                total: 1
+            }
+        )));
     }
 
     #[test]
@@ -663,7 +771,11 @@ mod device_loss_tests {
         let a = TrackRef::file("a.flac");
         let b = TrackRef::file("b.flac");
         let d = TrackRef::file("d.flac");
-        c.command(EngineCommand::SetQueue(vec![a.clone(), b.clone(), d.clone()]));
+        c.command(EngineCommand::SetQueue(vec![
+            a.clone(),
+            b.clone(),
+            d.clone(),
+        ]));
         c.command(EngineCommand::SetQueueLoops(vec![1, 3, 1]));
         c.command(EngineCommand::PlayAt(1)); // Playing b (loop 3)
         c.state = PlayState::Playing;
@@ -681,7 +793,16 @@ mod device_loss_tests {
         assert_eq!(c.loops, [1, 1, 3]);
         assert_ne!(c.state, PlayState::Stopped);
         let evs: Vec<_> = events.try_iter().collect();
-        assert!(!evs.iter().any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
-        assert!(evs.iter().any(|e| matches!(e, EngineEvent::LoopPass { index: 2, pass: 1, total: 3 })));
+        assert!(!evs
+            .iter()
+            .any(|e| matches!(e, EngineEvent::State(PlayState::Stopped))));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            EngineEvent::LoopPass {
+                index: 2,
+                pass: 1,
+                total: 3
+            }
+        )));
     }
 }

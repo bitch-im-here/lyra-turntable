@@ -56,21 +56,38 @@ impl SoulseekState {
 
     /// Run the launch autostart unless a user action came first. `start` gets a
     /// check that turns true when a user action asks it to give way.
-    pub(super) fn autostart_with(&self, start: impl FnOnce(&dyn Fn() -> bool) -> Result<(), String>) {
-        let Ok(lifecycle) = self.begin_change() else { return };
+    pub(super) fn autostart_with(
+        &self,
+        start: impl FnOnce(&dyn Fn() -> bool) -> Result<(), String>,
+    ) {
+        let Ok(lifecycle) = self.begin_change() else {
+            return;
+        };
         let yielded = || self.autostart_yield.load(Ordering::SeqCst);
-        if !matches!(*lifecycle, Lifecycle::Initial) || yielded() || self.inner().supervisor.is_some() {
+        if !matches!(*lifecycle, Lifecycle::Initial)
+            || yielded()
+            || self.inner().supervisor.is_some()
+        {
             return;
         }
         if let Err(e) = start(&yielded) {
-            applog::applog!(warn, APP_SLSK, 15, "Soulseek autostart did not finish", P2("error", e));
+            applog::applog!(
+                warn,
+                APP_SLSK,
+                15,
+                "Soulseek autostart did not finish",
+                P2("error", e)
+            );
         }
     }
 
     /// Lock the lifecycle. A panic elsewhere must not leave Soulseek impossible to
     /// disable for the rest of the session, so a poisoned lock is recovered.
     pub(super) fn begin_change(&self) -> Result<MutexGuard<'_, Lifecycle>, String> {
-        let guard = self.lifecycle.lock().unwrap_or_else(PoisonError::into_inner);
+        let guard = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if matches!(*guard, Lifecycle::Exiting) {
             return Err("Soulseek is shutting down".into());
         }
@@ -120,7 +137,8 @@ impl SoulseekState {
             creds.map(|c| (c.username, c.password)),
             Arc::new(OsSpawner),
         );
-        sup.start_ready(READY_TIMEOUT, cancel).map_err(|e| e.to_string())?;
+        sup.start_ready(READY_TIMEOUT, cancel)
+            .map_err(|e| e.to_string())?;
         // The ports slskd really uses, so a restart (new credentials) reuses them.
         let config = sup.config().clone();
         let client = SlskdClient::new(sup.origin(), api_key.clone()).map_err(|e| e.to_string())?;
@@ -182,7 +200,13 @@ mod tests {
     }
 
     fn fixture_supervisor(dir: &std::path::Path, fixture: &Arc<Fixture>) -> Supervisor {
-        Supervisor::new(SlskdConfig::with_data_dir(dir), "fixture".into(), "fixture".into(), None, fixture.clone())
+        Supervisor::new(
+            SlskdConfig::with_data_dir(dir),
+            "fixture".into(),
+            "fixture".into(),
+            None,
+            fixture.clone(),
+        )
     }
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -216,10 +240,23 @@ mod tests {
         held.recv_timeout(Duration::from_secs(5)).unwrap();
 
         let started = std::time::Instant::now();
-        state.disable_manually(|| saved.store(true, Ordering::SeqCst)).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(2), "waited {:?}", started.elapsed());
-        assert_eq!(autostart.join().unwrap(), Some(true), "OFF was saved while autostart held the lock");
-        assert!(matches!(*state.lifecycle.lock().unwrap(), Lifecycle::Manual));
+        state
+            .disable_manually(|| saved.store(true, Ordering::SeqCst))
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "waited {:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            autostart.join().unwrap(),
+            Some(true),
+            "OFF was saved while autostart held the lock"
+        );
+        assert!(matches!(
+            *state.lifecycle.lock().unwrap(),
+            Lifecycle::Manual
+        ));
     }
 
     /// I-3: Enable that arrives while autostart is starting slskd replaces that
@@ -230,7 +267,8 @@ mod tests {
         let dir = temp_dir("enable-during-autostart");
         let fixture = Arc::new(Fixture::default());
         let (holding, held) = std::sync::mpsc::channel();
-        let (auto_state, auto_fixture, auto_dir) = (Arc::clone(&state), fixture.clone(), dir.clone());
+        let (auto_state, auto_fixture, auto_dir) =
+            (Arc::clone(&state), fixture.clone(), dir.clone());
         let autostart = std::thread::spawn(move || {
             auto_state.autostart_with(|cancelled| {
                 let mut sup = fixture_supervisor(&auto_dir, &auto_fixture);
@@ -254,7 +292,11 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert!(started.elapsed() < Duration::from_secs(2), "waited {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "waited {:?}",
+            started.elapsed()
+        );
         autostart.join().unwrap();
         assert!(fixture.running.load(Ordering::SeqCst));
         assert!(state.inner.lock().unwrap().supervisor.is_some());
@@ -281,9 +323,14 @@ mod tests {
                 .unwrap();
         });
         held.recv_timeout(Duration::from_secs(5)).unwrap();
-        state.disable_manually(|| on_saved.store(false, Ordering::SeqCst)).unwrap();
+        state
+            .disable_manually(|| on_saved.store(false, Ordering::SeqCst))
+            .unwrap();
         enable.join().unwrap();
-        assert!(!on_saved.load(Ordering::SeqCst), "the last user action, Disable, is what stays saved");
+        assert!(
+            !on_saved.load(Ordering::SeqCst),
+            "the last user action, Disable, is what stays saved"
+        );
     }
 
     #[test]
@@ -330,8 +377,14 @@ mod tests {
         }
         fixture.refuse_stop.store(true, Ordering::SeqCst);
         assert!(state.stop_runtime().is_err());
-        assert!(monitor.load(Ordering::SeqCst), "the transfer monitor keeps running");
-        assert!(!search.cancel.load(Ordering::SeqCst), "searches keep running");
+        assert!(
+            monitor.load(Ordering::SeqCst),
+            "the transfer monitor keeps running"
+        );
+        assert!(
+            !search.cancel.load(Ordering::SeqCst),
+            "searches keep running"
+        );
         {
             let inner = state.inner.lock().unwrap();
             assert!(inner.supervisor.is_some() && inner.transfer_monitor.is_some());

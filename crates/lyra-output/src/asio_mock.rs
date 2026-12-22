@@ -94,10 +94,26 @@ pub struct AsioMockDriver {
 fn pcm_grid(rates: &[u32]) -> Vec<ExclusiveFormat> {
     let mut out = Vec::new();
     for &rate in rates {
-        out.push(ExclusiveFormat { rate, format: SampleFormat::S24, valid_bits: 24 });
-        out.push(ExclusiveFormat { rate, format: SampleFormat::S32, valid_bits: 24 });
-        out.push(ExclusiveFormat { rate, format: SampleFormat::S32, valid_bits: 32 });
-        out.push(ExclusiveFormat { rate, format: SampleFormat::S16, valid_bits: 16 });
+        out.push(ExclusiveFormat {
+            rate,
+            format: SampleFormat::S24,
+            valid_bits: 24,
+        });
+        out.push(ExclusiveFormat {
+            rate,
+            format: SampleFormat::S32,
+            valid_bits: 24,
+        });
+        out.push(ExclusiveFormat {
+            rate,
+            format: SampleFormat::S32,
+            valid_bits: 32,
+        });
+        out.push(ExclusiveFormat {
+            rate,
+            format: SampleFormat::S16,
+            valid_bits: 16,
+        });
     }
     out
 }
@@ -213,7 +229,12 @@ impl AsioMockDevice {
     /// Wrap a mock driver in an output device.
     #[must_use]
     pub fn new(driver: AsioMockDriver) -> Self {
-        Self { driver, stream: None, running: false, scratch: Vec::new() }
+        Self {
+            driver,
+            stream: None,
+            running: false,
+            scratch: Vec::new(),
+        }
     }
 
     /// The DoP carrier PCM format for a DSD stream: 24 valid bits at the DoP
@@ -244,7 +265,10 @@ impl AsioMockDevice {
             self.driver.set_io_format(AsioIoFormat::Dsd)?;
             // Report the stream in the bit order the driver asks for; the engine /
             // lyra-dsd must deliver bytes in that order (integration seam).
-            let negotiated = DsdSpec { msb_first: self.driver.dsd_msb_first, ..dsd };
+            let negotiated = DsdSpec {
+                msb_first: self.driver.dsd_msb_first,
+                ..dsd
+            };
             self.stream = Some(AsioStream::NativeDsd { spec: negotiated });
             return Ok(StreamSpec::Dsd(negotiated));
         }
@@ -268,7 +292,10 @@ impl AsioMockDevice {
                 dsd.rate
             ))
         })?;
-        self.stream = Some(AsioStream::Pcm { source: carrier, neg });
+        self.stream = Some(AsioStream::Pcm {
+            source: carrier,
+            neg,
+        });
         Ok(StreamSpec::Pcm(neg.spec))
     }
 }
@@ -373,12 +400,20 @@ mod tests {
     use super::*;
 
     fn dsd(rate: DsdRate, msb_first: bool) -> DsdSpec {
-        DsdSpec { rate, channels: 2, msb_first }
+        DsdSpec {
+            rate,
+            channels: 2,
+            msb_first,
+        }
     }
 
     fn dsd_frames(spec: DsdSpec, data: &[u8]) -> Frames<'_> {
         // One DSD "frame" here = one byte per channel (8 one-bit samples/ch).
-        Frames { spec: StreamSpec::Dsd(spec), data, frames: data.len() / spec.channels as usize }
+        Frames {
+            spec: StreamSpec::Dsd(spec),
+            data,
+            frames: data.len() / spec.channels as usize,
+        }
     }
 
     // --- caps -------------------------------------------------------------
@@ -425,7 +460,9 @@ mod tests {
             vec![DsdRate::Dsd64],
             true,
         ));
-        let neg = dev.open(StreamSpec::Dsd(spec), OutputMode::Asio { native_dsd: true }).unwrap();
+        let neg = dev
+            .open(StreamSpec::Dsd(spec), OutputMode::Asio { native_dsd: true })
+            .unwrap();
         assert!(matches!(neg, StreamSpec::Dsd(_)));
         assert_eq!(dev.driver.io_format(), AsioIoFormat::Dsd);
         dev.start().unwrap();
@@ -433,27 +470,36 @@ mod tests {
         let src: Vec<u8> = (0u16..512).map(|i| (i * 7 % 256) as u8).collect();
         let f = dsd_frames(spec, &src);
         dev.write(&f).unwrap();
-        assert_eq!(dev.driver.captured, src, "DSD bytes must pass through unchanged");
+        assert_eq!(
+            dev.driver.captured, src,
+            "DSD bytes must pass through unchanged"
+        );
     }
 
     #[test]
     fn native_dsd_bit_exact_across_chunk_sizes() {
         let spec = dsd(DsdRate::Dsd128, true);
-        let src: Vec<u8> = (0u32..4096).map(|i| (i.wrapping_mul(31) % 251) as u8).collect();
+        let src: Vec<u8> = (0u32..4096)
+            .map(|i| (i.wrapping_mul(31) % 251) as u8)
+            .collect();
         for chunk in [1usize, 2, 3, 7, 64, 333, 1024] {
             let mut dev = AsioMockDevice::new(AsioMockDriver::native_dsd(
                 "mock dsd",
                 vec![DsdRate::Dsd128],
                 true,
             ));
-            dev.open(StreamSpec::Dsd(spec), OutputMode::Asio { native_dsd: true }).unwrap();
+            dev.open(StreamSpec::Dsd(spec), OutputMode::Asio { native_dsd: true })
+                .unwrap();
             dev.start().unwrap();
             // Keep each write a whole number of frames (channels bytes).
             let step = (chunk / spec.channels as usize).max(1) * spec.channels as usize;
             for part in src.chunks(step) {
                 dev.write(&dsd_frames(spec, part)).unwrap();
             }
-            assert_eq!(dev.driver.captured, src, "chunk size {chunk} mangled the stream");
+            assert_eq!(
+                dev.driver.captured, src,
+                "chunk size {chunk} mangled the stream"
+            );
         }
     }
 
@@ -467,7 +513,9 @@ mod tests {
             vec![DsdRate::Dsd64],
             true,
         ));
-        let neg = dev.open(StreamSpec::Dsd(spec), OutputMode::Asio { native_dsd: true }).unwrap();
+        let neg = dev
+            .open(StreamSpec::Dsd(spec), OutputMode::Asio { native_dsd: true })
+            .unwrap();
         match neg {
             StreamSpec::Dsd(d) => assert!(d.msb_first),
             StreamSpec::Pcm(_) => panic!("expected DSD"),
@@ -480,7 +528,12 @@ mod tests {
     fn dop_carrier_rate_and_container() {
         let spec = dsd(DsdRate::Dsd64, true);
         let mut dev = AsioMockDevice::new(AsioMockDriver::pcm_dop("mock dop"));
-        let neg = dev.open(StreamSpec::Dsd(spec), OutputMode::Asio { native_dsd: false }).unwrap();
+        let neg = dev
+            .open(
+                StreamSpec::Dsd(spec),
+                OutputMode::Asio { native_dsd: false },
+            )
+            .unwrap();
         match neg {
             StreamSpec::Pcm(p) => {
                 assert_eq!(p.rate, 176_400); // DSD64 / 16
@@ -498,9 +551,14 @@ mod tests {
         let spec = dsd(DsdRate::Dsd64, true);
         let mut dev = AsioMockDevice::new(AsioMockDriver::pcm_dop("mock dop"));
         let carrier = dev
-            .open(StreamSpec::Dsd(spec), OutputMode::Asio { native_dsd: false })
+            .open(
+                StreamSpec::Dsd(spec),
+                OutputMode::Asio { native_dsd: false },
+            )
             .unwrap();
-        let StreamSpec::Pcm(cspec) = carrier else { panic!("expected PCM carrier") };
+        let StreamSpec::Pcm(cspec) = carrier else {
+            panic!("expected PCM carrier")
+        };
         dev.start().unwrap();
 
         // Stand-in DoP buffer (DopPacker lives in lyra-dsd; this is the seam):
@@ -510,7 +568,11 @@ mod tests {
             0xAA, 0xBB, 0x05, 0xCC, 0xDD, 0x05, // frame 0 (L, R), marker 0x05
             0x11, 0x22, 0xFA, 0x33, 0x44, 0xFA, // frame 1 (L, R), marker 0xFA
         ];
-        let f = Frames { spec: StreamSpec::Pcm(cspec), data: &dop, frames: 2 };
+        let f = Frames {
+            spec: StreamSpec::Pcm(cspec),
+            data: &dop,
+            frames: 2,
+        };
         dev.write(&f).unwrap();
         // Packed S24 carrier ⇒ no padding ⇒ captured equals the DoP buffer exactly,
         // marker bytes included.
@@ -524,7 +586,10 @@ mod tests {
         let spec = dsd(DsdRate::Dsd64, true);
         let mut dev = AsioMockDevice::new(AsioMockDriver::pcm_only("mock pcm"));
         let err = dev
-            .open(StreamSpec::Dsd(spec), OutputMode::Asio { native_dsd: false })
+            .open(
+                StreamSpec::Dsd(spec),
+                OutputMode::Asio { native_dsd: false },
+            )
             .unwrap_err();
         assert!(matches!(err, LyraError::UnsupportedFormat(_)));
     }
@@ -560,15 +625,26 @@ mod tests {
     #[test]
     fn plain_pcm_over_asio_negotiates_and_captures() {
         let mut dev = AsioMockDevice::new(AsioMockDriver::pcm_only("mock pcm"));
-        let src = PcmSpec { rate: 96_000, channels: 2, bits_valid: 24, format: SampleFormat::S24 };
-        let neg = dev.open(StreamSpec::Pcm(src), OutputMode::Asio { native_dsd: false }).unwrap();
+        let src = PcmSpec {
+            rate: 96_000,
+            channels: 2,
+            bits_valid: 24,
+            format: SampleFormat::S24,
+        };
+        let neg = dev
+            .open(StreamSpec::Pcm(src), OutputMode::Asio { native_dsd: false })
+            .unwrap();
         match neg {
             StreamSpec::Pcm(p) => assert_eq!(p.format, SampleFormat::S24),
             StreamSpec::Dsd(_) => panic!("expected PCM"),
         }
         dev.start().unwrap();
         let data = [0x11u8, 0x22, 0x33, 0x44, 0x55, 0x66]; // one stereo 24-bit frame
-        let f = Frames { spec: StreamSpec::Pcm(src), data: &data, frames: 1 };
+        let f = Frames {
+            spec: StreamSpec::Pcm(src),
+            data: &data,
+            frames: 1,
+        };
         dev.write(&f).unwrap();
         assert_eq!(dev.driver.captured, data);
     }
@@ -576,10 +652,20 @@ mod tests {
     #[test]
     fn write_before_start_errors() {
         let mut dev = AsioMockDevice::new(AsioMockDriver::pcm_only("mock pcm"));
-        let src = PcmSpec { rate: 48_000, channels: 2, bits_valid: 24, format: SampleFormat::S24 };
-        dev.open(StreamSpec::Pcm(src), OutputMode::Asio { native_dsd: false }).unwrap();
+        let src = PcmSpec {
+            rate: 48_000,
+            channels: 2,
+            bits_valid: 24,
+            format: SampleFormat::S24,
+        };
+        dev.open(StreamSpec::Pcm(src), OutputMode::Asio { native_dsd: false })
+            .unwrap();
         let data = [0u8; 6];
-        let f = Frames { spec: StreamSpec::Pcm(src), data: &data, frames: 1 };
+        let f = Frames {
+            spec: StreamSpec::Pcm(src),
+            data: &data,
+            frames: 1,
+        };
         assert!(matches!(dev.write(&f), Err(LyraError::InvalidState(_))));
     }
 
@@ -590,10 +676,95 @@ mod tests {
             vec![DsdRate::Dsd64],
             true,
         ));
-        let src = PcmSpec { rate: 48_000, channels: 2, bits_valid: 24, format: SampleFormat::S24 };
+        let src = PcmSpec {
+            rate: 48_000,
+            channels: 2,
+            bits_valid: 24,
+            format: SampleFormat::S24,
+        };
         let err = dev
             .open(StreamSpec::Pcm(src), OutputMode::Asio { native_dsd: true })
             .unwrap_err();
         assert!(matches!(err, LyraError::InvalidState(_)));
+    }
+
+    #[test]
+    fn error_paths_and_stop_enforced_for_asio_mock() {
+        let mut pcm_drv = AsioMockDriver::pcm_only("pcm");
+        assert!(matches!(
+            pcm_drv.set_io_format(AsioIoFormat::Dsd),
+            Err(LyraError::Device(_))
+        ));
+
+        let mut bad_dop = AsioMockDriver::pcm_dop("no-carrier");
+        bad_dop.pcm_formats.clear();
+        let mut dev = AsioMockDevice::new(bad_dop);
+        let dsd_spec = dsd(DsdRate::Dsd64, true);
+        assert!(matches!(
+            dev.open(
+                StreamSpec::Dsd(dsd_spec),
+                OutputMode::Asio { native_dsd: false }
+            ),
+            Err(LyraError::Device(_))
+        ));
+
+        let mut dev = AsioMockDevice::new(AsioMockDriver::pcm_only("pcm"));
+        let pcm_spec = PcmSpec {
+            rate: 48_000,
+            channels: 2,
+            bits_valid: 24,
+            format: SampleFormat::S24,
+        };
+        assert!(matches!(
+            dev.open(StreamSpec::Pcm(pcm_spec), OutputMode::WasapiExclusive),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        assert!(matches!(dev.start(), Err(LyraError::InvalidState(_))));
+        dev.open(
+            StreamSpec::Pcm(pcm_spec),
+            OutputMode::Asio { native_dsd: false },
+        )
+        .unwrap();
+        dev.start().unwrap();
+        assert!(matches!(
+            dev.write(&dsd_frames(dsd_spec, &[0u8; 4])),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        dev.stop().unwrap();
+        assert!(matches!(
+            dev.write(&Frames {
+                spec: StreamSpec::Pcm(pcm_spec),
+                data: &[0u8; 6],
+                frames: 1
+            }),
+            Err(LyraError::InvalidState(_))
+        ));
+
+        let mut native =
+            AsioMockDevice::new(AsioMockDriver::native_dsd("n", vec![DsdRate::Dsd64], true));
+        native
+            .open(
+                StreamSpec::Dsd(dsd_spec),
+                OutputMode::Asio { native_dsd: true },
+            )
+            .unwrap();
+        native.start().unwrap();
+        assert!(matches!(
+            native.write(&Frames {
+                spec: StreamSpec::Pcm(pcm_spec),
+                data: &[0u8; 6],
+                frames: 1
+            }),
+            Err(LyraError::UnsupportedFormat(_))
+        ));
+        let mono_dsd = DsdSpec {
+            rate: DsdRate::Dsd64,
+            channels: 1,
+            msb_first: true,
+        };
+        assert!(matches!(
+            native.write(&dsd_frames(mono_dsd, &[0u8; 4])),
+            Err(LyraError::InvalidState(_))
+        ));
     }
 }

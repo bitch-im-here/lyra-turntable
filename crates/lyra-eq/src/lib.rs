@@ -57,7 +57,12 @@ impl EqProcessor {
     /// The filter bank is designed at the **source** sample rate (the device rate
     /// equals it on the exclusive path, since Lyra never resamples).
     #[must_use]
-    pub fn new(config: &EqConfig, src: PcmSpec, dev_format: SampleFormat, dev_valid_bits: u8) -> Self {
+    pub fn new(
+        config: &EqConfig,
+        src: PcmSpec,
+        dev_format: SampleFormat,
+        dev_valid_bits: u8,
+    ) -> Self {
         let channels = src.channels.max(1) as usize;
         let bank = EqBank::new(config, f64::from(src.rate), channels);
         Self {
@@ -114,7 +119,8 @@ impl EqProcessor {
                 if a > peak {
                     peak = a;
                 }
-                self.quant.write_sample(y, self.dev_format, self.dev_valid_bits, out);
+                self.quant
+                    .write_sample(y, self.dev_format, self.dev_valid_bits, out);
             }
         }
         peak
@@ -127,11 +133,21 @@ mod tests {
     use lyra_core::{EqMode, GRAPHIC_BANDS};
 
     fn spec(format: SampleFormat, bits: u8, rate: u32) -> PcmSpec {
-        PcmSpec { rate, channels: 2, bits_valid: bits, format }
+        PcmSpec {
+            rate,
+            channels: 2,
+            bits_valid: bits,
+            format,
+        }
     }
 
     fn flat_on() -> EqConfig {
-        EqConfig { enabled: true, mode: EqMode::Graphic, graphic_gains_db: [0.0; GRAPHIC_BANDS], ..Default::default() }
+        EqConfig {
+            enabled: true,
+            mode: EqMode::Graphic,
+            graphic_gains_db: [0.0; GRAPHIC_BANDS],
+            ..Default::default()
+        }
     }
 
     /// Null test: EQ enabled but flat must differ from the input by at most a couple
@@ -156,7 +172,10 @@ mod tests {
             let y = i16::from_le_bytes([out[i], out[i + 1]]);
             max_diff = max_diff.max((i32::from(x) - i32::from(y)).abs());
         }
-        assert!(max_diff <= 2, "flat EQ changed samples by {max_diff} LSB (> dither)");
+        assert!(
+            max_diff <= 2,
+            "flat EQ changed samples by {max_diff} LSB (> dither)"
+        );
     }
 
     #[test]
@@ -164,7 +183,11 @@ mod tests {
         let src = spec(SampleFormat::S24, 24, 96_000);
         let mut g = [0.0; GRAPHIC_BANDS];
         g[3] = 5.0;
-        let cfg = EqConfig { enabled: true, graphic_gains_db: g, ..flat_on() };
+        let cfg = EqConfig {
+            enabled: true,
+            graphic_gains_db: g,
+            ..flat_on()
+        };
         let mut eq = EqProcessor::new(&cfg, src, SampleFormat::S32, 24);
         let frames = 1000;
         let input = vec![0u8; frames * src.bytes_per_frame()];
@@ -179,7 +202,12 @@ mod tests {
         let src = spec(SampleFormat::F32, 32, 48_000);
         let mut g = [0.0; GRAPHIC_BANDS];
         g[5] = 10.0; // 1 kHz, auto-headroom off to see the raw boost
-        let cfg = EqConfig { enabled: true, auto_headroom: false, graphic_gains_db: g, ..flat_on() };
+        let cfg = EqConfig {
+            enabled: true,
+            auto_headroom: false,
+            graphic_gains_db: g,
+            ..flat_on()
+        };
         let mut eq = EqProcessor::new(&cfg, src, SampleFormat::F32, 32);
         let mut input = Vec::new();
         for i in 0..48_000 {
@@ -190,6 +218,35 @@ mod tests {
         }
         let mut out = Vec::new();
         let peak = eq.process(&input, &mut out);
-        assert!(peak > 0.2, "10 dB boost of a 0.1 tone should exceed ~0.3, got {peak}");
+        assert!(
+            peak > 0.2,
+            "10 dB boost of a 0.1 tone should exceed ~0.3, got {peak}"
+        );
+    }
+
+    #[test]
+    fn accessors_and_reset_reflect_bank_state() {
+        let src = PcmSpec {
+            rate: 48_000,
+            channels: 2,
+            bits_valid: 24,
+            format: SampleFormat::S24,
+        };
+        let mut g = [0.0; GRAPHIC_BANDS];
+        g[5] = 6.0;
+        let cfg = EqConfig {
+            enabled: true,
+            preamp_db: -2.0,
+            auto_headroom: true,
+            graphic_gains_db: g,
+            ..flat_on()
+        };
+        let mut eq = EqProcessor::new(&cfg, src, SampleFormat::S32, 24);
+        assert!(eq.peak_gain_db() > 5.0);
+        assert!(eq.applied_headroom_db() < 0.0);
+        eq.reset();
+        let mut out = Vec::new();
+        assert_eq!(eq.process(&[], &mut out), 0.0);
+        assert!(out.is_empty());
     }
 }

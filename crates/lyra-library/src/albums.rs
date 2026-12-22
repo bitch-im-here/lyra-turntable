@@ -332,7 +332,10 @@ impl AlbumIndex {
             groups.entry(group_key(&t)).or_default().push(t);
         }
         let albums = groups.into_values().map(build_album).collect();
-        Self { albums, total_tracks }
+        Self {
+            albums,
+            total_tracks,
+        }
     }
 
     /// Number of albums.
@@ -353,12 +356,19 @@ impl AlbumIndex {
         let mut tiers: BTreeMap<String, usize> = BTreeMap::new();
         let mut formats: BTreeMap<String, usize> = BTreeMap::new();
         for a in &self.albums {
-            *tiers.entry(a.summary.tier.as_str().to_string()).or_default() += 1;
+            *tiers
+                .entry(a.summary.tier.as_str().to_string())
+                .or_default() += 1;
             for c in &a.codecs {
                 *formats.entry(c.clone()).or_default() += 1;
             }
         }
-        FacetCounts { tiers, formats, total_albums: self.albums.len(), total_tracks: self.total_tracks }
+        FacetCounts {
+            tiers,
+            formats,
+            total_albums: self.albums.len(),
+            total_tracks: self.total_tracks,
+        }
     }
 
     /// Run a query: filter, search, sort, page.
@@ -382,16 +392,24 @@ impl AlbumIndex {
             .take(page_size)
             .map(|a| a.summary.clone())
             .collect();
-        AlbumPage { albums, total, page: q.page, page_size }
+        AlbumPage {
+            albums,
+            total,
+            page: q.page,
+            page_size,
+        }
     }
 
     /// The detail (tracks) for an album id.
     #[must_use]
     pub fn detail(&self, id: &str) -> Option<AlbumDetail> {
-        self.albums.iter().find(|a| a.summary.id == id).map(|a| AlbumDetail {
-            summary: a.summary.clone(),
-            tracks: a.tracks.clone(),
-        })
+        self.albums
+            .iter()
+            .find(|a| a.summary.id == id)
+            .map(|a| AlbumDetail {
+                summary: a.summary.clone(),
+                tracks: a.tracks.clone(),
+            })
     }
 
     /// Whether `a` passes every active filter and the search.
@@ -399,7 +417,12 @@ impl AlbumIndex {
         if !q.tiers.is_empty() && !q.tiers.contains(&a.summary.tier) {
             return false;
         }
-        if !q.formats.is_empty() && !q.formats.iter().any(|f| a.codecs.iter().any(|c| c.eq_ignore_ascii_case(f))) {
+        if !q.formats.is_empty()
+            && !q
+                .formats
+                .iter()
+                .any(|f| a.codecs.iter().any(|c| c.eq_ignore_ascii_case(f)))
+        {
             return false;
         }
         if let Some(min) = q.min_sample_rate {
@@ -458,7 +481,11 @@ fn build_album(mut tracks: Vec<LibraryTrack>) -> Album {
     let has_hires = tiers.contains(&FormatTier::HiRes);
     let has_lossy = tiers.contains(&FormatTier::Lossy);
 
-    let max_sample_rate = tracks.iter().filter_map(|t| t.sample_rate).max().unwrap_or(0);
+    let max_sample_rate = tracks
+        .iter()
+        .filter_map(|t| t.sample_rate)
+        .max()
+        .unwrap_or(0);
     let max_bits = tracks.iter().filter_map(|t| t.bits).max().unwrap_or(0);
     let total_duration_secs = tracks.iter().filter_map(|t| t.duration_secs).sum();
     let added = tracks.iter().map(|t| t.added).max().unwrap_or(0);
@@ -467,7 +494,10 @@ fn build_album(mut tracks: Vec<LibraryTrack>) -> Album {
     codecs.sort();
     codecs.dedup();
 
-    let mut verdicts: Vec<String> = tracks.iter().filter_map(|t| t.quality_verdict.clone()).collect();
+    let mut verdicts: Vec<String> = tracks
+        .iter()
+        .filter_map(|t| t.quality_verdict.clone())
+        .collect();
     verdicts.sort();
     verdicts.dedup();
     let worst_verdict = worst_verdict(&verdicts);
@@ -531,7 +561,13 @@ fn build_album(mut tracks: Vec<LibraryTrack>) -> Album {
         rep_path,
         worst_verdict,
     };
-    Album { summary, tracks: rows, search_blob: blob, codecs, verdicts }
+    Album {
+        summary,
+        tracks: rows,
+        search_blob: blob,
+        codecs,
+        verdicts,
+    }
 }
 
 /// Order tracks within an album: disc, then track number, then title.
@@ -539,22 +575,41 @@ fn track_order(a: &LibraryTrack, b: &LibraryTrack) -> std::cmp::Ordering {
     a.disc_number
         .unwrap_or(1)
         .cmp(&b.disc_number.unwrap_or(1))
-        .then(a.track_number.unwrap_or(0).cmp(&b.track_number.unwrap_or(0)))
+        .then(
+            a.track_number
+                .unwrap_or(0)
+                .cmp(&b.track_number.unwrap_or(0)),
+        )
         .then(a.title.cmp(&b.title))
 }
 
 /// Sort the matched albums by the chosen order.
 fn sort_albums(albums: &mut [&Album], sort: AlbumSort) {
     match sort {
-        AlbumSort::RecentlyAdded => albums.sort_by(|a, b| b.summary.added.cmp(&a.summary.added).then(title_key(a).cmp(&title_key(b)))),
+        AlbumSort::RecentlyAdded => albums.sort_by(|a, b| {
+            b.summary
+                .added
+                .cmp(&a.summary.added)
+                .then(title_key(a).cmp(&title_key(b)))
+        }),
         AlbumSort::ArtistAsc => albums.sort_by(|a, b| {
             normalize(&a.summary.album_artist)
                 .cmp(&normalize(&b.summary.album_artist))
                 .then(title_key(a).cmp(&title_key(b)))
         }),
         AlbumSort::TitleAsc => albums.sort_by_key(|a| title_key(a)),
-        AlbumSort::YearDesc => albums.sort_by(|a, b| b.summary.year.cmp(&a.summary.year).then(title_key(a).cmp(&title_key(b)))),
-        AlbumSort::TrackCount => albums.sort_by(|a, b| b.summary.track_count.cmp(&a.summary.track_count).then(title_key(a).cmp(&title_key(b)))),
+        AlbumSort::YearDesc => albums.sort_by(|a, b| {
+            b.summary
+                .year
+                .cmp(&a.summary.year)
+                .then(title_key(a).cmp(&title_key(b)))
+        }),
+        AlbumSort::TrackCount => albums.sort_by(|a, b| {
+            b.summary
+                .track_count
+                .cmp(&a.summary.track_count)
+                .then(title_key(a).cmp(&title_key(b)))
+        }),
     }
 }
 
@@ -564,7 +619,13 @@ fn title_key(a: &Album) -> String {
 
 /// The "worst" verdict present, by a fixed severity order (worst first).
 fn worst_verdict(verdicts: &[String]) -> Option<String> {
-    const ORDER: &[&str] = &["lossyTranscode", "upsampled", "bitPadded", "unknown", "genuine"];
+    const ORDER: &[&str] = &[
+        "lossyTranscode",
+        "upsampled",
+        "bitPadded",
+        "unknown",
+        "genuine",
+    ];
     ORDER
         .iter()
         .find(|w| verdicts.iter().any(|v| v == *w))
@@ -579,7 +640,11 @@ fn classify(t: &LibraryTrack) -> FormatTier {
     }
     if is_lossless(t) {
         let hires = t.sample_rate.is_some_and(|r| r > 48_000) || t.bits.is_some_and(|b| b > 16);
-        return if hires { FormatTier::HiRes } else { FormatTier::Cd };
+        return if hires {
+            FormatTier::HiRes
+        } else {
+            FormatTier::Cd
+        };
     }
     if is_lossy(t) {
         return FormatTier::Lossy;
@@ -588,7 +653,10 @@ fn classify(t: &LibraryTrack) -> FormatTier {
 }
 
 fn is_dsd(t: &LibraryTrack) -> bool {
-    matches!(t.ext.as_str(), "dsf" | "dff") || t.codec.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("DSD"))
+    matches!(t.ext.as_str(), "dsf" | "dff")
+        || t.codec
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case("DSD"))
 }
 
 const LOSSLESS_CODECS: &[&str] = &["FLAC", "ALAC", "WavPack", "Monkey's Audio", "AIFF", "PCM"];
@@ -597,12 +665,16 @@ const LOSSY_CODECS: &[&str] = &["MP3", "AAC", "Vorbis", "Opus", "Musepack", "MP4
 const LOSSY_EXTS: &[&str] = &["mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "mpc"];
 
 fn is_lossless(t: &LibraryTrack) -> bool {
-    t.codec.as_deref().is_some_and(|c| LOSSLESS_CODECS.iter().any(|x| x.eq_ignore_ascii_case(c)))
+    t.codec
+        .as_deref()
+        .is_some_and(|c| LOSSLESS_CODECS.iter().any(|x| x.eq_ignore_ascii_case(c)))
         || LOSSLESS_EXTS.contains(&t.ext.as_str())
 }
 
 fn is_lossy(t: &LibraryTrack) -> bool {
-    t.codec.as_deref().is_some_and(|c| LOSSY_CODECS.iter().any(|x| x.eq_ignore_ascii_case(c)))
+    t.codec
+        .as_deref()
+        .is_some_and(|c| LOSSY_CODECS.iter().any(|x| x.eq_ignore_ascii_case(c)))
         || LOSSY_EXTS.contains(&t.ext.as_str())
 }
 
@@ -615,7 +687,11 @@ fn normalize(s: &str) -> String {
 /// A stable 64-bit FNV-1a hex id for an album from its normalised artist+album.
 fn album_id(norm_artist: &str, norm_album: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in norm_artist.bytes().chain(std::iter::once(1)).chain(norm_album.bytes()) {
+    for b in norm_artist
+        .bytes()
+        .chain(std::iter::once(1))
+        .chain(norm_album.bytes())
+    {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
     }
@@ -653,7 +729,11 @@ fn cover_ext(mime: &str) -> &'static str {
 ///
 /// # Errors
 /// [`LyraError::Io`] if the cache directory or file cannot be written.
-pub fn cache_album_cover(rep_track: &Path, cache_dir: &Path, album_id: &str) -> Result<Option<PathBuf>> {
+pub fn cache_album_cover(
+    rep_track: &Path,
+    cache_dir: &Path,
+    album_id: &str,
+) -> Result<Option<PathBuf>> {
     let Some(art) = artwork(rep_track)? else {
         return Ok(None);
     };
@@ -671,7 +751,15 @@ pub fn cache_album_cover(rep_track: &Path, cache_dir: &Path, album_id: &str) -> 
 mod tests {
     use super::*;
 
-    fn t(path: &str, artist: &str, album: &str, codec: &str, ext: &str, rate: u32, bits: u8) -> LibraryTrack {
+    fn t(
+        path: &str,
+        artist: &str,
+        album: &str,
+        codec: &str,
+        ext: &str,
+        rate: u32,
+        bits: u8,
+    ) -> LibraryTrack {
         LibraryTrack {
             path: path.into(),
             title: Some(format!("{path} title")),
@@ -692,10 +780,22 @@ mod tests {
 
     #[test]
     fn tiers_classify_by_format() {
-        assert_eq!(t("a", "A", "X", "FLAC", "flac", 192_000, 24).tier(), FormatTier::HiRes);
-        assert_eq!(t("a", "A", "X", "FLAC", "flac", 44_100, 16).tier(), FormatTier::Cd);
-        assert_eq!(t("a", "A", "X", "MP3", "mp3", 44_100, 0).tier(), FormatTier::Lossy);
-        assert_eq!(t("a", "A", "X", "DSD", "dsf", 2_822_400, 1).tier(), FormatTier::Dsd);
+        assert_eq!(
+            t("a", "A", "X", "FLAC", "flac", 192_000, 24).tier(),
+            FormatTier::HiRes
+        );
+        assert_eq!(
+            t("a", "A", "X", "FLAC", "flac", 44_100, 16).tier(),
+            FormatTier::Cd
+        );
+        assert_eq!(
+            t("a", "A", "X", "MP3", "mp3", 44_100, 0).tier(),
+            FormatTier::Lossy
+        );
+        assert_eq!(
+            t("a", "A", "X", "DSD", "dsf", 2_822_400, 1).tier(),
+            FormatTier::Dsd
+        );
     }
 
     #[test]
@@ -727,12 +827,23 @@ mod tests {
             t("2.flac", "NS", nfd, "FLAC", "flac", 44_100, 16),
         ];
         let idx = AlbumIndex::build(tracks);
-        assert_eq!(idx.len(), 1, "NFC and NFD album names must group as one album");
+        assert_eq!(
+            idx.len(),
+            1,
+            "NFC and NFD album names must group as one album"
+        );
     }
 
     #[test]
     fn missing_tags_fall_back_to_unknown() {
-        let bare = LibraryTrack { path: "x.flac".into(), ext: "flac".into(), sample_rate: Some(44_100), bits: Some(16), codec: Some("FLAC".into()), ..Default::default() };
+        let bare = LibraryTrack {
+            path: "x.flac".into(),
+            ext: "flac".into(),
+            sample_rate: Some(44_100),
+            bits: Some(16),
+            codec: Some("FLAC".into()),
+            ..Default::default()
+        };
         let idx = AlbumIndex::build(vec![bare]);
         let page = idx.query(&AlbumQuery::default());
         assert_eq!(page.albums[0].title, "Unknown Album");
@@ -743,34 +854,78 @@ mod tests {
     fn filters_search_and_paging() {
         let mut tracks = Vec::new();
         for i in 0..25 {
-            tracks.push(t(&format!("f{i}.flac"), &format!("Artist{i}"), &format!("Album{i}"), "FLAC", "flac", 44_100, 16));
+            tracks.push(t(
+                &format!("f{i}.flac"),
+                &format!("Artist{i}"),
+                &format!("Album{i}"),
+                "FLAC",
+                "flac",
+                44_100,
+                16,
+            ));
         }
-        tracks.push(t("hi.flac", "HiResBand", "HiRes Album", "FLAC", "flac", 192_000, 24));
-        tracks.push(t("mp.mp3", "LossyBand", "Lossy Album", "MP3", "mp3", 44_100, 0));
+        tracks.push(t(
+            "hi.flac",
+            "HiResBand",
+            "HiRes Album",
+            "FLAC",
+            "flac",
+            192_000,
+            24,
+        ));
+        tracks.push(t(
+            "mp.mp3",
+            "LossyBand",
+            "Lossy Album",
+            "MP3",
+            "mp3",
+            44_100,
+            0,
+        ));
         let idx = AlbumIndex::build(tracks);
 
         // Tier filter.
-        let hires = idx.query(&AlbumQuery { tiers: vec![FormatTier::HiRes], ..Default::default() });
+        let hires = idx.query(&AlbumQuery {
+            tiers: vec![FormatTier::HiRes],
+            ..Default::default()
+        });
         assert_eq!(hires.total, 1);
         assert_eq!(hires.albums[0].album_artist, "HiResBand");
 
         // Codec filter.
-        let mp3 = idx.query(&AlbumQuery { formats: vec!["MP3".into()], ..Default::default() });
+        let mp3 = idx.query(&AlbumQuery {
+            formats: vec!["MP3".into()],
+            ..Default::default()
+        });
         assert_eq!(mp3.total, 1);
 
         // Search (case / substring).
-        let s = idx.query(&AlbumQuery { search: "hires".into(), ..Default::default() });
+        let s = idx.query(&AlbumQuery {
+            search: "hires".into(),
+            ..Default::default()
+        });
         assert_eq!(s.total, 1);
 
         // Paging: 27 albums total, page size 10 → 3 pages.
-        let p0 = idx.query(&AlbumQuery { page: 0, page_size: 10, ..Default::default() });
+        let p0 = idx.query(&AlbumQuery {
+            page: 0,
+            page_size: 10,
+            ..Default::default()
+        });
         assert_eq!(p0.total, 27);
         assert_eq!(p0.albums.len(), 10);
-        let p2 = idx.query(&AlbumQuery { page: 2, page_size: 10, ..Default::default() });
+        let p2 = idx.query(&AlbumQuery {
+            page: 2,
+            page_size: 10,
+            ..Default::default()
+        });
         assert_eq!(p2.albums.len(), 7);
 
         // min sample rate.
-        let hr = idx.query(&AlbumQuery { min_sample_rate: Some(96_000), ..Default::default() });
+        let hr = idx.query(&AlbumQuery {
+            min_sample_rate: Some(96_000),
+            ..Default::default()
+        });
         assert_eq!(hr.total, 1);
     }
 
@@ -798,7 +953,10 @@ mod tests {
         let mut b = t("new.flac", "New", "New Album", "FLAC", "flac", 44_100, 16);
         b.added = 999;
         let idx = AlbumIndex::build(vec![a, b]);
-        let page = idx.query(&AlbumQuery { sort: AlbumSort::RecentlyAdded, ..Default::default() });
+        let page = idx.query(&AlbumQuery {
+            sort: AlbumSort::RecentlyAdded,
+            ..Default::default()
+        });
         assert_eq!(page.albums[0].album_artist, "New");
     }
 
@@ -810,17 +968,30 @@ mod tests {
         bad.quality_verdict = Some("lossyTranscode".into());
         let idx = AlbumIndex::build(vec![good, bad]);
         let page = idx.query(&AlbumQuery::default());
-        assert_eq!(page.albums[0].worst_verdict.as_deref(), Some("lossyTranscode"));
+        assert_eq!(
+            page.albums[0].worst_verdict.as_deref(),
+            Some("lossyTranscode")
+        );
         // Filter by verdict present in the album.
-        let f = idx.query(&AlbumQuery { verdict: Some("lossyTranscode".into()), ..Default::default() });
+        let f = idx.query(&AlbumQuery {
+            verdict: Some("lossyTranscode".into()),
+            ..Default::default()
+        });
         assert_eq!(f.total, 1);
     }
 
     #[test]
     fn stable_id_survives_rebuild() {
         let tr = || vec![t("1.flac", "Band", "Record", "FLAC", "flac", 44_100, 16)];
-        let id1 = AlbumIndex::build(tr()).query(&AlbumQuery::default()).albums[0].id.clone();
-        let id2 = AlbumIndex::build(tr()).query(&AlbumQuery::default()).albums[0].id.clone();
+        let id1 = AlbumIndex::build(tr()).query(&AlbumQuery::default()).albums[0]
+            .id
+            .clone();
+        let id2 = AlbumIndex::build(tr()).query(&AlbumQuery::default()).albums[0]
+            .id
+            .clone();
         assert_eq!(id1, id2, "album id must be deterministic across builds");
     }
 }
+
+#[cfg(test)]
+mod more_tests;

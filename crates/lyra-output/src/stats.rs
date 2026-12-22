@@ -86,3 +86,32 @@ pub struct OutputStats {
     /// `false` in shared mode when the mix format differs from the source.
     pub bit_perfect: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_copies_every_counter_and_bit_perfect_flag() {
+        let s = SharedStats::default();
+        s.frames_played.store(12_345, Ordering::Relaxed);
+        s.underruns.store(2, Ordering::Relaxed);
+        s.underruns_raw.store(7, Ordering::Relaxed);
+        s.underruns_suppressed.store(5, Ordering::Relaxed);
+        s.device_lost.store(true, Ordering::Relaxed);
+
+        let snap = s.snapshot(true);
+        assert_eq!(
+            snap,
+            OutputStats {
+                frames_played: 12_345,
+                underruns: 2,
+                underruns_raw: 7,
+                underruns_suppressed: 5,
+                device_lost: true,
+                bit_perfect: true,
+            }
+        );
+        assert!(!s.snapshot(false).bit_perfect);
+    }
+}

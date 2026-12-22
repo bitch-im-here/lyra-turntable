@@ -52,8 +52,10 @@ Merges that only change docs or tests do not publish a release.
 The list of paths that count as the app is `app_paths` in
 [`.github/scripts/plan-release.sh`](.github/scripts/plan-release.sh).
 
-The workflow uses the built-in `GITHUB_TOKEN`. No personal signing key and no repository secret is needed.
-The installer is not code-signed.
+The workflow uses the built-in `GITHUB_TOKEN` (plus a short-lived OIDC token in the release job
+for a keyless Sigstore build-provenance attestation and `.sigstore.json` bundle from version 1.1.9 on).
+No personal signing key and no repository secret is needed.
+The installer is not Windows Authenticode code-signed.
 
 ## Continuity
 

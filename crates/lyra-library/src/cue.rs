@@ -419,7 +419,11 @@ fn set_field(sheet: &mut CueSheet, cur_track: &mut Option<CueTrack>, kind: Field
 }
 
 /// Push the current track (if any) into its file, warning if it had no `INDEX 01`.
-fn finish_track(sheet: &mut CueSheet, cur_file: &mut Option<usize>, cur_track: &mut Option<CueTrack>) {
+fn finish_track(
+    sheet: &mut CueSheet,
+    cur_file: &mut Option<usize>,
+    cur_track: &mut Option<CueTrack>,
+) {
     let Some(mut track) = cur_track.take() else {
         return;
     };
@@ -572,10 +576,13 @@ FILE \"whole.flac\" WAVE
         let sheet = parse_text(cue, None);
         assert_eq!(sheet.disc_title.as_deref(), Some("The Album"));
         assert_eq!(sheet.disc_performer.as_deref(), Some("The Band"));
-        assert_eq!(sheet.rem, vec![
-            ("GENRE".to_string(), "Ambient".to_string()),
-            ("DATE".to_string(), "2020".to_string()),
-        ]);
+        assert_eq!(
+            sheet.rem,
+            vec![
+                ("GENRE".to_string(), "Ambient".to_string()),
+                ("DATE".to_string(), "2020".to_string()),
+            ]
+        );
         assert_eq!(sheet.files.len(), 1);
         let f = &sheet.files[0];
         assert_eq!(f.raw_name, "whole.flac");
@@ -601,7 +608,10 @@ FILE "last.wav" WAVE
 "#;
         let sheet = parse_text(cue, Some(Path::new(r"C:\Music")));
         assert_eq!(sheet.files.len(), 2);
-        assert_eq!(sheet.tracks().map(|(_, t)| t.number).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(
+            sheet.tracks().map(|(_, t)| t.number).collect::<Vec<_>>(),
+            [1, 3]
+        );
         assert_eq!(sheet.files[1].raw_name, "last.wav");
         assert!(!sheet.warnings.is_empty());
     }
@@ -666,7 +676,10 @@ FILE \"b.flac\" WAVE
         assert!(sheet.files[0].tracks[0].start_sampleframe.is_none());
         assert!(sheet.files[0].tracks[0].end_sampleframe.is_none());
         assert!(
-            sheet.warnings.iter().any(|w| w.contains("does_not_exist.flac")),
+            sheet
+                .warnings
+                .iter()
+                .any(|w| w.contains("does_not_exist.flac")),
             "expected a warning naming the missing file, got {:?}",
             sheet.warnings
         );
@@ -694,5 +707,81 @@ FILE \"a.flac\" WAVE
             assert_eq!(frames, 0);
             assert!(warning.is_some_and(|w| w.contains("too large")));
         }
+    }
+}
+
+#[cfg(test)]
+mod edge_tests {
+    use super::*;
+
+    #[test]
+    fn malformed_sheet_warns_and_keeps_scoped_fields() {
+        let base = std::env::temp_dir();
+        let cue = "REM GENRE Jazz\n\
+SONGWRITER \"Disc Writer\"\n\
+TRACK 01 AUDIO\n\
+INDEX 01 00:00:00\n\
+FILE \"a.wav\" WAVE\n\
+  TRACK xx AUDIO\n\
+    SONGWRITER Track Writer\n\
+    REM COMPOSER \"Someone\"\n\
+    REM SOLO\n\
+    INDEX 01 00:00:00\n\
+    INDEX 02 00:10:00\n\
+    POSTGAP 00:02:00\n\
+  TRACK 02 AUDIO\n\
+    PREGAP 00:aa:00\n\
+    POSTGAP 1:2\n\
+    INDEX 01 01:00:00\n\
+FILE noquote name.wav WAVE\n\
+FILE \"unterminated.wav\n\
+FILE single\n";
+        let sheet = parse_text(cue, Some(&base));
+        let warned = |needle: &str| sheet.warnings.iter().any(|w| w.contains(needle));
+        assert!(
+            warned("TRACK 1 appears before any FILE"),
+            "{:?}",
+            sheet.warnings
+        );
+        assert!(warned("INDEX outside any TRACK"));
+        assert!(warned("TRACK number \"xx\" not numeric"));
+        assert!(warned("non-numeric field"));
+        assert!(warned("expected MM:SS:FF"));
+
+        assert_eq!(sheet.disc_songwriter.as_deref(), Some("Disc Writer"));
+        assert_eq!(sheet.rem, vec![("GENRE".to_string(), "Jazz".to_string())]);
+
+        let names: Vec<(&str, &str)> = sheet
+            .files
+            .iter()
+            .map(|f| (f.raw_name.as_str(), f.format.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("a.wav", "WAVE"),
+                ("noquote name.wav", "WAVE"),
+                ("unterminated.wav", ""),
+                ("single", "")
+            ]
+        );
+        let t = &sheet.files[0].tracks;
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].number, 0);
+        assert_eq!(t[0].songwriter.as_deref(), Some("Track Writer"));
+        assert_eq!(
+            t[0].rem,
+            vec![
+                ("COMPOSER".to_string(), "Someone".to_string()),
+                ("SOLO".to_string(), String::new())
+            ]
+        );
+        assert_eq!(t[0].index01_cdframes, 0, "INDEX 02 must not move the start");
+        assert_eq!(t[0].postgap_cdframes, Some(2 * 75));
+        assert_eq!((t[1].number, t[1].index01_cdframes), (2, 60 * 75));
+        assert_eq!(
+            (t[1].pregap_cdframes, t[1].postgap_cdframes),
+            (Some(0), Some(0))
+        );
     }
 }

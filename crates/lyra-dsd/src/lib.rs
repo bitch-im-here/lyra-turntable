@@ -122,7 +122,14 @@ pub struct DsdInfo {
 /// [`LyraError::Io`] if the file cannot be read.
 pub fn open(path: &Path) -> Result<Box<dyn Decoder>> {
     let dec = open_reader(path).inspect_err(|e| {
-        applog::applog!(error, CRT_DSD, 1, "cannot open DSD file", P2("path", path.display().to_string()), P2("error", e.to_string()));
+        applog::applog!(
+            error,
+            CRT_DSD,
+            1,
+            "cannot open DSD file",
+            P2("path", path.display().to_string()),
+            P2("error", e.to_string())
+        );
     })?;
     Ok(Box::new(dec))
 }
@@ -161,3 +168,6 @@ fn sniff(path: &Path) -> Result<DsdContainer> {
         ))),
     }
 }
+
+#[cfg(test)]
+mod more_tests;

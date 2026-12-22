@@ -23,10 +23,12 @@
 //   node tests/parity/p2_render.mjs --endpoints "<id1>,<id2>" [--max-seconds 10]
 //        [--stress-minutes 0] [--stress-endpoint <id>]
 
-import { execFileSync, spawnSync, spawn } from "node:child_process";
+import { spawnSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { availableParallelism } from "node:os";
 import path from "node:path";
+import { newestManifest as newestManifestIn } from "./manifest-lookup.mjs";
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1"), "..", "..");
 const args = parseArgs(process.argv.slice(2));
@@ -56,10 +58,7 @@ function resolveExe(name) {
   throw new Error(`${name}.exe not found; build it first`);
 }
 function newestManifest() {
-  const dir = path.join(REPO, "tests", "parity", "manifests");
-  const files = execFileSync("cmd", ["/c", "dir", "/b", path.join(dir, "golden-*.json")], { encoding: "utf8" })
-    .trim().split(/\r?\n/).filter(Boolean).sort().reverse();
-  return path.join(dir, files[0]);
+  return newestManifestIn(path.join(REPO, "tests", "parity", "manifests"));
 }
 function srcFmt(bits) { return bits <= 16 ? { fmt: "s16", bits: 16 } : bits <= 24 ? { fmt: "s24", bits: 24 } : { fmt: "s32", bits: 32 }; }
 function bpf(bits, ch) { return (bits <= 16 ? 2 : bits <= 24 ? 3 : 4) * ch; }
@@ -192,7 +191,7 @@ if (STRESS_MIN > 0) {
   writeFileSync(big, Buffer.alloc(0));
   for (let i = 0; i < need; i++) appendFileSync(big, unitBuf);
   // background CPU load: spin N workers
-  const nproc = Number(execFileSync("cmd", ["/c", "echo", "%NUMBER_OF_PROCESSORS%"], { encoding: "utf8" }).trim()) || 4;
+  const nproc = availableParallelism() || 4;
   const loaders = [];
   for (let i = 0; i < Math.max(2, nproc - 1); i++) {
     loaders.push(spawnSyncBg());

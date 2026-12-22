@@ -132,7 +132,9 @@ fn build_stages(config: &EqConfig, sample_rate: f64) -> Vec<BiquadCoeffs> {
             .iter()
             .zip(config.graphic_gains_db.iter())
             .filter(|(_, &g)| g.abs() > f64::EPSILON)
-            .map(|(&f, &g)| BiquadCoeffs::design(FilterType::Peak, f, g, config.graphic_q, sample_rate))
+            .map(|(&f, &g)| {
+                BiquadCoeffs::design(FilterType::Peak, f, g, config.graphic_q, sample_rate)
+            })
             .collect(),
         EqMode::Parametric => config
             .filters
@@ -192,7 +194,12 @@ mod tests {
     const FS: f64 = 48_000.0;
 
     fn graphic(gains: [f64; GRAPHIC_BANDS]) -> EqConfig {
-        EqConfig { enabled: true, mode: EqMode::Graphic, graphic_gains_db: gains, ..Default::default() }
+        EqConfig {
+            enabled: true,
+            mode: EqMode::Graphic,
+            graphic_gains_db: gains,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -218,7 +225,10 @@ mod tests {
         let mut g = [0.0; GRAPHIC_BANDS];
         g[0] = 8.0;
         g[9] = 6.0;
-        let cfg = EqConfig { auto_headroom: true, ..graphic(g) };
+        let cfg = EqConfig {
+            auto_headroom: true,
+            ..graphic(g)
+        };
         let bank = EqBank::new(&cfg, FS, 2);
         // Applied headroom should be about -peak so the net worst case is ~0 dB.
         assert!((bank.applied_headroom_db() + bank.peak_gain_db()).abs() < 1e-9);
@@ -231,7 +241,10 @@ mod tests {
         // peak output must stay within [-1, 1].
         let mut g = [0.0; GRAPHIC_BANDS];
         g[5] = 10.0; // 1 kHz
-        let cfg = EqConfig { auto_headroom: true, ..graphic(g) };
+        let cfg = EqConfig {
+            auto_headroom: true,
+            ..graphic(g)
+        };
         let mut bank = EqBank::new(&cfg, FS, 1);
         let mut peak = 0.0f64;
         for i in 0..FS as usize {
@@ -250,9 +263,27 @@ mod tests {
             enabled: true,
             mode: EqMode::Parametric,
             filters: vec![
-                EqFilter { kind: FilterType::Peak, freq: 1000.0, gain_db: 0.0, q: 1.0, enabled: true },
-                EqFilter { kind: FilterType::Peak, freq: 2000.0, gain_db: 3.0, q: 1.0, enabled: false },
-                EqFilter { kind: FilterType::LowPass, freq: 8000.0, gain_db: 0.0, q: 0.7, enabled: true },
+                EqFilter {
+                    kind: FilterType::Peak,
+                    freq: 1000.0,
+                    gain_db: 0.0,
+                    q: 1.0,
+                    enabled: true,
+                },
+                EqFilter {
+                    kind: FilterType::Peak,
+                    freq: 2000.0,
+                    gain_db: 3.0,
+                    q: 1.0,
+                    enabled: false,
+                },
+                EqFilter {
+                    kind: FilterType::LowPass,
+                    freq: 8000.0,
+                    gain_db: 0.0,
+                    q: 0.7,
+                    enabled: true,
+                },
             ],
             ..Default::default()
         };
@@ -267,5 +298,20 @@ mod tests {
         g[5] = 6.0;
         let cfg = graphic(g);
         assert!((config_magnitude_db(&cfg, 1000.0, FS) - 6.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn bank_accessors_and_reset() {
+        let cfg = EqConfig {
+            enabled: true,
+            preamp_db: -1.5,
+            ..EqConfig::default()
+        };
+        let mut bank = EqBank::new(&cfg, 96_000.0, 2);
+        assert_eq!(bank.manual_preamp_db(), -1.5);
+        assert_eq!(bank.sample_rate(), 96_000.0);
+        assert_eq!(bank.channels(), 2);
+        bank.reset();
+        assert!(bank.process_sample(0, 0.5).abs() < 0.5);
     }
 }

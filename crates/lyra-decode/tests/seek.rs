@@ -81,12 +81,20 @@ fn seek_is_sample_accurate() {
 /// Seeking to `total_frames` lands exactly at end: the next read is EOF.
 #[test]
 fn seek_to_end_is_eof() {
-    for (file, total) in [("flac16.flac", 2205u64), ("wav24.wav", 4800), ("flac51.flac", 2205)] {
+    for (file, total) in [
+        ("flac16.flac", 2205u64),
+        ("wav24.wav", 4800),
+        ("flac51.flac", 2205),
+    ] {
         let mut dec = open(&data(file), &OpenOptions::default()).expect("open");
         let landed = dec.seek(total).expect("seek to end");
         assert_eq!(landed, total, "{file}: seek-to-end landing");
         let mut out = Vec::new();
-        assert_eq!(dec.read(&mut out).expect("read at eof"), 0, "{file}: read past end");
+        assert_eq!(
+            dec.read(&mut out).expect("read at eof"),
+            0,
+            "{file}: read past end"
+        );
         assert!(out.is_empty());
     }
 }

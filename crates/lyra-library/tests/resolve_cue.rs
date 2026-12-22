@@ -67,7 +67,11 @@ FILE \"whole.wav\" WAVE
     std::fs::write(&cue_path, cue).unwrap();
 
     let sheet = parse_cue(&cue_path).unwrap();
-    assert!(sheet.warnings.is_empty(), "unexpected warnings: {:?}", sheet.warnings);
+    assert!(
+        sheet.warnings.is_empty(),
+        "unexpected warnings: {:?}",
+        sheet.warnings
+    );
     let f = &sheet.files[0];
     assert_eq!(f.sample_rate, Some(44_100));
     assert_eq!(f.total_sampleframes, Some(u64::from(total_frames)));
@@ -76,7 +80,7 @@ FILE \"whole.wav\" WAVE
     assert_eq!(f.tracks[0].end_sampleframe, Some(588)); // next track INDEX 01
     assert_eq!(f.tracks[1].start_sampleframe, Some(588));
     assert_eq!(f.tracks[1].end_sampleframe, Some(1_000)); // EOF
-    // In-file pregap of track 2 is INDEX00..INDEX01 = 1 CD frame = 588 frames.
+                                                          // In-file pregap of track 2 is INDEX00..INDEX01 = 1 CD frame = 588 frames.
     assert_eq!(f.tracks[1].pregap_sampleframes, Some(588));
 
     std::fs::remove_dir_all(&dir).ok();
@@ -101,7 +105,10 @@ FILE \"b.wav\" WAVE
 
     let sheet = parse_cue(&cue_path).unwrap();
     assert_eq!(sheet.files.len(), 2);
-    assert_eq!(Path::new(&sheet.files[0].path).file_name().unwrap(), "a.wav");
+    assert_eq!(
+        Path::new(&sheet.files[0].path).file_name().unwrap(),
+        "a.wav"
+    );
     // Each single-track file ends at its own EOF.
     assert_eq!(sheet.files[0].tracks[0].start_sampleframe, Some(0));
     assert_eq!(sheet.files[0].tracks[0].end_sampleframe, Some(480));

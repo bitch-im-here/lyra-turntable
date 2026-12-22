@@ -22,7 +22,10 @@ pub struct EngineHandle {
 impl EngineHandle {
     /// Construct from the control channel and the control thread's join handle.
     pub(crate) fn new(control_tx: Sender<ControlMsg>, control_join: JoinHandle<()>) -> Self {
-        Self { control_tx, control_join: Some(control_join) }
+        Self {
+            control_tx,
+            control_join: Some(control_join),
+        }
     }
 
     /// Send a transport command. Commands are queued and handled in order; this

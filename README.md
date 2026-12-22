@@ -20,8 +20,16 @@
 ## Download
 
 1. Open the [latest release](https://github.com/bitch-im-here/lyra-turntable/releases/latest) and download `Lyra-Turntable-<version>-x64-setup.exe`.
-2. Run it. The installer is **not code-signed yet**, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**.
+2. Run it. The installer is **not Windows Authenticode code-signed yet**, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**.
 3. Optional: check the file against the SHA-256 listed in the release notes (`Get-FileHash .\Lyra-Turntable-*-setup.exe`).
+4. Optional, from version **1.1.9** on: check that the installer was built by this repository's release workflow and
+   not changed since. Each release installer has a signed GitHub artifact attestation (Sigstore, keyless). With the
+   [GitHub CLI](https://cli.github.com/):
+   ```
+   gh attestation verify Lyra-Turntable-<version>-x64-setup.exe -R bitch-im-here/lyra-turntable
+   ```
+   This is **not** Windows Authenticode code signing. Windows does not read the attestation, so SmartScreen can still
+   warn as described in step 2. Releases before 1.1.9 have no attestation.
 
 Requires Windows 10/11 (x64). WebView2 is installed automatically if missing.
 The optional Soulseek plugin needs your own Soulseek account and downloads slskd (~55 MB) the first time you turn it on.
@@ -121,7 +129,7 @@ npx tauri build       # installer lands in target\release\bundle\nsis\
 ```
 The test commands are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-**Automatic releases.** Every merge into `main` that changes the app runs `.github/workflows/release.yml`: type check, component, smoke, clippy and Rust tests, then the installer build, then a new GitHub Release marked as latest. If a test fails, nothing is published. Docs-only merges do not make a release. The version is the last release + 1 patch; for a minor or major release, raise `version` in `src-tauri/tauri.conf.json` in the same pull request. Text under a `## <version>` heading in `CHANGELOG.md` is copied into the release notes. Pull requests run the same tests and keep the installer as a build artifact for 14 days. The real-window, audio-device and exploratory checks of the release gate cannot run on GitHub, so do them before merging.
+**Automatic releases.** Every merge into `main` that changes the app runs `.github/workflows/release.yml`: type check, component, smoke, clippy and Rust tests, then the installer build, then a new GitHub Release marked as latest with a signed Sigstore attestation (`.sigstore.json` bundle) from version 1.1.9 on. If a test fails, nothing is published. Docs-only merges do not make a release. The version is the last release + 1 patch; for a minor or major release, raise `version` in `src-tauri/tauri.conf.json` in the same pull request. Text under a `## <version>` heading in `CHANGELOG.md` is copied into the release notes. Pull requests run the same tests and keep the installer as a build artifact for 14 days. The real-window, audio-device and exploratory checks of the release gate cannot run on GitHub, so do them before merging.
 
 To change the icon, edit `app-icon.svg` and run `npx tauri icon app-icon.svg`.
 
@@ -206,7 +214,7 @@ With **Convert to PCM**, Lyra decodes to PCM and the badge says so.
 | Task | How |
 |---|---|
 | Open a music file | Right-click the file › **Open with › Lyra Turntable**, or **File › Open file…** (Ctrl+O). The file plays in *Default Playlist* |
-| Add to the playlist on screen | **File › Add files… / Add folder… / Add location…** (Ctrl+U), or drag & drop onto the window. Adding a folder adds the audio files inside it (sub-folders included, non-audio skipped) |
+| Add to the playlist on screen | **File › Add files… / Add folder…** (or drag & drop onto the window). Adding a folder adds the audio files inside it (sub-folders included, non-audio skipped). Native playlists accept only local files on fixed or removable drives (network paths, mapped drives and streams are skipped) |
 | Playlists | **New playlist** (Ctrl+N), **Open playlist…**, **Save playlist…** (Ctrl+S). Switch playlists with the picker above the list. **Clear** empties the list |
 | Tracks in the list | Click selects (Ctrl / Shift for several, Ctrl+A all), **double-click or Enter plays**, **Delete** or × removes, **drag a track to reorder** (Lyra backend) |
 | Seek (needle drop) | Click a groove on the record |
@@ -397,7 +405,7 @@ src-tauri/               Tauri app shell
   src/engine/            native engine control, device probing, event stream
   src/soulseek/          slskd sidecar supervision, pollers, credential & folder helpers
   src/window_aspect.rs   Win32 `WM_SIZING` aspect-locked proportional resize
-  src/{albums,audio_files,crossfeed,devicewatch,dop_restore,dsd_test,eq,foobar,library,logging,paths,quality,replaygain,settings,signalpath,uilog,volume}.rs
+  src/{albums,audio_files,crossfeed,devicewatch,dop_restore,dsd_test,eq,file_dialog,foobar,library,logging,paths,quality,replaygain,settings,signalpath,uilog,volume}.rs
   tauri.conf.json, capabilities/default.json
 crates/                  Lyra Engine (Rust, one crate per service)
   lyra-core              shared types, traits, EQ/crossfeed/ReplayGain/signal-path contracts (S01)

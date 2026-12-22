@@ -219,7 +219,10 @@ impl Playlists {
         if self.has_item_column("item_id")? {
             return Ok(());
         }
-        let tx = self.conn.transaction().map_err(|e| db_err("migrate item_id", &e))?;
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| db_err("migrate item_id", &e))?;
         tx.execute_batch(&format!(
             "{}
              INSERT INTO playlist_items_v2 (playlist_id, position, path, subtrack, loop_count)
@@ -276,7 +279,8 @@ impl Playlists {
             "INSERT INTO playlists (title, is_current, position)
              SELECT ?1, 0, COALESCE(MAX(position) + 1, 0) FROM playlists",
             params![title],
-        ).map_err(|e| db_err("create playlist", &e))?;
+        )
+        .map_err(|e| db_err("create playlist", &e))?;
         Ok(conn.last_insert_rowid())
     }
 
@@ -297,7 +301,10 @@ impl Playlists {
     /// Returns [`LyraError::Io`] on a database error.
     pub fn rename(&mut self, id: i64, title: &str) -> Result<()> {
         self.conn
-            .execute("UPDATE playlists SET title = ?2 WHERE id = ?1", params![id, title])
+            .execute(
+                "UPDATE playlists SET title = ?2 WHERE id = ?1",
+                params![id, title],
+            )
             .map_err(|e| db_err("rename playlist", &e))?;
         Ok(())
     }
@@ -308,17 +315,25 @@ impl Playlists {
     /// Returns [`LyraError::Io`] on a database error, or
     /// [`LyraError::InvalidState`] if `id` does not exist.
     pub fn set_current(&mut self, id: i64) -> Result<()> {
-        let tx = self.conn.transaction().map_err(|e| db_err("set current", &e))?;
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| db_err("set current", &e))?;
         let exists: bool = tx
-            .query_row("SELECT 1 FROM playlists WHERE id = ?1", params![id], |_| Ok(()))
+            .query_row("SELECT 1 FROM playlists WHERE id = ?1", params![id], |_| {
+                Ok(())
+            })
             .is_ok();
         if !exists {
             return Err(LyraError::InvalidState(format!("no playlist with id {id}")));
         }
         tx.execute("UPDATE playlists SET is_current = 0", [])
             .map_err(|e| db_err("set current", &e))?;
-        tx.execute("UPDATE playlists SET is_current = 1 WHERE id = ?1", params![id])
-            .map_err(|e| db_err("set current", &e))?;
+        tx.execute(
+            "UPDATE playlists SET is_current = 1 WHERE id = ?1",
+            params![id],
+        )
+        .map_err(|e| db_err("set current", &e))?;
         tx.commit().map_err(|e| db_err("set current", &e))
     }
 
@@ -393,11 +408,14 @@ impl Playlists {
             if title == DEFAULT_PLAYLIST_TITLE && !kept {
                 kept = true;
             } else if title == DEFAULT_PLAYLIST_TITLE || is_stray_default_copy(&title) {
-                removed += self.conn.execute(
-                    "DELETE FROM playlists WHERE id = ?1
+                removed += self
+                    .conn
+                    .execute(
+                        "DELETE FROM playlists WHERE id = ?1
                      AND NOT EXISTS (SELECT 1 FROM playlist_items WHERE playlist_id = ?1)",
-                    params![id],
-                ).map_err(|e| db_err("dedupe default", &e))?;
+                        params![id],
+                    )
+                    .map_err(|e| db_err("dedupe default", &e))?;
             }
         }
         Ok(removed)
@@ -455,7 +473,11 @@ impl Playlists {
     /// # Errors
     /// Returns [`LyraError::Io`] on a database error.
     pub fn items(&self, id: i64) -> Result<Vec<TrackRef>> {
-        Ok(self.stored_rows(id)?.into_iter().map(|row| row.track).collect())
+        Ok(self
+            .stored_rows(id)?
+            .into_iter()
+            .map(|row| row.track)
+            .collect())
     }
 
     /// Set the loop count (`1..=99`) of the row `item_id`. Returns `false` when
@@ -568,10 +590,18 @@ impl Playlists {
     /// [`LyraError::Io`] on a database error.
     pub fn add_items(&mut self, id: i64, items: &[TrackRef]) -> Result<()> {
         let mut paths = EntryPaths::default();
-        if items.iter().any(|item| !paths.allows(Path::new(&item.path))) {
-            return Err(LyraError::UnsupportedFormat("Expected a local playlist path".into()));
+        if items
+            .iter()
+            .any(|item| !paths.allows(Path::new(&item.path)))
+        {
+            return Err(LyraError::UnsupportedFormat(
+                "Expected a local playlist path".into(),
+            ));
         }
-        let tx = self.conn.transaction().map_err(|e| db_err("add items", &e))?;
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| db_err("add items", &e))?;
         let next: i64 = tx
             .query_row(
                 "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_items WHERE playlist_id = ?1",
@@ -588,8 +618,13 @@ impl Playlists {
             "INSERT INTO playlist_items (playlist_id, position, path, subtrack) VALUES (?1, ?2, ?3, ?4)",
         ).map_err(|e| db_err("add items", &e))?;
         for (offset, item) in items.iter().enumerate() {
-            stmt.execute(params![id, start + offset as i64, item.path, item.subtrack.map(i64::from)])
-                .map_err(|e| db_err("add items", &e))?;
+            stmt.execute(params![
+                id,
+                start + offset as i64,
+                item.path,
+                item.subtrack.map(i64::from)
+            ])
+            .map_err(|e| db_err("add items", &e))?;
         }
         Ok(())
     }
@@ -600,7 +635,10 @@ impl Playlists {
     /// Returns [`LyraError::Io`] on a database error.
     pub fn clear(&mut self, id: i64) -> Result<()> {
         self.conn
-            .execute("DELETE FROM playlist_items WHERE playlist_id = ?1", params![id])
+            .execute(
+                "DELETE FROM playlist_items WHERE playlist_id = ?1",
+                params![id],
+            )
             .map_err(|e| db_err("clear playlist", &e))?;
         Ok(())
     }
@@ -608,9 +646,15 @@ impl Playlists {
     /// Store `rows` as the playlist's items in this order, renumbering positions
     /// from 0 and keeping every row's id and loop count.
     fn rewrite_rows(&mut self, id: i64, rows: &[PlaylistRow]) -> Result<()> {
-        let tx = self.conn.transaction().map_err(|e| db_err("rewrite items", &e))?;
-        tx.execute("DELETE FROM playlist_items WHERE playlist_id = ?1", params![id])
+        let tx = self
+            .conn
+            .transaction()
             .map_err(|e| db_err("rewrite items", &e))?;
+        tx.execute(
+            "DELETE FROM playlist_items WHERE playlist_id = ?1",
+            params![id],
+        )
+        .map_err(|e| db_err("rewrite items", &e))?;
         {
             let mut stmt = tx
                 .prepare(
@@ -642,7 +686,14 @@ impl Playlists {
     /// occurs.
     pub fn import_m3u(&mut self, path: &Path) -> Result<i64> {
         let bytes = std::fs::read(path).map_err(|e| {
-            applog::applog!(error, CRT_LIB_PL, 1, "cannot read m3u", P2("path", path.display().to_string()), P2("error", e.to_string()));
+            applog::applog!(
+                error,
+                CRT_LIB_PL,
+                1,
+                "cannot read m3u",
+                P2("path", path.display().to_string()),
+                P2("error", e.to_string())
+            );
             LyraError::Io(format!("reading m3u {}: {e}", path.display()))
         })?;
         let items = parse_m3u(&bytes, path.parent());
@@ -652,7 +703,14 @@ impl Playlists {
             .unwrap_or("Imported Playlist")
             .to_string();
         let id = self.store_import(&title, items, 0)?.playlist_id;
-        applog::applog!(info, CRT_LIB_PL, 2, "m3u stored", P2("playlist", id), P2("title", &title));
+        applog::applog!(
+            info,
+            CRT_LIB_PL,
+            2,
+            "m3u stored",
+            P2("playlist", id),
+            P2("title", &title)
+        );
         Ok(id)
     }
 
@@ -682,7 +740,12 @@ impl Playlists {
     /// Returns [`LyraError::UnsupportedFormat`] for any other extension, or the
     /// underlying importer's error.
     pub fn import_foobar_playlist(&mut self, path: &Path) -> Result<i64> {
-        match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
             Some("fplite") => self.import_fplite(path),
             Some("fpl") => self.import_fpl(path),
             _ => Err(LyraError::UnsupportedFormat(format!(
@@ -770,7 +833,11 @@ impl Playlists {
         let id = Self::insert_playlist(&tx, title)?;
         Self::insert_items(&tx, id, 0, &items)?;
         tx.commit().map_err(|e| db_err("import", &e))?;
-        Ok(ImportSummary { playlist_id: id, imported, skipped })
+        Ok(ImportSummary {
+            playlist_id: id,
+            imported,
+            skipped,
+        })
     }
 
     /// Migrate every foobar2000 **v2** playlist from a profile directory.
@@ -799,11 +866,18 @@ impl Playlists {
         for (guid, title) in parse_index(&bytes) {
             let file = dir.join(format!("playlist-{guid}.fplite"));
             // foobar2000's scratch playlist must not become a second "Default Playlist".
-            let title = if is_default_title(&title) { IMPORTED_DEFAULT_TITLE.to_string() } else { title };
+            let title = if is_default_title(&title) {
+                IMPORTED_DEFAULT_TITLE.to_string()
+            } else {
+                title
+            };
             let result = if file.exists() {
                 self.import_fplite_with_title(&file, &title)
             } else {
-                Err(LyraError::Io(format!("missing playlist file {}", file.display())))
+                Err(LyraError::Io(format!(
+                    "missing playlist file {}",
+                    file.display()
+                )))
             };
             out.push((title, result));
         }
@@ -894,7 +968,11 @@ fn scan_fpl_locations(bytes: &[u8]) -> (Vec<TrackRef>, usize) {
             },
             Err(_) => skipped += 1,
         }
-        i = if end > start { end } else { start + NEEDLE.len() };
+        i = if end > start {
+            end
+        } else {
+            start + NEEDLE.len()
+        };
     }
     (items, skipped)
 }
@@ -1007,7 +1085,14 @@ mod tests {
 
         pl.set_current(a).unwrap();
         assert_eq!(pl.current().unwrap(), Some(a));
-        assert!(!pl.list().unwrap().iter().find(|p| p.id == b).unwrap().is_current);
+        assert!(
+            !pl.list()
+                .unwrap()
+                .iter()
+                .find(|p| p.id == b)
+                .unwrap()
+                .is_current
+        );
 
         pl.remove(b).unwrap();
         assert_eq!(pl.list().unwrap().len(), 1);
@@ -1026,7 +1111,9 @@ mod tests {
         let id = pl.create("P", false).unwrap();
         pl.add_items(id, &refs(&["a", "b", "c", "d"])).unwrap();
         assert_eq!(paths(&pl, id), ["a", "b", "c", "d"]);
-        let [a, b, c, d] = row_ids(&pl, id)[..] else { panic!("four rows") };
+        let [a, b, c, d] = row_ids(&pl, id)[..] else {
+            panic!("four rows")
+        };
 
         // Remove "b" and "d" by row id.
         assert_eq!(pl.remove_rows(id, &[b, d]).unwrap(), 2);
@@ -1049,14 +1136,20 @@ mod tests {
         let mut pl = mem();
         let id = pl.create("P", false).unwrap();
         pl.add_items(id, &refs(&["a", "b", "c"])).unwrap();
-        let [a, b, c] = row_ids(&pl, id)[..] else { panic!("three rows") };
+        let [a, b, c] = row_ids(&pl, id)[..] else {
+            panic!("three rows")
+        };
 
         assert!(pl.move_row(id, c, Some(a)).unwrap());
         assert_eq!(paths(&pl, id), ["c", "a", "b"]);
         assert!(pl.set_row_loop(id, b, 5).unwrap());
         assert!(pl.sort_rows(id, &[b, a, c]).unwrap());
         assert_eq!(paths(&pl, id), ["b", "a", "c"]);
-        assert_eq!(pl.rows(id).unwrap()[0].loop_count, 5, "loop count follows its row");
+        assert_eq!(
+            pl.rows(id).unwrap()[0].loop_count,
+            5,
+            "loop count follows its row"
+        );
 
         // Rows that no longer exist leave the playlist unchanged.
         let gone = a + b + c + 100;
@@ -1064,7 +1157,10 @@ mod tests {
         assert!(!pl.move_row(id, gone, None).unwrap());
         assert!(!pl.move_row(id, a, Some(gone)).unwrap());
         assert!(!pl.set_row_loop(id, gone, 3).unwrap());
-        assert!(!pl.sort_rows(id, &[a, b]).unwrap(), "a stale sort is not applied");
+        assert!(
+            !pl.sort_rows(id, &[a, b]).unwrap(),
+            "a stale sort is not applied"
+        );
         assert!(!pl.sort_rows(id, &[a, a, b]).unwrap());
         assert!(!pl.sort_rows(id, &[a, b, gone]).unwrap());
         assert_eq!(paths(&pl, id), ["b", "a", "c"]);
@@ -1087,7 +1183,10 @@ mod tests {
         let b = row_ids(&pl, id)[1];
         pl.remove_rows(id, &[b]).unwrap();
         pl.add_items(id, &refs(&["c"])).unwrap();
-        assert!(!row_ids(&pl, id).contains(&b), "a removed row's id must not come back");
+        assert!(
+            !row_ids(&pl, id).contains(&b),
+            "a removed row's id must not come back"
+        );
     }
 
     /// The H-1 case: the list was read while a drive was present and is acted on
@@ -1100,19 +1199,29 @@ mod tests {
         let id = store.create("usb", false).unwrap();
         let tracks = refs(&[r"Z:\a.flac", r"C:\b.flac", r"C:\c.flac"]);
         Playlists::insert_items(&store.conn, id, 0, &tracks).unwrap();
-        let seen = store.rows_with(id, &mut EntryPaths::with_drive(b'Z', true)).unwrap();
-        let unplugged = store.rows_with(id, &mut EntryPaths::with_drive(b'Z', false)).unwrap();
+        let seen = store
+            .rows_with(id, &mut EntryPaths::with_drive(b'Z', true))
+            .unwrap();
+        let unplugged = store
+            .rows_with(id, &mut EntryPaths::with_drive(b'Z', false))
+            .unwrap();
 
         let ids = |rows: &[PlaylistRow]| rows.iter().map(|r| r.item_id).collect::<Vec<_>>();
         assert_eq!(ids(&seen), ids(&unplugged));
-        assert_eq!(seen.iter().map(|r| r.available).collect::<Vec<_>>(), [true; 3]);
+        assert_eq!(
+            seen.iter().map(|r| r.available).collect::<Vec<_>>(),
+            [true; 3]
+        );
         assert_eq!(
             unplugged.iter().map(|r| r.available).collect::<Vec<_>>(),
             [false, true, true]
         );
         let queue: Vec<_> = unplugged.iter().filter(|r| r.available).collect();
         let picked = queue.iter().find(|r| r.item_id == seen[1].item_id).unwrap();
-        assert_eq!(picked.track.path, r"C:\b.flac", "play-at plays the row the user saw");
+        assert_eq!(
+            picked.track.path, r"C:\b.flac",
+            "play-at plays the row the user saw"
+        );
 
         assert_eq!(store.remove_rows(id, &[seen[1].item_id]).unwrap(), 1);
         assert_eq!(paths(&store, id), [r"Z:\a.flac", r"C:\c.flac"]);
@@ -1146,9 +1255,19 @@ mod tests {
                 .iter()
                 .map(|r| (r.track.path.as_str(), r.track.subtrack, r.loop_count))
                 .collect();
-            assert_eq!(got, [("a.flac", Some(3), 7), ("b.flac", None, 1), ("c.flac", None, 1)]);
+            assert_eq!(
+                got,
+                [
+                    ("a.flac", Some(3), 7),
+                    ("b.flac", None, 1),
+                    ("c.flac", None, 1)
+                ]
+            );
             let ids: Vec<i64> = rows.iter().map(|r| r.item_id).collect();
-            assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), 3);
+            assert_eq!(
+                ids.iter().collect::<std::collections::HashSet<_>>().len(),
+                3
+            );
             ids
         };
         let again = Playlists::open(&db).unwrap();
@@ -1179,8 +1298,53 @@ mod tests {
 
         let mut again = Playlists::open(&db).unwrap();
         again.remove(1).unwrap();
-        assert_eq!(again.item_count(1).unwrap(), 0, "items still follow their playlist");
+        assert_eq!(
+            again.item_count(1).unwrap(),
+            0,
+            "items still follow their playlist"
+        );
         drop(again);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn oldest_databases_gain_loop_counts_then_row_ids() {
+        let dir = tmp_dir("loop_count_migration");
+        let db = dir.join("oldest.sqlite");
+        let _ = std::fs::remove_file(&db);
+        {
+            // The first schema: no loop_count, no item_id.
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+                     is_current INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL);
+                 CREATE TABLE playlist_items (playlist_id INTEGER NOT NULL, position INTEGER NOT NULL,
+                     path TEXT NOT NULL, subtrack INTEGER, PRIMARY KEY (playlist_id, position));
+                 INSERT INTO playlists VALUES (1, 'first', 0, 0);
+                 INSERT INTO playlist_items VALUES (1, 1, 'b.flac', NULL);
+                 INSERT INTO playlist_items VALUES (1, 0, 'a.flac', 2);",
+            )
+            .unwrap();
+        }
+        let store = Playlists::open(&db).unwrap();
+        let got: Vec<_> = store
+            .rows(1)
+            .unwrap()
+            .iter()
+            .map(|r| (r.track.path.clone(), r.track.subtrack, r.loop_count))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a.flac".to_string(), Some(2), 1),
+                ("b.flac".to_string(), None, 1)
+            ]
+        );
+        assert!(
+            store.has_item_column("loop_count").unwrap()
+                && store.has_item_column("item_id").unwrap()
+        );
+        drop(store);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1191,7 +1355,10 @@ mod tests {
         pl.add_items(
             id,
             &[
-                TrackRef { path: "album.flac".into(), subtrack: Some(2) },
+                TrackRef {
+                    path: "album.flac".into(),
+                    subtrack: Some(2),
+                },
                 TrackRef::file("single.flac"),
             ],
         )
@@ -1227,10 +1394,13 @@ mod tests {
     #[test]
     fn failed_import_rolls_back_playlist_and_partial_items() {
         let mut store = mem();
-        store.conn.execute_batch(
-            "CREATE TRIGGER fail_second BEFORE INSERT ON playlist_items WHEN NEW.position = 1
-             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;"
-        ).unwrap();
+        store
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER fail_second BEFORE INSERT ON playlist_items WHEN NEW.position = 1
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+            )
+            .unwrap();
         assert!(store.store_import("album", refs(&["a", "b"]), 0).is_err());
         assert!(store.list().unwrap().is_empty());
     }
@@ -1240,7 +1410,11 @@ mod tests {
         let mut store = mem();
         let (first, _) = store.ensure_default().unwrap();
         let tracks = vec![TrackRef::file("keep.flac")];
-        for title in [DEFAULT_PLAYLIST_TITLE, "Default Playlist (2)", IMPORTED_DEFAULT_TITLE] {
+        for title in [
+            DEFAULT_PLAYLIST_TITLE,
+            "Default Playlist (2)",
+            IMPORTED_DEFAULT_TITLE,
+        ] {
             let id = store.create(title, false).unwrap();
             store.add_items(id, &tracks).unwrap();
             assert_eq!(store.ensure_default().unwrap().0, first);
@@ -1320,7 +1494,10 @@ mod tests {
         std::fs::write(&path, b"SQLite format 3\0rest-of-header").unwrap();
         let mut pl = mem();
         let err = pl.import_fplite(&path).unwrap_err();
-        assert!(matches!(err, LyraError::UnsupportedFormat(_)), "got {err:?}");
+        assert!(
+            matches!(err, LyraError::UnsupportedFormat(_)),
+            "got {err:?}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1349,7 +1526,10 @@ mod tests {
         assert_eq!(summary.skipped, 1);
         assert_eq!(
             paths(&pl, summary.playlist_id),
-            vec!["C:\\Music\\a.flac".to_string(), "C:\\Music\\b.flac".to_string()]
+            vec![
+                "C:\\Music\\a.flac".to_string(),
+                "C:\\Music\\b.flac".to_string()
+            ]
         );
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1358,7 +1538,10 @@ mod tests {
     fn import_foobar_playlist_dispatches_by_extension() {
         let mut pl = mem();
         let err = pl.import_foobar_playlist(Path::new("x.txt")).unwrap_err();
-        assert!(matches!(err, LyraError::UnsupportedFormat(_)), "got {err:?}");
+        assert!(
+            matches!(err, LyraError::UnsupportedFormat(_)),
+            "got {err:?}"
+        );
     }
 
     #[test]
@@ -1440,15 +1623,27 @@ C:\Music\eight.flac"#;
     fn entry_paths_saved_network_rows_stay_listed_but_unavailable() {
         let mut store = mem();
         let id = store.create("saved", false).unwrap();
-        let rows = refs(&["one.flac", r"\\example.invalid\share\two.flac", "three.flac"]);
+        let rows = refs(&[
+            "one.flac",
+            r"\\example.invalid\share\two.flac",
+            "three.flac",
+        ]);
         Playlists::insert_items(&store.conn, id, 0, &rows).unwrap();
         let listed = store.rows(id).unwrap();
-        assert_eq!(listed.iter().map(|r| r.available).collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!(
+            listed.iter().map(|r| r.available).collect::<Vec<_>>(),
+            [true, false, true]
+        );
         assert_eq!(store.item_count(id).unwrap(), 3);
-        let [one, two, three] = row_ids(&store, id)[..] else { panic!("three rows") };
+        let [one, two, three] = row_ids(&store, id)[..] else {
+            panic!("three rows")
+        };
         assert!(store.set_row_loop(id, three, 4).unwrap());
         assert!(store.move_row(id, three, Some(one)).unwrap());
-        assert_eq!(paths(&store, id), ["three.flac", "one.flac", rows[1].path.as_str()]);
+        assert_eq!(
+            paths(&store, id),
+            ["three.flac", "one.flac", rows[1].path.as_str()]
+        );
         assert!(store.sort_rows(id, &[one, two, three]).unwrap());
         assert_eq!(store.remove_rows(id, &[one]).unwrap(), 1);
         assert_eq!(paths(&store, id), [rows[1].path.as_str(), "three.flac"]);
@@ -1515,15 +1710,24 @@ C:\Music\eight.flac"#;
         let id = {
             let mut pl = Playlists::open(&db).unwrap();
             let id = pl.create("Default Playlist", false).unwrap();
-            pl.add_items(id, &refs(&["a.flac", "b.flac", "c.flac"])).unwrap();
+            pl.add_items(id, &refs(&["a.flac", "b.flac", "c.flac"]))
+                .unwrap();
             assert_eq!(pl.items(id).unwrap().len(), 3);
             id
         }; // store dropped here → connection closed
 
         let pl2 = Playlists::open(&db).unwrap();
-        assert_eq!(pl2.list().unwrap().len(), 1, "the playlist survives a reopen");
         assert_eq!(
-            pl2.items(id).unwrap().iter().map(|t| t.path.clone()).collect::<Vec<_>>(),
+            pl2.list().unwrap().len(),
+            1,
+            "the playlist survives a reopen"
+        );
+        assert_eq!(
+            pl2.items(id)
+                .unwrap()
+                .iter()
+                .map(|t| t.path.clone())
+                .collect::<Vec<_>>(),
             ["a.flac", "b.flac", "c.flac"],
             "the added tracks survive a reopen (no data loss on restart)"
         );
@@ -1531,15 +1735,22 @@ C:\Music\eight.flac"#;
     }
 
     fn loops(pl: &Playlists, id: i64) -> Vec<(String, u32)> {
-        pl.rows(id).unwrap().into_iter().map(|r| (r.track.path, r.loop_count)).collect()
+        pl.rows(id)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.track.path, r.loop_count))
+            .collect()
     }
 
     #[test]
     fn item_loops_persist_and_follow_reorder_and_remove() {
         let mut pl = mem();
         let id = pl.create("Loop Test", false).unwrap();
-        pl.add_items(id, &refs(&["a.flac", "b.flac", "c.flac"])).unwrap();
-        let [a, b, c] = row_ids(&pl, id)[..] else { panic!("three rows") };
+        pl.add_items(id, &refs(&["a.flac", "b.flac", "c.flac"]))
+            .unwrap();
+        let [a, b, c] = row_ids(&pl, id)[..] else {
+            panic!("three rows")
+        };
         pl.set_row_loop(id, c, 4).unwrap();
         pl.set_row_loop(id, a, 200).unwrap(); // clamped to 99
         pl.set_row_loop(id, b, 0).unwrap(); // clamped to 1
@@ -1549,15 +1760,21 @@ C:\Music\eight.flac"#;
 
         pl.move_row(id, c, Some(a)).unwrap(); // c (4) moves to the top
         pl.remove_rows(id, &[b]).unwrap(); // b (1) dropped
-        assert_eq!(loops(&pl, id), [("c.flac".to_string(), 4), ("a.flac".to_string(), 99)]);
+        assert_eq!(
+            loops(&pl, id),
+            [("c.flac".to_string(), 4), ("a.flac".to_string(), 99)]
+        );
     }
 
     #[test]
     fn sort_rows_preserves_loops() {
         let mut pl = mem();
         let id = pl.create("Sort Test", false).unwrap();
-        pl.add_items(id, &refs(&["a.flac", "b.flac", "c.flac"])).unwrap();
-        let [a, b, c] = row_ids(&pl, id)[..] else { panic!("three rows") };
+        pl.add_items(id, &refs(&["a.flac", "b.flac", "c.flac"]))
+            .unwrap();
+        let [a, b, c] = row_ids(&pl, id)[..] else {
+            panic!("three rows")
+        };
         pl.set_row_loop(id, a, 2).unwrap();
         pl.set_row_loop(id, c, 5).unwrap();
 
@@ -1577,7 +1794,62 @@ C:\Music\eight.flac"#;
     }
 
     fn row_ids(pl: &Playlists, id: i64) -> Vec<i64> {
-        pl.rows(id).unwrap().into_iter().map(|r| r.item_id).collect()
+        pl.rows(id)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.item_id)
+            .collect()
+    }
+
+    #[test]
+    fn foobar_dispatch_imports_both_formats_and_unreadable_files_are_io_errors() {
+        let dir = tmp_dir("fb_dispatch");
+        let mut pl = mem();
+
+        let lite = dir.join("Road Trip.FPLITE");
+        std::fs::write(
+            &lite,
+            "file://C:\\Music\\a.flac\nfile://C:\\Music\\b.flac\n",
+        )
+        .unwrap();
+        let id = pl.import_foobar_playlist(&lite).unwrap();
+        assert_eq!(paths(&pl, id), ["C:\\Music\\a.flac", "C:\\Music\\b.flac"]);
+
+        let mut blob = vec![0x01, 0x00];
+        blob.extend_from_slice(b"file://C:\\Music\\c.flac");
+        blob.push(0x00);
+        let fpl = dir.join("old.fpl");
+        std::fs::write(&fpl, &blob).unwrap();
+        let id = pl.import_foobar_playlist(&fpl).unwrap();
+        assert_eq!(paths(&pl, id), ["C:\\Music\\c.flac"]);
+        let titles: Vec<String> = pl.list().unwrap().into_iter().map(|p| p.title).collect();
+        assert!(titles.contains(&"old".to_string()), "{titles:?}");
+
+        let io = |r: Result<i64>, what: &str| match r {
+            Err(LyraError::Io(m)) => assert!(m.contains(what), "{m}"),
+            other => panic!("expected an Io error for {what}, got {other:?}"),
+        };
+        io(pl.import_m3u(&dir.join("missing.m3u")), "reading m3u");
+        io(
+            pl.import_foobar_playlist(&dir.join("missing.fplite")),
+            "reading fplite",
+        );
+        io(
+            pl.import_foobar_playlist(&dir.join("missing.fpl")),
+            "reading fpl",
+        );
+        // Writing over a directory fails with an Io error, not a panic.
+        let err = pl.export_m3u(id, &dir).unwrap_err();
+        assert!(
+            matches!(&err, LyraError::Io(m) if m.contains("writing m3u")),
+            "{err:?}"
+        );
+        // A profile without playlists-v2.0\index.txt is an Io error.
+        assert!(matches!(
+            pl.migrate_foobar_playlists(&dir.join("no-profile")),
+            Err(LyraError::Io(_))
+        ));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Opt-in: migrate the real foobar2000-v2 profile (read-only).
@@ -1592,9 +1864,7 @@ C:\Music\eight.flac"#;
     fn migrate_real_profile_opt_in() {
         let profile = std::env::var_os("LYRA_FB2K_PROFILE")
             .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("APPDATA").map(|a| Path::new(&a).join("foobar2000-v2"))
-            })
+            .or_else(|| std::env::var_os("APPDATA").map(|a| Path::new(&a).join("foobar2000-v2")))
             .expect("no profile path");
         eprintln!("migrating {}", profile.display());
         let mut pl = mem();
@@ -1602,7 +1872,10 @@ C:\Music\eight.flac"#;
         for (title, result) in &report {
             match result {
                 Ok(s) => {
-                    eprintln!("OK   {title:?}: {} imported, {} skipped", s.imported, s.skipped);
+                    eprintln!(
+                        "OK   {title:?}: {} imported, {} skipped",
+                        s.imported, s.skipped
+                    );
                     for item in pl.items(s.playlist_id).unwrap().iter().take(3) {
                         eprintln!("       - {}", item.path);
                     }
@@ -1610,5 +1883,228 @@ C:\Music\eight.flac"#;
                 Err(e) => eprintln!("FAIL {title:?}: {e}"),
             }
         }
+    }
+}
+
+/// Database failures are reported as `Io` errors that name the operation, never a
+/// panic. Failures are injected through the store's own connection: dropped tables,
+/// triggers that refuse writes, an already-open transaction, wrongly typed values,
+/// a file that is not a database, and an old schema whose items table is a view.
+#[cfg(test)]
+mod db_error_tests {
+    use super::*;
+
+    fn io_msg<T: std::fmt::Debug>(r: Result<T>) -> String {
+        match r {
+            Err(LyraError::Io(m)) => m,
+            other => panic!("expected an Io error, got {other:?}"),
+        }
+    }
+
+    fn named(msg: &str, ctx: &str) {
+        assert!(
+            msg.contains(&format!("playlist store ({ctx})")),
+            "{ctx}: {msg}"
+        );
+    }
+
+    fn store_with_rows() -> (Playlists, i64, Vec<i64>) {
+        let mut s = Playlists::open(Path::new(":memory:")).unwrap();
+        let id = s.create("P", false).unwrap();
+        s.add_items(
+            id,
+            &[
+                TrackRef::file(r"C:\m\a.flac"),
+                TrackRef::file(r"C:\m\b.flac"),
+                TrackRef::file(r"C:\m\c.flac"),
+            ],
+        )
+        .unwrap();
+        let ids = s.rows(id).unwrap().iter().map(|r| r.item_id).collect();
+        (s, id, ids)
+    }
+
+    #[test]
+    fn missing_tables_fail_every_query_with_its_operation_name() {
+        let (mut s, id, ids) = store_with_rows();
+        s.conn
+            .execute_batch("DROP TABLE playlist_items; DROP TABLE playlists;")
+            .unwrap();
+        named(&io_msg(s.list()), "list playlists");
+        named(&io_msg(s.create("Q", false)), "create playlist");
+        named(&io_msg(s.remove(id)), "remove playlist");
+        named(&io_msg(s.rename(id, "R")), "rename playlist");
+        named(&io_msg(s.current()), "current playlist");
+        named(&io_msg(s.dedupe_default_titles()), "dedupe default");
+        named(&io_msg(s.ensure_default()), "dedupe default");
+        named(&io_msg(s.items(id)), "read items");
+        named(&io_msg(s.set_row_loop(id, ids[0], 2)), "set item loop");
+        named(&io_msg(s.item_count(id)), "count items");
+        named(
+            &io_msg(s.add_items(id, &[TrackRef::file(r"C:\m\d.flac")])),
+            "add items",
+        );
+        named(&io_msg(s.clear(id)), "clear playlist");
+    }
+
+    #[test]
+    fn refused_writes_and_an_open_transaction_are_reported_not_applied() {
+        let (mut s, id, ids) = store_with_rows();
+        // A transaction already open on the connection: every write path that starts
+        // its own transaction fails up front and leaves the rows as they were.
+        s.conn.execute_batch("BEGIN").unwrap();
+        named(&io_msg(s.set_current(id)), "set current");
+        named(
+            &io_msg(s.add_items(id, &[TrackRef::file(r"C:\m\d.flac")])),
+            "add items",
+        );
+        named(&io_msg(s.remove_rows(id, &[ids[0]])), "rewrite items");
+        s.conn.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(s.item_count(id).unwrap(), 3);
+
+        // Triggers that refuse writes.
+        s.conn
+            .execute_batch(
+                "CREATE TRIGGER no_flag BEFORE UPDATE ON playlists BEGIN SELECT RAISE(ABORT, 'refused'); END;
+                 CREATE TRIGGER no_del BEFORE DELETE ON playlist_items BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        named(&io_msg(s.set_current(id)), "set current");
+        assert_eq!(s.current().unwrap(), None);
+        named(&io_msg(s.move_row(id, ids[0], None)), "rewrite items");
+        s.conn
+            .execute_batch(
+                "DROP TRIGGER no_del;
+                 CREATE TRIGGER no_add BEFORE INSERT ON playlist_items BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        named(
+            &io_msg(s.sort_rows(id, &[ids[2], ids[1], ids[0]])),
+            "rewrite items",
+        );
+        named(
+            &io_msg(s.add_items(id, &[TrackRef::file(r"C:\m\d.flac")])),
+            "add items",
+        );
+        // The failed rewrite rolled back: order and count are unchanged.
+        let now: Vec<i64> = s.rows(id).unwrap().iter().map(|r| r.item_id).collect();
+        assert_eq!(now, ids);
+
+        // An empty stray default copy that cannot be deleted.
+        s.conn
+            .execute_batch(
+                "DROP TRIGGER no_flag;
+                 INSERT INTO playlists (title, is_current, position) VALUES ('Default Playlist', 0, 5), ('Default Playlist', 0, 6);
+                 CREATE TRIGGER no_drop BEFORE DELETE ON playlists BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        named(&io_msg(s.dedupe_default_titles()), "dedupe default");
+    }
+
+    #[test]
+    fn wrongly_typed_values_fail_the_read_instead_of_panicking() {
+        let (s, id, _) = store_with_rows();
+        s.conn
+            .execute_batch(
+                "UPDATE playlists SET title = x'00ff';
+                 UPDATE playlist_items SET path = x'00ff';",
+            )
+            .unwrap();
+        named(&io_msg(s.list()), "list playlists");
+        named(&io_msg(s.items(id)), "read items");
+        let mut s = s;
+        named(&io_msg(s.dedupe_default_titles()), "dedupe default");
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_database_and_an_unmigratable_schema_fail_to_open() {
+        let dir = std::env::temp_dir().join(format!("lyra-pl-dberr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let junk = dir.join("junk.sqlite");
+        std::fs::write(&junk, vec![b'x'; 4096]).unwrap();
+        match Playlists::open(&junk) {
+            Err(LyraError::Io(m)) => named(&m, "create schema"),
+            Err(e) => panic!("expected an Io error, got {e:?}"),
+            Ok(_) => panic!("a non-database file must not open"),
+        }
+
+        // An old store whose items "table" is a view: neither migration can alter it.
+        let view = |name: &str, cols: &str| {
+            let p = dir.join(name);
+            let c = Connection::open(&p).unwrap();
+            c.execute_batch(&format!(
+                "CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+                     is_current INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL);
+                 CREATE VIEW playlist_items AS SELECT {cols};"
+            ))
+            .unwrap();
+            drop(c);
+            p
+        };
+        let no_loop = view(
+            "no_loop.sqlite",
+            "1 AS playlist_id, 0 AS position, 'C:\\a.flac' AS path, NULL AS subtrack",
+        );
+        match Playlists::open(&no_loop) {
+            Err(LyraError::Io(m)) => named(&m, "migrate loop_count"),
+            other => panic!("expected an Io error, got {:?}", other.err()),
+        }
+        let no_ids = view(
+            "no_ids.sqlite",
+            "1 AS playlist_id, 0 AS position, 'C:\\a.flac' AS path, NULL AS subtrack, 1 AS loop_count",
+        );
+        match Playlists::open(&no_ids) {
+            Err(LyraError::Io(m)) => named(&m, "migrate item_id"),
+            other => panic!("expected an Io error, got {:?}", other.err()),
+        }
+        // The failed migration rolled back: the old view is still there.
+        let c = Connection::open(&no_ids).unwrap();
+        let kind: String = c
+            .query_row(
+                "SELECT type FROM sqlite_master WHERE name = 'playlist_items'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kind, "view");
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn moves_onto_themselves_or_into_place_change_nothing() {
+        let (mut s, id, ids) = store_with_rows();
+        // Any rewrite would now fail (it deletes the rows first), so these calls
+        // succeed only because they do not rewrite.
+        s.conn
+            .execute_batch(
+                "CREATE TRIGGER no_del BEFORE DELETE ON playlist_items BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        assert!(!s.move_row(id, ids[1], Some(ids[1])).unwrap());
+        // Moving the first row in front of the second keeps the order: no rewrite.
+        assert!(s.move_row(id, ids[0], Some(ids[1])).unwrap());
+        // A real move does rewrite, and is refused here: proof the trigger bites.
+        assert!(s.move_row(id, ids[0], None).is_err());
+        let now: Vec<i64> = s.rows(id).unwrap().iter().map(|r| r.item_id).collect();
+        assert_eq!(now, ids);
+    }
+
+    #[test]
+    fn blank_lines_and_index_lines_without_a_colon_are_skipped() {
+        let (items, skipped) =
+            parse_fplite_text(b"file://C:\\m\\a.flac\n\n  \nfile://C:\\m\\b.flac\n");
+        assert_eq!(items.len(), 2);
+        assert_eq!(skipped, 0);
+        let index = parse_index(b"guid-1:First: with colon\nno colon here\n\nguid-2:Second\n");
+        assert_eq!(
+            index,
+            vec![
+                ("guid-1".to_string(), "First: with colon".to_string()),
+                ("guid-2".to_string(), "Second".to_string()),
+            ]
+        );
     }
 }

@@ -8,8 +8,8 @@ use lyra_core::{Decoder, LyraError, PcmSpec, Result, StreamSpec, TagMap};
 
 use symphonia::core::audio::{AudioBufferRef, Signal};
 use symphonia::core::codecs::{
-    Decoder as SymDecoder, DecoderOptions, CODEC_TYPE_AAC, CODEC_TYPE_ALAC, CODEC_TYPE_FLAC, CODEC_TYPE_MP3,
-    CODEC_TYPE_VORBIS,
+    Decoder as SymDecoder, DecoderOptions, CODEC_TYPE_AAC, CODEC_TYPE_ALAC, CODEC_TYPE_FLAC,
+    CODEC_TYPE_MP3, CODEC_TYPE_VORBIS,
 };
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
@@ -55,7 +55,12 @@ impl FlacWavDecoder {
         let mss = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
 
         let probed = symphonia::default::get_probe()
-            .format(hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+            .format(
+                hint,
+                mss,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
             .map_err(map_open_err)?;
 
         let mut format = probed.format;
@@ -88,14 +93,24 @@ impl FlacWavDecoder {
             return Err(LyraError::Decode("zero channels".to_string()));
         }
 
-        let is_float = matches!(params.sample_format, Some(SymSampleFormat::F32) | Some(SymSampleFormat::F64));
+        let is_float = matches!(
+            params.sample_format,
+            Some(SymSampleFormat::F32) | Some(SymSampleFormat::F64)
+        );
         // MP3/AAC/Vorbis have no bit depth: their decoders output f32. Quantise those
         // to 24-bit integers (see write_block) rather than guessing 16.
         let lossy = matches!(codec, "mp3" | "aac" | "vorbis");
-        let bits_valid: u8 = params
-            .bits_per_sample
-            .map(|b| b.min(32) as u8)
-            .unwrap_or(if is_float { 32 } else if lossy { 24 } else { 16 });
+        let bits_valid: u8 =
+            params
+                .bits_per_sample
+                .map(|b| b.min(32) as u8)
+                .unwrap_or(if is_float {
+                    32
+                } else if lossy {
+                    24
+                } else {
+                    16
+                });
 
         let target = if is_float {
             Target::float32()
@@ -182,7 +197,10 @@ impl Decoder for FlacWavDecoder {
             .format
             .seek(
                 SeekMode::Accurate,
-                SeekTo::TimeStamp { ts: frame, track_id: self.track_id },
+                SeekTo::TimeStamp {
+                    ts: frame,
+                    track_id: self.track_id,
+                },
             )
             .map_err(|e| match e {
                 SymError::SeekError(_) => LyraError::SeekOutOfRange(frame),
@@ -265,9 +283,8 @@ impl Decoder for FlacWavDecoder {
                     AudioBufferRef::F32(buf) => {
                         (0..channels).all(|c| buf.chan(c)[skip..].iter().all(|x| x.is_finite()))
                     }
-                    AudioBufferRef::F64(buf) => {
-                        (0..channels).all(|c| buf.chan(c)[skip..].iter().all(|&x| (x as f32).is_finite()))
-                    }
+                    AudioBufferRef::F64(buf) => (0..channels)
+                        .all(|c| buf.chan(c)[skip..].iter().all(|&x| (x as f32).is_finite())),
                     _ => true,
                 };
                 if !valid {
@@ -314,7 +331,9 @@ fn write_block(
     match abr {
         AudioBufferRef::U8(buf) => planar_int!(buf, 8, |s: u8| i32::from(s) - 128),
         AudioBufferRef::S16(buf) => planar_int!(buf, 16, |s: i16| i32::from(s)),
-        AudioBufferRef::S24(buf) => planar_int!(buf, 24, |s: symphonia::core::sample::i24| s.inner()),
+        AudioBufferRef::S24(buf) => {
+            planar_int!(buf, 24, |s: symphonia::core::sample::i24| s.inner())
+        }
         AudioBufferRef::S32(buf) => planar_int!(buf, 32, |s: i32| s),
         AudioBufferRef::F32(buf) => {
             let frames = buf.frames();
@@ -431,7 +450,10 @@ pub fn open(path: &Path, opts: &OpenOptions) -> Result<FlacWavDecoder> {
 }
 
 fn looks_like_flac(path: &Path) -> bool {
-    if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("flac"))
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("flac"))
         == Some(true)
     {
         return true;
@@ -455,4 +477,87 @@ fn read_prefix(path: &Path, n: usize) -> std::io::Result<Vec<u8>> {
     let read = f.read(&mut buf)?;
     buf.truncate(read);
     Ok(buf)
+}
+
+#[cfg(test)]
+mod wav_sample_format_tests {
+    use lyra_core::{SampleFormat, StreamSpec};
+
+    /// A mono 8 kHz WAV with `tag` (1 = PCM, 3 = IEEE float), `bits` and raw `data`.
+    fn wav(name: &str, tag: u16, bits: u16, data: &[u8]) -> std::path::PathBuf {
+        let block = bits / 8;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&tag.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&8_000u32.to_le_bytes());
+        b.extend_from_slice(&(8_000u32 * u32::from(block)).to_le_bytes());
+        b.extend_from_slice(&block.to_le_bytes());
+        b.extend_from_slice(&bits.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        b.extend_from_slice(data);
+        // One folder per file so parallel tests never share (or delete) each other's dir.
+        let dir = std::env::temp_dir().join(format!("lyra-dec-fmt-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, b).unwrap();
+        p
+    }
+
+    fn remove(path: &std::path::Path) {
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    fn decode_all(path: &std::path::Path) -> (lyra_core::PcmSpec, Vec<u8>) {
+        let mut d = crate::open(path, &crate::OpenOptions::new()).unwrap();
+        let StreamSpec::Pcm(spec) = d.spec() else {
+            panic!("PCM expected")
+        };
+        let (mut all, mut buf) = (Vec::new(), Vec::new());
+        loop {
+            buf.clear();
+            if d.read(&mut buf).unwrap() == 0 {
+                break;
+            }
+            all.extend_from_slice(&buf);
+        }
+        (spec, all)
+    }
+
+    #[test]
+    fn unsigned_8_bit_pcm_is_recentred_into_s16() {
+        let p = wav("u8.wav", 1, 8, &[128, 255, 0, 64]);
+        let (spec, out) = decode_all(&p);
+        remove(&p);
+        assert_eq!(
+            (spec.format, spec.bits_valid, spec.rate, spec.channels),
+            (SampleFormat::S16, 8, 8_000, 1)
+        );
+        let s: Vec<i16> = out
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c))
+            .collect();
+        assert_eq!(s, [0, 127, -128, -64]);
+    }
+
+    #[test]
+    fn stereo_16_bit_pcm_round_trips_and_reports_exact_length() {
+        let pcm: Vec<i16> = vec![0, -1, 32_767, -32_768, 1_234, -4_321];
+        let data: Vec<u8> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let p = wav("s16.wav", 1, 16, &data);
+        let d = crate::open(&p, &crate::OpenOptions::new()).unwrap();
+        let total = d.total_frames();
+        drop(d);
+        let (spec, out) = decode_all(&p);
+        remove(&p);
+        assert_eq!(total, Some(6), "mono: one frame per sample");
+        assert_eq!((spec.format, spec.bits_valid), (SampleFormat::S16, 16));
+        assert_eq!(out, data, "16-bit PCM must decode byte-identical");
+    }
 }

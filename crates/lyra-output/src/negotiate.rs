@@ -123,11 +123,20 @@ mod tests {
     use super::*;
 
     fn fmt(rate: u32, format: SampleFormat, valid_bits: u8) -> ExclusiveFormat {
-        ExclusiveFormat { rate, format, valid_bits }
+        ExclusiveFormat {
+            rate,
+            format,
+            valid_bits,
+        }
     }
 
     fn src(rate: u32, bits_valid: u8, format: SampleFormat) -> PcmSpec {
-        PcmSpec { rate, channels: 2, bits_valid, format }
+        PcmSpec {
+            rate,
+            channels: 2,
+            bits_valid,
+            format,
+        }
     }
 
     #[test]

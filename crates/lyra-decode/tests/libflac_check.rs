@@ -41,7 +41,9 @@ fn collect_representatives() -> Vec<(Key, PathBuf)> {
     let root = Path::new(CORPUS);
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         let mut entries: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
         entries.sort();
         for p in entries {
@@ -105,6 +107,12 @@ fn symphonia_agrees_with_libflac_on_corpus() {
         }
     }
 
-    assert!(covered16, "expected at least one 16-bit corpus FLAC cross-checked");
-    assert!(covered24, "expected at least one 24-bit corpus FLAC cross-checked");
+    assert!(
+        covered16,
+        "expected at least one 16-bit corpus FLAC cross-checked"
+    );
+    assert!(
+        covered24,
+        "expected at least one 24-bit corpus FLAC cross-checked"
+    );
 }

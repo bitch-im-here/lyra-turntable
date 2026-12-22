@@ -27,7 +27,12 @@ impl PositionClock {
     /// A clock for a segment that plays `src_hz` source frames per second through a
     /// device consuming `dev_hz` frames per second. Both must be non-zero.
     pub(crate) fn new(src_hz: u64, dev_hz: u64) -> Self {
-        Self { src_hz: src_hz.max(1), dev_hz: dev_hz.max(1), base_src: 0, base_dev: 0 }
+        Self {
+            src_hz: src_hz.max(1),
+            dev_hz: dev_hz.max(1),
+            base_src: 0,
+            base_dev: 0,
+        }
     }
 
     /// Re-anchor the clock: from now on `device_frames_played == base_dev`

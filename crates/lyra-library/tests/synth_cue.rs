@@ -31,7 +31,11 @@ fn synthetic_gapless_boundaries_are_exact() {
     };
 
     let sheet = parse_cue(&cue).expect("cue parses");
-    assert_eq!(sheet.files.len(), 1, "gapless_whole.cue is a single-file image");
+    assert_eq!(
+        sheet.files.len(),
+        1,
+        "gapless_whole.cue is a single-file image"
+    );
     let file = &sheet.files[0];
     assert_eq!(
         file.sample_rate,

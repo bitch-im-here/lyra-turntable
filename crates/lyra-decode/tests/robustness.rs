@@ -42,7 +42,10 @@ fn parse_flac(bytes: &[u8]) -> FlacParts {
             break;
         }
     }
-    FlacParts { blocks, audio: bytes[pos..].to_vec() }
+    FlacParts {
+        blocks,
+        audio: bytes[pos..].to_vec(),
+    }
 }
 
 fn write_block(out: &mut Vec<u8>, block_type: u8, body: &[u8], is_last: bool) {
@@ -137,7 +140,10 @@ fn decode_tolerant(path: &Path) -> Outcome {
                     msg.contains("frame"),
                     "decode error must carry the frame position, got: {msg}"
                 );
-                return Outcome::ReadErr { frames_before: frames, msg: msg.clone() };
+                return Outcome::ReadErr {
+                    frames_before: frames,
+                    msg: msg.clone(),
+                };
             }
         }
     }
@@ -186,7 +192,10 @@ fn broken_picture_still_decodes() {
     let p = write_scratch("broken_picture.flac", &rebuild(&parts));
 
     let (pcm, _) = decode_all(&p);
-    assert_eq!(pcm, clean, "broken-picture FLAC must decode to the same PCM");
+    assert_eq!(
+        pcm, clean,
+        "broken-picture FLAC must decode to the same PCM"
+    );
 }
 
 #[test]
@@ -198,7 +207,10 @@ fn oversized_padding_still_decodes() {
     let p = write_scratch("oversized_padding.flac", &rebuild(&parts));
 
     let (pcm, _) = decode_all(&p);
-    assert_eq!(pcm, clean, "oversized-padding FLAC must decode to the same PCM");
+    assert_eq!(
+        pcm, clean,
+        "oversized-padding FLAC must decode to the same PCM"
+    );
 }
 
 #[test]
@@ -223,7 +235,10 @@ fn broken_picture_plus_id3_still_decodes() {
     let p = write_scratch("id3_and_broken_picture.flac", &file);
 
     let (pcm, _) = decode_all(&p);
-    assert_eq!(pcm, clean, "ID3 + broken picture must decode to the same PCM");
+    assert_eq!(
+        pcm, clean,
+        "ID3 + broken picture must decode to the same PCM"
+    );
 }
 
 #[test]
@@ -288,7 +303,10 @@ fn corpus_midstream_corruption_no_panic() {
         }
         Outcome::ReadErr { frames_before, msg } => {
             // The error must name a frame, and some frames must have decoded first.
-            assert!(frames_before > 0, "corruption is mid-stream; earlier frames decode");
+            assert!(
+                frames_before > 0,
+                "corruption is mid-stream; earlier frames decode"
+            );
             assert!(msg.contains("frame"), "error carries frame position: {msg}");
         }
         Outcome::OpenErr(msg) => panic!("metadata should still open, got: {msg}"),

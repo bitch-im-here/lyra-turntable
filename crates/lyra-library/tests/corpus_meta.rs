@@ -27,7 +27,11 @@ fn collect_flacs(root: &Path, limit: usize, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         if path.is_dir() {
             collect_flacs(&path, limit, out);
-        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("flac")) {
+        } else if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("flac"))
+        {
             out.push(path);
         }
     }
@@ -69,8 +73,8 @@ fn read_tags_and_artwork_over_corpus() {
 
         // artwork must never be an error — a broken embedded picture (the 2 corpus
         // FLACs with a MIME-less picture) must fall back gracefully, not fail.
-        let art = artwork(path)
-            .unwrap_or_else(|e| panic!("artwork errored for {}: {e}", path.display()));
+        let art =
+            artwork(path).unwrap_or_else(|e| panic!("artwork errored for {}: {e}", path.display()));
         if let Some(a) = &art {
             assert!(!a.data.is_empty(), "empty artwork for {}", path.display());
             assert!(!a.mime.is_empty(), "empty mime for {}", path.display());

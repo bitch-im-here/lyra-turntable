@@ -50,3 +50,6 @@ pub use supervisor::{BackoffPolicy, OsSpawner, Spawner, Supervise, Supervisor};
 
 #[cfg(windows)]
 pub use credentials::WindowsCredentialStore;
+
+#[cfg(test)]
+mod more_tests;

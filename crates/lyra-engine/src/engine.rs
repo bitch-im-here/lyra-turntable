@@ -42,14 +42,30 @@ impl Engine {
         // `mark` calls (DSD probes during the first load, before the device opens)
         // would short-circuit on a still-false `enabled()` and be lost.
         lyra_output::diag::init();
-        applog::applog!(info, CRT_ENG, 2, "engine created",
-            P2("device", format!("{:?}", config.device)), P2("mode", format!("{:?}", config.mode)));
+        applog::applog!(
+            info,
+            CRT_ENG,
+            2,
+            "engine created",
+            P2("device", format!("{:?}", config.device)),
+            P2("mode", format!("{:?}", config.mode))
+        );
         let opts = OutputOptions {
             tap_path: config.tap_path.clone(),
             allow_poll_fallback: config.allow_poll_fallback,
         };
-        let dsp = DspConfig { eq: config.eq.clone(), crossfeed: config.crossfeed, gain_db: config.gain_db };
-        let source = real_source(config.device.clone(), config.mode, config.force_dop, config.force_pcm, dsp.is_active());
+        let dsp = DspConfig {
+            eq: config.eq.clone(),
+            crossfeed: config.crossfeed,
+            gain_db: config.gain_db,
+        };
+        let source = real_source(
+            config.device.clone(),
+            config.mode,
+            config.force_dop,
+            config.force_pcm,
+            dsp.is_active(),
+        );
         let sink = match &config.offline {
             Some(path) => offline_sink_factory(path.clone())?,
             None => wasapi_sink_factory(config.device.clone(), config.mode, opts),

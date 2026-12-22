@@ -102,7 +102,10 @@ impl ReplayGainStore {
     pub fn store(&mut self, path: &Path, values: &TrackGain) -> Result<()> {
         let key = abs_key(path);
         let (mtime, size) = stat(path)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
         self.conn
             .execute(
                 "INSERT OR REPLACE INTO replaygain
@@ -170,11 +173,18 @@ pub fn scan_track(store: &mut ReplayGainStore, path: &Path) -> Result<TrackGain>
 ///
 /// # Errors
 /// [`LyraError`] if a measurement fails on a readable file, or on a store error.
-pub fn scan_album(store: &mut ReplayGainStore, paths: &[PathBuf]) -> Result<Vec<(PathBuf, TrackGain)>> {
+pub fn scan_album(
+    store: &mut ReplayGainStore,
+    paths: &[PathBuf],
+) -> Result<Vec<(PathBuf, TrackGain)>> {
     // Measure every track once (keeping its block powers for album aggregation).
     let mut measures = Vec::with_capacity(paths.len());
     for p in paths {
-        measures.push(lyra_analysis::measure_loudness(p, AnalyzeOptions::full(), None)?);
+        measures.push(lyra_analysis::measure_loudness(
+            p,
+            AnalyzeOptions::full(),
+            None,
+        )?);
     }
     let (album_lufs, album_peak) = lyra_analysis::album_values(&measures);
     let album_gain_db = album_lufs.map(gain_from_loudness);
@@ -204,9 +214,15 @@ fn measurable_peak(m: &lyra_analysis::TrackLoudness) -> Option<f64> {
 #[must_use]
 pub fn read_tag_values(meta: &TrackMeta) -> TrackGain {
     TrackGain {
-        track_gain_db: meta.replaygain_track_gain.as_deref().and_then(parse_gain_db),
+        track_gain_db: meta
+            .replaygain_track_gain
+            .as_deref()
+            .and_then(parse_gain_db),
         track_peak: meta.replaygain_track_peak.as_deref().and_then(parse_peak),
-        album_gain_db: meta.replaygain_album_gain.as_deref().and_then(parse_gain_db),
+        album_gain_db: meta
+            .replaygain_album_gain
+            .as_deref()
+            .and_then(parse_gain_db),
         album_peak: meta.replaygain_album_peak.as_deref().and_then(parse_peak),
     }
 }
@@ -214,14 +230,19 @@ pub fn read_tag_values(meta: &TrackMeta) -> TrackGain {
 /// Parse a ReplayGain gain string like `"-6.48 dB"` / `"+3.2 dB"` / `"-6.48"`.
 #[must_use]
 pub fn parse_gain_db(s: &str) -> Option<f64> {
-    let t = s.trim().trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == ' ');
+    let t = s
+        .trim()
+        .trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == ' ');
     t.trim().parse::<f64>().ok()
 }
 
 /// Parse a ReplayGain peak string like `"0.988525"`.
 #[must_use]
 pub fn parse_peak(s: &str) -> Option<f64> {
-    s.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0)
+    s.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)
 }
 
 /// Format a gain for a `REPLAYGAIN_*_GAIN` tag, e.g. `-6.48` → `"-6.48 dB"`.
@@ -248,13 +269,16 @@ pub fn format_peak(peak: f64) -> String {
 /// [`LyraError::Io`] if the file cannot be read or written, or
 /// [`LyraError::UnsupportedFormat`] if the container cannot carry tags.
 pub fn write_tags(path: &Path, values: &TrackGain) -> Result<()> {
-    let mut tagged = read_from_path(path)
-        .map_err(|e| LyraError::UnsupportedFormat(format!("reading {} for tag write: {e}", path.display())))?;
+    let mut tagged = read_from_path(path).map_err(|e| {
+        LyraError::UnsupportedFormat(format!("reading {} for tag write: {e}", path.display()))
+    })?;
     let ttype = tagged.primary_tag_type();
     if tagged.primary_tag_mut().is_none() {
         tagged.insert_tag(Tag::new(ttype));
     }
-    let tag = tagged.primary_tag_mut().expect("primary tag present after insert");
+    let tag = tagged
+        .primary_tag_mut()
+        .expect("primary tag present after insert");
     if let Some(g) = values.track_gain_db {
         tag.insert_text(ItemKey::ReplayGainTrackGain, format_gain_db(g));
     }
@@ -269,7 +293,12 @@ pub fn write_tags(path: &Path, values: &TrackGain) -> Result<()> {
     }
     tagged
         .save_to_path(path, WriteOptions::default())
-        .map_err(|e| LyraError::Io(format!("writing ReplayGain tags to {}: {e}", path.display())))?;
+        .map_err(|e| {
+            LyraError::Io(format!(
+                "writing ReplayGain tags to {}: {e}",
+                path.display()
+            ))
+        })?;
     Ok(())
 }
 
@@ -280,7 +309,8 @@ fn abs_key(path: &Path) -> PathBuf {
 
 /// Stat a file for `(mtime_secs, size)`.
 fn stat(path: &Path) -> Result<(i64, i64)> {
-    let md = std::fs::metadata(path).map_err(|e| LyraError::Io(format!("stat {}: {e}", path.display())))?;
+    let md = std::fs::metadata(path)
+        .map_err(|e| LyraError::Io(format!("stat {}: {e}", path.display())))?;
     let mtime = md
         .modified()
         .ok()
@@ -323,7 +353,8 @@ mod tests {
         b.extend_from_slice(&data_len.to_le_bytes());
         // A 440 Hz tone so the loudness gate has content.
         for i in 0..frames {
-            let s = (amp as f64 * (2.0 * std::f64::consts::PI * 440.0 * i as f64 / sr as f64).sin()) as i16;
+            let s = (amp as f64 * (2.0 * std::f64::consts::PI * 440.0 * i as f64 / sr as f64).sin())
+                as i16;
             b.extend_from_slice(&s.to_le_bytes());
         }
         b
@@ -333,7 +364,10 @@ mod tests {
         let d = std::env::temp_dir().join(format!(
             "lyra_rg_{tag}_{}_{}",
             std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -358,7 +392,10 @@ mod tests {
 
         let mut store = mem();
         let v = scan_track(&mut store, &p).unwrap();
-        assert!(v.track_gain_db.is_some(), "a tone has a measurable loudness");
+        assert!(
+            v.track_gain_db.is_some(),
+            "a tone has a measurable loudness"
+        );
         assert!(v.track_peak.unwrap() > 0.0);
         assert_eq!(store.len().unwrap(), 1);
 
@@ -379,11 +416,21 @@ mod tests {
         let mut store = mem();
         let v = scan_track(&mut store, &p).unwrap();
         let peak = v.track_peak.unwrap_or(0.0);
-        assert!(peak <= lyra_core::SILENT_PEAK, "a silent file has a ~0 peak (got {peak})");
+        assert!(
+            peak <= lyra_core::SILENT_PEAK,
+            "a silent file has a ~0 peak (got {peak})"
+        );
 
-        let cfg = lyra_core::ReplayGainConfig { mode: lyra_core::ReplayGainMode::Track, ..Default::default() };
+        let cfg = lyra_core::ReplayGainConfig {
+            mode: lyra_core::ReplayGainMode::Track,
+            ..Default::default()
+        };
         let r = lyra_core::resolve_replaygain(&cfg, &v, false, false);
-        assert_eq!(r.basis, lyra_core::GainBasis::Silent, "silent, not a +XX dB boost");
+        assert_eq!(
+            r.basis,
+            lyra_core::GainBasis::Silent,
+            "silent, not a +XX dB boost"
+        );
         assert_eq!(r.gain_db, 0.0, "no boost applied to silence");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -434,7 +481,10 @@ mod tests {
         assert!(store.get(&p).unwrap().is_some());
         // Grow the file: size no longer matches the stored row.
         std::fs::write(&p, wav_tone(20_000, 10_000)).unwrap();
-        assert!(store.get(&p).unwrap().is_none(), "a changed file invalidates the stored row");
+        assert!(
+            store.get(&p).unwrap().is_none(),
+            "a changed file invalidates the stored row"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -463,7 +513,12 @@ mod tests {
         let wav = dir.join("tone.wav");
         std::fs::write(&wav, wav_tone(2_000, 10_000)).unwrap();
         let before = std::fs::read(&wav).unwrap();
-        let values = TrackGain { track_gain_db: Some(-6.48), track_peak: Some(0.98), album_gain_db: None, album_peak: None };
+        let values = TrackGain {
+            track_gain_db: Some(-6.48),
+            track_peak: Some(0.98),
+            album_gain_db: None,
+            album_peak: None,
+        };
         match write_tags(&wav, &values) {
             Ok(()) => {
                 let after = std::fs::read(&wav).unwrap();
@@ -477,6 +532,100 @@ mod tests {
             Err(LyraError::UnsupportedFormat(_)) | Err(LyraError::Io(_)) => {}
             Err(e) => panic!("unexpected error: {e:?}"),
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn io_err<T>(r: Result<T>) -> String {
+        match r {
+            Err(LyraError::Io(m)) => m,
+            Err(e) => panic!("expected an Io error, got {e:?}"),
+            Ok(_) => panic!("expected an error"),
+        }
+    }
+
+    #[test]
+    fn store_failures_are_io_errors_naming_the_operation() {
+        let dir = tmp("dberr");
+        let wav = dir.join("tone.wav");
+        std::fs::write(&wav, wav_tone(2_000, 10_000)).unwrap();
+
+        let junk = dir.join("junk.sqlite");
+        std::fs::write(&junk, vec![b'x'; 4096]).unwrap();
+        let m = io_err(ReplayGainStore::open(&junk));
+        assert!(m.contains("replaygain store (create schema)"), "{m}");
+
+        let mut store = mem();
+        store.conn.execute_batch("DROP TABLE replaygain").unwrap();
+        let values = TrackGain {
+            track_gain_db: Some(-3.0),
+            ..TrackGain::default()
+        };
+        for (m, ctx) in [
+            (io_err(store.get(&wav)), "lookup"),
+            (io_err(store.store(&wav, &values)), "store"),
+            (io_err(store.len()), "count"),
+            (io_err(store.is_empty()), "count"),
+        ] {
+            assert!(
+                m.contains(&format!("replaygain store ({ctx})")),
+                "{ctx}: {m}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn write_tags_writes_only_the_given_fields_and_reports_a_read_only_file() {
+        let dir = tmp("write2");
+        let wav = dir.join("tone.wav");
+        std::fs::write(&wav, wav_tone(2_000, 10_000)).unwrap();
+
+        // Album fields only, into a file that has no tag yet.
+        let album = TrackGain {
+            track_gain_db: None,
+            track_peak: None,
+            album_gain_db: Some(-4.25),
+            album_peak: Some(0.5),
+        };
+        write_tags(&wav, &album).unwrap();
+        let read = read_tag_values(&crate::read_tags(&wav).unwrap());
+        assert!(
+            (read.album_gain_db.unwrap() + 4.25).abs() < 1e-6,
+            "{read:?}"
+        );
+        assert!((read.album_peak.unwrap() - 0.5).abs() < 1e-6, "{read:?}");
+        assert_eq!(read.track_gain_db, None);
+        assert_eq!(read.track_peak, None);
+
+        // Track fields into the now-tagged file keep the album fields.
+        let track = TrackGain {
+            track_gain_db: Some(-6.5),
+            track_peak: Some(0.75),
+            album_gain_db: None,
+            album_peak: None,
+        };
+        write_tags(&wav, &track).unwrap();
+        let read = read_tag_values(&crate::read_tags(&wav).unwrap());
+        assert!((read.track_gain_db.unwrap() + 6.5).abs() < 1e-6, "{read:?}");
+        assert!((read.track_peak.unwrap() - 0.75).abs() < 1e-6, "{read:?}");
+        assert!(
+            (read.album_gain_db.unwrap() + 4.25).abs() < 1e-6,
+            "{read:?}"
+        );
+
+        // A read-only file is not changed and the failure names the file. The file is
+        // made writable again before any check, so a failing check still cleans up.
+        let before = std::fs::read(&wav).unwrap();
+        let mut perm = std::fs::metadata(&wav).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&wav, perm.clone()).unwrap();
+        let result = write_tags(&wav, &album);
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        std::fs::set_permissions(&wav, perm).unwrap();
+        let m = io_err(result);
+        assert!(m.contains("writing ReplayGain tags to"), "{m}");
+        assert_eq!(std::fs::read(&wav).unwrap(), before);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

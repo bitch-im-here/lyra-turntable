@@ -158,7 +158,14 @@ impl ResolvedGain {
     /// Unity (no change). Bit-perfect.
     #[must_use]
     pub fn unity() -> Self {
-        Self { gain_db: 0.0, peak: None, source: GainSource::None, basis: GainBasis::None, clipping_prevented: false, capped: false }
+        Self {
+            gain_db: 0.0,
+            peak: None,
+            source: GainSource::None,
+            basis: GainBasis::None,
+            clipping_prevented: false,
+            capped: false,
+        }
     }
 
     /// The linear scalar for [`Self::gain_db`] (`10^(dB/20)`).
@@ -226,7 +233,11 @@ pub fn resolve(
 
     let (rg_db, peak, basis) = if use_album {
         match values.album_gain_db {
-            Some(g) => (Some(g), values.album_peak.or(values.track_peak), GainBasis::Album),
+            Some(g) => (
+                Some(g),
+                values.album_peak.or(values.track_peak),
+                GainBasis::Album,
+            ),
             // Album requested but absent: fall back to the track value.
             None => match values.track_gain_db {
                 Some(g) => (Some(g), values.track_peak, GainBasis::Track),
@@ -294,7 +305,14 @@ pub fn resolve(
         GainSource::Digital
     };
 
-    ResolvedGain { gain_db, peak, source, basis, clipping_prevented, capped }
+    ResolvedGain {
+        gain_db,
+        peak,
+        source,
+        basis,
+        clipping_prevented,
+        capped,
+    }
 }
 
 #[cfg(test)]
@@ -303,8 +321,15 @@ mod tests {
 
     #[test]
     fn off_is_always_unity() {
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Off, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(-6.0), track_peak: Some(0.9), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Off,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(-6.0),
+            track_peak: Some(0.9),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, true, true);
         assert_eq!(r, ResolvedGain::unity());
         assert_eq!(r.source, GainSource::None);
@@ -319,19 +344,37 @@ mod tests {
 
     #[test]
     fn attenuation_prefers_device_volume_when_available() {
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(-6.0), track_peak: Some(0.5), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(-6.0),
+            track_peak: Some(0.5),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, false, true);
         assert_eq!(r.basis, GainBasis::Track);
         assert!((r.gain_db + 6.0).abs() < 1e-9);
         assert_eq!(r.source, GainSource::DeviceVolume);
-        assert_eq!(r.digital_db(), 0.0, "device volume leaves the engine's samples alone");
+        assert_eq!(
+            r.digital_db(),
+            0.0,
+            "device volume leaves the engine's samples alone"
+        );
     }
 
     #[test]
     fn attenuation_without_device_volume_goes_digital() {
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(-6.0), track_peak: Some(0.5), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(-6.0),
+            track_peak: Some(0.5),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, false, false);
         assert_eq!(r.source, GainSource::Digital);
         assert!((r.digital_db() + 6.0).abs() < 1e-9);
@@ -340,8 +383,16 @@ mod tests {
     #[test]
     fn positive_gain_is_always_digital() {
         // A quiet track wants +4 dB: endpoint volume cannot boost above unity.
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, prevent_clipping: false, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(4.0), track_peak: Some(0.3), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            prevent_clipping: false,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(4.0),
+            track_peak: Some(0.3),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, false, true);
         assert_eq!(r.source, GainSource::Digital);
         assert!((r.gain_db - 4.0).abs() < 1e-9);
@@ -351,18 +402,33 @@ mod tests {
     fn clipping_prevention_caps_the_gain() {
         // +4 dB on a peak of 0.9 would clip (0.9 * 1.585 = 1.43). The cap is
         // −20·log10(0.9) ≈ 0.915 dB.
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, prevent_clipping: true, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(4.0), track_peak: Some(0.9), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            prevent_clipping: true,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(4.0),
+            track_peak: Some(0.9),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, false, true);
         assert!(r.clipping_prevented);
-        assert!((r.gain_db - 0.915).abs() < 0.01, "cap ≈ 0.915 dB, got {}", r.gain_db);
+        assert!(
+            (r.gain_db - 0.915).abs() < 0.01,
+            "cap ≈ 0.915 dB, got {}",
+            r.gain_db
+        );
         // 0.9 * 10^(0.915/20) ≈ 1.0 — right at full scale, not over.
         assert!(r.linear() * 0.9 <= 1.0 + 1e-6);
     }
 
     #[test]
     fn auto_uses_album_only_for_an_ordered_album() {
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Auto, ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Auto,
+            ..Default::default()
+        };
         let v = TrackGain {
             track_gain_db: Some(-5.0),
             track_peak: Some(0.8),
@@ -381,8 +447,15 @@ mod tests {
 
     #[test]
     fn album_mode_falls_back_to_track_when_no_album_value() {
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Album, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(-5.0), track_peak: Some(0.8), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Album,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(-5.0),
+            track_peak: Some(0.8),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, true, false);
         assert_eq!(r.basis, GainBasis::Track);
         assert!((r.gain_db + 5.0).abs() < 1e-9);
@@ -390,18 +463,33 @@ mod tests {
 
     #[test]
     fn untagged_uses_flat_preamp() {
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            ..Default::default()
+        };
         let v = TrackGain::default(); // nothing known
         let r = resolve(&cfg, &v, false, true);
         assert_eq!(r.basis, GainBasis::Untagged);
-        assert!((r.gain_db + 6.0).abs() < 1e-9, "default untagged preamp −6 dB");
+        assert!(
+            (r.gain_db + 6.0).abs() < 1e-9,
+            "default untagged preamp −6 dB"
+        );
         assert_eq!(r.source, GainSource::DeviceVolume);
     }
 
     #[test]
     fn preamp_with_rg_adds_on_top() {
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, preamp_with_rg_db: 3.0, prevent_clipping: false, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(-6.0), track_peak: Some(0.5), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            preamp_with_rg_db: 3.0,
+            prevent_clipping: false,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(-6.0),
+            track_peak: Some(0.5),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, false, true);
         assert!((r.gain_db + 3.0).abs() < 1e-9, "−6 + 3 = −3 dB");
     }
@@ -412,8 +500,16 @@ mod tests {
     fn silent_file_gets_no_boost() {
         // A near-silent file (peak ≈ 0) that "measures" a huge +38 dB gain must apply
         // NOTHING, not blast noise. prevent_clipping cannot help (clip cap is +∞ at peak 0).
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, prevent_clipping: true, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(38.0), track_peak: Some(0.0005), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            prevent_clipping: true,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(38.0),
+            track_peak: Some(0.0005),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, false, false);
         assert_eq!(r.basis, GainBasis::Silent);
         assert_eq!(r.gain_db, 0.0, "silent → 0 dB, no boost");
@@ -425,8 +521,15 @@ mod tests {
     fn below_gate_untagged_but_silent_peak_is_silent_not_preamp() {
         // No stored gain (below the −70 LUFS gate → None) but a known ~0 peak: silent, not
         // the untagged preamp boost.
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, ..Default::default() };
-        let v = TrackGain { track_gain_db: None, track_peak: Some(0.0), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: None,
+            track_peak: Some(0.0),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, false, true);
         assert_eq!(r.basis, GainBasis::Silent);
         assert_eq!(r.gain_db, 0.0);
@@ -435,8 +538,16 @@ mod tests {
     #[test]
     fn huge_positive_tag_gain_is_capped_to_12db() {
         // A +40 dB tag (from any tool) on an audible file is clamped to +12 dB.
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, prevent_clipping: false, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(40.0), track_peak: Some(0.3), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            prevent_clipping: false,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(40.0),
+            track_peak: Some(0.3),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, false, false);
         assert!(r.capped, "a +40 dB request is capped");
         assert!((r.gain_db - MAX_BOOST_DB).abs() < 1e-9, "clamped to +12 dB");
@@ -446,8 +557,17 @@ mod tests {
     #[test]
     fn cap_includes_the_preamp() {
         // Tag +6 dB + preamp +10 dB = +16 dB → capped to +12 dB.
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, preamp_with_rg_db: 10.0, prevent_clipping: false, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(6.0), track_peak: Some(0.2), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            preamp_with_rg_db: 10.0,
+            prevent_clipping: false,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(6.0),
+            track_peak: Some(0.2),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, false, false);
         assert!(r.capped);
         assert!((r.gain_db - MAX_BOOST_DB).abs() < 1e-9);
@@ -455,10 +575,35 @@ mod tests {
 
     #[test]
     fn normal_gain_is_not_capped() {
-        let cfg = ReplayGainConfig { mode: ReplayGainMode::Track, prevent_clipping: false, ..Default::default() };
-        let v = TrackGain { track_gain_db: Some(-6.0), track_peak: Some(0.9), ..Default::default() };
+        let cfg = ReplayGainConfig {
+            mode: ReplayGainMode::Track,
+            prevent_clipping: false,
+            ..Default::default()
+        };
+        let v = TrackGain {
+            track_gain_db: Some(-6.0),
+            track_peak: Some(0.9),
+            ..Default::default()
+        };
         let r = resolve(&cfg, &v, false, true);
         assert!(!r.capped);
         assert_ne!(r.basis, GainBasis::Silent);
+    }
+
+    #[test]
+    fn mode_string_round_trip_and_unknown_fallback() {
+        for (mode, label) in [
+            (ReplayGainMode::Off, "off"),
+            (ReplayGainMode::Track, "track"),
+            (ReplayGainMode::Album, "album"),
+            (ReplayGainMode::Auto, "auto"),
+        ] {
+            assert_eq!(mode.as_str(), label);
+            assert_eq!(ReplayGainMode::from_str_or_off(label), mode);
+        }
+        assert_eq!(
+            ReplayGainMode::from_str_or_off("bogus"),
+            ReplayGainMode::Off
+        );
     }
 }

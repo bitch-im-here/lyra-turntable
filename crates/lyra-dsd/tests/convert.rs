@@ -15,7 +15,9 @@ fn read_all(dec: &mut dyn Decoder) -> Vec<u8> {
 
 /// Deterministic per-channel test bytes (logical MSB-first values).
 fn logical(len: usize, seed: u8) -> Vec<u8> {
-    (0..len).map(|i| (i as u8).wrapping_mul(53).wrapping_add(seed)).collect()
+    (0..len)
+        .map(|i| (i as u8).wrapping_mul(53).wrapping_add(seed))
+        .collect()
 }
 
 #[test]
@@ -51,8 +53,12 @@ fn dff_to_dsf_roundtrip_identical_dsd() {
 
     // And the DoP output is byte-identical: the DAC gets the same stream whichever
     // container it came from.
-    let StreamSpec::Dsd(dff_spec) = dff.spec() else { panic!() };
-    let StreamSpec::Dsd(dsf_spec) = dsf.spec() else { panic!() };
+    let StreamSpec::Dsd(dff_spec) = dff.spec() else {
+        panic!()
+    };
+    let StreamSpec::Dsd(dsf_spec) = dsf.spec() else {
+        panic!()
+    };
     let mut dop_dff = Vec::new();
     let mut dop_dsf = Vec::new();
     DopPacker::new(dff_spec).pack(&dff_out, &mut dop_dff);

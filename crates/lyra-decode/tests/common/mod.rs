@@ -16,7 +16,10 @@ use lyra_decode::{open, OpenOptions};
 
 /// Absolute path to a file under `tests/data/`.
 pub fn data(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("data")
+        .join(name)
 }
 
 /// A writable scratch directory under `target/corpus-tmp/` (never the corpus,
@@ -56,7 +59,11 @@ pub fn decode_all_opts(path: &Path, opts: &OpenOptions) -> (Vec<u8>, u64) {
                 lyra_core::StreamSpec::Pcm(p) => p.format.bytes_per_sample(),
                 lyra_core::StreamSpec::Dsd(_) => unreachable!("PCM only in P1"),
             };
-        assert_eq!(out.len() - before, n * bpf, "read appended wrong byte count");
+        assert_eq!(
+            out.len() - before,
+            n * bpf,
+            "read appended wrong byte count"
+        );
     }
     (out, frames)
 }

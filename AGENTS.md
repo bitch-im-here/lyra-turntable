@@ -24,7 +24,7 @@
 - `src-tauri/src/logging.rs` & `uilog.rs` — `applog` initialization (`%APPDATA%/com.hoai.turntable/logs/app.log` or `LYRA_CONFIG_DIR`, `applog.conf`) and `ui_log` IPC bridge (`docs/APPLOG.md`).
 - `src-tauri/src/engine/` — Native engine Tauri seam (`mod.rs` commands/lifecycle, `events.rs` `EnginePayload`/`UiCommand`, `devices.rs` endpoint probing).
 - `src-tauri/src/soulseek/` — `slskd` sidecar supervisor seam (`mod.rs` commands/state, `models.rs` filters/path rules, `pollers.rs` search/transfer threads).
-- `src-tauri/src/{eq,crossfeed,replaygain,signalpath,quality,library,settings,devicewatch,volume,dsd_test,dop_restore}.rs` — Feature-specific IPC commands. *(Note: `crates/lyra-plugin` and `src-tauri/src/albums.rs` are currently unreferenced.)*
+- `src-tauri/src/{albums,eq,crossfeed,replaygain,signalpath,quality,library,settings,devicewatch,volume,dsd_test,dop_restore}.rs` — Feature-specific IPC commands. *(Note: `crates/lyra-plugin` is currently unreferenced.)*
 - `crates/lyra-*` — Pure Rust audio crates (`lyra-core`, `lyra-engine`, `lyra-output`, `lyra-decode`, `lyra-dsd`, `lyra-eq`, `lyra-crossfeed`, `lyra-analysis`, `lyra-library`, `lyra-soulseek`).
 
 ### Tests (`tests/`)

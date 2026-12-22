@@ -88,7 +88,10 @@ pub(crate) enum WorkerCmd {
     /// `release`, so the worker drains that batch in ONE wake — deterministic coalescing
     /// (see `coalesced_reloads_flush_and_reprime_once`). Never sent in production.
     #[cfg(test)]
-    Sync(std::sync::Arc<std::sync::Barrier>, std::sync::Arc<std::sync::Barrier>),
+    Sync(
+        std::sync::Arc<std::sync::Barrier>,
+        std::sync::Arc<std::sync::Barrier>,
+    ),
 }
 
 /// A notification from the worker to the control thread.
@@ -127,7 +130,11 @@ pub(crate) enum WorkerEvt {
     /// The cumulative **counted** underrun total rose. Carries the engine-session
     /// cumulative counted / raw / suppressed totals (not reset on device re-open).
     /// Emitted only when `counted` rises, so idle pause/stop silence never spams it.
-    Underrun { counted: u64, raw: u64, suppressed: u64 },
+    Underrun {
+        counted: u64,
+        raw: u64,
+        suppressed: u64,
+    },
     /// The device was lost mid-stream.
     DeviceLost,
     /// The format/bit-perfect state changed without a new track — the EQ was toggled
@@ -499,7 +506,13 @@ impl Worker {
         let reuse = self.sink.is_some() && self.current_device_spec == Some(resolved.device_spec);
         if !reuse {
             self.sink = None; // release the old device before opening the next
-            applog::applog!(info, CRT_ENG_SRC, 1, "opening sink", P2("spec", format!("{:?}", resolved.device_spec)));
+            applog::applog!(
+                info,
+                CRT_ENG_SRC,
+                1,
+                "opening sink",
+                P2("spec", format!("{:?}", resolved.device_spec))
+            );
             match (self.sink_factory)(&resolved.device_spec) {
                 Ok(s) => {
                     applog::applog!(info, CRT_ENG_SRC, 2, "sink opened");
@@ -507,7 +520,13 @@ impl Worker {
                     self.current_device_spec = Some(resolved.device_spec);
                 }
                 Err(e) => {
-                    applog::applog!(error, CRT_ENG_SRC, 3, "sink open failed", P2("error", e.to_string()));
+                    applog::applog!(
+                        error,
+                        CRT_ENG_SRC,
+                        3,
+                        "sink open failed",
+                        P2("error", e.to_string())
+                    );
                     self.evt(WorkerEvt::OpenFailed(e));
                     self.current_device_spec = None;
                     return;
@@ -543,7 +562,10 @@ impl Worker {
             let device_id = sink.open_device_id().to_string();
             let device_name = sink.open_device_name().to_string();
             if !device_id.is_empty() {
-                self.evt(WorkerEvt::DeviceOpened { device_id, device_name });
+                self.evt(WorkerEvt::DeviceOpened {
+                    device_id,
+                    device_name,
+                });
             }
         }
 
@@ -552,7 +574,12 @@ impl Worker {
 
         let source = resolved.source_spec;
         let info = resolved.info;
-        self.evt(WorkerEvt::Opened { info, source, device: negotiated, bit_perfect });
+        self.evt(WorkerEvt::Opened {
+            info,
+            source,
+            device: negotiated,
+            bit_perfect,
+        });
         self.emit_position(true);
         // Fill the ring to the cushion now, synchronously, before the device drains
         // its startup silence out from under the (expensive) first DSD→PCM fill.
@@ -600,7 +627,11 @@ impl Worker {
 
     /// The combined DSP configuration (EQ + crossfeed + digital gain).
     fn dsp_config(&self) -> DspConfig {
-        DspConfig { eq: self.eq_config.clone(), crossfeed: self.crossfeed_config, gain_db: self.gain_db }
+        DspConfig {
+            eq: self.eq_config.clone(),
+            crossfeed: self.crossfeed_config,
+            gain_db: self.gain_db,
+        }
     }
 
     /// `true` when any DSP stage (EQ, crossfeed or a digital gain) will process the
@@ -681,7 +712,11 @@ impl Worker {
         };
         let device = sink.negotiated();
         let bit_perfect = sink.is_bit_perfect() && !self.segment_processed() && !self.dsp_active();
-        self.evt(WorkerEvt::FormatChanged { source, device, bit_perfect });
+        self.evt(WorkerEvt::FormatChanged {
+            source,
+            device,
+            bit_perfect,
+        });
     }
 
     fn arm_preload(&mut self, next: Option<TrackRef>) {
@@ -733,7 +768,9 @@ impl Worker {
     /// `ring_end_dev` there so any clock rebase that follows maps the landed
     /// source frame to the very next frame the device will play.
     fn flush_sink(&mut self) {
-        let Some(sink) = self.sink.as_mut() else { return };
+        let Some(sink) = self.sink.as_mut() else {
+            return;
+        };
         sink.flush();
         self.ring_end_dev = sink.frames_played();
     }
@@ -811,7 +848,8 @@ impl Worker {
             }
         }
 
-        if matches!(self.preload, Preload::FreshPending { .. }) && (force || self.within_preroll()) {
+        if matches!(self.preload, Preload::FreshPending { .. }) && (force || self.within_preroll())
+        {
             let (track, resolved) = match std::mem::replace(&mut self.preload, Preload::None) {
                 Preload::FreshPending { track, resolved } => (track, resolved),
                 _ => unreachable!(),
@@ -843,7 +881,9 @@ impl Worker {
 
     /// Are we within the pre-roll window of the current track's end?
     fn within_preroll(&self) -> bool {
-        let Some(spec) = self.source_spec else { return true };
+        let Some(spec) = self.source_spec else {
+            return true;
+        };
         let src_hz = source_hz(spec);
         let preroll_frames = (self.preroll.as_secs_f64() * src_hz as f64) as u64;
         match self.length {
@@ -892,7 +932,11 @@ impl Worker {
     /// does not drain into the empty ring the flush left (P8).
     fn prime_ring(&mut self) {
         let target = self.fill_target_frames();
-        lyra_output::diag::mark(lyra_output::diag::PRIME_START, target, self.buffered_ahead());
+        lyra_output::diag::mark(
+            lyra_output::diag::PRIME_START,
+            target,
+            self.buffered_ahead(),
+        );
         self.fill(Fill::Prime);
         lyra_output::diag::mark(lyra_output::diag::PRIME_END, self.buffered_ahead(), 0);
     }
@@ -1035,7 +1079,12 @@ impl Worker {
                 if let Some(dsp) = self.dsp.as_mut() {
                     dsp.process(&self.in_buf[..use_bytes], &mut self.dev_buf);
                 } else {
-                    pad_frames(src, dev_format, &self.in_buf[..use_bytes], &mut self.dev_buf);
+                    pad_frames(
+                        src,
+                        dev_format,
+                        &self.in_buf[..use_bytes],
+                        &mut self.dev_buf,
+                    );
                 }
                 self.src_pos += use_frames as u64;
                 if use_frames < frames_in {
@@ -1085,7 +1134,12 @@ impl Worker {
     /// mutating any output state. Called only on the real-PCM delivery paths.
     fn accumulate_meter(&mut self) {
         let spec = self.dev_pcm.expect("dev_pcm set while metering");
-        let frames = meter_accumulate(&self.dev_buf, spec, &mut self.meter_peak, &mut self.meter_sumsq);
+        let frames = meter_accumulate(
+            &self.dev_buf,
+            spec,
+            &mut self.meter_peak,
+            &mut self.meter_sumsq,
+        );
         self.meter_frames += frames;
         // Emit roughly every 1/20 s of produced audio (~20 Hz needle updates).
         let window = (u64::from(spec.rate) / 20).max(1);
@@ -1095,7 +1149,10 @@ impl Worker {
                 (self.meter_sumsq[0] / n).sqrt() as f32,
                 (self.meter_sumsq[1] / n).sqrt() as f32,
             ];
-            self.evt(WorkerEvt::Meter { peak: self.meter_peak, rms });
+            self.evt(WorkerEvt::Meter {
+                peak: self.meter_peak,
+                rms,
+            });
             self.meter_peak = [0.0; 2];
             self.meter_sumsq = [0.0; 2];
             self.meter_frames = 0;
@@ -1170,7 +1227,11 @@ impl Worker {
     fn begin_respec(&mut self, resolved: Resolved, opened: Opened) {
         self.carry.clear();
         self.eos = true;
-        self.respec = Some(Respec { resolved, opened, target: self.ring_end_dev });
+        self.respec = Some(Respec {
+            resolved,
+            opened,
+            target: self.ring_end_dev,
+        });
     }
 
     /// Re-anchor the clock for a new same-device segment at the append point.
@@ -1202,7 +1263,9 @@ impl Worker {
     /// Once the ring has drained to the spec-change boundary, re-open the device
     /// and install the pending segment.
     fn finish_respec(&mut self) {
-        let Some(respec) = self.respec.as_ref() else { return };
+        let Some(respec) = self.respec.as_ref() else {
+            return;
+        };
         if !self.pending.is_empty() {
             return;
         }
@@ -1213,7 +1276,13 @@ impl Worker {
         let respec = self.respec.take().unwrap();
 
         self.sink = None; // drain complete: release the old device
-        applog::applog!(info, CRT_ENG_SRC, 4, "re-opening sink for a new spec", P2("spec", format!("{:?}", respec.resolved.device_spec)));
+        applog::applog!(
+            info,
+            CRT_ENG_SRC,
+            4,
+            "re-opening sink for a new spec",
+            P2("spec", format!("{:?}", respec.resolved.device_spec))
+        );
         match (self.sink_factory)(&respec.resolved.device_spec) {
             Ok(s) => {
                 applog::applog!(info, CRT_ENG_SRC, 5, "sink re-opened");
@@ -1221,7 +1290,13 @@ impl Worker {
                 self.current_device_spec = Some(respec.resolved.device_spec);
             }
             Err(e) => {
-                applog::applog!(error, CRT_ENG_SRC, 6, "sink re-open failed", P2("error", e.to_string()));
+                applog::applog!(
+                    error,
+                    CRT_ENG_SRC,
+                    6,
+                    "sink re-open failed",
+                    P2("error", e.to_string())
+                );
                 self.evt(WorkerEvt::OpenFailed(e));
                 self.current_device_spec = None;
                 self.decoder = None;
@@ -1275,7 +1350,9 @@ impl Worker {
     }
 
     fn poll_stats(&mut self) {
-        let Some(sink) = self.sink.as_ref() else { return };
+        let Some(sink) = self.sink.as_ref() else {
+            return;
+        };
         // Accumulate the current sink's deltas into the engine-session totals, so a
         // spec-change re-open (fresh sink, counters back at 0) keeps adding rather than
         // resetting the reported totals (ADR-017). `last_*` are re-baselined to a fresh
@@ -1353,7 +1430,9 @@ impl Worker {
         if self.decoder.is_none() {
             return;
         }
-        let Some(sink) = self.sink.as_ref() else { return };
+        let Some(sink) = self.sink.as_ref() else {
+            return;
+        };
         if sink.frames_played() >= self.ring_end_dev {
             if let Some(len) = self.length {
                 self.evt(WorkerEvt::Position(len));

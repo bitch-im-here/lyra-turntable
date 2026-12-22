@@ -71,15 +71,27 @@ pub fn verify_file_sha256(path: &Path, expected: &str) -> Result<()> {
         return Ok(());
     }
     // Refuse and delete the untrusted download.
-    applog::applog!(error, CRT_SLSK, 8, "slskd download failed its hash check", P2("expected", expected), P2("actual", &actual));
+    applog::applog!(
+        error,
+        CRT_SLSK,
+        8,
+        "slskd download failed its hash check",
+        P2("expected", expected),
+        P2("actual", &actual)
+    );
     let _ = std::fs::remove_file(path);
-    Err(Error::HashMismatch { expected: expected.to_string(), actual })
+    Err(Error::HashMismatch {
+        expected: expected.to_string(),
+        actual,
+    })
 }
 
 /// Where the extracted `slskd.exe` lives within the slskd data dir.
 #[must_use]
 pub fn exe_path(install_dir: &Path) -> PathBuf {
-    install_dir.join(format!("slskd-{SLSKD_VERSION}")).join("slskd.exe")
+    install_dir
+        .join(format!("slskd-{SLSKD_VERSION}"))
+        .join("slskd.exe")
 }
 
 /// Extract `slskd.exe` (and its sibling runtime files) from `zip_path` into
@@ -99,7 +111,9 @@ pub fn extract(zip_path: &Path, install_dir: &Path) -> Result<PathBuf> {
     // Pass 1: check every entry before writing anything, so a refused archive
     // leaves no partial install behind (a later enable would trust `slskd.exe`).
     for i in 0..archive.len() {
-        let entry = archive.by_index(i).map_err(|e| Error::Io(format!("zip entry: {e}")))?;
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| Error::Io(format!("zip entry: {e}")))?;
         // Use the archive's safe name if present; reject entries that escape.
         let Some(rel) = entry.enclosed_name() else {
             return Err(Error::Io(format!("zip entry {i} has an unsafe path")));
@@ -107,12 +121,18 @@ pub fn extract(zip_path: &Path, install_dir: &Path) -> Result<PathBuf> {
         let dest = out_root.join(&rel);
         // Defence-in-depth zip-slip guard: the joined path must stay under out_root.
         if !crate::sanitize::is_within(&out_root, &dest) {
-            return Err(Error::Io(format!("zip entry escapes target: {}", rel.display())));
+            return Err(Error::Io(format!(
+                "zip entry escapes target: {}",
+                rel.display()
+            )));
         }
         // Fail closed on symlinks: slskd's release has none, and an archive that
         // carries one is hostile or corrupt.
         if entry.is_symlink() {
-            return Err(Error::Io(format!("zip entry {} is a symbolic link", rel.display())));
+            return Err(Error::Io(format!(
+                "zip entry {} is a symbolic link",
+                rel.display()
+            )));
         }
     }
 
@@ -120,7 +140,9 @@ pub fn extract(zip_path: &Path, install_dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(&out_root)?;
     let mut exe: Option<PathBuf> = None;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| Error::Io(format!("zip entry: {e}")))?;
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| Error::Io(format!("zip entry: {e}")))?;
         let Some(rel) = entry.enclosed_name() else {
             return Err(Error::Io(format!("zip entry {i} has an unsafe path")));
         };
@@ -141,7 +163,10 @@ pub fn extract(zip_path: &Path, install_dir: &Path) -> Result<PathBuf> {
             }
             out.write_all(&buf[..n])?;
         }
-        if dest.file_name().and_then(|n| n.to_str()).map(|n| n.eq_ignore_ascii_case("slskd.exe"))
+        if dest
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.eq_ignore_ascii_case("slskd.exe"))
             == Some(true)
         {
             exe = Some(dest.clone());
@@ -199,7 +224,13 @@ pub fn ensure_slskd_reporting(
     std::fs::create_dir_all(install_dir)?;
     let tmp = install_dir.join(format!("{WIN_X64_ASSET}.download"));
     // Fetch the asset.
-    applog::applog!(info, CRT_SLSK, 9, "downloading slskd", P2("url", download_url()));
+    applog::applog!(
+        info,
+        CRT_SLSK,
+        9,
+        "downloading slskd",
+        P2("url", download_url())
+    );
     download(&download_url(), &tmp)?;
     // Verify before trusting a single byte of it.
     on_phase(InstallPhase::Verifying);
@@ -208,7 +239,13 @@ pub fn ensure_slskd_reporting(
     on_phase(InstallPhase::Extracting);
     let exe = extract(&tmp, install_dir)?;
     let _ = std::fs::remove_file(&tmp);
-    applog::applog!(info, CRT_SLSK, 10, "slskd installed", P2("exe", exe.display().to_string()));
+    applog::applog!(
+        info,
+        CRT_SLSK,
+        10,
+        "slskd installed",
+        P2("exe", exe.display().to_string())
+    );
     Ok(exe)
 }
 
@@ -369,7 +406,11 @@ mod tests {
         );
         assert!(matches!(res, Err(Error::HashMismatch { .. })));
         let seen = seen.into_inner().unwrap();
-        assert_eq!(seen, vec![InstallPhase::Verifying], "verify fires, extract does not");
+        assert_eq!(
+            seen,
+            vec![InstallPhase::Verifying],
+            "verify fires, extract does not"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -451,7 +492,8 @@ mod tests {
     }
 
     fn zip_opts() -> zip::write::SimpleFileOptions {
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)
+        zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
     }
 
     #[test]
@@ -460,7 +502,8 @@ mod tests {
         let zip_path = dir.join("evil.zip");
         {
             let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
-            zw.add_symlink("evil-link", "../../outside-target", zip_opts()).unwrap();
+            zw.add_symlink("evil-link", "../../outside-target", zip_opts())
+                .unwrap();
             zw.start_file("slskd.exe", zip_opts()).unwrap();
             zw.write_all(b"MZ").unwrap();
             zw.finish().unwrap();
@@ -468,8 +511,13 @@ mod tests {
         let install = dir.join("install");
         let res = extract(&zip_path, &install);
         assert!(res.is_err(), "symlink entry must be rejected");
-        let link = install.join(format!("slskd-{SLSKD_VERSION}")).join("evil-link");
-        assert!(std::fs::symlink_metadata(&link).is_err(), "no link or file may be created");
+        let link = install
+            .join(format!("slskd-{SLSKD_VERSION}"))
+            .join("evil-link");
+        assert!(
+            std::fs::symlink_metadata(&link).is_err(),
+            "no link or file may be created"
+        );
         assert!(!dir.join("outside-target").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -482,16 +530,29 @@ mod tests {
         let zip_path = dir.join("evil.zip");
         {
             let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
-            zw.add_symlink("abs-link", outside.to_string_lossy().into_owned(), zip_opts())
-                .unwrap();
+            zw.add_symlink(
+                "abs-link",
+                outside.to_string_lossy().into_owned(),
+                zip_opts(),
+            )
+            .unwrap();
             zw.finish().unwrap();
         }
         let install = dir.join("install");
         let res = extract(&zip_path, &install);
         assert!(res.is_err(), "absolute symlink entry must be rejected");
-        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "outside must stay empty");
-        let link = install.join(format!("slskd-{SLSKD_VERSION}")).join("abs-link");
-        assert!(std::fs::symlink_metadata(&link).is_err(), "no link or file may be created");
+        assert_eq!(
+            std::fs::read_dir(&outside).unwrap().count(),
+            0,
+            "outside must stay empty"
+        );
+        let link = install
+            .join(format!("slskd-{SLSKD_VERSION}"))
+            .join("abs-link");
+        assert!(
+            std::fs::symlink_metadata(&link).is_err(),
+            "no link or file may be created"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -503,7 +564,8 @@ mod tests {
         let zip_path = dir.join("evil.zip");
         {
             let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
-            zw.add_symlink("sub", outside.to_string_lossy().into_owned(), zip_opts()).unwrap();
+            zw.add_symlink("sub", outside.to_string_lossy().into_owned(), zip_opts())
+                .unwrap();
             zw.start_file("sub/payload.exe", zip_opts()).unwrap();
             zw.write_all(b"MZ evil").unwrap();
             zw.finish().unwrap();
@@ -511,7 +573,11 @@ mod tests {
         let res = extract(&zip_path, &dir.join("install"));
         assert!(res.is_err(), "symlink-then-file archive must be rejected");
         assert!(!outside.join("payload.exe").exists());
-        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "outside must stay empty");
+        assert_eq!(
+            std::fs::read_dir(&outside).unwrap().count(),
+            0,
+            "outside must stay empty"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -525,12 +591,19 @@ mod tests {
             let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
             zw.start_file("slskd.exe", zip_opts()).unwrap();
             zw.write_all(b"MZ").unwrap();
-            zw.add_symlink("evil-link", "../../outside-target", zip_opts()).unwrap();
+            zw.add_symlink("evil-link", "../../outside-target", zip_opts())
+                .unwrap();
             zw.finish().unwrap();
         }
         let install = dir.join("install");
-        assert!(extract(&zip_path, &install).is_err(), "symlink entry must be rejected");
-        assert!(!exe_path(&install).exists(), "slskd.exe must not be left behind");
+        assert!(
+            extract(&zip_path, &install).is_err(),
+            "symlink entry must be rejected"
+        );
+        assert!(
+            !exe_path(&install).exists(),
+            "slskd.exe must not be left behind"
+        );
 
         // Same for a path-escaping entry after slskd.exe.
         let zip_path = dir.join("evil2.zip");
@@ -543,8 +616,14 @@ mod tests {
             zw.finish().unwrap();
         }
         let install2 = dir.join("install2");
-        assert!(extract(&zip_path, &install2).is_err(), "escaping entry must be rejected");
-        assert!(!exe_path(&install2).exists(), "slskd.exe must not be left behind");
+        assert!(
+            extract(&zip_path, &install2).is_err(),
+            "escaping entry must be rejected"
+        );
+        assert!(
+            !exe_path(&install2).exists(),
+            "slskd.exe must not be left behind"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

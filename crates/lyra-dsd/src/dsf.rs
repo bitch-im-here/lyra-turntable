@@ -33,7 +33,9 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dsf> {
     let head = util::read_at(file, 0, 92)?;
 
     if &head[0..4] != b"DSD " {
-        return Err(LyraError::UnsupportedFormat("not a DSF (DSD ) file".to_string()));
+        return Err(LyraError::UnsupportedFormat(
+            "not a DSF (DSD ) file".to_string(),
+        ));
     }
     // head[4..12]  = DSD chunk size (28)
     // head[12..20] = total file size
@@ -113,7 +115,11 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dsf> {
     };
 
     Ok(Dsf {
-        spec: DsdSpec { rate, channels, msb_first: false },
+        spec: DsdSpec {
+            rate,
+            channels,
+            msb_first: false,
+        },
         total_frames: sample_count,
         data_start,
         bytes_per_channel,
@@ -125,14 +131,19 @@ fn parse(file: &mut File, file_len: u64) -> Result<Dsf> {
 /// Open a DSF file as a decoder.
 pub(crate) fn open(path: &Path) -> Result<DsdDecoder> {
     let mut file = File::open(path).map_err(|e| LyraError::Io(e.to_string()))?;
-    let file_len = file.metadata().map_err(|e| LyraError::Io(e.to_string()))?.len();
+    let file_len = file
+        .metadata()
+        .map_err(|e| LyraError::Io(e.to_string()))?
+        .len();
     let dsf = parse(&mut file, file_len)?;
     let parsed = Parsed {
         spec: dsf.spec,
         total_frames: dsf.total_frames,
         data_start: dsf.data_start,
         bytes_per_channel: dsf.bytes_per_channel,
-        layout: Layout::Dsf { block_size: dsf.block_size },
+        layout: Layout::Dsf {
+            block_size: dsf.block_size,
+        },
     };
     Ok(DsdDecoder::new(file, parsed, TagMap::new()))
 }
@@ -140,7 +151,10 @@ pub(crate) fn open(path: &Path) -> Result<DsdDecoder> {
 /// Probe a DSF file without reading audio.
 pub(crate) fn probe(path: &Path) -> Result<DsdInfo> {
     let mut file = File::open(path).map_err(|e| LyraError::Io(e.to_string()))?;
-    let file_len = file.metadata().map_err(|e| LyraError::Io(e.to_string()))?.len();
+    let file_len = file
+        .metadata()
+        .map_err(|e| LyraError::Io(e.to_string()))?
+        .len();
     let dsf = parse(&mut file, file_len)?;
     Ok(DsdInfo {
         spec: dsf.spec,
@@ -148,4 +162,51 @@ pub(crate) fn probe(path: &Path) -> Result<DsdInfo> {
         container: DsdContainer::Dsf,
         metadata: dsf.metadata,
     })
+}
+
+#[cfg(test)]
+mod crafted_header_tests {
+    use super::*;
+
+    /// A valid near-silent DSF with `patch` applied at byte offsets.
+    fn patched(tag: &str, patch: &[(usize, &[u8])]) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("lyra-dsf-{tag}-{}.dsf", std::process::id()));
+        crate::write_silent_dsf(&p, lyra_core::DsdRate::Dsd64, 0.01).unwrap();
+        let mut b = std::fs::read(&p).unwrap();
+        for (at, bytes) in patch {
+            b[*at..*at + bytes.len()].copy_from_slice(bytes);
+        }
+        std::fs::write(&p, b).unwrap();
+        p
+    }
+
+    #[test]
+    fn wrong_magic_and_an_out_of_range_channel_count_are_rejected() {
+        let ok = patched("ok", &[]);
+        let probed = probe(&ok);
+        let _ = std::fs::remove_file(&ok);
+        assert_eq!(probed.unwrap().spec.channels, 2);
+
+        // The parser checks its own magic (the sniffer is not its only guard).
+        let p = patched("magic", &[(0, b"XSD ")]);
+        let Err(e) = open(&p) else {
+            panic!("a wrong magic must be rejected")
+        };
+        let _ = std::fs::remove_file(&p);
+        assert!(
+            matches!(&e, LyraError::UnsupportedFormat(m) if m.contains("not a DSF")),
+            "{e:?}"
+        );
+
+        // fmt chunk starts at 28; channel_num is at fmt + 24.
+        let p = patched("channels", &[(52, &70_000u32.to_le_bytes())]);
+        let Err(e) = probe(&p) else {
+            panic!("70000 channels must be rejected")
+        };
+        let _ = std::fs::remove_file(&p);
+        assert!(
+            matches!(&e, LyraError::Decode(m) if m.contains("channel count out of range")),
+            "{e:?}"
+        );
+    }
 }

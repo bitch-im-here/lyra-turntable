@@ -17,7 +17,11 @@ pub struct FormatDto {
 
 impl From<&ExclusiveFormat> for FormatDto {
     fn from(f: &ExclusiveFormat) -> Self {
-        Self { rate: f.rate, format: format_name(f.format), valid_bits: f.valid_bits }
+        Self {
+            rate: f.rate,
+            format: format_name(f.format),
+            valid_bits: f.valid_bits,
+        }
     }
 }
 
@@ -49,13 +53,30 @@ pub struct DeviceDto {
 /// device, a present endpoint, or an enumeration failure all pass through unchanged
 /// (let the open attempt proceed and report its own result).
 pub(super) fn resolve_device(dev: &DeviceId, saved_name: &str) -> (DeviceId, Option<String>) {
+    let DeviceId::Endpoint(_) = dev else {
+        return (dev.clone(), None);
+    };
+    resolve_against(lyra_output::devices().ok(), dev, saved_name)
+}
+
+/// Body of [`resolve_device`] for an endpoint id, given the enumerated devices
+/// (`None` when enumeration failed).
+fn resolve_against(
+    list: Option<Vec<lyra_output::DeviceInfo>>,
+    dev: &DeviceId,
+    saved_name: &str,
+) -> (DeviceId, Option<String>) {
     let DeviceId::Endpoint(id) = dev else {
         return (dev.clone(), None);
     };
-    match lyra_output::devices() {
-        Ok(list) if !list.iter().any(|d| &d.id == id) => {
+    match list {
+        Some(list) if !list.iter().any(|d| &d.id == id) => {
             let def_name = list.iter().find(|d| d.is_default).map(|d| d.name.clone());
-            let saved = if saved_name.is_empty() { "The selected audio device".to_string() } else { saved_name.to_string() };
+            let saved = if saved_name.is_empty() {
+                "The selected audio device".to_string()
+            } else {
+                saved_name.to_string()
+            };
             let msg = match def_name {
                 Some(dn) => format!("{saved} isn’t connected — playing on {dn}."),
                 None => format!("{saved} isn’t connected — playing on the default device."),
@@ -80,9 +101,17 @@ pub(super) fn device_label(device: &DeviceId) -> String {
 /// that fails to probe is still returned with empty `exclusive_formats`.
 pub(super) fn list_devices() -> Result<Vec<DeviceDto>, String> {
     let infos = lyra_output::devices().map_err(|e| e.to_string())?;
+    Ok(device_dtos(infos, |id| lyra_output::probe(id).ok()))
+}
+
+/// Body of [`list_devices`] with the per-device probe passed in.
+fn device_dtos(
+    infos: Vec<lyra_output::DeviceInfo>,
+    probe: impl Fn(&DeviceId) -> Option<lyra_output::DeviceProbe>,
+) -> Vec<DeviceDto> {
     let mut out = Vec::with_capacity(infos.len());
     for info in infos {
-        let probe = lyra_output::probe(&DeviceId::Endpoint(info.id.clone())).ok();
+        let probe = probe(&DeviceId::Endpoint(info.id.clone()));
         let (exclusive_formats, dop_capable, native_dsd_rates) = match probe {
             Some(p) => (
                 p.exclusive_formats.iter().map(FormatDto::from).collect(),
@@ -100,7 +129,7 @@ pub(super) fn list_devices() -> Result<Vec<DeviceDto>, String> {
             native_dsd_rates,
         });
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -114,5 +143,112 @@ mod device_fallback {
         let (dev, notice) = resolve_device(&DeviceId::Default, "");
         assert!(matches!(dev, DeviceId::Default));
         assert!(notice.is_none());
+    }
+
+    #[test]
+    fn format_dto_and_device_label_map_values() {
+        use super::{device_label, FormatDto};
+        use lyra_core::SampleFormat;
+        use lyra_output::ExclusiveFormat;
+
+        let dto = FormatDto::from(&ExclusiveFormat {
+            rate: 96_000,
+            format: SampleFormat::S32,
+            valid_bits: 24,
+        });
+        assert_eq!(dto.rate, 96_000);
+        assert_eq!(dto.format, "S32");
+        assert_eq!(dto.valid_bits, 24);
+        assert_eq!(device_label(&DeviceId::Default), "System default");
+        assert_eq!(device_label(&DeviceId::Endpoint("ep-9".into())), "ep-9");
+    }
+
+    fn info(id: &str, name: &str, is_default: bool) -> lyra_output::DeviceInfo {
+        lyra_output::DeviceInfo {
+            id: id.into(),
+            name: name.into(),
+            is_default,
+        }
+    }
+
+    #[test]
+    fn missing_endpoint_falls_back_to_default_with_a_named_notice() {
+        use super::resolve_against;
+        let saved = DeviceId::Endpoint("ep-usb".into());
+        let present = vec![
+            info("ep-usb", "USB DAC", false),
+            info("ep-spk", "Speakers", true),
+        ];
+        let (dev, notice) = resolve_against(Some(present), &saved, "USB DAC");
+        assert_eq!(dev, saved);
+        assert!(notice.is_none());
+
+        let (dev, notice) = resolve_against(
+            Some(vec![info("ep-spk", "Speakers", true)]),
+            &saved,
+            "USB DAC",
+        );
+        assert_eq!(dev, DeviceId::Default);
+        assert_eq!(
+            notice.as_deref(),
+            Some("USB DAC isn’t connected — playing on Speakers.")
+        );
+
+        let (_, notice) =
+            resolve_against(Some(vec![info("ep-spk", "Speakers", false)]), &saved, "");
+        assert_eq!(
+            notice.as_deref(),
+            Some("The selected audio device isn’t connected — playing on the default device.")
+        );
+
+        // Enumeration failure: open the saved endpoint and let the open report.
+        assert_eq!(
+            resolve_against(None, &saved, "USB DAC"),
+            (saved.clone(), None)
+        );
+        assert_eq!(
+            resolve_against(None, &DeviceId::Default, ""),
+            (DeviceId::Default, None)
+        );
+    }
+
+    #[test]
+    fn device_dtos_carry_probe_caps_and_survive_probe_failure() {
+        use super::device_dtos;
+        use lyra_core::{DsdRate, SampleFormat};
+        use lyra_output::{DeviceProbe, ExclusiveFormat};
+        let infos = vec![info("ep-a", "DAC", true), info("ep-b", "Broken", false)];
+        let dtos = device_dtos(infos, |id| match id {
+            DeviceId::Endpoint(e) if e == "ep-a" => Some(DeviceProbe {
+                info: info("ep-a", "DAC", true),
+                shared_mix_rate: Some(48_000),
+                exclusive_formats: vec![ExclusiveFormat {
+                    rate: 44_100,
+                    format: SampleFormat::S24,
+                    valid_bits: 24,
+                }],
+                dop_capable: true,
+                native_dsd_rates: vec![DsdRate::Dsd64],
+            }),
+            _ => None,
+        });
+        assert_eq!(dtos.len(), 2);
+        assert_eq!(
+            (
+                dtos[0].id.as_str(),
+                dtos[0].name.as_str(),
+                dtos[0].is_default
+            ),
+            ("ep-a", "DAC", true)
+        );
+        assert_eq!(dtos[0].exclusive_formats.len(), 1);
+        assert_eq!(dtos[0].exclusive_formats[0].rate, 44_100);
+        assert!(dtos[0].dop_capable);
+        assert_eq!(dtos[0].native_dsd_rates, vec!["DSD64"]);
+        assert!(
+            dtos[1].exclusive_formats.is_empty()
+                && !dtos[1].dop_capable
+                && dtos[1].native_dsd_rates.is_empty()
+        );
     }
 }

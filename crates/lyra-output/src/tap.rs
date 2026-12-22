@@ -37,7 +37,8 @@ impl TapWriter {
     pub fn push(&mut self, bytes: &[u8]) {
         let (_written, remainder) = self.ring.push_partial_slice(bytes);
         if !remainder.is_empty() {
-            self.dropped.fetch_add(remainder.len() as u64, Ordering::Relaxed);
+            self.dropped
+                .fetch_add(remainder.len() as u64, Ordering::Relaxed);
         }
     }
 
@@ -110,8 +111,15 @@ pub fn make_tap(path: &Path, capacity_bytes: usize) -> io::Result<(TapWriter, Ta
     let (producer, consumer) = rtrb::RingBuffer::<u8>::new(capacity_bytes.max(1));
     let dropped = Arc::new(AtomicU64::new(0));
     let file = BufWriter::new(File::create(path)?);
-    let writer = TapWriter { ring: producer, dropped };
-    let drain = TapDrain { ring: consumer, file, scratch: vec![0u8; 64 * 1024] };
+    let writer = TapWriter {
+        ring: producer,
+        dropped,
+    };
+    let drain = TapDrain {
+        ring: consumer,
+        file,
+        scratch: vec![0u8; 64 * 1024],
+    };
     Ok((writer, drain))
 }
 
@@ -154,5 +162,26 @@ mod tests {
         writer.push(&[0u8; 10]);
         assert!(writer.dropped() >= 6);
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn dropped_counter_shares_state_and_drain_waits_for_late_chunks() {
+        let path = std::env::temp_dir().join(format!("lyra_tap_wait_{}.raw", std::process::id()));
+        let (mut writer, drain) = make_tap(&path, 8).unwrap();
+        let counter = writer.dropped_counter();
+        assert_eq!(counter.load(Ordering::Relaxed), 0);
+
+        let handle = std::thread::spawn(move || drain.run().unwrap());
+        // Let the drain hit the empty-ring sleep branch before pushing data.
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        writer.push(&[42, 43, 44, 45]);
+        // Push more than fits if needed, and verify counter matches dropped().
+        assert_eq!(counter.load(Ordering::Relaxed), writer.dropped());
+        drop(writer);
+        handle.join().unwrap();
+
+        let got = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(got, vec![42, 43, 44, 45]);
     }
 }

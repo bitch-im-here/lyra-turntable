@@ -30,10 +30,17 @@ impl Source {
         let spec = match info.spec {
             StreamSpec::Pcm(p) => p,
             StreamSpec::Dsd(_) => {
-                return Err(LyraError::UnsupportedFormat("DSD (1-bit) analysis not supported".into()))
+                return Err(LyraError::UnsupportedFormat(
+                    "DSD (1-bit) analysis not supported".into(),
+                ))
             }
         };
-        Ok(Self { dec, spec, total_frames: info.total_frames, codec: info.codec })
+        Ok(Self {
+            dec,
+            spec,
+            total_frames: info.total_frames,
+            codec: info.codec,
+        })
     }
 
     /// The source PCM spec (rate, channels, valid bits, container).
@@ -110,7 +117,12 @@ mod tests {
 
     #[test]
     fn deinterleave_splits_stereo() {
-        let spec = PcmSpec { rate: 44_100, channels: 2, bits_valid: 16, format: SampleFormat::S16 };
+        let spec = PcmSpec {
+            rate: 44_100,
+            channels: 2,
+            bits_valid: 16,
+            format: SampleFormat::S16,
+        };
         // frames: (L=16384, R=-16384), (L=0, R=32767)
         let mut raw = Vec::new();
         raw.extend_from_slice(&16_384i16.to_le_bytes());

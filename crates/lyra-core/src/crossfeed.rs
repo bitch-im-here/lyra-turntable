@@ -96,7 +96,10 @@ impl CrossfeedConfig {
     /// pair into the accepted range.
     #[must_use]
     pub fn effective_params(&self) -> (f64, f64) {
-        let (cut, feed) = self.preset.params().unwrap_or((self.cut_freq_hz, self.feed_db));
+        let (cut, feed) = self
+            .preset
+            .params()
+            .unwrap_or((self.cut_freq_hz, self.feed_db));
         (
             cut.clamp(CROSSFEED_MIN_CUT_HZ, CROSSFEED_MAX_CUT_HZ),
             feed.clamp(CROSSFEED_MIN_FEED_DB, CROSSFEED_MAX_FEED_DB),
@@ -151,14 +154,33 @@ mod tests {
             cut_freq_hz: 50_000.0, // clamps to max
             feed_db: -100.0,       // clamps to min
         };
-        assert_eq!(c.effective_params(), (CROSSFEED_MAX_CUT_HZ, CROSSFEED_MIN_FEED_DB));
+        assert_eq!(
+            c.effective_params(),
+            (CROSSFEED_MAX_CUT_HZ, CROSSFEED_MIN_FEED_DB)
+        );
     }
 
     #[test]
     fn all_named_presets_have_params() {
-        for p in [CrossfeedPreset::Natural, CrossfeedPreset::Classic, CrossfeedPreset::Strong] {
+        for p in [
+            CrossfeedPreset::Natural,
+            CrossfeedPreset::Classic,
+            CrossfeedPreset::Strong,
+        ] {
             assert!(p.params().is_some());
         }
         assert!(CrossfeedPreset::Custom.params().is_none());
+    }
+
+    #[test]
+    fn preset_params_convenience_matches_enum() {
+        assert_eq!(
+            CrossfeedConfig::preset_params(CrossfeedPreset::Natural),
+            Some((700.0, -4.0))
+        );
+        assert_eq!(
+            CrossfeedConfig::preset_params(CrossfeedPreset::Custom),
+            None
+        );
     }
 }

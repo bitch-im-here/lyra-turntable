@@ -90,7 +90,10 @@ pub fn pull_into(consumer: &mut Consumer<u8>, scratch: &mut [u8]) -> Pull {
     for b in remainder.iter_mut() {
         *b = 0;
     }
-    Pull { bytes_from_ring: got, underrun: got < want }
+    Pull {
+        bytes_from_ring: got,
+        underrun: got < want,
+    }
 }
 
 /// Post-flush grace accounting for the feeder (an implementation extension of
@@ -137,7 +140,11 @@ impl FlushGrace {
     /// `cap`: max feeder iterations to stay in grace if the reprime never lands.
     #[must_use]
     pub fn new(low_water: usize, cap: u32) -> Self {
-        Self { remaining: 0, cap, low_water }
+        Self {
+            remaining: 0,
+            cap,
+            low_water,
+        }
     }
 
     /// `true` while a flush grace window is open. Test-only introspection.
@@ -327,9 +334,16 @@ mod tests {
         let ack = AtomicU64::new(0);
         let mut scratch = [0u8; 8]; // smaller than the ring contents
         let serviced = service_flush(&mut c, &mut scratch, &req, &ack);
-        assert!(serviced, "pending request -> serviced, caller suppresses underrun");
+        assert!(
+            serviced,
+            "pending request -> serviced, caller suppresses underrun"
+        );
         assert_eq!(c.slots(), 0, "ring fully drained");
-        assert_eq!(ack.load(Ordering::Acquire), 1, "ack bumped to requested gen");
+        assert_eq!(
+            ack.load(Ordering::Acquire),
+            1,
+            "ack bumped to requested gen"
+        );
         // A second call with no further request is a no-op.
         assert!(!service_flush(&mut c, &mut scratch, &req, &ack));
     }
@@ -341,7 +355,11 @@ mod tests {
         let ack = AtomicU64::new(1);
         let mut scratch = [0u8; 8];
         assert!(service_flush(&mut c, &mut scratch, &req, &ack));
-        assert_eq!(ack.load(Ordering::Acquire), 3, "collapses skipped generations");
+        assert_eq!(
+            ack.load(Ordering::Acquire),
+            3,
+            "collapses skipped generations"
+        );
     }
 
     // --- FlushGrace: post-flush reprime accounting (ADR-013 extension) -------
@@ -396,14 +414,20 @@ mod tests {
         p.push_entire_slice(&[9, 9, 9, 9, 9, 9, 9, 9]).unwrap();
         let flushed = service_flush(&mut c, &mut scratch, &req, &ack);
         let ring_level = c.slots();
-        assert!(ring_level >= DEV_BUF, "a full device buffer is queued again");
+        assert!(
+            ring_level >= DEV_BUF,
+            "a full device buffer is queued again"
+        );
         let pull = pull_into(&mut c, &mut scratch);
         assert!(!pull.underrun, "the pull now fills completely");
         if grace.count_underrun(flushed, ring_level, pull.underrun) {
             underruns += 1;
         }
         assert_eq!(underruns, 0);
-        assert!(!grace.in_grace(), "reprime landed -> grace exits, counting resumes");
+        assert!(
+            !grace.in_grace(),
+            "reprime landed -> grace exits, counting resumes"
+        );
     }
 
     #[test]
@@ -459,8 +483,14 @@ mod tests {
             }
         }
         // `cap` iterations are suppressed; the remaining 2 surface as underruns.
-        assert_eq!(underruns, 2, "a producer that never reprimes still surfaces underruns");
-        assert!(!grace.in_grace(), "grace lapsed once the safety cap elapsed");
+        assert_eq!(
+            underruns, 2,
+            "a producer that never reprimes still surfaces underruns"
+        );
+        assert!(
+            !grace.in_grace(),
+            "grace lapsed once the safety cap elapsed"
+        );
     }
 
     #[test]
@@ -495,5 +525,27 @@ mod tests {
         let s2 = dop_idle(&mut buf, 2, s1);
         assert_eq!(buf[3], 0xFA);
         assert!(s2);
+    }
+
+    #[test]
+    fn flush_grace_remaining_tracks_countdown_and_reset() {
+        let mut grace = FlushGrace::new(16, 3);
+        assert_eq!(grace.remaining(), 0);
+        assert!(!grace.count_underrun(true, 0, true));
+        assert_eq!(grace.remaining(), 3);
+        assert!(!grace.count_underrun(false, 8, true));
+        assert_eq!(grace.remaining(), 2);
+        assert!(grace.count_underrun(false, 16, true));
+        assert_eq!(grace.remaining(), 0);
+    }
+
+    #[test]
+    fn dop_idle_partial_tail_keeps_marker_for_next_frame() {
+        let mut buf = [0xFFu8; 10]; // 1 full stereo frame (8 B) + 2 B tail
+        let next = dop_idle(&mut buf, 2, true);
+        assert_eq!(buf[0..8], [0x00, 0x69, 0x69, 0x05, 0x00, 0x69, 0x69, 0x05]);
+        assert_eq!(buf[8..10], [0x00, 0x69]);
+        // Only one whole frame completed, so marker flipped once (to 0xFA).
+        assert!(!next);
     }
 }

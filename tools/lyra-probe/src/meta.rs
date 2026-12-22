@@ -232,8 +232,8 @@ fn read_pcm_meta(input: &Path) -> Result<Meta> {
 /// the `lyra-dsd` reader. DSD carries no Vorbis/ID3 text here, so the tag columns
 /// are `null` (ID3 inside DSF is a later nicety; documented as a P6 gap).
 fn read_dsd_meta(input: &Path) -> Result<Meta> {
-    let info = lyra_dsd::probe(input)
-        .with_context(|| format!("probing DSD file {}", input.display()))?;
+    let info =
+        lyra_dsd::probe(input).with_context(|| format!("probing DSD file {}", input.display()))?;
     let rate_hz = info.spec.rate.hz();
     let channels = info.spec.channels;
     let frames = info.total_frames;
@@ -276,7 +276,8 @@ fn print_human(m: &Meta) {
         o.clone().unwrap_or_else(|| "<none>".to_string())
     }
     fn n<T: std::fmt::Display>(o: Option<T>) -> String {
-        o.map(|v| v.to_string()).unwrap_or_else(|| "<none>".to_string())
+        o.map(|v| v.to_string())
+            .unwrap_or_else(|| "<none>".to_string())
     }
     println!("path:                  {}", m.path);
     println!("title:                 {}", s(&m.title));
@@ -304,6 +305,9 @@ fn print_human(m: &Meta) {
         "none".to_string()
     };
     println!("artwork:               {art}");
-    println!("(source: {}, approx length {})", m.source, n(m.duration_frames_approx));
+    println!(
+        "(source: {}, approx length {})",
+        m.source,
+        n(m.duration_frames_approx)
+    );
 }
-

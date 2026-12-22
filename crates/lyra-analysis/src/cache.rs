@@ -127,10 +127,23 @@ impl AnalysisCache {
             return Ok(a);
         }
         let a = crate::analyze(path, opts, cancel).inspect_err(|e| {
-            applog::applog!(warn, CRT_ANA, 1, "analysis failed", P2("path", path.display().to_string()), P2("error", e.to_string()));
+            applog::applog!(
+                warn,
+                CRT_ANA,
+                1,
+                "analysis failed",
+                P2("path", path.display().to_string()),
+                P2("error", e.to_string())
+            );
         })?;
         self.put(&a)?;
-        applog::applog!(debug, CRT_ANA, 2, "analysis done", P2("path", path.display().to_string()));
+        applog::applog!(
+            debug,
+            CRT_ANA,
+            2,
+            "analysis done",
+            P2("path", path.display().to_string())
+        );
         Ok(a)
     }
 
@@ -193,7 +206,11 @@ impl AnalysisCache {
             .map_err(|e| db_err("list+reason prepare", &e))?;
         let rows = stmt
             .query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
             })
             .map_err(|e| db_err("list+reason query", &e))?;
         let mut out = Vec::new();
@@ -209,7 +226,8 @@ fn abs_key(path: &Path) -> PathBuf {
 }
 
 fn stat(path: &Path) -> Result<(i64, i64)> {
-    let md = std::fs::metadata(path).map_err(|e| LyraError::Io(format!("stat {}: {e}", path.display())))?;
+    let md = std::fs::metadata(path)
+        .map_err(|e| LyraError::Io(format!("stat {}: {e}", path.display())))?;
     let size = md.len() as i64;
     let mtime = md
         .modified()
@@ -271,7 +289,13 @@ mod tests {
             if matches!(rate, 8_000 | 768_000) {
                 assert_eq!(result.unwrap().sample_rate, rate);
             } else {
-                assert!(result.unwrap_err().to_string().contains("unsupported analysis rate"), "rate {rate}");
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("unsupported analysis rate"),
+                    "rate {rate}"
+                );
             }
         }
         std::fs::remove_dir_all(d).unwrap();
@@ -291,7 +315,12 @@ mod tests {
             assert!(cache.is_empty().unwrap());
         }
         std::fs::write(&path, wav(44_100)).unwrap();
-        assert!(cache.get_or_analyze(&path, AnalyzeOptions::full(), None).unwrap().full_track);
+        assert!(
+            cache
+                .get_or_analyze(&path, AnalyzeOptions::full(), None)
+                .unwrap()
+                .full_track
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -300,25 +329,44 @@ mod tests {
         let d = tmp("continue");
         let p = d.join("track.wav");
         let cache = std::sync::Mutex::new(AnalysisCache::open(Path::new(":memory:")).unwrap());
-        let analyze = |path: &Path| cache.lock().unwrap().get_or_analyze(path, AnalyzeOptions::fast(), None);
+        let analyze = |path: &Path| {
+            cache
+                .lock()
+                .unwrap()
+                .get_or_analyze(path, AnalyzeOptions::fast(), None)
+        };
         for audio in [wav(0), mono_wav(4096, 0, 1, 16)] {
             std::fs::write(&p, audio).unwrap();
             assert!(analyze(&p).is_err());
         }
         let mut wide = mono_wav(4096, 44_100, 3, 64);
-        wide.last_chunk_mut::<8>().unwrap().copy_from_slice(&f64::NAN.to_le_bytes());
+        wide.last_chunk_mut::<8>()
+            .unwrap()
+            .copy_from_slice(&f64::NAN.to_le_bytes());
         std::fs::write(&p, wide).unwrap();
-        assert!(analyze(&p).unwrap_err().to_string().contains("invalid floating-point sample"));
+        assert!(analyze(&p)
+            .unwrap_err()
+            .to_string()
+            .contains("invalid floating-point sample"));
 
         let mut audio = mono_wav(32_000, 8_000, 3, 32);
         for sample in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            audio.last_chunk_mut::<4>().unwrap().copy_from_slice(&sample.to_le_bytes());
+            audio
+                .last_chunk_mut::<4>()
+                .unwrap()
+                .copy_from_slice(&sample.to_le_bytes());
             std::fs::write(&p, &audio).unwrap();
-            assert!(analyze(&p).unwrap_err().to_string().contains("invalid floating-point sample"));
+            assert!(analyze(&p)
+                .unwrap_err()
+                .to_string()
+                .contains("invalid floating-point sample"));
         }
         assert!(cache.lock().unwrap().is_empty().unwrap());
         let next = d.join("next.wav");
-        audio.last_chunk_mut::<4>().unwrap().copy_from_slice(&0.5f32.to_le_bytes());
+        audio
+            .last_chunk_mut::<4>()
+            .unwrap()
+            .copy_from_slice(&0.5f32.to_le_bytes());
         std::fs::write(&next, audio).unwrap();
         let result = analyze(&next).unwrap();
         assert_eq!(result.analyzed_seconds, 4.0);
@@ -421,6 +469,51 @@ mod tests {
         // assert it does not panic and round-trips through the cache.
         assert_eq!(a.channels, 1);
         assert!(a.verdict == Verdict::Genuine.label() || a.verdict == Verdict::Unknown.label());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    fn io_err<T>(r: Result<T>) -> String {
+        match r {
+            Err(LyraError::Io(m)) => m,
+            Err(e) => panic!("expected an Io error, got {e:?}"),
+            Ok(_) => panic!("expected an error"),
+        }
+    }
+
+    #[test]
+    fn corrupt_rows_are_misses_and_database_failures_name_the_operation() {
+        let d = tmp("dberr");
+        let p = d.join("a.wav");
+        std::fs::write(&p, wav(4096)).unwrap();
+
+        let junk = d.join("junk.sqlite");
+        std::fs::write(&junk, vec![b'x'; 4096]).unwrap();
+        let m = io_err(AnalysisCache::open(&junk));
+        assert!(m.contains("analysis cache (create schema)"), "{m}");
+
+        let mut c = AnalysisCache::open(Path::new(":memory:")).unwrap();
+        let m = io_err(c.get(&d.join("missing.wav"), false));
+        assert!(m.starts_with("stat "), "{m}");
+
+        let a = c.get_or_analyze(&p, AnalyzeOptions::fast(), None).unwrap();
+        assert!(c.get(&p, false).unwrap().is_some());
+        // A row whose JSON no longer parses is a miss (re-analyze), not an error.
+        c.conn
+            .execute_batch("UPDATE analysis_cache SET json = '{not json'")
+            .unwrap();
+        assert!(c.get(&p, false).unwrap().is_none());
+
+        c.conn.execute_batch("DROP TABLE analysis_cache").unwrap();
+        for (m, ctx) in [
+            (io_err(c.get(&p, false)), "lookup"),
+            (io_err(c.put(&a)), "store"),
+            (io_err(c.len()), "count"),
+            (io_err(c.is_empty()), "count"),
+            (io_err(c.list_verdicts()), "list prepare"),
+            (io_err(c.list_verdicts_with_reason()), "list+reason prepare"),
+        ] {
+            assert!(m.contains(&format!("analysis cache ({ctx})")), "{ctx}: {m}");
+        }
         std::fs::remove_dir_all(&d).ok();
     }
 }

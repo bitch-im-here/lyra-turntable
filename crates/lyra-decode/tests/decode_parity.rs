@@ -16,12 +16,60 @@ use lyra_decode::{open, probe, OpenOptions};
 fn decode_matches_golden_raw() {
     // (file, golden raw, expected frames, rate, channels, bits_valid, format)
     let cases: &[(&str, &str, u64, u32, u16, u8, SampleFormat)] = &[
-        ("flac16.flac", "raw16.pcm", 2205, 44_100, 2, 16, SampleFormat::S16),
-        ("wav16.wav", "raw16.pcm", 2205, 44_100, 2, 16, SampleFormat::S16),
-        ("flac24.flac", "raw24.pcm", 4800, 96_000, 2, 24, SampleFormat::S24),
-        ("wav24.wav", "raw24.pcm", 4800, 96_000, 2, 24, SampleFormat::S24),
-        ("flac51.flac", "raw51.pcm", 2205, 44_100, 6, 16, SampleFormat::S16),
-        ("wav51.wav", "raw51.pcm", 2205, 44_100, 6, 16, SampleFormat::S16),
+        (
+            "flac16.flac",
+            "raw16.pcm",
+            2205,
+            44_100,
+            2,
+            16,
+            SampleFormat::S16,
+        ),
+        (
+            "wav16.wav",
+            "raw16.pcm",
+            2205,
+            44_100,
+            2,
+            16,
+            SampleFormat::S16,
+        ),
+        (
+            "flac24.flac",
+            "raw24.pcm",
+            4800,
+            96_000,
+            2,
+            24,
+            SampleFormat::S24,
+        ),
+        (
+            "wav24.wav",
+            "raw24.pcm",
+            4800,
+            96_000,
+            2,
+            24,
+            SampleFormat::S24,
+        ),
+        (
+            "flac51.flac",
+            "raw51.pcm",
+            2205,
+            44_100,
+            6,
+            16,
+            SampleFormat::S16,
+        ),
+        (
+            "wav51.wav",
+            "raw51.pcm",
+            2205,
+            44_100,
+            6,
+            16,
+            SampleFormat::S16,
+        ),
     ];
 
     for &(file, raw, frames, rate, ch, bits, fmt) in cases {
@@ -30,7 +78,11 @@ fn decode_matches_golden_raw() {
 
         // probe() states the exact length and spec without decoding audio.
         let info = probe(&path).expect("probe");
-        assert_eq!(info.total_frames, Some(frames), "{file}: probe total_frames");
+        assert_eq!(
+            info.total_frames,
+            Some(frames),
+            "{file}: probe total_frames"
+        );
         match info.spec {
             StreamSpec::Pcm(p) => {
                 assert_eq!(p.rate, rate, "{file}: rate");
@@ -55,7 +107,11 @@ fn decode_matches_golden_raw() {
 /// FLAC and the equivalent WAV of the same source decode to identical bytes.
 #[test]
 fn flac_equals_wav() {
-    for (f, w) in [("flac16.flac", "wav16.wav"), ("flac24.flac", "wav24.wav"), ("flac51.flac", "wav51.wav")] {
+    for (f, w) in [
+        ("flac16.flac", "wav16.wav"),
+        ("flac24.flac", "wav24.wav"),
+        ("flac51.flac", "wav51.wav"),
+    ] {
         let (fa, _) = decode_all(&data(f));
         let (wa, _) = decode_all(&data(w));
         assert_eq!(fa, wa, "{f} vs {w}");
@@ -88,7 +144,8 @@ fn container24_left_justified_s32() {
 
     for i in 0..samples {
         let p = &packed[i * 3..i * 3 + 3];
-        let native = i32::from_le_bytes([p[0], p[1], p[2], if p[2] & 0x80 != 0 { 0xFF } else { 0 }]);
+        let native =
+            i32::from_le_bytes([p[0], p[1], p[2], if p[2] & 0x80 != 0 { 0xFF } else { 0 }]);
         let w = &wide[i * 4..i * 4 + 4];
         let stored = i32::from_le_bytes([w[0], w[1], w[2], w[3]]);
         assert_eq!(stored, native << 8, "sample {i}: left-justified value");
@@ -122,7 +179,11 @@ fn read_reuses_caller_buffer_without_realloc() {
 #[test]
 fn rejects_non_audio() {
     let junk = common::scratch_dir().join("not_audio.flac");
-    fs::write(&junk, b"this is not a flac file, just text padding bytes....").unwrap();
+    fs::write(
+        &junk,
+        b"this is not a flac file, just text padding bytes....",
+    )
+    .unwrap();
     let r = open(&junk, &OpenOptions::default());
     assert!(r.is_err(), "garbage file must error");
 }

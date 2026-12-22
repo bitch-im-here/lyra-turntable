@@ -52,8 +52,9 @@ pub struct EqFilter {
 
 /// The ten ISO-octave graphic-EQ centre frequencies, in Hz. Matches the design
 /// faders (31 Hz … 16 kHz) and the drawn curve grid.
-pub const GRAPHIC_FREQS: [f64; 10] =
-    [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+pub const GRAPHIC_FREQS: [f64; 10] = [
+    31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+];
 
 /// Number of graphic-EQ bands.
 pub const GRAPHIC_BANDS: usize = 10;
@@ -144,18 +145,28 @@ mod tests {
 
     #[test]
     fn enabled_but_flat_has_no_effect() {
-        let c = EqConfig { enabled: true, ..Default::default() };
+        let c = EqConfig {
+            enabled: true,
+            ..Default::default()
+        };
         // No gains, no preamp: has_effect() is false even though `enabled`.
         assert!(!c.has_effect());
     }
 
     #[test]
     fn a_band_or_preamp_gives_effect() {
-        let mut c = EqConfig { enabled: true, ..Default::default() };
+        let mut c = EqConfig {
+            enabled: true,
+            ..Default::default()
+        };
         c.graphic_gains_db[0] = 3.0;
         assert!(c.has_effect());
 
-        let c2 = EqConfig { enabled: true, preamp_db: -2.0, ..Default::default() };
+        let c2 = EqConfig {
+            enabled: true,
+            preamp_db: -2.0,
+            ..Default::default()
+        };
         assert!(c2.has_effect());
     }
 
@@ -164,7 +175,13 @@ mod tests {
         let c = EqConfig {
             enabled: true,
             mode: EqMode::Parametric,
-            filters: vec![EqFilter { kind: FilterType::LowPass, freq: 1000.0, gain_db: 0.0, q: 0.7, enabled: true }],
+            filters: vec![EqFilter {
+                kind: FilterType::LowPass,
+                freq: 1000.0,
+                gain_db: 0.0,
+                q: 0.7,
+                enabled: true,
+            }],
             ..Default::default()
         };
         assert!(c.has_effect());

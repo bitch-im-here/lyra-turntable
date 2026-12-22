@@ -56,10 +56,15 @@ fn clear_rec(dir: &Path) -> Result<(), String> {
 #[tauri::command]
 pub fn dsd_test_arm_restore(app: AppHandle, device_id: String, level: f32) -> Result<(), String> {
     let dir = crate::paths::config_dir(&app)?;
+    arm_in(&dir, device_id, level)
+}
+
+/// Body of [`dsd_test_arm_restore`]: validate, then persist the record in `dir`.
+fn arm_in(dir: &Path, device_id: String, level: f32) -> Result<(), String> {
     if device_id.is_empty() || !(0.0..=1.0).contains(&level) {
         return Err("Invalid DoP device or volume".into());
     }
-    write_rec(&dir, &PendingRestore { device_id, level })
+    write_rec(dir, &PendingRestore { device_id, level })
 }
 
 /// Disarm: the webview restored the volume itself (normal finish), so drop the record.
@@ -70,14 +75,27 @@ pub fn dsd_test_disarm_restore(app: AppHandle) -> Result<(), String> {
 
 /// A disconnected endpoint may return before the next startup or exit.
 pub fn restore_if_armed(app: &AppHandle) {
-    let Ok(dir) = crate::paths::config_dir(app) else { return };
+    let Ok(dir) = crate::paths::config_dir(app) else {
+        return;
+    };
     if let Err(e) = restore(&dir, crate::volume::endpoint_volume_set) {
-        applog::applog!(warn, APP_DOP, 1, "DoP volume restore pending", P2("error", &e));
+        applog::applog!(
+            warn,
+            APP_DOP,
+            1,
+            "DoP volume restore pending",
+            P2("error", &e)
+        );
     }
 }
 
-fn restore(dir: &Path, set: impl FnOnce(Option<String>, f32) -> Result<(), String>) -> Result<(), String> {
-    let Some(rec) = read_rec(dir) else { return Ok(()) };
+fn restore(
+    dir: &Path,
+    set: impl FnOnce(Option<String>, f32) -> Result<(), String>,
+) -> Result<(), String> {
+    let Some(rec) = read_rec(dir) else {
+        return Ok(());
+    };
     let device = (!rec.device_id.is_empty()).then_some(rec.device_id);
     set(device, rec.level)?;
     clear_rec(dir)
@@ -102,14 +120,53 @@ mod tests {
     }
 
     #[test]
+    fn arm_validates_device_and_level_and_refuses_a_second_arm() {
+        let d = tmpdir("arm");
+        for (dev, level) in [
+            ("", 0.5),
+            ("{ep}", -0.1),
+            ("{ep}", 1.01),
+            ("{ep}", f32::NAN),
+        ] {
+            assert_eq!(
+                arm_in(&d, dev.into(), level).unwrap_err(),
+                "Invalid DoP device or volume",
+                "{dev:?} {level}"
+            );
+        }
+        assert!(read_rec(&d).is_none(), "an invalid arm writes nothing");
+        arm_in(&d, "{ep}".into(), 0.0).unwrap();
+        assert_eq!(
+            read_rec(&d),
+            Some(PendingRestore {
+                device_id: "{ep}".into(),
+                level: 0.0
+            })
+        );
+        // The armed record (the level to put back) must never be overwritten.
+        assert!(arm_in(&d, "{ep}".into(), 1.0)
+            .unwrap_err()
+            .contains("still pending"));
+        assert_eq!(read_rec(&d).unwrap().level, 0.0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn arm_then_read_then_clear_roundtrips() {
         let dir = tmpdir("roundtrip");
         assert_eq!(read_rec(&dir), None, "nothing armed initially");
 
-        let rec = PendingRestore { device_id: "dev-xmos".into(), level: 0.87 };
+        let rec = PendingRestore {
+            device_id: "dev-xmos".into(),
+            level: 0.87,
+        };
         write_rec(&dir, &rec).unwrap();
         assert!(rec_path(&dir).exists(), "record written to disk");
-        assert_eq!(read_rec(&dir), Some(rec), "armed record reads back identically");
+        assert_eq!(
+            read_rec(&dir),
+            Some(rec),
+            "armed record reads back identically"
+        );
 
         clear_rec(&dir).unwrap();
         assert_eq!(read_rec(&dir), None, "cleared after a clean finish");
@@ -120,15 +177,26 @@ mod tests {
     #[test]
     fn failed_restore_survives_until_success_and_cannot_be_overwritten() {
         let dir = tmpdir("retry");
-        let rec = PendingRestore { device_id: "dac".into(), level: 0.4 };
+        let rec = PendingRestore {
+            device_id: "dac".into(),
+            level: 0.4,
+        };
         write_rec(&dir, &rec).unwrap();
         assert!(restore(&dir, |_, _| Err("unplugged".into())).is_err());
-        assert!(write_rec(&dir, &PendingRestore { device_id: "other".into(), level: 0.12 }).is_err());
+        assert!(write_rec(
+            &dir,
+            &PendingRestore {
+                device_id: "other".into(),
+                level: 0.12
+            }
+        )
+        .is_err());
         restore(&dir, |device, level| {
             assert_eq!(device.as_deref(), Some("dac"));
             assert_eq!(level, rec.level);
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         assert!(!rec_path(&dir).exists());
         std::fs::remove_dir(dir).unwrap();
     }
@@ -136,9 +204,19 @@ mod tests {
     #[test]
     fn default_endpoint_uses_empty_device_id() {
         let dir = tmpdir("default");
-        write_rec(&dir, &PendingRestore { device_id: String::new(), level: 0.5 }).unwrap();
+        write_rec(
+            &dir,
+            &PendingRestore {
+                device_id: String::new(),
+                level: 0.5,
+            },
+        )
+        .unwrap();
         let rec = read_rec(&dir).unwrap();
-        assert!(rec.device_id.is_empty(), "empty id = system default endpoint");
+        assert!(
+            rec.device_id.is_empty(),
+            "empty id = system default endpoint"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -146,7 +224,11 @@ mod tests {
     fn corrupt_record_is_ignored_not_panics() {
         let dir = tmpdir("corrupt");
         std::fs::write(rec_path(&dir), b"not json").unwrap();
-        assert_eq!(read_rec(&dir), None, "a corrupt record is treated as nothing armed");
+        assert_eq!(
+            read_rec(&dir),
+            None,
+            "a corrupt record is treated as nothing armed"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

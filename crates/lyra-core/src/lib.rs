@@ -37,11 +37,11 @@ pub use crossfeed::{
     CROSSFEED_MIN_CUT_HZ, CROSSFEED_MIN_FEED_DB,
 };
 pub use decoder::Decoder;
+pub use device::{DeviceCaps, OutputDevice, OutputMode};
 pub use eq::{
     EqConfig, EqFilter, EqMode, FilterType, DEFAULT_GRAPHIC_Q, GRAPHIC_BANDS, GRAPHIC_FREQS,
     MAX_BAND_DB,
 };
-pub use device::{DeviceCaps, OutputDevice, OutputMode};
 pub use error::{LyraError, Result};
 pub use event::{EngineEvent, PlayState};
 pub use replaygain::{

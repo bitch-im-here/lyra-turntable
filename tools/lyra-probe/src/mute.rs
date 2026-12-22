@@ -105,7 +105,13 @@ mod windows_impl {
         device
             .GetId()
             .ok()
-            .and_then(|p| if p.is_null() { None } else { p.to_string().ok() })
+            .and_then(|p| {
+                if p.is_null() {
+                    None
+                } else {
+                    p.to_string().ok()
+                }
+            })
             .unwrap_or_else(|| "unknown".to_string())
     }
 
@@ -124,7 +130,10 @@ mod windows_impl {
                 .Activate(CLSCTX_ALL, None)
                 .map_err(|e| anyhow!("activate IAudioEndpointVolume: {e}"))?;
 
-            let previous = endpoint.GetMute().map_err(|e| anyhow!("GetMute: {e}"))?.as_bool();
+            let previous = endpoint
+                .GetMute()
+                .map_err(|e| anyhow!("GetMute: {e}"))?
+                .as_bool();
 
             let (want, changed): (Option<bool>, _) = match action {
                 MuteAction::On => (Some(true), true),
@@ -138,7 +147,10 @@ mod windows_impl {
                     .map_err(|e| anyhow!("SetMute({target}): {e}"))?;
             }
 
-            let now = endpoint.GetMute().map_err(|e| anyhow!("GetMute: {e}"))?.as_bool();
+            let now = endpoint
+                .GetMute()
+                .map_err(|e| anyhow!("GetMute: {e}"))?
+                .as_bool();
 
             let report = serde_json::json!({
                 "device": id,

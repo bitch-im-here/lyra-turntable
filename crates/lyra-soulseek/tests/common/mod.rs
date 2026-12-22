@@ -67,7 +67,12 @@ impl MockSlskd {
                 }
             }
         });
-        Self { addr, state, shutdown: listener_arc, _handle: handle }
+        Self {
+            addr,
+            state,
+            shutdown: listener_arc,
+            _handle: handle,
+        }
     }
 
     /// Base origin, e.g. `http://127.0.0.1:54321`.
@@ -168,7 +173,8 @@ fn handle_conn(mut stream: TcpStream, state: &Arc<Mutex<State>>) -> std::io::Res
         }
         body.extend_from_slice(&tmp[..n]);
     }
-    let body = String::from_utf8_lossy(&body[..body.len().min(content_length.max(body.len()))]).to_string();
+    let body = String::from_utf8_lossy(&body[..body.len().min(content_length.max(body.len()))])
+        .to_string();
 
     let anonymous = path.ends_with("/session/enabled");
     let (status, resp_body) = {

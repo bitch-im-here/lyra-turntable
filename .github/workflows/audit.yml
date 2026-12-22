@@ -1,0 +1,43 @@
+# Weekly check of the Rust and npm dependencies against the public advisory databases.
+# Runs on a schedule and on demand only. It is separate from "Build and release" and nothing
+# there depends on it, so a red audit never blocks a release; it tells the maintainer to look.
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: "23 5 * * 1" # Mondays 05:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    name: cargo audit (RustSec)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Pinned tool version; the advisory database itself is fetched fresh on every run.
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
+      # Fails only on vulnerabilities; unmaintained/yanked warnings are printed, not fatal.
+      - name: Audit Cargo.lock
+        run: cargo audit
+
+  npm-audit:
+    name: npm audit (runtime dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # Reads package-lock.json only; no install, so no package scripts run.
+      - name: Audit package-lock.json (production dependencies)
+        run: npm audit --omit=dev

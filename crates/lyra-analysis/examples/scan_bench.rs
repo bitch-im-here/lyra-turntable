@@ -9,13 +9,17 @@ use std::time::Instant;
 
 use lyra_analysis::{analyze, AnalyzeOptions};
 
-const EXTS: &[&str] = &["flac", "wav", "wave", "aif", "aiff", "mp3", "m4a", "aac", "ogg", "opus"];
+const EXTS: &[&str] = &[
+    "flac", "wav", "wave", "aif", "aiff", "mp3", "m4a", "aac", "ogg", "opus",
+];
 
 fn collect(root: &Path, out: &mut Vec<PathBuf>, limit: usize) {
     if out.len() >= limit {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
     let mut entries: Vec<_> = entries.flatten().collect();
     entries.sort_by_key(|e| e.path());
     for e in entries {
@@ -25,7 +29,12 @@ fn collect(root: &Path, out: &mut Vec<PathBuf>, limit: usize) {
         let p = e.path();
         if p.is_dir() {
             collect(&p, out, limit);
-        } else if p.extension().and_then(|x| x.to_str()).map(|x| EXTS.contains(&x.to_ascii_lowercase().as_str())).unwrap_or(false) {
+        } else if p
+            .extension()
+            .and_then(|x| x.to_str())
+            .map(|x| EXTS.contains(&x.to_ascii_lowercase().as_str()))
+            .unwrap_or(false)
+        {
             out.push(p);
         }
     }
@@ -43,7 +52,11 @@ fn main() {
         eprintln!("no audio files under {dir}");
         std::process::exit(1);
     }
-    let opts = if full { AnalyzeOptions::full() } else { AnalyzeOptions::fast() };
+    let opts = if full {
+        AnalyzeOptions::full()
+    } else {
+        AnalyzeOptions::fast()
+    };
 
     let mut times: Vec<u64> = Vec::new();
     let mut ok = 0usize;
@@ -62,7 +75,11 @@ fn main() {
     let elapsed = t0.elapsed().as_secs_f64();
     times.sort_unstable();
     let sum: u64 = times.iter().sum();
-    let avg = if !times.is_empty() { sum as f64 / times.len() as f64 } else { 0.0 };
+    let avg = if !times.is_empty() {
+        sum as f64 / times.len() as f64
+    } else {
+        0.0
+    };
     let p50 = times.get(times.len() / 2).copied().unwrap_or(0);
     let p99 = times.get(times.len() * 99 / 100).copied().unwrap_or(0);
     let max = times.last().copied().unwrap_or(0);
@@ -73,5 +90,8 @@ fn main() {
     println!("per-track ms: avg {avg:.0}  p50 {p50}  p99 {p99}  max {max}");
     println!("wall time: {elapsed:.1} s");
     println!("throughput: {:.0} tracks/min", ok as f64 / elapsed * 60.0);
-    println!("realtime factor: {:.0}x (audio-seconds analyzed per wall-second)", audio_secs / elapsed);
+    println!(
+        "realtime factor: {:.0}x (audio-seconds analyzed per wall-second)",
+        audio_secs / elapsed
+    );
 }

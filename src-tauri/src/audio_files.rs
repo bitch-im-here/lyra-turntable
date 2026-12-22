@@ -2,14 +2,23 @@ use std::path::{Path, PathBuf};
 
 /// Collect accepted files depth-first. Skip unreadable entries and accept a
 /// single file as a root. Do not recurse through directory symlinks.
-pub(super) fn collect_audio_files(root: &Path, extensions: &[&str], out: &mut Vec<PathBuf>, cancelled: &impl Fn() -> bool) {
+pub(super) fn collect_audio_files(
+    root: &Path,
+    extensions: &[&str],
+    out: &mut Vec<PathBuf>,
+    cancelled: &impl Fn() -> bool,
+) {
     if cancelled() {
         return;
     }
     let accepts = |path: &Path| {
         path.extension()
             .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| extensions.iter().any(|allowed| ext.eq_ignore_ascii_case(allowed)))
+            .is_some_and(|ext| {
+                extensions
+                    .iter()
+                    .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+            })
     };
     let Ok(entries) = std::fs::read_dir(root) else {
         if root.is_file() && accepts(root) {
@@ -47,23 +56,40 @@ mod tests {
         }
 
         let mut albums = Vec::new();
-        collect_audio_files(&root, crate::albums::AUDIO_EXTENSIONS, &mut albums, &|| false);
+        collect_audio_files(&root, crate::albums::AUDIO_EXTENSIONS, &mut albums, &|| {
+            false
+        });
         albums.sort();
         let mut expected = vec![wav.clone(), dsd];
         expected.sort();
         assert_eq!(albums, expected);
 
         let mut quality = Vec::new();
-        collect_audio_files(&root, crate::quality::AUDIO_EXTENSIONS, &mut quality, &|| false);
-        collect_audio_files(&wav, crate::quality::AUDIO_EXTENSIONS, &mut quality, &|| false);
+        collect_audio_files(
+            &root,
+            crate::quality::AUDIO_EXTENSIONS,
+            &mut quality,
+            &|| false,
+        );
+        collect_audio_files(
+            &wav,
+            crate::quality::AUDIO_EXTENSIONS,
+            &mut quality,
+            &|| false,
+        );
         assert_eq!(quality, vec![wav.clone(), wav]);
 
         let checks = std::cell::Cell::new(0);
         let mut partial = Vec::new();
-        collect_audio_files(&root, crate::albums::AUDIO_EXTENSIONS, &mut partial, &|| {
-            checks.set(checks.get() + 1);
-            checks.get() > 1
-        });
+        collect_audio_files(
+            &root,
+            crate::albums::AUDIO_EXTENSIONS,
+            &mut partial,
+            &|| {
+                checks.set(checks.get() + 1);
+                checks.get() > 1
+            },
+        );
         assert_eq!(checks.get(), 2);
         assert!(partial.is_empty());
     }

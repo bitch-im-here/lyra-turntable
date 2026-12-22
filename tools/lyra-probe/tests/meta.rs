@@ -60,7 +60,10 @@ fn run_meta_json(input: &Path) -> Value {
 fn assert_all_section6_keys(v: &Value) {
     let obj = v.as_object().expect("meta JSON must be an object");
     for k in SECTION6_KEYS {
-        assert!(obj.contains_key(*k), "§6 key `{k}` missing from meta output");
+        assert!(
+            obj.contains_key(*k),
+            "§6 key `{k}` missing from meta output"
+        );
     }
 }
 
@@ -187,8 +190,12 @@ fn meta_on_synthetic_wav_emits_all_fields_and_exact_length() {
 fn meta_on_synthetic_dff_falls_back_to_dsd_reader() {
     // 4096+500 DSD bytes/channel => 8*(4596) one-bit frames per channel.
     let n = 4096 + 500;
-    let l: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(29).wrapping_add(1)).collect();
-    let r: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(29).wrapping_add(99)).collect();
+    let l: Vec<u8> = (0..n)
+        .map(|i| (i as u8).wrapping_mul(29).wrapping_add(1))
+        .collect();
+    let r: Vec<u8> = (0..n)
+        .map(|i| (i as u8).wrapping_mul(29).wrapping_add(99))
+        .collect();
     let path = tmp("meta.dff");
     fs::write(&path, build_dff(&l, &r)).unwrap();
 
@@ -260,7 +267,12 @@ fn find_flac(dir: &Path) -> Option<PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 sub.push(p);
-            } else if p.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("flac")) == Some(true) {
+            } else if p
+                .extension()
+                .and_then(|x| x.to_str())
+                .map(|x| x.eq_ignore_ascii_case("flac"))
+                == Some(true)
+            {
                 return Some(p);
             }
         }

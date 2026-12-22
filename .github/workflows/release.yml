@@ -1,6 +1,7 @@
 # Every merge into main that changes the app is tested, built and published as the
 # latest GitHub Release, so the README "Download for Windows" link always serves it.
-# Pull requests run the same tests and build, but never publish. Docs-only ones skip the build.
+# The published installer gets a signed GitHub artifact attestation (Sigstore, keyless).
+# Pull requests run the same tests and build, but never sign or publish. Docs-only ones skip the build.
 name: Build and release
 
 on:
@@ -89,14 +90,21 @@ jobs:
       - name: Build web UI (the Rust crate embeds dist/)
         run: npm run build
 
+      - name: Rust formatting (rustfmt)
+        run: cargo fmt --all -- --check
+
       - name: Static analysis (clippy)
-        run: cargo clippy --workspace --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # Tests that need Hoai's music corpus skip themselves when it is absent.
       - name: Rust tests
+        env:
+          RUSTFLAGS: -D warnings
         run: cargo test --workspace --locked -- --skip coalesced_reloads_flush_and_reprime_once
       # Known timing flake (docs/runs/ux-004-report.md): must pass within 3 attempts.
       - name: Rust test with a known timing flake
+        env:
+          RUSTFLAGS: -D warnings
         run: |
           for attempt in 1 2 3; do
             cargo test -p lyra-engine --locked coalesced_reloads_flush_and_reprime_once && exit 0
@@ -104,8 +112,15 @@ jobs:
           done
           exit 1
 
+      # Repeatable builds (docs/benchmarks/2026-12-20-repeatable-build.md): the remap replaces the
+      # runner's absolute Cargo path in dependency panic messages with /cargo, so the binary does
+      # not depend on where the crates were downloaded. Only this release build uses it.
       - name: Build installer
-        run: npx tauri build --ci --config "{\"version\":\"$VERSION\"}" -- --locked
+        run: |
+          cargo_home=$(cygpath -w "${CARGO_HOME:-$HOME/.cargo}")
+          export RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo"
+          echo "RUSTFLAGS=$RUSTFLAGS"
+          npx tauri build --ci --config "{\"version\":\"$VERSION\"}" -- --locked
       - name: Collect installer and checksum
         run: |
           mkdir -p out
@@ -125,8 +140,12 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The only job that can write or sign. It never runs for pull requests (see `if:` above),
+    # so a pull request can never mint a signing token or create an attestation.
     permissions:
-      contents: write # the only job that can write: creates the tag and the release
+      contents: write # creates the tag and the release
+      id-token: write # OIDC token for the short-lived Sigstore signing certificate (keyless)
+      attestations: write # stores the signed attestation in this repository
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -141,10 +160,29 @@ jobs:
           path: out
       - name: Verify checksum
         run: cd out && sha256sum --check SHA256SUMS.txt
+      # Sign the exact file that is published below (same path, checked above). If signing or the
+      # check after it fails, the job stops here and nothing is published.
+      - name: Attest the installer (Sigstore build provenance)
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/Lyra-Turntable-${{ needs.plan.outputs.version }}-x64-setup.exe
+      - name: Verify the attestation like a user would
+        run: gh attestation verify "out/Lyra-Turntable-$VERSION-x64-setup.exe" -R "$GH_REPO"
+      # Publish the signed bundle next to the installer too, so it can be checked without GitHub's
+      # attestation store. Check that exact file before it is uploaded.
+      - name: Add the signed bundle to the release files
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          installer="out/Lyra-Turntable-$VERSION-x64-setup.exe"
+          cp "$BUNDLE" "$installer.sigstore.json"
+          gh attestation verify "$installer" -R "$GH_REPO" --bundle "$installer.sigstore.json"
       - name: Publish
         run: |
           bash .github/scripts/release-notes.sh "$VERSION" out/SHA256SUMS.txt > notes.md
           gh release create "v$VERSION" "out/Lyra-Turntable-$VERSION-x64-setup.exe" \
+            "out/Lyra-Turntable-$VERSION-x64-setup.exe.sigstore.json" \
             --target "$GITHUB_SHA" \
             --title "Lyra Turntable $VERSION" \
             --notes-file notes.md \

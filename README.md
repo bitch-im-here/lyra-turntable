@@ -52,9 +52,9 @@ The optional Soulseek plugin needs your own Soulseek account and downloads slskd
 - 🎛️ **Standalone engine**: Lyra's own Rust decoders feed a WASAPI-exclusive output. Install Lyra alone — nothing else — and playback is bit-perfect.
 - 🎚️ **Needle drop**: click any groove to seek, and the tonearm follows the track position
 - 💿 Album art is printed on the record label; the record spins at 33⅓ while playing and stops on pause
-- 🟢 A **bit-perfect badge** on the turntable shows the exact path, e.g. `FLAC 24/96 → 24/96 ✓`. The volume knob locks at 0 dB while bit-perfect, with a tooltip saying why
+- 🟢 A **bit-perfect badge** on the turntable shows the exact path, e.g. `FLAC 24/96 → 24/96 ✓`. The volume knob is live by default and drives the Windows endpoint volume (applied after the render client), keeping the stream bit-perfect
 - 🎛️ **Equalizer** (the **Equalizer** button in the bottom dock): a 64-bit float graphic (10-band) and parametric EQ with presets, auto-headroom and AutoEQ import. EQ **off** stays bit-perfect (green badge, bytes untouched); EQ **on** turns the badge amber and says `Processed · EQ` — honest about every change. One click bypasses it back to bit-perfect
-- 📟 **Stereo VU & LED meters** above the deck, with live needles / segmented bars that follow the real playback level (metering only **reads** the samples, so the bit-perfect path is untouched). Also includes **Cassette deck** mode (**Burgundy & cream** or **Orange**) and **Warm Cream (Light) / Dark Walnut** themes in **Settings**
+- 📟 **Stereo VU & LED meters** above the deck, with live needles / segmented bars that follow the real playback level (metering only **reads** the samples, so the bit-perfect path is untouched). Also includes **Turntable** finishes (**Walnut & Brass** or **Obsidian & Silver**), **Cassette deck** mode (**Burgundy & cream** or **Orange**), and **Warm Cream (Light) / Dark Walnut** themes in **Settings**
 - 🔬 **Audio-quality analysis** (**Quality** panel): Lyra tells you whether a file is a **genuine** master or secretly **upsampled**, **bit-padded**, or a **lossy transcode** re-wrapped as FLAC — declared vs detected, bandwidth, effective bit depth, spectrum, dynamic range and EBU R128 loudness. When the evidence is weak it says **Inconclusive** instead of guessing. Charts are selectable in Settings (average spectrum, spectrogram, frequency + bit ruler)
 - 📚 **Library scan** (**Library** panel): scan folders and get a verdict donut, counters and **albums worst-first**. Files are read **read-only** — your audio files are never changed — and results are cached, so they survive switching panels and restarting the app
 - **Crossfeed** (**Crossfeed** panel): a headphone stage (Bauer / Chu Moy) that relaxes hard-panned stereo. Presets **Natural / Classic / Strong / Custom**, with cut-frequency and feed-level faders, a head diagram and a cross-channel response curve. Remembered **per output** (on for headphones, off for speakers). Off keeps the signal **bit-perfect** (green badge); on turns it **amber** and the signal path shows the crossfeed stage
@@ -65,14 +65,14 @@ The optional Soulseek plugin needs your own Soulseek account and downloads slskd
 - 🎧 **Output device switching that actually moves the sound**: pick a device in Settings → **Apply** and playback moves there immediately, keeping its position. Settings shows **"Playing on: <device>"** — the endpoint the engine really opened
 - 🖥️ **Adaptive proportional window**: scales dynamically to your monitor's work area with comfortable headroom, rounded 20px corners, aspect-locked proportional resize, and Maximize/Restore support
 - 🎚️ **Per-device DSD**: choose **Convert to PCM** (safe default) or **DoP** per output device. DoP only turns on after a safe **Test DoP** (lowers the volume, plays a near-silent DSD64 signal, asks you to confirm the DAC showed "DSD")
-- 📂 *Open with* for FLAC, WAV and DSD (`.dsf`/`.dff`), drag & drop, playlists (duplicate adds are de-duplicated), and a **File** menu modeled on foobar2000
+- 📂 *Open with* registration for `flac`, `wav`, `mp3`, `m4a`, `aac`, `alac`, `aiff`, `aif`, `ape`, `wv`, `ogg`, `opus`, `dsf`, `dff`, `cue`, `m3u`, `m3u8` and `fpl` (Opus, WavPack and APE do not decode natively yet; see [Supported formats](#5-supported-formats)), drag & drop, playlists (duplicate adds are de-duplicated), and a **File** menu modeled on foobar2000
 - 🪶 Frameless window you drag with the left mouse button, plus a `‹` `›` toggle that collapses the right panel into a flush solo-deck mini view across **every** screen
 
 ---
 
 ## How it works
 
-**Lyra 1.0 is a standalone player.** Its own Rust audio engine (the *Lyra Engine*)
+**Lyra is a standalone player.** Its own Rust audio engine (the *Lyra Engine*)
 decodes the file and sends the samples to the DAC through **WASAPI exclusive**
 without resampling, mixing or digital volume along the way. foobar2000 is
 **not installed, launched or required**.
@@ -83,9 +83,9 @@ is the default and only normal backend.
 
 - Tauri v2 (Rust + WebView2), React 18, TypeScript, Vite
 - Transparent, frameless window
-- Latest version: see the [latest release](https://github.com/bitch-im-here/lyra-turntable/releases/latest) and [CHANGELOG.md](CHANGELOG.md). FLAC, WAV and DSD (DSF/DFF), bit-perfect, no foobar2000 needed. For what is still open, see [Known issues](#known-issues) and [Status](#status-as-of-2026-11-27)
+- Latest version: see the [latest release](https://github.com/bitch-im-here/lyra-turntable/releases/latest) and [CHANGELOG.md](CHANGELOG.md). For what is still open, see [Known issues](#known-issues) and [Current status](#current-status).
 
-> The UI is in English (song titles are shown as tagged). UI strings live in `src/shared/i18n/` (`en.ts`, `vi.ts`, `slsk.ts`), so language toggles remain centralized.
+> The UI is currently in English only (song titles are shown as tagged). Strings live in `src/shared/i18n/` (`en.ts`, a `vi.ts` table that is not yet wired to a switch, and English-only Soulseek strings in `slsk.ts`).
 
 ---
 
@@ -155,8 +155,10 @@ The volume knob controls the **device (endpoint) volume** through Windows. Windo
 it *after* Lyra hands over the samples, so the stream itself stays bit-perfect. On a DAC
 with hardware volume this is the DAC's own volume; a device without hardware volume may
 ignore it in exclusive mode — then set the level on the DAC or amplifier. For the purest
-path, leave the knob at maximum and set the level on the DAC/amp. (Lyra does no DSP,
-resampling or ReplayGain of its own, so there is nothing else to switch off in the app.)
+path, leave the knob at maximum and set the level on the DAC/amp. For a bit-perfect stream,
+also leave **EQ**, **Crossfeed** and **ReplayGain** off (and use **DoP** rather than
+**Convert to PCM** for DSD); whenever any DSP or conversion runs, the deck badge turns amber
+and the **Signal path** panel lists what changed.
 
 ### 3.3 Windows
 *Control Panel › Sound › <your DAC> › Properties*:
@@ -213,9 +215,9 @@ With **Convert to PCM**, Lyra decodes to PCM and the badge says so.
 | Move / resize window | Drag empty header space to move; drag edges/corners to scale proportionally; click Maximize or double-click title bar |
 | Pin on top / min / max / close | The four controls at the top right |
 | Equalizer | The **Equalizer** button in the bottom dock. See below |
-| Feature menu | Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library, Playlists, Settings, as a bottom dock under the deck |
-| Settings | The ⚙ **Settings** panel: appearance, backend, output device, output mode, DSD routing. Change things, then **Apply** (or **Reset**). A new output device takes effect immediately, keeping the playback position; "Playing on: …" shows where the sound goes |
-| System tray | Play / Pause, Next, Previous, **Show Lyra**, Exit |
+| Feature menu | Equalizer, Crossfeed, ReplayGain, Signal path, Quality, Library, Playlists, Soulseek (omitted in Microsoft Store builds), Settings, as a bottom dock under the deck |
+| Settings | The ⚙ **Settings** panel: theme, quality chart styles, player style (Turntable / Cassette), Turntable finish, Cassette colour, meters (VU / LED), VU toggle, Equalizer shortcut, backend, output device, output mode, DSD routing. Change things, then **Apply** (or **Reset**). A new output device takes effect immediately, keeping the playback position; "Playing on: …" shows where the sound goes |
+| System tray | **Show Lyra** and **Exit** in the default native mode (Play / Pause, Next and Previous are disabled in native mode and only drive the legacy foobar2000 backend; "Show / hide foobar2000 window" is enabled only when Lyra started foobar2000) |
 
 ### Equalizer (EQ)
 Open it with the **Equalizer** button in the bottom dock. The EQ is a **64-bit float** stage with
@@ -255,14 +257,14 @@ If you switch to the legacy backend:
 
 ## 5. Supported formats
 
-**1.0 (shipping):** FLAC, WAV, and DSD — `.dsf` and `.dff` (uncompressed DSD). All
-bit-perfect, decoded by Lyra itself.
+**Decoded natively by Lyra:**
+- **Parity-tested against libFLAC:** FLAC, WAV
+- **Uncompressed DSD (own readers):** `.dsf` and `.dff` (DoP or DSD→PCM)
+- **Also decoded via `symphonia` (P1b parity tests pending):** MP3, AAC/M4A, ALAC, Ogg Vorbis, AIFF
 
-**Also playable since 1.0.1 (not yet parity-tested, P1b):** MP3, AAC/M4A, ALAC, Ogg Vorbis, AIFF.
-
-**After 1.0:** Opus, WavPack and APE, plus the ability to
-load foobar2000 components as an optional bridge, are planned but **not in 1.0**. Until
-then, those formats only play through the legacy foobar2000 backend.
+**Not yet decoded natively (planned in [docs/ROADMAP.md](docs/ROADMAP.md)):** Opus, WavPack and APE.
+Folder expansion accepts their extensions, so they can be added to playlists, but they only play
+through the legacy foobar2000 backend. Support for external foobar2000 components is also planned.
 
 ---
 
@@ -272,7 +274,7 @@ then, those formats only play through the legacy foobar2000 backend.
 |---|---|
 | Badge is amber `✗` / "shared" | You are in Shared output mode, or the device rejected the file's rate in exclusive mode. Set mode = Exclusive, and confirm the device accepts the rate (section 3.1) |
 | DAC doesn't change sample rate | You are in Shared mode. Switch to Exclusive. On a laptop, also check which rates the built-in output accepts (section 7.2) |
-| Clicks or dropouts in exclusive mode | A short tick when a track starts, changes or is seeked is a known 1.0 issue (see [Known issues](#known-issues)). Ticks in the middle of a track are not expected. Please report them |
+| Clicks or dropouts in exclusive mode | The DSD→PCM start-up tick was fixed in 1.1.0 (see [Known issues](#known-issues)). Ticks in the middle of a track are not expected — please report them |
 | DSD plays as PCM | Your DAC has no DSD support, so Lyra uses DSD→PCM. For native DSD/DoP you need a DSD-capable DAC (section 7) |
 | Sound is "wider", louder or coloured | Windows *Audio enhancements* or *Spatial sound* (e.g. Dolby Atmos) is on. Turn both **Off** for the output device |
 | Lyra is missing from *Open with* | Launch Lyra once (it registers on first run). Lyra never makes itself the default app |
@@ -283,7 +285,7 @@ then, those formats only play through the legacy foobar2000 backend.
 
 ## 7. The Lyra Engine
 
-Lyra 1.0's audio is its own Rust engine, built as a Cargo workspace of small services.
+Lyra's audio is its own Rust engine, built as a Cargo workspace of small services.
 Quality comes from three things Lyra does itself: exact decoders (FLAC cross-checked
 bit-for-bit against libFLAC), WASAPI exclusive output, and
 per-device DSD delivery via DoP or conversion to PCM.
@@ -294,16 +296,16 @@ it matches, file by file — which it now does for FLAC and WAV against libFLAC.
 ### 7.1 What is proven, and what is pending hardware
 - **FLAC + WAV:** bit-identical to libFLAC across the test corpus; bit-perfect to the WASAPI API boundary on this machine.
 - **DSD → PCM:** works on the development laptop (built-in Senary codec, no DSD DAC), so DSD files are playable everywhere.
-- **DoP over WASAPI** still needs verification on a DSD-capable DAC. ASIO output is unavailable.
+- **DoP over WASAPI:** forced DoP over WASAPI exclusive was verified as native DSD64 on a Sony NW-A55 (`docs/BACKLOG-polish.md`); the per-device **Test DoP** UI flow still needs a human hardware pass. ASIO output is behind an optional `asio` Cargo feature (off in default and shipped builds).
 
 ### Known issues
-- **DSD→PCM start-up tick — fixed in 1.0.2 (ADR-017).** The first fraction of a second of a
+- **DSD→PCM start-up tick — fixed in 1.1.0 (1.0.2 was never released separately; ADR-017).** The first fraction of a second of a
   DSD track on a device without DSD support used to tick 3–6 times. The output now primes a
   full real-audio cushion and pre-rolls the device buffer before starting the stream, so the
   measured count is **0** (DSD DFF/DSF start, with and without a heavy CPU load). Start
   latency grows slightly (DSD ~130 ms) but stays well under the old target.
-- **"Underruns on track change / seek" was mostly a counting artifact — fixed in 1.0.2
-  (ADR-017).** The large soak number (460 "underruns") was the idle exclusive stream clocking
+- **"Underruns on track change / seek" was mostly a counting artifact — fixed in 1.1.0
+  (1.0.2 was never released separately; ADR-017).** The large soak number (460 "underruns") was the idle exclusive stream clocking
   silence while *stopped between tracks*, not the transitions themselves (those underran 0).
   Lyra now counts an underrun only while it is actively feeding the device, so the count
   reflects real glitches. Steady playback, same-spec seek/next/previous and gapless joins are
@@ -314,24 +316,21 @@ it matches, file by file — which it now does for FLAC and WAV against libFLAC.
   apps regain it — is a separate change pending a UX decision (the brief re-open delay on the
   next play); tracked in `docs/BACKLOG-polish.md`.
 
-### Status as of 2026-11-27
+### Current status
 
-**Done**
-- FLAC + WAV decode bit-identical to libFLAC across the 82-file corpus; bit-perfect to the WASAPI API boundary.
-- DSD (DSF/DFF) playback via DSD→PCM. Perf check on the real device: FLAC 24/192 **0** underruns, bit-perfect; CPU ~0.4 % (FLAC) / ~1.5 % (DSD), ~14 MB RAM.
-- Native backend is the default; Lyra keeps its own playlists (no foobar2000 import since 1.0.1).
-- UI 0.4.1 fixes (English UI, working dropdowns, device volume knob, playlist select/reorder) pass component and browser tests (UI gate P8.3b).
-- 30-minute soak on the real device (823 track changes/seeks): no memory growth (0.05 MB/min).
-- Uninstall test (automated) passed; P8 release hygiene (version 1.0.0, third-party notices) done.
+See [CHANGELOG.md](CHANGELOG.md) for shipped releases and [docs/ROADMAP.md](docs/ROADMAP.md) for
+planned work. Since the initial release (recorded 2026-11-27):
 
-**Shipped with known issues (ADR-015, ADR-016)** — Hoai decided on 2026-11-27 to release 1.0.0 with the underrun issues above documented and to fix them properly in 1.0.2. The QA gate is therefore *not* a clean pass on underruns.
+- **Shipped:** native standalone engine (FLAC, WAV, DSD plus MP3, AAC/M4A, ALAC, Ogg Vorbis, AIFF),
+  DSD→PCM start-up cushion and underrun-counting fixes (1.1.0), 64-bit float EQ, Crossfeed,
+  ReplayGain, Signal path, Audio-quality & library scan, Soulseek plugin (off by default),
+  adaptive aspect-locked window, and real-window UI tests (`npm run test:real-app` over CDP).
+- **Still open / needs hardware:** human pass on the per-device **Test DoP** flow, loopback A/B
+  and CPU comparison vs foobar2000, P1b parity tests for non-FLAC/WAV lossy/ALAC/AIFF decoders,
+  and releasing the exclusive device on Stop.
 
-**Still pending**
-- Underrun fixes (DSD start-up, track change / seek) — 1.0.2.
-- UI tests in the real WebView2 window (needs tauri-driver + msedgedriver).
-- Hardware checks that need equipment: loopback A/B vs foobar2000, CPU comparison vs foobar2000, DoP on a DSD-capable DAC.
-
-The full list of known weaknesses lives in [`docs/BACKLOG-polish.md`](docs/BACKLOG-polish.md#known-weaknesses-as-of-041-2026-11-26).
+The full list of known weaknesses and parked items lives in
+[`docs/BACKLOG-polish.md`](docs/BACKLOG-polish.md#known-weaknesses-as-of-041-2026-11-26).
 
 ### 7.2 Hardware notes
 Bit-perfect only works at rates the output device accepts. On the development laptop
@@ -345,8 +344,9 @@ DoP requires an external DAC with DoP support.
 ### 7.3 How it is built
 The engine is built by Claude Code subagents (`.claude/agents/lyra-*`), one per service,
 with an independent QA agent that compares every result against a reference and a
-reviewer that gates each phase. The full plan (architecture, ADRs, phase files, test
-strategy, runbook) lives outside this repo in the `learning_code/lyra-engine` folder.
+reviewer that gates each phase. In this repository, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+for the high-level design and [AGENTS.md](AGENTS.md) for the module map and import rules.
+Older ADR texts and phase files live outside this repo in the `learning_code/lyra-engine` folder.
 
 Useful commands:
 
@@ -363,10 +363,16 @@ The test corpus is read-only; generated audio, golden decodes and reports stay u
 
 ---
 
-## Contributing and security
+## Project documents
 
-- Want to report a bug or send a pull request? Read [CONTRIBUTING.md](CONTRIBUTING.md).
-- Found a security problem? Follow [SECURITY.md](SECURITY.md) and do not post details in a public issue.
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Code of conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **Governance & continuity:** [GOVERNANCE.md](GOVERNANCE.md)
+- **Roadmap:** [docs/ROADMAP.md](docs/ROADMAP.md)
+- **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (see also [AGENTS.md](AGENTS.md))
+- **Security design & assurance case:** [docs/SECURITY-DESIGN.md](docs/SECURITY-DESIGN.md)
+- **Reporting a security problem:** [SECURITY.md](SECURITY.md) (do not post details in a public issue)
+- **Privacy:** [PRIVACY.md](PRIVACY.md)
 
 ---
 
@@ -377,7 +383,7 @@ src/                     React UI (Feature-Sliced Design, see AGENTS.md)
   app/                   App shell, TitleBar, AppModals, window sizing & theme tokens
   entities/playback/     PlayerBackend interface, NativeBackend, FoobarBackend, playlists hook
   features/
-    player-deck/         Turntable, CassetteDeck (Burgundy & cream / Orange), VU/LED meters, VolumeKnob
+    player-deck/         Turntable (Walnut / Obsidian), CassetteDeck (Burgundy & cream / Orange), VU/LED meters, VolumeKnob
     playlist/            PlaylistPanel, Search/Sort filtering, per-track loops, usePlaylistManager
     equalizer/           Equalizer (graphic + parametric), EqCurveSvg, eqDsp, eqPresets
     dsp/                 Crossfeed, ReplayGain, SignalPath
@@ -391,24 +397,39 @@ src-tauri/               Tauri app shell
   src/engine/            native engine control, device probing, event stream
   src/soulseek/          slskd sidecar supervision, pollers, credential & folder helpers
   src/window_aspect.rs   Win32 `WM_SIZING` aspect-locked proportional resize
-  src/{library,settings,quality,replaygain,albums,foobar,paths,volume}.rs
+  src/{albums,audio_files,crossfeed,devicewatch,dop_restore,dsd_test,eq,foobar,library,logging,paths,quality,replaygain,settings,signalpath,uilog,volume}.rs
   tauri.conf.json, capabilities/default.json
 crates/                  Lyra Engine (Rust, one crate per service)
-  lyra-core              shared types, traits, events (S01)
-  lyra-decode            FLAC/WAV decoding, sample-accurate seek (S02)
-  lyra-output            WASAPI exclusive/shared output, device tap (S04)
+  lyra-core              shared types, traits, EQ/crossfeed/ReplayGain/signal-path contracts (S01)
+  lyra-decode            FLAC, WAV, MP3, AAC/M4A, ALAC, Ogg Vorbis, AIFF decoding, seek (S02)
+  lyra-output            WASAPI exclusive/shared output, optional ASIO feature, MMCSS, device tap (S04)
   lyra-dsd               DSF/DFF, DoP, DSD→PCM (S03)
-  lyra-engine            transport, queue, gapless, routing (S05)
-  lyra-library           tags, artwork, cue, playlists (S06)
-  lyra-plugin            plugin ABI, foobar2000 bridge (post-1.0)
+  lyra-engine            transport, queue, gapless, routing, DSP chain (S05)
+  lyra-eq                64-bit float graphic & parametric biquad EQ bank (with TPDF quantiser)
+  lyra-crossfeed         Bauer / bs2b-style headphone crossfeed
+  lyra-library           tags, artwork, cue, playlists, albums, ReplayGain store, cache (S06)
+  lyra-analysis          audio-quality analyzer & SQLite cache
+  lyra-soulseek          slskd download/SHA-256 check, supervisor, REST client, credentials
+  lyra-plugin            placeholder crate (unreferenced; planned post-1.0 plugin ABI)
 tools/
-  lyra-probe             QA CLI: decode / compare / align / capture / meta / mute
+  lyra-probe             QA CLI: decode / compare / capture / meta / mute / dsd (convert, hash); align stub
   lyra-play              headless player: --probe, --tap, exclusive/shared
-tests/parity/            QA harness (golden.ps1, run.ps1, p1.ps1, synth.ps1, fb2k_meta.ps1)
+  lyra-fuzz              mutation fuzzer for file parsers (DSF, DFF, cue, m3u, fplite, fpl, tags)
+  cc/, ui/, quality/, mem/, *.mjs   helper scripts for benchmarks, captures and diagnostics
+tests/
+  parity/                QA harness (golden.ps1, run.ps1, p1.ps1, synth.ps1, fb2k_meta.ps1)
+  ui/                    component (vitest), e2e (playwright), real-app (CDP), smoke, fixtures
 .claude/agents/          the lyra-* Claude Code subagents that build the engine
+.github/                 GitHub Actions release workflow and scripts
+packaging/msix/          Microsoft Store MSIX packaging script
 docs/
   images/, capture/      README screenshots and the script that re-renders them
-  BACKLOG-polish.md      small finishing touches, parked on purpose
+  benchmarks/, runs/, superpowers/   benchmark tables, run artifacts, specs/plans
+  ARCHITECTURE.md, SECURITY-DESIGN.md, ROADMAP.md, APPLOG.md, BACKLOG-polish.md,
+  FIX-LOG.md, PLAN-replace-foobar2000.md, UI-REGRESSIONS.md, USER-JOURNEYS-TEST.md
+AGENTS.md, CLAUDE.md, GEMINI.md      contributor/agent maps and working rules
+CONTRIBUTING.md, CODE_OF_CONDUCT.md, GOVERNANCE.md, SECURITY.md, PRIVACY.md
+THIRD-PARTY-NOTICES.md, THIRD-PARTY.md
 CHANGELOG.md             release notes
 ```
 

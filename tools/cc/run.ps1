@@ -18,6 +18,10 @@ $dir = Join-Path $repo "target\cc-runs\$Id"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
 $taskPath = (Resolve-Path $Task).Path
+# Drafts from tools/factory/issue-to-task.mjs have blanks the controller must fill in first.
+if (Select-String -LiteralPath $taskPath -SimpleMatch 'TODO(controller)' -Quiet) {
+    throw "$taskPath still has TODO(controller) blanks. Fill them in before starting the run."
+}
 $taskCopy = Join-Path $dir 'task.md'
 if ($taskPath -ne $taskCopy) { Copy-Item -LiteralPath $taskPath -Destination $taskCopy -Force }
 Remove-Item (Join-Path $dir 'done.txt') -ErrorAction SilentlyContinue

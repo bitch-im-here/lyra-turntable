@@ -1,0 +1,37 @@
+# Shows the reviewer of a pull request what to read first (job summary), and fails when there is
+# more to read than one person can review well. Read-only: no secrets, no write access.
+name: Review map
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review-map:
+    name: Review map
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Test the factory scripts
+        run: node --test tools/factory/factory.test.mjs
+      # HEAD is the pull request's merge commit, so HEAD^1 is main.
+      - name: Review map
+        shell: bash # adds pipefail, so an oversized pull request fails the job
+        env:
+          ALLOW_LARGE: ${{ contains(github.event.pull_request.labels.*.name, 'large-pr-ok') }}
+        run: node tools/factory/review-map.mjs HEAD^1 HEAD | tee -a "$GITHUB_STEP_SUMMARY"

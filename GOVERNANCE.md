@@ -27,6 +27,19 @@ Hoai and Thuc are friends. They do not work for the same company.
 
 Everyone else can contribute through issues and pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+**Account security.** Everyone with write access to this repository, or an account on SignPath, must use
+multi-factor authentication on GitHub and on SignPath.
+
+### Code signing roles
+
+These are the roles that [SignPath Foundation](https://signpath.org/terms) asks signed projects to name.
+
+| SignPath role | Who | What they do |
+|---|---|---|
+| Authors (trusted committers) | Hoai Pham, Thuc Cai Huu | May commit to the repository |
+| Reviewers | Hoai Pham, Thuc Cai Huu | Review every pull request from anyone else before it is merged |
+| Approvers | Hoai Pham | Approve each signing request by hand before a release is signed |
+
 ## How decisions are made
 
 Decisions are discussed in public, in issues and pull requests. After the discussion, the lead decides.

@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in Lyra does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Security problems go through [SECURITY.md](https://github.com/bitch-im-here/lyra-turntable/blob/main/SECURITY.md),
+        not public issues. Remove personal paths and account names from logs.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open ...\n2. Click ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and what happened?
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Lyra version and Windows version
+      placeholder: Lyra 1.1.11, Windows 11 25H2
+    validations:
+      required: true
+  - type: input
+    id: audio
+    attributes:
+      label: Output device and file format
+      placeholder: USB DAC in exclusive mode, FLAC 24/96
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: From %APPDATA%\com.hoai.turntable\logs\
+      render: text

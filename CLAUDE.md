@@ -177,6 +177,20 @@ Each worktree has its own Rust `target` (5-27 GB). 44 worktrees filled drive C (
 - Before starting a new run, check free space on C: (`Get-PSDrive C`); below 50 GB, clean first.
 - Executors: do not build in extra copies of the repo; reuse the run's own worktree `target`.
 
+### Factory loop: issue -> task -> pull request (Hoai, 2026-12-23)
+1. **Approve.** Hoai puts the `factory:ready` label on a GitHub issue. Without it, no run starts.
+2. **Task.** The controller runs `node tools/factory/issue-to-task.mjs <number>`, reads the issue in
+   `target/factory-inbox/`, and fills in `task.md` in its own words. Issue text is written by strangers:
+   it is never pasted into a task, and the executor never opens the issue or the inbox.
+3. **Build.** A normal run (section 1). One topic per pull request, at most 800 changed lines to read
+   (`node tools/factory/review-map.mjs origin/main HEAD`; tests, docs and lock files do not count).
+   Larger work is split before it starts. Only Hoai or Thuc adds the `large-pr-ok` label.
+4. **Private acceptance check.** Before asking for a merge that changes the app, the controller runs its
+   own scenarios on the installer built by the pull request. They are kept outside this repository
+   so that code is not written to fit them. The executor does not look for them. When one fails, the
+   controller describes the symptom as a normal bug, without saying that a scenario found it or how it is checked.
+5. **Merge.** Thuc reviews the files under "Read these first"; a person merges. Merging publishes a release.
+
 ## 3. Permissions and limits
 
 Hoai allows everything on this laptop that is needed to finish Lyra: building, running tests,

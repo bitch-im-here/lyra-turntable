@@ -32,7 +32,21 @@
    warn as described in step 2. Releases before 1.1.9 have no attestation.
 
 Requires Windows 10/11 (x64). WebView2 is installed automatically if missing.
+Lyra is also on the [Microsoft Store](https://apps.microsoft.com/detail/9PMW6VHHND7L). The Store edition does not include the Soulseek plugin.
 The optional Soulseek plugin needs your own Soulseek account and downloads slskd (~55 MB) the first time you turn it on.
+
+### Code signing policy
+
+Lyra has applied for free code signing: [SignPath.io](https://about.signpath.io) provides the signing service,
+and [SignPath Foundation](https://signpath.org) provides the certificate.
+Installers will be Authenticode-signed only after SignPath Foundation approves the project.
+Until then they are unsigned, as described in step 2 above.
+
+- **Committers and reviewers:** the [lead and the maintainer](GOVERNANCE.md#roles). Changes from anyone else are reviewed by one of them in a pull request.
+- **Approvers:** Hoai Pham ([bitch-im-here](https://github.com/bitch-im-here)) approves each signing request by hand.
+- **Builds:** every release is built from this repository's source by GitHub Actions ([`release.yml`](.github/workflows/release.yml)). Nothing is signed from a local build.
+- **Privacy:** Lyra sends nothing over the network unless you turn on the optional Soulseek plugin, which is off by default. See [PRIVACY.md](PRIVACY.md).
+- **Uninstall:** Windows Settings → Apps → Installed apps → **Lyra Turntable** → Uninstall. Microsoft Store users uninstall it the same way.
 
 <p align="center">
   <img src="docs/images/spin.gif" alt="The record spinning during playback" width="420">
@@ -115,6 +129,8 @@ and closes it only if Lyra started it.
 **Option 1: installer**
 Download `Lyra-Turntable-<version>-x64-setup.exe` from the [latest release](https://github.com/bitch-im-here/lyra-turntable/releases/latest) and run it. It installs for the current user only, to
 `%LOCALAPPDATA%\Lyra Turntable\lyra.exe`, with no admin rights needed.
+To uninstall, open Windows Settings → Apps → Installed apps, find **Lyra Turntable** and choose
+Uninstall. Your settings and playlists in `%APPDATA%\com.hoai.turntable` stay until you delete that folder.
 
 Lyra is a standalone app and keeps its own playlists. It does **not** import foobar2000's
 playlists; they appear only if you switch to the legacy foobar2000 backend (read live from

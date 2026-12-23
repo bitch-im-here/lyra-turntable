@@ -16,6 +16,10 @@ cat <<NOTES
 2. The installer is **not Windows Authenticode code-signed yet**. If Windows SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway**.
 3. Requires Windows 10/11 x64. WebView2 is installed automatically if missing.
 
+Code signing: Lyra has applied to [SignPath Foundation](https://signpath.org) for free Authenticode signing,
+with the service provided by [SignPath.io](https://about.signpath.io). See the
+[code signing policy](https://github.com/$repo#code-signing-policy).
+
 SHA-256: \`$sha\`
 Verify the checksum: \`Get-FileHash .\\$file\`
 
